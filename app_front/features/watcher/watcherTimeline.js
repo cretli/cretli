@@ -152,9 +152,8 @@ function pct(value) {
  * @param {object | null | undefined} stats
  * @param {object | null | undefined} view
  * @param {{ now?: number, rangeKey?: string, selectedId?: string, getTodoTitle?: (id: string) => string }} [options]
- * @returns {string}
  */
-export function renderWatcherTimelineHtml(stats, view, options = {}) {
+export function renderWatcherTimelineParts(stats, view, options = {}) {
   const now = Number.isFinite(options.now) ? Number(options.now) : Date.now();
   const rangeMs = resolveTimelineRangeMs(options.rangeKey);
   const selectedId = String(options.selectedId || '').trim();
@@ -181,11 +180,6 @@ export function renderWatcherTimelineHtml(stats, view, options = {}) {
 
   const visible = filterTimelineBars(bars, now, rangeMs);
   const { rows, laneCount } = assignTimelineLanes(visible);
-
-  const toolbarButtons = WATCHER_TIMELINE_RANGES.map((r) => (
-    `<button type="button" class="watcher-tl-range"${r.key === (options.rangeKey || '24h') ? ' data-active="true"' : ''} `
-    + `data-watcher-range="${escapeWatcherAttr(r.key)}">${escapeWatcherHtml(t(`settings.watcherDashRange_${r.key}`))}</button>`
-  )).join('');
 
   // A count label tied to the *selected* range so the number shown always
   // matches the window the bars are filtered to (not the retention window).
@@ -248,15 +242,28 @@ export function renderWatcherTimelineHtml(stats, view, options = {}) {
     ? `<p class="watcher-dash-empty">${escapeWatcherHtml(t('settings.watcherDashNoCycles'))}</p>`
     : '';
 
-  return '<div class="cr-card watcher-dash-section watcher-dash-timeline">'
-    + `<h4>${escapeWatcherHtml(t('settings.watcherDashTimeline'))}</h4>`
-    + `<div class="watcher-tl-toolbar" role="group" aria-label="${escapeWatcherAttr(t('settings.watcherDashRange'))}">${toolbarButtons}${windowNote}${concurrencyNote}</div>`
-    + '<div class="watcher-tl-axis">'
+  const body = '<div class="watcher-tl-axis">'
     + `<span>${escapeWatcherHtml(axisLabel(windowStart, rangeMs))}</span>`
     + `<span>${escapeWatcherHtml(axisLabel(now - rangeMs / 2, rangeMs))}</span>`
     + `<span class="watcher-tl-axis-now">${escapeWatcherHtml(`${axisLabel(now, rangeMs)} · ${t('settings.watcherDashNow')}`)}</span>`
     + '</div>'
     + `<div class="watcher-tl-track">${laneHtml}${emptyNote}</div>`
-    + detailHtml
-    + '</div>';
+    + detailHtml;
+  return { body, notes: windowNote + concurrencyNote, rangeKey: activeRangeKey };
+}
+
+/**
+ * String renderer for consumers that do not own a persistent Lit template.
+ * @param {Parameters<typeof renderWatcherTimelineParts>[0]} stats
+ * @param {Parameters<typeof renderWatcherTimelineParts>[1]} view
+ * @param {Parameters<typeof renderWatcherTimelineParts>[2]} [options]
+ */
+export function renderWatcherTimelineHtml(stats, view, options = {}) {
+  const parts = renderWatcherTimelineParts(stats, view, options);
+  const buttons = WATCHER_TIMELINE_RANGES.map(({ key }) =>
+    `<button type="button" value="${key}" data-watcher-range="${key}"${key === parts.rangeKey ? ' data-active="true"' : ''}>${escapeWatcherHtml(t(`settings.watcherDashRange_${key}`))}</button>`).join('');
+  return '<div class="cr-card watcher-dash-section watcher-dash-timeline">'
+    + `<h4>${escapeWatcherHtml(t('settings.watcherDashTimeline'))}</h4>`
+    + `<div class="watcher-tl-toolbar"><cr-segmented-control data-watcher-ranges value="${escapeWatcherAttr(parts.rangeKey)}" aria-label="${escapeWatcherAttr(t('settings.watcherDashRange'))}">${buttons}</cr-segmented-control>${parts.notes}</div>`
+    + parts.body + '</div>';
 }

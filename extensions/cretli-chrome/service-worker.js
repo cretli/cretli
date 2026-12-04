@@ -3,8 +3,10 @@
 // and streams document bytes back as binary frames. No code or command derived
 // from page content is ever executed.
 import { domainOfUrl, originsFor } from './domains.js';
+import { COMMAND_TYPE, STATUS_EVENT } from './messaging.js';
 import { fetchDocument } from './fetch-document.js';
 import { abortAll, awaitAbortable, bindSocketLifecycle } from './lifecycle.js';
+import { checkExtensionUpdate, UPDATE_ALARM, UPDATE_PERIOD_MINUTES } from './updates.js';
 
 const DEFAULT_URL = 'wss://127.0.0.1:3011/ws-chrome-ext';
 const FRAME = 256 * 1024;
@@ -15,7 +17,32 @@ let attempt = 0;
 let reconnectTimer = null;
 let authed = false;
 let allowed = [];
+let interact = [];
 let pending = [];
+let pairing = false;
+let connectionError = '';
+let pairAttempt = null;
+let connectionGeneration = 0;
+
+function finishPairing(error = '') {
+  pairing = false;
+  connectionError = error;
+  const pendingAttempt = pairAttempt;
+  pairAttempt = null;
+  if (pendingAttempt) {
+    clearTimeout(pendingAttempt.timer);
+    pendingAttempt.resolve(status());
+  }
+}
+
+function closeMessage(event) {
+  if (event.code === 4403 && event.reason === 'pairing failed') {
+    return 'Pairing code expired or was rejected. Turn off the Cretli kill switch and generate a new code.';
+  }
+  if (event.code === 4403) return 'Cretli rejected the connection. Generate a new pairing code in Cretli.';
+  if (event.code === 4401) return 'Cretli did not receive the pairing request in time. Try again with a new code.';
+  return 'Cannot connect to Cretli. Open the server HTTPS address in Chrome, check its certificate and allow local network access, then try again.';
+}
 const running = new Map(); // command id -> AbortController
 
 const store = {
@@ -169,13 +196,42 @@ async function download(id, { tabId, items }, signal) {
   return { ok: true, data: {} };
 }
 
+async function pageState({ tabId }, signal) {
+  const access = await tabAccess(tabId, signal);
+  if (access.error) return access.error;
+  return { ok: true, data: { tabId: access.tab.id, url: access.tab.url || '', title: (access.tab.title || '').slice(0, 200) } };
+}
+
+async function interactCommand(tabId, method, payload, signal) {
+  const access = await tabAccess(tabId, signal);
+  if (access.error) return access.error;
+  if (!interact.includes(access.domain)) {
+    return fail('E_INTERACT_NOT_ALLOWED', 'Interactive form access is not enabled for this host.');
+  }
+  await ensureContentScript(tabId, signal);
+  throwIfCancelled(signal);
+  const [{ result }] = await awaitAbortable(chrome.scripting.executeScript({
+    target: { tabId },
+    func: (m, opts) => globalThis.__cretliExt[m](opts),
+    args: [method, payload],
+  }), signal, () => !!ws && ws.readyState === WebSocket.OPEN);
+  throwIfCancelled(signal);
+  if (result?.error) return fail(result.error, 'Element interaction failed.');
+  return { ok: true, data: result || {} };
+}
+
 async function runCommand(message) {
   const controller = new AbortController();
   running.set(message.id, controller);
   let outcome;
   try {
     if (message.name === 'open_url') outcome = await openUrl(message.args || {}, controller.signal);
+    else if (message.name === 'page_state') outcome = await pageState(message.args || {}, controller.signal);
     else if (message.name === 'list_documents') outcome = await listDocuments(message.args || {}, controller.signal);
+    else if (message.name === 'list_elements') outcome = await interactCommand(message.args?.tabId, 'listElements', message.args || {}, controller.signal);
+    else if (message.name === 'fill') outcome = await interactCommand(message.args?.tabId, 'fill', message.args || {}, controller.signal);
+    else if (message.name === 'click') outcome = await interactCommand(message.args?.tabId, 'click', message.args || {}, controller.signal);
+    else if (message.name === 'upload_files') outcome = await interactCommand(message.args?.tabId, 'uploadFiles', message.args || {}, controller.signal);
     else if (message.name === 'download') outcome = await download(message.id, message.args || {}, controller.signal);
     else if (message.name === 'cancel') {
       running.get(message.args?.targetId)?.abort();
@@ -201,8 +257,10 @@ async function onMessage(event) {
     authed = true;
     attempt = 0;
     allowed = message.allowed || [];
+    interact = message.interact || [];
     pending = (message.pending || []).map((item) => item.domain);
-    await store.set({ allowed, pending });
+    await store.set({ allowed, interact, pending });
+    finishPairing();
   } else if (message.type === 'cmd') {
     runCommand(message);
   }
@@ -210,52 +268,97 @@ async function onMessage(event) {
 }
 
 async function connect(firstMessage) {
+  if (pairing && !firstMessage) return;
   clearTimeout(reconnectTimer);
   if (ws && ws.readyState <= WebSocket.OPEN) return;
+  const generation = connectionGeneration;
   const { serverUrl, installId, token, killed } = await store.get(['serverUrl', 'installId', 'token', 'killed']);
+  // Storage reads yield: a newer pairing or keepalive may already own a socket.
+  if (generation !== connectionGeneration || (ws && ws.readyState <= WebSocket.OPEN)) return;
   if (killed) return;
   const hello = firstMessage || (installId && token ? { type: 'auth', installId, token } : null);
   if (!hello) return;
   const url = serverUrl || DEFAULT_URL;
-  ws = new WebSocket(url);
+  const socket = new WebSocket(url);
+  ws = socket;
   authed = false;
-  ws.onopen = () => sendJson(hello);
-  ws.onmessage = onMessage;
-  bindSocketLifecycle(ws, { running, onClosed: (event) => {
+  socket.onopen = () => { if (ws === socket) sendJson(hello); };
+  // Save the pairing token before processing the following authenticated frame.
+  let inbound = Promise.resolve();
+  socket.onmessage = (event) => {
+    inbound = inbound.then(() => { if (ws === socket) return onMessage(event); }).catch(() => {
+      if (ws !== socket) return;
+      disconnect('Cannot save the pairing state. Reload the extension and try again.');
+      broadcastStatus();
+    });
+    return inbound;
+  };
+  bindSocketLifecycle(socket, { running, onClosed: (event) => {
+    if (ws !== socket) return;
     ws = null;
     authed = false;
+    finishPairing(closeMessage(event));
     broadcastStatus();
-    // 4403: revoked, killed or bad credentials; retry only slowly.
+    // Pairing codes are single-use. A failed attempt requires a fresh user action.
+    if (hello.type === 'pair') return;
     const delay = event.code === 4403 ? 60000 : BACKOFF[Math.min(attempt, BACKOFF.length - 1)];
     attempt += 1;
     reconnectTimer = setTimeout(() => connect(), delay);
   } });
 }
 
-function disconnect() {
+function disconnect(pairingError = 'Pairing cancelled.') {
+  connectionGeneration += 1;
   clearTimeout(reconnectTimer);
   abortAll(running);
-  if (ws) { ws.onclose = null; ws.close(1000); ws = null; }
+  if (ws) {
+    ws.onclose = null;
+    ws.onerror = null;
+    ws.onmessage = null;
+    ws.close(1000);
+    ws = null;
+  }
   authed = false;
+  if (pairAttempt) finishPairing(pairingError);
 }
 
 async function status() {
-  const { installId, killed, serverUrl } = await store.get(['installId', 'killed', 'serverUrl']);
-  return { paired: !!installId, connected: authed, killed: !!killed, serverUrl: serverUrl || DEFAULT_URL, allowed, pending };
+  const { installId, killed, serverUrl, extensionUpdate } = await store.get(['installId', 'killed', 'serverUrl', 'extensionUpdate']);
+  return { paired: !!installId, connected: authed, killed: !!killed, serverUrl: serverUrl || DEFAULT_URL, allowed, pending,
+    version: chrome.runtime.getManifest().version, update: extensionUpdate || null, pairing, connectionError };
 }
 
 async function broadcastStatus() {
-  chrome.runtime.sendMessage({ type: 'status', status: await status() }).catch(() => {});
+  chrome.runtime.sendMessage({ type: STATUS_EVENT, status: await status() }).catch(() => {});
 }
 
-chrome.runtime.onMessage.addListener((message, _sender, reply) => {
+chrome.runtime.onMessage.addListener((request, _sender, reply) => {
+  if (request?.type !== COMMAND_TYPE || !['status', 'pair', 'check-update', 'kill', 'resume', 'grant', 'save-url'].includes(request.command)) return false;
+  const message = { ...request, type: request.command };
   (async () => {
     if (message.type === 'status') return status();
+    if (message.type === 'check-update') {
+      await refreshUpdate();
+      return status();
+    }
     if (message.type === 'pair') {
       disconnect();
-      await store.set({ serverUrl: message.serverUrl || DEFAULT_URL, killed: false });
-      await connect({ type: 'pair', code: String(message.code || '').trim(), extensionId: chrome.runtime.id, label: 'Chrome' });
-      return status();
+      pairing = true;
+      connectionError = '';
+      const serverUrl = message.serverUrl || DEFAULT_URL;
+      const previous = await store.get('serverUrl');
+      if (previous.serverUrl && previous.serverUrl !== serverUrl) await chrome.storage.local.remove(['installId', 'token']);
+      await store.set({ serverUrl, killed: false });
+      const result = new Promise((resolve) => {
+        pairAttempt = { resolve, timer: setTimeout(() => {
+          disconnect('Pairing timed out. Open the server in Chrome, check its certificate and local network access, then generate a new code.');
+          broadcastStatus();
+        }, 15000) };
+      });
+      broadcastStatus();
+      connect({ type: 'pair', code: String(message.code || '').trim(), extensionId: chrome.runtime.id, label: 'Chrome' })
+        .catch(() => { disconnect('Cannot open the Cretli connection. Check the server URL.'); broadcastStatus(); });
+      return result;
     }
     if (message.type === 'kill') {
       // Local kill switch: disconnect and forget the token. Pair again to resume.
@@ -272,15 +375,25 @@ chrome.runtime.onMessage.addListener((message, _sender, reply) => {
     }
     if (message.type === 'save-url') { await store.set({ serverUrl: message.serverUrl }); return status(); }
     return null;
-  })().then(reply);
+  })().then(reply, () => {
+    finishPairing('Extension operation failed. Check the server URL and try again.');
+    reply({ connectionError });
+  });
   return true;
 });
 
 chrome.alarms.create('cretli-keepalive', { periodInMinutes: 0.5 });
-chrome.alarms.onAlarm.addListener(() => {
+chrome.alarms.create(UPDATE_ALARM, { periodInMinutes: UPDATE_PERIOD_MINUTES });
+async function refreshUpdate() {
+  const { serverUrl } = await store.get('serverUrl');
+  await checkExtensionUpdate(chrome, serverUrl || DEFAULT_URL);
+  await broadcastStatus();
+}
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === UPDATE_ALARM) { refreshUpdate().catch(() => {}); return; }
   if (ws && ws.readyState === WebSocket.OPEN) sendJson({ type: 'ping' });
   else connect();
 });
-chrome.runtime.onStartup.addListener(() => connect());
-chrome.runtime.onInstalled.addListener(() => connect());
+chrome.runtime.onStartup.addListener(() => { connect(); refreshUpdate().catch(() => {}); });
+chrome.runtime.onInstalled.addListener(() => { connect(); refreshUpdate().catch(() => {}); });
 connect();

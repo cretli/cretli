@@ -137,14 +137,21 @@ export function createHeaderChrome({ embedBridge }) {
       void (/** @type {any} */ (getSharedSpaNavigation()))?.navigate({ panel: 'decisions' }, { explicit: true });
     });
     if (settingsBtn) {
-      settingsBtn.addEventListener('click', () => {
+      const switcher = settingsBtn.closest('cr-segmented-control');
+      const enterSettings = () => {
+        resetChatFullscreenMode();
+        void getSharedSpaNavigation()?.navigate({ panel: 'settings', settingsTab: '' }, { explicit: true });
+      };
+      if (switcher) switcher.addEventListener('cr-segmented-change', (event) => {
+        if (/** @type {CustomEvent} */ (event).detail.value === 'settings') enterSettings();
+      });
+      else settingsBtn.addEventListener('click', () => {
         const settingsOpen = document.getElementById('settings-panel')?.classList.contains('active');
         if (settingsOpen) {
           leaveSettings();
           return;
         }
-        resetChatFullscreenMode();
-        void getSharedSpaNavigation()?.navigate({ panel: 'settings', settingsTab: '' }, { explicit: true });
+        enterSettings();
       });
     }
     initAccountLogout();

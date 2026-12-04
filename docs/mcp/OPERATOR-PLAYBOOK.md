@@ -21,8 +21,21 @@ The answer is compact by default (well under 20k characters): unresolved notes
 from the last 48 h only (`notes_limit`, default 20; older ones are counted in
 `notes_older_count`), the newest `events_limit` raw events (default 20) and
 `event_groups` with every event since the last visit grouped by kind (for
-example `17× integration`), and at most 10 sessions. Pass `include_all: true`
-for the previous full payload (all notes, all events, all sessions).
+example `17× integration`), and at most 10 sessions. Expired notes are never
+listed, only counted in `notes_expired_count`. Pass `include_all: true` for the
+previous full payload (all notes, all events, all sessions).
+
+**Cheap calls.** For periodic polling pass `since_last: true` to
+`operator_handoff`: it lists only notes written after this session's previous
+handoff and counts the rest in `notes_unchanged_count` (the first handoff of a
+session lists everything). Read one todo's state with `todo_show` `fields`
+(array or CSV, e.g. `["status","updated_at","blocked_reason","plan_gate",
+"review_state","integration_state","claimed_by_chat_id","children_count"]`;
+`id` is always kept, and body/plan, `review`, `chats`, `children` and
+`changelog` are returned only when listed) or `compact: true` (header, one
+review line, chats as a count plus the orchestrator, children as
+id/status/title, no body, only `body_chars`). Without these the answer is
+unchanged. `operator_watcher_status` is already compact by default.
 
 `todo_list` accepts `compact: true` (id, status, title clipped to 80 characters)
 or `fields: ["id","status","title","parent_id",...]`, and `max_chars` (default
@@ -167,14 +180,14 @@ prefer `preview` unless a scan is intended.
 | Area | Tools |
 |---|---|
 | Orchestrator chats | `operator_delegation_show {delegation_id|todo_id,cursor?}` (reviewer verdict, report, findings; read only), `operator_chat_status`, `operator_chat_send {chat,text,idempotency_key,deliver?}`, `operator_chat_wait`, `operator_chat_stop`, `chat_history`, `chat_event` |
-| Watcher | `operator_watcher_policy`, `operator_watcher_status` (cycles, failures, backoff, `doing_attention`, `host_resources`), `operator_watcher_pause {paused,confirm}`, `operator_watcher_clear_stop {confirm}` (Settings "Clear stop": a loop-guard stop also resets failures, backoff and parked todos; any other `stopReason`, e.g. `integration_materialization_mismatch`, is only cleared, so fix its cause first), `operator_watcher_reset {confirm, todo_ids? | all_blocked?}` (without flags only failures and the backoff timer are reset and per-todo `blocked_backoff` is kept; `all_blocked: true` clears every blocked-backoff entry; `todo_ids` clears only those; the two are mutually exclusive; the result shows `before`/`after` `blocked_backoff`), `operator_watcher_limits {limits?, confirm}` (read or change the numeric limits; `maxParallel` through 12 requires raising `maxParallelCeiling` from its default 5, and starts above 5 are gated on host resources; policy fields go through `operator_watcher_policy`; needs the operator lease), `operator_watcher_release_unknown`, `operator_scope_accept {todo_id, files?}` (accept a `needs_rescope` scope proposal), `operator_propose {todo_id, action, params?}` (card for the owner: `extend_scope`, `defer_todo`, `mark_ready_for_integration`; you only create it), `watcher_show` |
+| Watcher | `operator_watcher_mode {mode?, enabled?, stop_reason?, confirm, reason}` (off/observe/autopilot like Settings; `stop_reason: ""` clears the stop), `operator_watcher_policy` (the whole policy), `operator_watcher_status` (cycles, failures, backoff, `doing_attention`, `host_resources`), `operator_watcher_pause {paused,confirm}`, `operator_watcher_clear_stop {confirm}` (Settings "Clear stop": a loop-guard stop also resets failures, backoff and parked todos; any other `stopReason`, e.g. `integration_materialization_mismatch`, is only cleared, so fix its cause first), `operator_watcher_reset {confirm, todo_ids? | all_blocked?}` (without flags only failures and the backoff timer are reset and per-todo `blocked_backoff` is kept; `all_blocked: true` clears every blocked-backoff entry; `todo_ids` clears only those; the two are mutually exclusive; the result shows `before`/`after` `blocked_backoff`), `operator_watcher_limits {limits?, confirm}` (read or change the numeric limits; `maxParallel` through 12 requires raising `maxParallelCeiling` from its default 5, and starts above 5 are gated on host resources; policy fields go through `operator_watcher_policy`; needs the operator lease), `operator_watcher_release_unknown`, `operator_worktree_refresh {todo_id, archive?, confirm, reason}` (archive and remove a stale or dirty leaf worktree so the next cycle starts fresh from HEAD; §10.4), `operator_scope_accept {todo_id, files?}` (accept a `needs_rescope` scope proposal), `operator_propose {todo_id, action, params?}` (card for the owner: `extend_scope`, `defer_todo`, `mark_ready_for_integration`; you only create it), `watcher_show` |
 | Scout | `scout_profiles`, `scout_findings`, `operator_scout_enable`; mutating actions require the operator lease |
 | Todos | `todo_list` (paginate with `cursor`), `todo_show` (children, plan gate, integration, review), `todo_create`, `todo_update {todo_id, patch, expected_updated_at}`, `todo_integration {action: confirm/reject/...}` |
 | Starting work | `operator_plan_review_start` (plan review coordinator), `todo_start` (implementation orchestrator), `todo_update status: ready` (Watcher) |
 
 **Operator-owned todos:** `operator_todo_reserve {todo_id, hours?, reason?}` holds a todo out of Watcher selection, proactive planning and automatic recovery (default lease 4 hours, maximum 24). `operator_todo_release {todo_id}` releases it. Both require the active operator lease and write a todo changelog entry plus operator journal event. Expired leases stop filtering automatically. Set todo priority with `todo_create priority` or `todo_update patch.priority` (`urgent`, `high`, `normal`, `low`, `background`); titles or bodies tagged `perf` default to `high`.
 
-**Cross-workspace watcher access:** `operator_watcher_status`, `operator_watcher_pause`, `operator_watcher_clear_stop` and `operator_watcher_limits` (plus `operator_handoff`) accept an optional `workspace` folder. It must be in the workspace registry (otherwise `NOT_FOUND`: "Workspace is not registered"). `operator_watcher_status {workspace}` and `operator_watcher_limits {workspace}` without `limits` are read only and need no lease. Mutations need the operator lease on that workspace and never bypass it: call `operator_handoff {workspace}` first (add `takeover: true` only to replace another unexpired lease), then pass the same `workspace` to the mutating tool. Without `workspace` the tools act on the client's own workspace as before.
+**Cross-workspace watcher access:** `operator_watcher_status`, `operator_watcher_mode`, `operator_watcher_policy`, `operator_watcher_pause`, `operator_watcher_clear_stop` and `operator_watcher_limits` (plus `operator_handoff`) accept an optional `workspace` folder. It must be in the workspace registry (otherwise `NOT_FOUND`: "Workspace is not registered"). `operator_watcher_status {workspace}` and `operator_watcher_limits {workspace}` without `limits` are read only and need no lease. Mutations need the operator lease on that workspace and never bypass it: call `operator_handoff {workspace}` first (add `takeover: true` only to replace another unexpired lease), then pass the same `workspace` to the mutating tool. Without `workspace` the tools act on the client's own workspace as before.
 
 **Operator MCP coverage audit (2026-11-03):** Todo status, ordering, plan drafts/approval/review, integration, archive/delete, chat archive/stop/send, watcher status/pause/reset/limits/scouts, favorites, model overrides/profiles (including `rolesDelta`, which needs `confirm:true` and a reason), app registry and workspace settings have operator or todo/watch tools or REST paths. Gap matrix:
 
@@ -183,7 +196,7 @@ prefer `preview` unless a scan is intended.
 | Todo `priority` | Done (`todo_create`/`todo_update`, UI, `perf` default `high`) |
 | Todo reservation | Done (`operator_todo_reserve`/`operator_todo_release`; Watcher selection, proactive planning and recovery respect it) |
 | Reservation expiry notice | Done: on the first Watcher tick after the lease ends the reservation is cleared, a changelog entry is written and one push is sent |
-| Watcher policy | Done: `operator_watcher_policy {patch, confirm:true, reason}` with a field whitelist (`executionMode`, `requirePlanApproval`, `planApprovalScope`, `requireReviewForDone`, `requireIndependentReview`, `reviewGateMaxAttempts`, `phases`, `autoIntegrate`, `autoRestart`, `allowedHarnesses`, `pickRoles`, `proactivePlanning`, `feedbackTriage`, `worktree.dirtyPolicy`, `worktree.prepareCommand`), Settings validators, a mandatory reason for sensitive fields, and a before/after diff. Mode, stop reason, worktree root/namespace/prefixes, `scoutTestCommand` and secrets stay Settings-only |
+| Watcher policy | Done: `operator_watcher_policy {patch, confirm:true, reason}` covers the whole policy Settings edits (limits, plan/review gates, phases, autoIntegrate and its caps, autoRestart, harness allowlists, pickRoles, proactivePlanning, feedbackTriage, quietHours, orchestrator harness/model, scouts incl. `scoutTestCommand`, recovery knobs, triage thresholds, `worktree.*` layout, `worktreeCleanup.*` janitor of Settings → Execution: `mode` apply/dry-run/off, `intervalMinutes`, `maxRemovals`), Settings validators, a mandatory reason for sensitive fields, and a before/after diff. Mode, enabled and stop reason: `operator_watcher_mode`. Secrets stay Settings-only |
 | Server readiness | Partial: read-only `operator_server_status` (pid, uptime). No server-side gate that delays MCP traffic until startup finishes |
 | Server restart | Done: `operator_restart {mode: drain|fast, confirm:true, reason}`. `drain` refuses while delegations are active; `fast` pauses the Watchers, steers running agents, waits `restartGraceMs`, restarts and continues unfinished agents from their note (see §3 Drain vs fast) |
 | Multi-workspace operator | Not implemented: the operator token is bound to one workspace; needs an allowlist in Settings and a `workspace` parameter with a per-workspace lease |
@@ -213,7 +226,11 @@ profiles and the picker hard gates.
 
 `todo_update` needs `expected_updated_at` from a fresh `todo_show`; patch
 fields include `status, title, body, priority, plan, parent_id, sibling_index,
-run_mode, execution_mode, ...` (not claims, not `review`).
+run_mode, execution_mode, ...` (not claims, not `review`). Validation errors
+stay `VALIDATION_ERROR` and carry `details.hint` with the fix: top-level
+`status`/`body`/`title`/`plan` without `patch` names the keys to move into
+`patch`, `patch.note` / `patch.comment` point to `body_append`, and a string
+`patch.plan` must be `{ markdown: "..." }`.
 
 **Body cap:** a todo `body` is stored with at most 32000 characters. When
 `todo_create` / `todo_update` (and `POST`/`PATCH /api/todos`) receive a longer
@@ -529,9 +546,10 @@ act within the hard rules (section 0). Record each change in the todo body or
    already done (e.g. a cutover whose marker exists) -> tell the user it can
    be closed. Then clear its blocked backoff with `operator_watcher_reset {confirm: true, todo_ids: [id]}`.
 6. **Stale or shared worktrees** (base far behind HEAD, or a leaf working in
-   its tree's worktree): save the work to `data/worktree-results/_carry/`,
-   then `releaseWorktree` the record so the next start creates a fresh one on
-   HEAD. Never delete unintegrated work.
+   its tree's worktree): `operator_worktree_refresh {todo_id, confirm: true,
+   reason}` saves the work to `data/worktree-results/_carry/`, tags the branch
+   and releases/removes the worktree so the next start creates a fresh one on
+   HEAD (§10.4). Keep `archive` on: never delete unintegrated work.
 7. **Plan review `stale`** (plan edited after review): start a new plan review;
    approving remains the user's decision.
 8. **A finished tree that will not close** because one leaf waits for later:
@@ -621,15 +639,26 @@ patch that applies, and its orchestrator may not rebase (cycles end
 `needs_human`; L4 parks the leaf to `idea` after two). With the user's consent
 for this kind of cleanup:
 
-1. save the full diff including untracked files (`git add -N .; git diff
-   <merge-base>`) to `data/worktree-results/<id>-final/final.patch`;
-2. tag the branch `archive/<id>-stale-<date>`;
-3. release the worktree record, `git worktree remove`, delete the branch;
-4. append a note with the absolute patch path and what moved on master since,
-   then set the leaf `ready`. The next cycle gets a fresh worktree on HEAD.
+1. run `operator_worktree_refresh {todo_id, confirm: true, reason}` (operator
+   lease). It saves the full diff including untracked files as a carry patch
+   under `data/worktree-results/_carry/`, tags the branch
+   `refs/tags/archive/<id>-stale-<date>`, releases the worktree record, removes
+   the directory and deletes the branch. `archive: false` skips the patch and
+   the tag (only when the work is worthless);
+2. it appends a todo changelog note with the patch path and the archive ref;
+   add what moved on master since if the next attempt needs it;
+3. set the leaf `ready`. The next cycle gets a fresh worktree on HEAD.
 
 A worktree left `worktree_open` by an interrupted cycle of an already
-integrated leaf only needs steps 1-3 and `status: done`.
+integrated leaf only needs step 1 and `status: done`. A record cleaned up
+earlier (`cleanedAt`) whose directory and branch are gone no longer blocks a
+start: the next start replaces it with a fresh worktree.
+
+A retried leaf whose worktree is only a few commits behind no longer needs
+this: on a restart the Watcher resets a clean worktree to HEAD, and
+fast-forwards or merges HEAD into one with work when that merges cleanly. A
+conflict leaves the worktree as it is and records
+`WORKTREE_TARGET_REFRESH_CONFLICT` in the record's `lastError` for a fix cycle.
 
 ### 10.5 Bouncing a leaf back
 
@@ -780,6 +809,12 @@ original worktree commit is not an ancestor. The same commit may confirm several
 leaves separately. Confirming a container records tree proof; all descendants
 must already be done, otherwise the command refuses without changing the todo.
 An already-done task can receive proof through this command too.
+
+To settle many finished todos at once, pass `todo_ids` (max 50) instead of
+`todo_id`: the same `commit` (or `action: "no_code"` with one `reason`) is
+applied to each id on its own, and the result lists the outcome per id. A done
+feedback report whose follow-up leaf (`source_todo_id`) is integrated needs no
+call at all: it reads integrated via that leaf.
 
 The equivalent `todo_integration` action `confirm` accepts `proof.commit` and
 requires `expected_updated_at`. `prepare` refuses done tasks and tasks with

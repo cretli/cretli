@@ -82,7 +82,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createTempRepo, git, tempDir } from './helpers/temp-git-repo.js';
-import { integrateGitResult, copyFileAtomically, acceptMovedTypeErrors, runIntegrationGates, recoverMaterializationIntent } from '../lib/integration/git-integrator.js';
+import { integrateGitResult, copyFileAtomically, acceptMovedTypeErrors, runIntegrationGates, recoverMaterializationIntent, writeIntegrationAttributesFile } from '../lib/integration/git-integrator.js';
 import { findStaleWorktreeFiles } from '../lib/integration/stale-worktree-diagnostic.js';
 import {
   FRONTEND_SMOKE_STOP_REASON,
@@ -298,6 +298,31 @@ test('moved type errors use total and refuse growth outside leaf', () => {
   assert.equal(acceptMovedTypeErrors(before, { projects: { app: { 'new.js': 1, 'foreign.js': 2 } } }, ['old.js', 'new.js']), false);
 });
 
+test('type error gate compares with measured HEAD, not a stale committed baseline', async (t) => {
+  const root = tempDir('cretli-auto-typecheck-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const candidate = path.join(root, 'candidate'); const baseline = path.join(root, 'baseline');
+  // The fake ratchet writes the counts given in `counts.json` as the tree's baseline file.
+  const ratchet = "import fs from 'node:fs'; fs.writeFileSync('docs/typecheck-baseline.json', JSON.stringify({ projects: { app: JSON.parse(fs.readFileSync('counts.json', 'utf8')) } }));";
+  for (const dir of [candidate, baseline]) {
+    fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'docs'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'scripts/typecheck-ratchet.mjs'), ratchet);
+    // Committed baseline is stale: HEAD already has 5 errors in foreign.js.
+    fs.writeFileSync(path.join(dir, 'docs/typecheck-baseline.json'), JSON.stringify({ projects: { app: { 'foreign.js': 1 } } }));
+    fs.writeFileSync(path.join(dir, 'counts.json'), JSON.stringify({ 'foreign.js': 5 }));
+  }
+  const input = { candidate, baseline, files: ['docs/a.md'] };
+  assert.deepEqual(await runIntegrationGates(input), { flakyTests: [] });
+  // A real regression in a file outside the leaf still blocks.
+  fs.writeFileSync(path.join(candidate, 'counts.json'), JSON.stringify({ 'foreign.js': 6 }));
+  await assert.rejects(() => runIntegrationGates(input), { code: 'typecheck_regression' });
+  // Without a measurable HEAD the committed baseline is the fallback.
+  fs.rmSync(path.join(baseline, 'scripts/typecheck-ratchet.mjs'));
+  fs.writeFileSync(path.join(baseline, 'docs/typecheck-baseline.json'), JSON.stringify({ projects: { app: { 'foreign.js': 6 } } }));
+  assert.deepEqual(await runIntegrationGates(input), { flakyTests: [] });
+});
+
 test('affected test failing on HEAD is baseline; a new failure blocks', async (t) => {
   const root = tempDir('cretli-auto-gates-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -387,6 +412,127 @@ test('generated baseline patch is excluded and recomputed on candidate only', as
   assert.equal(fs.readFileSync(path.join(f.repo, baseline), 'utf8'), 'recomputed\n');
   assert.equal(git(f.repo, ['show', 'HEAD:unrelated.txt'], { allowFailure: true }), '');
   assert.equal(fs.existsSync(path.join(f.repo, 'unrelated.txt')), false);
+});
+
+test('CHANGELOG-only overlap is union-merged even when the target repo has no merge attribute', async (t) => {
+  const f = await fixture(t);
+  const changelog = '# Changelog\n\n## [Unreleased]\n\n### Added\n- base entry\n\n## [0.1.0]\n- old\n';
+  assert.equal(fs.existsSync(path.join(f.repo, '.gitattributes')), false);
+  fs.writeFileSync(path.join(f.repo, 'CHANGELOG.md'), changelog);
+  git(f.repo, ['add', 'CHANGELOG.md']); git(f.repo, ['commit', '-qm', 'changelog']);
+  // Leaf B's patch is cut from the old base; leaf A is integrated meanwhile at the same spot.
+  fs.writeFileSync(path.join(f.repo, 'CHANGELOG.md'), changelog.replace('- base entry', '- leaf B entry\n- base entry'));
+  const leafB = git(f.repo, ['diff', '--binary']);
+  fs.writeFileSync(path.join(f.repo, 'CHANGELOG.md'), changelog.replace('- base entry', '- leaf A entry\n- base entry'));
+  git(f.repo, ['add', 'CHANGELOG.md']); git(f.repo, ['commit', '-qm', 'leaf A']);
+  fs.appendFileSync(f.prepared.patchPath, leafB);
+  const outcome = await integrateGitResult({ workspaceFolder: f.repo, result: f.prepared, todoId: f.todo.id, gates: () => {} });
+  assert.equal(outcome.ok, true);
+  const merged = git(f.repo, ['show', 'HEAD:CHANGELOG.md']).replace(/\r\n/g, '\n');
+  assert.match(merged, /## \[Unreleased\]\n\n### Added\n- leaf A entry\n- leaf B entry\n- base entry\n/);
+  assert.equal(fs.existsSync(path.join(f.repo, '.gitattributes')), false, 'no tracked attributes are written');
+  const infoAttributes = path.join(f.repo, '.git/info/attributes');
+  assert.equal(fs.existsSync(infoAttributes) && fs.readFileSync(infoAttributes, 'utf8').includes('merge=union'), false);
+});
+
+test('a real non-CHANGELOG overlap still conflicts with the union attributes file in place', async (t) => {
+  const f = await fixture(t);
+  fs.writeFileSync(path.join(f.repo, 'leaf.txt'), 'master\n');
+  git(f.repo, ['add', 'leaf.txt']); git(f.repo, ['commit', '-qm', 'master changes']);
+  await assert.rejects(() => integrateGitResult({ workspaceFolder: f.repo, result: f.prepared, todoId: f.todo.id, gates: () => {} }), { code: 'integration_conflict' });
+});
+
+test('the integration attributes file keeps the user global attributes and appends the union rule', async (t) => {
+  const root = tempDir('cretli-auto-attrs-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { dir: repo } = createTempRepo({ file: 'a.txt', content: 'a\n' });
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const globalAttrs = path.join(root, 'global-attributes');
+  fs.writeFileSync(globalAttrs, '*.png binary');
+  git(repo, ['config', 'core.attributesFile', globalAttrs]);
+  const file = await writeIntegrationAttributesFile(repo, root);
+  assert.equal(fs.readFileSync(file, 'utf8'), '*.png binary\nCHANGELOG.md merge=union\n');
+});
+
+test('backend changes always run guard tests that scan source text', async (t) => {
+  const root = tempDir('cretli-auto-guard-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const candidate = path.join(root, 'candidate'); const baseline = path.join(root, 'baseline');
+  for (const dir of [candidate, baseline]) {
+    fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'lib/x.js'), 'export const x = 1;\n');
+    // A guard reads source text and never imports lib/x.js.
+    fs.writeFileSync(path.join(dir, 'tests/source-guard.test.js'), dir === candidate ? 'process.exit(1)' : 'process.exit(0)');
+    fs.writeFileSync(path.join(dir, 'tests/unrelated.test.js'), 'process.exit(1)');
+  }
+  fs.mkdirSync(path.join(candidate, 'node_modules/eslint/bin'), { recursive: true });
+  fs.writeFileSync(path.join(candidate, 'node_modules/eslint/bin/eslint.js'), '');
+  await assert.rejects(() => runIntegrationGates({ candidate, baseline, files: ['lib/x.js'] }), { code: 'test_failed:tests/source-guard.test.js' });
+  // A front-only change does not pull in backend guards (and never runs the unrelated failing test).
+  fs.mkdirSync(path.join(candidate, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(candidate, 'docs/a.md'), 'doc\n');
+  assert.deepEqual(await runIntegrationGates({ candidate, baseline, files: ['docs/a.md'] }), { flakyTests: [] });
+});
+
+test('a candidate test failing once and passing on its isolated retry is reported as flaky', async (t) => {
+  const root = tempDir('cretli-auto-flaky-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const candidate = path.join(root, 'candidate'); const baseline = path.join(root, 'baseline');
+  for (const dir of [candidate, baseline]) fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
+  // Fails on the first run only (a marker file records that it ran once).
+  const flaky = "import fs from 'node:fs';\nconst m = new URL('./.ran', import.meta.url);\nif (!fs.existsSync(m)) { fs.writeFileSync(m, '1'); process.exit(1); }\n";
+  fs.writeFileSync(path.join(candidate, 'tests/flaky.test.js'), flaky);
+  fs.writeFileSync(path.join(baseline, 'tests/flaky.test.js'), 'process.exit(0)');
+  fs.writeFileSync(path.join(candidate, 'tests/broken.test.js'), 'process.exit(1)');
+  fs.writeFileSync(path.join(baseline, 'tests/broken.test.js'), 'process.exit(0)');
+  fs.mkdirSync(path.join(candidate, 'node_modules/eslint/bin'), { recursive: true });
+  fs.writeFileSync(path.join(candidate, 'node_modules/eslint/bin/eslint.js'), '');
+  assert.deepEqual(await runIntegrationGates({ candidate, baseline, files: ['tests/flaky.test.js'] }), { flakyTests: ['tests/flaky.test.js'] });
+  // A test that fails on its retry too is a real regression.
+  await assert.rejects(() => runIntegrationGates({ candidate, baseline, files: ['tests/broken.test.js'] }), { code: 'test_failed:tests/broken.test.js' });
+});
+
+test('flaky gate tests are returned by the integration and recorded in the commit message', async (t) => {
+  const f = await fixture(t);
+  const outcome = await integrateGitResult({ workspaceFolder: f.repo, result: f.prepared, todoId: f.todo.id, gates: () => ({ flakyTests: ['tests/a.test.js'] }) });
+  assert.deepEqual(outcome.flakyTests, ['tests/a.test.js']);
+  assert.match(git(f.repo, ['log', '-1', '--format=%B']), /Flaky-tests: tests\/a\.test\.js/);
+});
+
+test('quarantined gate tests run after the others with one retry and never cause test_failed', async (t) => {
+  const root = tempDir('cretli-auto-quarantine-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const candidate = path.join(root, 'candidate'); const baseline = path.join(root, 'baseline');
+  for (const dir of [candidate, baseline]) fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
+  // Counts its runs in a marker file; always fails on the candidate.
+  const counting = "import fs from 'node:fs';\nconst m = new URL('./.runs', import.meta.url);\nconst n = fs.existsSync(m) ? Number(fs.readFileSync(m, 'utf8')) : 0;\nfs.writeFileSync(m, String(n + 1));\nprocess.exit(1);\n";
+  fs.writeFileSync(path.join(candidate, 'tests/load.test.js'), counting);
+  fs.writeFileSync(path.join(baseline, 'tests/load.test.js'), 'process.exit(0)');
+  fs.mkdirSync(path.join(candidate, 'node_modules/eslint/bin'), { recursive: true });
+  fs.writeFileSync(path.join(candidate, 'node_modules/eslint/bin/eslint.js'), '');
+  const quarantine = [{ id: 'tests/load.test.js', reason: 'fails under PW_WORKERS=8', addedAt: '2026-11-01T00:00:00.000Z' }];
+  const outcome = await runIntegrationGates({ candidate, baseline, files: ['tests/load.test.js'], quarantine });
+  assert.deepEqual(outcome, { flakyTests: [], quarantinedTests: ['tests/load.test.js'], quarantinedFailures: ['tests/load.test.js'] });
+  // retry=1: exactly two runs, and the baseline was never consulted.
+  assert.equal(fs.readFileSync(path.join(candidate, 'tests/.runs'), 'utf8'), '2');
+  // An expired entry is ignored: the test is a normal (blocking) failure again.
+  const expired = [{ ...quarantine[0], expiresAt: '2026-01-01T00:00:00.000Z' }];
+  await assert.rejects(() => runIntegrationGates({ candidate, baseline, files: ['tests/load.test.js'], quarantine: expired }), { code: 'test_failed:tests/load.test.js' });
+});
+
+test('quarantined gate tests are listed in a Quarantined-tests commit trailer', async (t) => {
+  const f = await fixture(t);
+  /** @type {any[]} */
+  const seen = [];
+  const quarantine = [{ id: 'tests/a.test.js', reason: 'flaky under load' }];
+  const outcome = await integrateGitResult({
+    workspaceFolder: f.repo, result: f.prepared, todoId: f.todo.id, quarantine,
+    gates: (input) => { seen.push(input.quarantine); return { flakyTests: [], quarantinedTests: ['tests/a.test.js', 'tests/b.test.js'], quarantinedFailures: ['tests/b.test.js'] }; },
+  });
+  assert.deepEqual(seen, [quarantine]);
+  assert.deepEqual(outcome.quarantinedTests, ['tests/a.test.js', 'tests/b.test.js']);
+  assert.match(git(f.repo, ['log', '-1', '--format=%B']), /Quarantined-tests: tests\/a\.test\.js \(passed\), tests\/b\.test\.js \(failed\)/);
 });
 
 test('published commit files are materialized and concurrent post-publication edits are signaled', async (t) => {
@@ -961,27 +1107,69 @@ test('an already integrated state is never reverted to awaiting by an attempt', 
   assert.equal(after.status, before.status);
 });
 
-test('a patch already present in HEAD is "already integrated", not an integration_conflict failure', async (t) => {
+test('a patch already present in HEAD is confirmed with HEAD as the proof, not an integration_conflict failure', async (t) => {
   const f = await fixture(t);
   upsertWorkspaceWatcher(f.repo, { mode: 'autopilot', policy: { autoIntegrate: true } }, { dataDir: f.dataDir });
   // Someone landed the same change by hand (like a1d15b89 in the field report).
   fs.writeFileSync(path.join(f.repo, 'leaf.txt'), 'leaf\n');
   git(f.repo, ['commit', '-qam', 'manual integration']);
   const head = git(f.repo, ['rev-parse', 'HEAD']).trim();
-  const before = getTodoById(f.dataDir, f.repo, f.todo.id);
-  for (let i = 0; i < 3; i += 1) {
-    const outcome = await call(f, { autoIntegrate: true, autoIntegrateMaxFailures: 1 });
-    assert.deepEqual({ ok: outcome.ok, reason: outcome.reason, skipped: outcome.skipped }, { ok: false, reason: 'already_integrated', skipped: true });
-  }
+  const outcome = await call(f, { autoIntegrate: true, autoIntegrateMaxFailures: 1 });
+  assert.equal(outcome.ok, true, JSON.stringify(outcome));
+  assert.equal(outcome.reason, 'already_integrated');
+  assert.equal(outcome.alreadyInHead, true);
   const after = getTodoById(f.dataDir, f.repo, f.todo.id);
-  assert.equal(after.integration.state, 'ready');
-  assert.equal(after.integration.reason || '', before.integration.reason || '');
-  assert.equal(after.updatedAt, before.updatedAt);
+  assert.equal(after.status, 'done');
+  assert.equal(after.integration.state, 'integrated');
+  assert.equal(after.integration.evidence.targetCommit, head);
+  assert.equal(after.integration.evidence.source, 'auto_integrator');
+  // Nothing was applied or committed on top of the landed change.
   assert.equal(git(f.repo, ['rev-parse', 'HEAD']).trim(), head);
   const audit = getWorkspaceWatcher(f.repo, { dataDir: f.dataDir }).automaticIntegrations;
-  assert.equal(audit.length, 1, 'deduped skipped entry');
-  assert.equal(audit[0].skipped, true);
-  assert.equal(audit[0].reason, 'already_integrated');
+  assert.equal(audit.length, 1);
+  assert.deepEqual({ ok: audit[0].ok, reason: audit[0].reason, commit: audit[0].commit }, { ok: true, reason: 'already_integrated', commit: head });
+  // A repeated attempt is the settled skip and never touches the todo again.
+  const again = await call(f, { autoIntegrate: true, autoIntegrateMaxFailures: 1 });
+  assert.deepEqual({ ok: again.ok, reason: again.reason, skipped: again.skipped }, { ok: false, reason: 'already_integrated', skipped: true });
+  assert.equal(getTodoById(f.dataDir, f.repo, f.todo.id).updatedAt, after.updatedAt);
+});
+
+test('a manually prepared result on a done todo is never integrated or review-upgraded automatically', async (t) => {
+  const f = await fixture(t, { outcome: 'manual', verified: false });
+  upsertWorkspaceWatcher(f.repo, { mode: 'autopilot', policy: { autoIntegrate: true } }, { dataDir: f.dataDir });
+  const manualCycleId = 'manual-chat-1';
+  const current = getTodoById(f.dataDir, f.repo, f.todo.id);
+  mutateWorktreeRegistry((doc) => {
+    doc.items[f.todo.id].results = { [manualCycleId]: { ...f.prepared, cycleId: manualCycleId, outcome: 'manual', review: { outcome: 'manual', verified: false } } };
+    return { changed: true };
+  }, { dataDir: f.dataDir });
+  await updateTodo(f.dataDir, f.repo, f.todo.id, {
+    status: 'done', strictStatus: true,
+    integration: { ...current.integration, cycleId: manualCycleId },
+    expectedUpdatedAt: current.updatedAt,
+  });
+  const outcome = await call(f);
+  assert.deepEqual({ ok: outcome.ok, reason: outcome.reason, skipped: outcome.skipped }, { ok: false, reason: 'manual_prepare_done', skipped: true });
+  const after = getTodoById(f.dataDir, f.repo, f.todo.id);
+  assert.equal(after.status, 'done');
+  assert.equal(after.integration.state, 'ready');
+  assert.equal(readWorktreeRegistry({ dataDir: f.dataDir }).items[f.todo.id].results[manualCycleId].review.verified, false);
+  assert.equal(git(f.repo, ['rev-parse', 'HEAD']).trim(), f.baseCommit);
+});
+
+test('an automatic conflict reject keeps a done todo done', async (t) => {
+  const f = await fixture(t);
+  upsertWorkspaceWatcher(f.repo, { mode: 'autopilot', policy: { autoIntegrate: true } }, { dataDir: f.dataDir });
+  const current = getTodoById(f.dataDir, f.repo, f.todo.id);
+  // A cycle-recorded result whose leaf was closed by `todo_update` after PASS stays eligible.
+  await updateTodo(f.dataDir, f.repo, f.todo.id, { status: 'done', strictStatus: true, expectedUpdatedAt: current.updatedAt });
+  fs.writeFileSync(path.join(f.repo, 'leaf.txt'), 'someone else\n');
+  git(f.repo, ['commit', '-qam', 'diverging change']);
+  const outcome = await call(f);
+  assert.equal(outcome.reason, 'integration_conflict');
+  const after = getTodoById(f.dataDir, f.repo, f.todo.id);
+  assert.equal(after.integration.state, 'rejected');
+  assert.equal(after.status, 'done');
 });
 
 test('a genuine conflict (HEAD differs from the patch) is still a rejected failure', async (t) => {

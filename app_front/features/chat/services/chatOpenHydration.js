@@ -64,6 +64,10 @@ export async function hydrateOpenedChat(chat) {
       /** @type {unknown[]} */
       let hydratedRecords = [];
       let cachedSyncIndicatorArmed = false;
+      // Snapshot any pre-existing plain buffer before async hydration starts so
+      // live prompts appended to chat._buffer during hydration are never replayed
+      // a second time by the final plain-text fallback.
+      const initialBuffer = typeof chat._buffer === 'string' ? chat._buffer : '';
       chat._sdkRichView?.setHistoryLoading?.(true);
       try {
       const sessionKey = typeof chat.cursorSessionId === 'string' ? chat.cursorSessionId : '';
@@ -159,6 +163,7 @@ export async function hydrateOpenedChat(chat) {
       } catch (_) {}
 
       // --- 2. FALLBACK: SDK API (Agent.messages.list) — only when the server had no history ---
+      let apiFormattedBuffer = '';
       if (!structuredReplayDone && chat.agentTransport === 'sdk') {
         try {
           const r = await api.getChatSdkMessages(chat.id, { limit: 250 });
@@ -193,7 +198,8 @@ export async function hydrateOpenedChat(chat) {
               syncRichViewPlainBuffer(chat);
             }
           } else if (r?.ok && typeof r.formatted === 'string' && r.formatted.trim()) {
-            chat._buffer = r.formatted.slice(-CHAT_BUFFER_MAX);
+            apiFormattedBuffer = r.formatted.slice(-CHAT_BUFFER_MAX);
+            chat._buffer = apiFormattedBuffer;
             persistChatBuffer(chat.id, chat._buffer || '', CHAT_BUFFER_LOCALSTORAGE_PREFIX);
             fromApiFormattedOnly = true;
           }
@@ -201,6 +207,7 @@ export async function hydrateOpenedChat(chat) {
       }
 
       // --- 3. FALLBACK: local store (IndexedDB / localStorage) — when server and API are silent ---
+      let localPlainBuffer = '';
       if (!structuredReplayDone && !fromApiFormattedOnly && chat._sdkRichView) {
           const hasLocalEvents =
             !!localState && Array.isArray(localState.events) && localState.events.length > 0;
@@ -215,23 +222,26 @@ export async function hydrateOpenedChat(chat) {
             await replaySdkRichViewHistory(chat, windowed, { instant: true, source: 'local' });
             structuredReplayDone = true;
             syncRichViewPlainBuffer(chat);
-          } else {
-            let sdkRestoreBuf = chat._buffer || '';
+          } else if (!chat._sdkLiveDuringHydration) {
+            let sdkRestoreBuf = initialBuffer;
             if (!sdkRestoreBuf && chat.id) {
               // Await IDB hydration — readChatBufferSync (sync) may return '' when data is only in IDB.
               const saved = await hydrateChatBuffer(chat.id, CHAT_BUFFER_LOCALSTORAGE_PREFIX);
-              if (saved) {
+              if (saved && !chat._sdkLiveDuringHydration) {
                 sdkRestoreBuf = saved.slice(-CHAT_BUFFER_MAX);
-                chat._buffer = sdkRestoreBuf;
+                if (!chat._buffer) chat._buffer = sdkRestoreBuf;
               }
             }
+            localPlainBuffer = sdkRestoreBuf;
           }
       }
 
       // --- 4. FINAL TEXT FALLBACK: only when no structural path succeeded ---
-      // Do not stack a block on top of a correct replay (double-restore bug fix).
-      if (!structuredReplayDone && chat._sdkRichView) {
-        const plain = stripAnsi(chat._buffer || '');
+      // Do not stack a block on top of a correct replay (double-restore bug fix)
+      // or on top of a live prompt sent while hydration was still in flight.
+      if (!structuredReplayDone && !chat._sdkLiveDuringHydration && chat._sdkRichView) {
+        const plainSource = fromApiFormattedOnly ? apiFormattedBuffer : localPlainBuffer;
+        const plain = stripAnsi(plainSource || '');
         if (plain.trim()) {
           if (fromApiFormattedOnly) {
             chat._sdkRichView.appendRestoredPlainBuffer(

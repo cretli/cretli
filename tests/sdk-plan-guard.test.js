@@ -67,6 +67,10 @@ assert.equal(isMutatingPlanModeShellCommand('git --no-pager remote -v'), false);
 assert.equal(isMutatingPlanModeShellCommand('git remote show origin'), false);
 assert.equal(isMutatingPlanModeShellCommand('git remote get-url origin'), false);
 assert.equal(isMutatingPlanModeShellCommand('git remote get-url --push origin'), false);
+// Read-only lookups reviewers use (fc1d0bd1: a denied `check-ignore` exhausted the guard).
+assert.equal(isMutatingPlanModeShellCommand('git --no-pager check-ignore -v .mcp.json'), false);
+assert.equal(isMutatingPlanModeShellCommand('git merge-base HEAD origin/master'), false);
+assert.equal(isMutatingPlanModeShellCommand('git merge-base --is-ancestor abc123 HEAD'), false);
 assert.equal(
   isMutatingPlanModeShellCommand(
     "git status --short && git remote -v && git log --merges --format='%h %ad %s' --date=short -10",

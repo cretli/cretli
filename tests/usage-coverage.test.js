@@ -1,3 +1,4 @@
+import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildUsageCoverage, USAGE_COVERAGE_MIN_SAMPLE } from '../lib/usage/usage-coverage.ts';

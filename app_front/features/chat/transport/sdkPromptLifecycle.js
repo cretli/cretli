@@ -40,6 +40,8 @@ export function handleSdkPromptLifecycleMessage(chat, msg, helpers) {
   }
   if (msg.type !== 'sdkPromptStarted') return false;
 
+  chat._lastShownSdkErrorText = '';
+  chat._sdkRichView?.clearRetry?.();
   chat._sdkLastLiveEventAt = Date.now();
   chat._sdkServerBusy = true;
   chat._sdkServerQueuedCount = Math.max(0, Number(msg.remaining) || 0);

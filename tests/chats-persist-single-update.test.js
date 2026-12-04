@@ -46,6 +46,6 @@ ret.title = 'mutated';
 assert.notEqual(getChatById('c9').title, 'mutated');
 
 // Empty list keeps the canonical shape.
-saveChats([]);
+saveChats([], { allowShrink: true });
 assert.equal(updateChat('nope', { title: 'x' }), null);
 console.log('ok');

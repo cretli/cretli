@@ -36,6 +36,7 @@ import {
 import { paintWatcherAutomation } from './watcherAutomationView.js';
 import { paintWatcherRestartActions } from './watcherRestartActions.js';
 import './watcher-panel.scss';
+import { crAlert } from '../../lib/crDialogs.js';
 
 /** @type {object | null} */
 let currentView = null;
@@ -184,7 +185,7 @@ async function decideDuplicateProposal(id, decision) {
     return;
   }
   if (!/** @type {any} */ (res.json)?.ok) {
-    window.alert(t('settings.watcherLoadError'));
+    void crAlert(t('settings.watcherLoadError'));
     return;
   }
   await refreshWatcherPanel();
@@ -213,7 +214,7 @@ async function runBlockedAction(id, action) {
     const json = /** @type {any} */ (res.json);
     if (!json?.ok) {
       const reason = String(json?.reason || json?.error || res.status);
-      window.alert(t('todo.blockedRefreshFailed', { reason }));
+      void crAlert(t('todo.blockedRefreshFailed', { reason }));
     }
     await refreshWatcherPanel();
     return;

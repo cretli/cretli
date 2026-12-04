@@ -7,7 +7,9 @@ import {
 } from './sidebarWorkspaceMount.js';
 import { stashSidebarChatRowPayloadOnHost } from './sidebarChatRowMount.js';
 import { t } from '../../i18n/index.js';
+import { workspaceIconImageUrl } from './sidebarWorkspaceMarker.js';
 import './cr-sidebar-subchat-group.ts';
+import './cr-sidebar-native-subagents.js';
 import './cr-sidebar-archive-group.js';
 import './cr-sidebar-chat-row.js';
 
@@ -57,6 +59,9 @@ class CrSidebarWorkspace extends LitElement {
     if (entry.kind === 'chat' && entry.chatId) {
       return html`<cr-sidebar-chat-row chat-id=${entry.chatId}></cr-sidebar-chat-row>`;
     }
+    if (entry.kind === 'native-subagents' && entry.parentId) {
+      return html`<cr-sidebar-native-subagents chat-id=${entry.parentId} .level=${entry.level || 0} .hasSubchats=${Boolean(entry.hasSubchats)}></cr-sidebar-native-subagents>`;
+    }
     if (entry.kind === 'subchat-group' && entry.parentId) {
       return html`<cr-sidebar-subchat-group parent-id=${entry.parentId}></cr-sidebar-subchat-group>`;
     }
@@ -79,6 +84,9 @@ class CrSidebarWorkspace extends LitElement {
           <span class="sidebar-chat-more-count">${hidden}</span>
         </li>
       `;
+    }
+    if (entry.kind === 'date-separator') {
+      return html`<li class="sidebar-date-separator" role="presentation">${entry.label || ''}</li>`;
     }
     if (entry.kind === 'empty') {
       return html`
@@ -103,6 +111,7 @@ class CrSidebarWorkspace extends LitElement {
     const wsName = String(workspace.name || workspace.workspaceFile || '(workspace)');
     const wsColor = WORKSPACE_COLORS.has(String(workspace.color || '')) ? String(workspace.color) : '';
     const wsIcon = String(workspace.icon || '').trim();
+    const wsIconUrl = workspaceIconImageUrl(wsIcon);
     return html`
       <li
         class="sidebar-workspace${workspace.isAllChats ? ' is-all-chats' : ''}${reg.isActive ? ' is-active' : ''}${workspace.isClone ? ' is-clone' : ''}${isCollapsed ? ' is-collapsed' : ''}"
@@ -120,9 +129,11 @@ class CrSidebarWorkspace extends LitElement {
             aria-hidden="true"
           ></span>`}
           ${wsColor || wsIcon ? html`<span
-            class="sidebar-ws-marker${wsColor ? ` ws-color-${wsColor}` : ''}${wsIcon ? ' has-icon' : ''}"
+            class="sidebar-ws-marker${wsColor ? ` ws-color-${wsColor}` : ''}${wsIcon ? ' has-icon' : ''}${wsIconUrl ? ' has-image' : ''}"
             aria-hidden="true"
-          >${wsIcon}</span>` : nothing}
+          >${wsIconUrl
+            ? html`<img class="ws-icon-image" src=${wsIconUrl} alt="" decoding="async" draggable="false" />`
+            : wsIcon}</span>` : nothing}
           <span class="sidebar-workspace-title">${wsName}</span>
           <span class="sidebar-workspace-count">${reg.count ? String(reg.count) : ''}</span>
           ${reg.autopilotBadge ? html`

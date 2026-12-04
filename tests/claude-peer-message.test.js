@@ -1,3 +1,4 @@
+import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readClaudePeerMessage } from '../lib/agent-harness/claude-event-normalizer.ts';

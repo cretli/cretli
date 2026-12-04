@@ -7,6 +7,9 @@ import {
   getCreditLedger,
   getCreditLedgerForecast,
   getCreditLedgerHarnessLinks,
+  getCreditLedgerSummary,
+  getProviderCostConfig,
+  saveProviderCostConfig,
   getDeepSeekBalanceStatus,
   getCreditSubscriptions,
   mutateCreditLedger,
@@ -25,6 +28,7 @@ import {
 } from './billingSubscriptions.js';
 import { html } from 'lit';
 import { clearUsageContent, renderUsage } from './usageDom.js';
+import { renderBillingSummary } from './billingSummary.js';
 
 /** Last subscription register revision seen; every write sends it as If-Match. */
 let subscriptionRevision = 0;
@@ -89,6 +93,8 @@ function ensureController() {
     paint(view) {
       const host = byId('usage-billing');
       if (host) renderUsage(host, view);
+      // Wallet balances and grants feed the summary; repaint it with every ledger render.
+      void refreshSummary();
     },
   });
   return controller;
@@ -116,7 +122,7 @@ function inputField(label, field, value = '', hint = '') {
  */
 function selectField(label, field, options, value) {
   return html`<div class="cr-field"><span class="cr-field-label">${label}</span>
-    <cr-bar-select data-field=${field} value=${value}>${options.map((o) => html`<option value=${o.value}>${o.label}</option>`)}</cr-bar-select></div>`;
+    <cr-bar-select data-field=${field} value=${value} .options=${options}></cr-bar-select></div>`;
 }
 
 /** @returns {{ value: string, label: string }[]} */
@@ -218,6 +224,19 @@ function openSnapshotDialog() {
   });
 }
 
+/** Reloads the summary block (subscriptions cost, wallets, expiring grants). */
+async function refreshSummary() {
+  const host = byId('usage-billing-summary');
+  if (!host) return;
+  try {
+    const data = await getCreditLedgerSummary();
+    if (!data?.ok) return;
+    renderUsage(host, renderBillingSummary(data, { t }));
+  } catch {
+    clearUsageContent(host);
+  }
+}
+
 /** Reloads the subscriptions block; a failure leaves the rest of billing intact. */
 async function refreshSubscriptions() {
   const host = byId('usage-billing-subscriptions');
@@ -239,7 +258,7 @@ async function refreshSubscriptions() {
 async function settleSubscription(result) {
   if (result?.ok) {
     setStatus(t('billing.saved'), 'success');
-    await refreshSubscriptions();
+    await Promise.all([refreshSubscriptions(), refreshSummary()]);
     return { ok: true };
   }
   setStatus(billingErrorText(result?.error || 'unknown', t), 'error');
@@ -266,8 +285,66 @@ function openSubscriptionDialog() {
       selectField(t('billing.subCycle'), 'interval', [{ value: 'month', label: t('billing.subInterval_month') }, { value: 'year', label: t('billing.subInterval_year') }], 'month'),
       inputField(t('billing.subAnchor'), 'anchorDate', '', t('billing.subAnchorHint')),
       inputField(t('billing.subHarness'), 'harness', '', t('billing.subHarnessHint')),
+      inputField(t('billing.fieldIncludes'), 'includes'),
     ],
     onSave: saveSubscription,
+  });
+}
+
+/**
+ * Admin API cost sync: an organization admin key per provider plus the wallet
+ * whose balance the reported cost is subtracted from. The key is write-only.
+ */
+async function openProviderCostDialog() {
+  const config = await getProviderCostConfig().catch(() => null);
+  const keys = config?.keys || {};
+  const links = /** @type {Record<string, string>} */ (config?.links || {});
+  const linkedTo = (provider) => Object.entries(links).find(([, p]) => p === provider)?.[0] || '';
+  const status = (provider) => {
+    if (!keys[provider]?.configured) return t('billing.costKeyMissing');
+    const key = t(keys[provider]?.fromEnv ? 'billing.costKeyFromEnv' : 'billing.costKeyStored');
+    // A key without a wallet link is never used; say so instead of failing silently.
+    const expires = keys[provider]?.expiresAt ? ` · ${t('billing.costKeyExpiresOn', { date: keys[provider].expiresAt })}` : '';
+    return linkedTo(provider) ? `${key}${expires}` : `${key}${expires} · ${t('billing.costNoWalletLinked')}`;
+  };
+  const wallets = [{ value: '', label: t('billing.costNoWallet') }, ...accountOptions()];
+  const providerSection = (provider, label, placeholder) => html`<h5 class="cr-section-title">${label} · ${status(provider)}</h5>
+    ${selectField(t('billing.costWallet'), `${provider}AccountId`, wallets, linkedTo(provider))}
+    <div class="cr-field"><span class="cr-field-label">${t('billing.costAdminKey')}</span>
+      <cr-bar-input data-field=${`${provider}AdminKey`} type="password" autocomplete="new-password" placeholder=${placeholder}></cr-bar-input></div>
+    <div class="cr-field"><span class="cr-field-label">${t('billing.costKeyExpiresAt')}</span>
+      <cr-bar-input data-field=${`${provider}KeyExpiresAt`} type="date" value=${keys[provider]?.expiresAt || ''}></cr-bar-input>
+      <p class="cr-hint">${t('billing.costKeyExpiresHint')}</p></div>`;
+  openDialog({
+    heading: t('billing.costTitle'),
+    body: [
+      html`<p class="cr-hint">${t('billing.costHint')}</p>`,
+      providerSection('anthropic', 'Anthropic', 'sk-ant-admin…'),
+      providerSection('openai', 'OpenAI', 'sk-admin-…'),
+      html`<p class="cr-hint">${t('billing.costAdminKeyHint')}</p>`,
+    ],
+    onSave: async (v) => {
+      for (const provider of ['anthropic', 'openai']) {
+        /** @type {{ provider: 'anthropic'|'openai', accountId: string, adminKey?: string, keyExpiresAt?: string }} */
+        const body = { provider: provider === 'openai' ? 'openai' : 'anthropic', accountId: v[`${provider}AccountId`] || '' };
+        const key = String(v[`${provider}AdminKey`] || '').trim();
+        if (key) body.adminKey = key;
+        const expiry = String(v[`${provider}KeyExpiresAt`] || '').trim();
+        // A new key always sends its expiry (empty clears the old key's date).
+        const expiryChanged = expiry !== (keys[provider]?.expiresAt || '');
+        if (key || expiryChanged) body.keyExpiresAt = expiry;
+        // Skip a provider the user left untouched (no key, no link before or now, same expiry).
+        if (!key && !expiryChanged && !body.accountId && !linkedTo(provider)) continue;
+        const result = await saveProviderCostConfig(body).catch(() => null);
+        if (!result?.ok) {
+          setStatus(billingErrorText(result?.error || 'unknown', t), 'error');
+          return { ok: false };
+        }
+      }
+      setStatus(t('billing.saved'), 'success');
+      await refreshSummary();
+      return { ok: true };
+    },
   });
 }
 
@@ -308,12 +385,44 @@ export async function refreshBillingPanel() {
   await Promise.all([ensureController().refresh(), refreshSubscriptions()]);
 }
 
+/** Entries of the "Add" menu: value → dialog opener. */
+const ADD_ACTIONS = Object.freeze({
+  account: { icon: 'mdi-wallet-plus-outline', labelKey: 'billing.addAccount', open: openAccountDialog },
+  reading: { icon: 'mdi-scale-balance', labelKey: 'billing.addReading', open: openSnapshotDialog },
+  transaction: { icon: 'mdi-swap-horizontal', labelKey: 'billing.addTransaction', open: () => openTransactionDialog() },
+  subscription: { icon: 'mdi-calendar-sync-outline', labelKey: 'billing.subAdd', open: openSubscriptionDialog },
+});
+
+/**
+ * One "Add" button with a menu replaces four equal-weight buttons, so the
+ * balances stay above the fold on a phone.
+ */
+function wireAddMenu() {
+  const trigger = byId('usage-billing-add');
+  if (!trigger) return;
+  const menu = /** @type {any} */ (document.createElement('cr-dropdown-menu'));
+  menu.id = 'usage-billing-add-menu';
+  menu.minWidthPx = 220;
+  menu.showCheck = false;
+  document.body.appendChild(menu);
+  menu.addEventListener('cr-menu-select', (event) => {
+    const value = /** @type {CustomEvent<{ value: string }>} */ (event).detail?.value || '';
+    ADD_ACTIONS[value]?.open();
+  });
+  trigger.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    // Labels are rebuilt on every open so a language switch is picked up.
+    menu.items = Object.entries(ADD_ACTIONS).map(([value, action]) => ({ value, icon: action.icon, label: t(action.labelKey) }));
+    menu.toggle(trigger);
+  });
+}
+
 /** Wires buttons and delegated actions once. */
 export function initBillingPanel() {
   if (wired || typeof document === 'undefined') return;
   wired = true;
-  byId('usage-billing-add-account')?.addEventListener('click', openAccountDialog);
-  byId('usage-billing-add-subscription')?.addEventListener('click', openSubscriptionDialog);
+  wireAddMenu();
   byId('usage-billing-subscriptions')?.addEventListener('click', (event) => {
     const target = event.target instanceof Element ? event.target.closest('[data-billing-action]') : null;
     const subId = target?.getAttribute('data-sub-id') || '';
@@ -321,9 +430,8 @@ export function initBillingPanel() {
     if (target.getAttribute('data-billing-action') === 'sub-confirm') openPaymentDialog(subId);
     else if (target.getAttribute('data-billing-action') === 'sub-state') openStateDialog(subId);
   });
-  byId('usage-billing-add-tx')?.addEventListener('click', () => openTransactionDialog());
-  byId('usage-billing-add-reading')?.addEventListener('click', openSnapshotDialog);
   byId('usage-billing-reload')?.addEventListener('click', () => { void refreshBillingPanel(); });
+  byId('usage-billing-provider-costs')?.addEventListener('click', () => { void openProviderCostDialog(); });
   byId('usage-billing-provider-refresh')?.addEventListener('click', async () => {
     const result = await refreshDeepSeekBalanceReading();
     harnessBillingCache.invalidate();

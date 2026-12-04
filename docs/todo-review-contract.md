@@ -327,7 +327,11 @@ verify baseline <= 90 s; per test file 60 s (+5 s kill grace); the 5-minute
 Fan-out `passed` ignores infrastructure-only siblings (`isStructuredInfraDelegationOutcome`,
 `interruptCode` of `cancel_unconfirmed` or `review_cancel_stuck`, or a
 `Transport not started` start error, or a `Storage request expired in queue`
-error — the attempt expired in the queue and never ran; an empty report alone is never infra, §5.3).
+error — the attempt expired in the queue and never ran; a `history_read_unstable`
+start error ("The chat kept changing while it was read"); or a `failed` /
+`interrupted` attempt that **never started** — no `startedAt`, `runningAt` or
+`runId`, an error, no report body and no persisted PASS/FAIL/BLOCKED; an empty
+report alone, without an error, is never infra, §5.3).
 It also ignores **non-deciding** terminal siblings: zero persisted tool calls
 (`metrics.tool_calls_n === 0`) with no usable verdict, and infra outcomes above.
 Verify obligations (`verify_failed`, `verify_missing`) apply only to **deciding**
@@ -357,6 +361,17 @@ the reviewer environment (sandbox refused to run tests, no tooling) is
 non-deciding when the round has an independent reliable PASS with verify passed.
 Alone it never yields `failed`: the round is `unknown` with `stateReason:
 review_blocked_infra`. A `BLOCKED` with other causes still yields `failed`.
+
+**Review guard exhausted.** A terminal attempt stopped by the read-only review
+guard (`[review_guard_exhausted]` in `error`, or that code in `errors[]`) without
+a usable PASS/FAIL/BLOCKED is non-deciding when the round has an independent
+(`different_base_model` / `same_model_other_harness`) credible PASS whose verify
+is satisfied (`passed` or not required). The guard refused a tool call; that
+says nothing about the code. Without such a PASS (alone, or next to a
+self-review PASS or a PASS with verify missing/failed) it stays deciding and the
+round is `unknown` (`no_verdict`). A persisted FAIL/BLOCKED on such an attempt
+still blocks. Read-only `git check-ignore` and `git merge-base` are allowed by
+the plan/review shell guard (`lib/sdk/sdk-plan-guard.ts`).
 
 **Watcher close.** A reported `success` whose `review.code.state` is `unknown`
 closes as `blocked` / `review_missing` and does not count an incomplete-cycle
@@ -781,8 +796,14 @@ screen.
 
 The detail view of `cr-todo-review-badge` (Code review / Plan review sections)
 offers **Accept manually** on every usable `PASS` reviewer row while the subject
-is `pending` (including `pair_reviewer_pending`) or `failed`; the newest PASS is
-marked `latest`. It reuses the delegation-card endpoints: the context is read
+is `pending` (including `pair_reviewer_pending`) or `failed`, and on every
+`PASS` row the snapshot marks `usable: true` while the subject is `unknown`
+(e.g. `no_verdict` next to a sibling attempt without a verdict), with a hint
+that the round has no automatic verdict; the newest PASS is marked `latest`.
+`passed`, `manual`, `stale` and `none` offer nothing. The button is only a
+path to the same endpoint: the server still records `manual` only for the
+authenticated human UI channel (§7.2) with matching attempt/material/todo
+revision (§7.3). It reuses the delegation-card endpoints: the context is read
 once from `GET /api/delegations/:id?field=accept` when the button first appears,
 pinned per `delegationId:attemptId`, and sent unchanged to
 `POST /api/delegations/:id/accept` (409 on a stale attempt, material or todo

@@ -37,6 +37,13 @@ The CLI runs under the server account and uses its normal Antigravity configurat
   chat and loaded on subsequent turns. History replay during load is suppressed
   because Cretli already holds it. A CLI without `loadSession` refuses continuation
   instead of silently discarding context.
+- Steering: a message steered during a running turn is sent as another ACP
+  `session/prompt` on the live session. ACP v1 has no steer method; the CLI
+  answers the earlier request with `end_turn` and continues one merged turn,
+  whose last request carries the result and usage. A steer that requests a
+  skill or a native command, or that arrives before the prompt is running or
+  after the turn finished, is queued as a follow-up instead. This relies on
+  observed CLI behaviour, not an advertised capability.
 - MCP is provided by Cretli's managed stdio bridge, including the builtin tools.
   Bridge settings and policy are refreshed on each turn.
 - ACP permission requests use Cretli's permission cards and policy. Grants select

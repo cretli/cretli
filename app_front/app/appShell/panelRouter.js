@@ -3,13 +3,13 @@ import {
   readStorageValueWithAlias,
   writeStorageValueWithAlias,
 } from '../../lib/storageKeyAlias.js';
-import { buildSpaLocation, parseSpaPath, parseSpaRoute, remapLegacySpaPanel } from '../../../lib/spa-routes.js';
+import { parseSpaPath, parseSpaRoute, remapLegacySpaPanel } from '../../../lib/spa-routes.js';
 import { navigateSpa } from './spaNavigationBridge.js';
 import { resolveBootRouteIntent } from './viewRouteStorage.js';
 import { t } from '../../i18n/index.js';
-import { probeSync } from '../../lib/perfProbe.js';
 import { scheduleChatSendBarReserveSync } from '../../features/chat/chatSendBarLayout.js';
 import { initTabIndicator } from './tabIndicator.js';
+import { getLastMainPanel } from './panelRegistry.js';
 
 const LAST_PANEL_STORAGE_KEY = 'cretli-last-panel';
 const SETTINGS_TAB_STORAGE_KEY = 'cretli-settings-tab';
@@ -135,7 +135,6 @@ export function createPanelRouter(deps = {}) {
     refreshFilesPanel = () => {},
     refreshGitInfo = () => {},
     refreshGithubPanel = () => {},
-    refreshTodoList = () => {},
     refreshInstancesPanel = () => {},
     refreshAppsPanel = () => {},
     refreshDevicesPanel = () => {},
@@ -253,10 +252,15 @@ export function createPanelRouter(deps = {}) {
     return boot.intent?.panel || modeConfig?.defaultPanel || 'chat';
   }
 
-  /** Tab-switch total for the Todo panel (compare with the per-step sum in window.__cretliPerf). */
+  /** Todo routes open the sidebar while retaining a usable main panel behind it. */
   function showPanel(panelId, modeConfig = appModes.main) {
     if (panelId !== 'todo') return showPanelImpl(panelId, modeConfig);
-    return probeSync('todo.tabSwitch', () => showPanelImpl(panelId, modeConfig));
+    if (!isPanelAllowed(panelId, modeConfig)) return;
+    const background = document.querySelector('.panel.active');
+    if (!background || background.id === 'settings-panel') showPanelImpl(getLastMainPanel(), modeConfig);
+    // Route restoration can open a task before the sidebar's lazy controller mounts.
+    document.getElementById('todo-panel')?.classList.add('active');
+    window.dispatchEvent(new CustomEvent('cr-todo-browse'));
   }
 
   function showPanelImpl(panelId, modeConfig = appModes.main) {
@@ -328,6 +332,10 @@ export function createPanelRouter(deps = {}) {
       runPanelReady('fleet', () => {});
     }
 
+    if (panelId === 'projects') {
+      runPanelReady('projects', () => {});
+    }
+
     if (panelId === 'browser') {
       runPanelReady('browser', () => refreshBrowserPanel());
     }
@@ -350,10 +358,6 @@ export function createPanelRouter(deps = {}) {
         return;
       }
       runPanelReady('github', () => refreshGithubPanel());
-    }
-
-    if (panelId === 'todo') {
-      probeSync('todo.tabSwitch.refreshCall', () => refreshTodoList());
     }
 
     if (panelId === 'decisions') {

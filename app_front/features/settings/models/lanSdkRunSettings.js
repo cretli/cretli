@@ -1,10 +1,8 @@
 /**
- * SDK run idle timeout / auto-recovery and additional Cursor context directories controls
- * of the connection settings tab.
+ * SDK run idle timeout and auto-recovery controls.
  */
 import * as api from '../../../core/api/index.js';
 import { t } from '../../../i18n/index.js';
-import { openFsPicker } from '../../../components/ui/cr-fs-picker.js';
 
 /**
  * Applies the SDK run idle timeout and auto-recovery fields of a settings snapshot.
@@ -40,18 +38,7 @@ export function applySdkRunSettings(data) {
 }
 
 /**
- * Applies the additional Cursor context directories field of a settings snapshot.
- * @param {any} data
- */
-export function applyAdditionalCursorDirs(data) {
-  const additionalCursorDirsInput = document.getElementById('additional-cursor-context-dirs-input');
-  if (additionalCursorDirsInput && Array.isArray(data.additionalCursorContextDirs)) {
-    additionalCursorDirsInput.value = data.additionalCursorContextDirs.join('\n');
-  }
-}
-
-/**
- * Wires the SDK run and additional-directories save / browse buttons.
+ * Wires the SDK run save and auto-recovery controls.
  * @param {(data: any) => void} applySettingsSnapshot
  */
 export function initSdkRunSettings(applySettingsSnapshot) {
@@ -60,10 +47,6 @@ export function initSdkRunSettings(applySettingsSnapshot) {
   const sdkIdleTimeoutStatusEl = document.getElementById('sdk-idle-timeout-save-status');
   const sdkAutoRecoveryCheckbox = document.getElementById('sdk-auto-recovery-checkbox');
   const sdkAutoRecoveryStatusEl = document.getElementById('sdk-auto-recovery-save-status');
-  const additionalCursorDirsInput = document.getElementById('additional-cursor-context-dirs-input');
-  const additionalCursorDirsBrowseBtn = document.getElementById('additional-cursor-context-dirs-browse');
-  const additionalCursorDirsSaveBtn = document.getElementById('additional-cursor-context-dirs-save');
-  const additionalCursorDirsStatusEl = document.getElementById('additional-cursor-context-dirs-status');
 
   if (sdkIdleTimeoutSaveBtn && sdkIdleTimeoutInput) {
     sdkIdleTimeoutSaveBtn.addEventListener('click', () => {
@@ -105,57 +88,6 @@ export function initSdkRunSettings(applySettingsSnapshot) {
         }
       }).catch(() => {
         if (sdkAutoRecoveryStatusEl) sdkAutoRecoveryStatusEl.textContent = t('lanSettings.connectionError');
-      });
-    });
-  }
-
-  if (additionalCursorDirsSaveBtn && additionalCursorDirsInput) {
-    additionalCursorDirsSaveBtn.addEventListener('click', () => {
-      const lines = String(additionalCursorDirsInput.value || '')
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean);
-      if (additionalCursorDirsStatusEl) {
-        additionalCursorDirsStatusEl.textContent = t('common.saving');
-      }
-      api
-        .patchSettings({ additionalCursorContextDirs: lines })
-        .then((data) => {
-          if (!data?.ok) {
-            if (additionalCursorDirsStatusEl) {
-              additionalCursorDirsStatusEl.textContent = data?.error || t('lanSettings.saveError');
-            }
-            return;
-          }
-          applySettingsSnapshot(data);
-          if (additionalCursorDirsStatusEl) {
-            const count = Array.isArray(data.additionalCursorContextDirs)
-              ? data.additionalCursorContextDirs.length
-              : 0;
-            additionalCursorDirsStatusEl.textContent =
-              count > 0
-                ? t('lanSettings.additionalDirsSaved', { count })
-                : t('lanSettings.additionalDirsCleared');
-          }
-        })
-        .catch(() => {
-          if (additionalCursorDirsStatusEl) {
-            additionalCursorDirsStatusEl.textContent = t('lanSettings.connectionError');
-          }
-        });
-    });
-  }
-
-  if (additionalCursorDirsBrowseBtn && additionalCursorDirsInput) {
-    additionalCursorDirsBrowseBtn.addEventListener('click', () => {
-      void openFsPicker({ mode: 'folder', title: t('settings.browseFolder') }).then((picked) => {
-        if (!picked) return;
-        const lines = String(additionalCursorDirsInput.value || '')
-          .split(/\r?\n/)
-          .map((line) => line.trim())
-          .filter(Boolean);
-        if (!lines.includes(picked)) lines.push(picked);
-        additionalCursorDirsInput.value = lines.join('\n');
       });
     });
   }

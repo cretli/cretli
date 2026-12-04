@@ -20,7 +20,7 @@ Every harness normalizes to one shape built by
 | `id` | Event id (UUID). |
 | `at` | ISO timestamp. |
 | `provider` | Billing provider (`openai`, `google`, `azure`, `openrouter`, `mistral`, `cursor`, `other`). |
-| `feature` | `voice-live`, `voice-tts`, `voice-stt`, `chat`, `other`. |
+| `feature` | `voice-live`, `voice-tts`, `voice-stt`, `chat`, `auto-title`, `quick-replies`, `chat-assessment`, `other` (one-shot calls such as history summaries). |
 | `model`, `variant` | Model id (child usage always carries its own model). |
 | `workspaceFile`, `chatId` | Opaque identifiers used for scoping/filters. |
 | `cycleId` | Workspace-Watcher cycle stamp when the run belongs to one. |
@@ -641,7 +641,7 @@ MCP, with the same builders and normalizers as REST:
 |---|---|
 | Overview | `usage_summary` (same filters: range/from/to, tz, role, harness, origin, scope, subject, workspace, chat) |
 | Analysis | `usage_top`, `usage_explain`, `usage_limit_burn`, `usage_advice`, `cache_freshness`, `keepalive_status` |
-| Billing | `billing_list`, `billing_show`, `billing_forecast`, `billing_create`, `billing_update` |
+| Billing | `billing_list`, `billing_show`, `billing_forecast`, `billing_summary`, `billing_create`, `billing_update` |
 | Limits | `usage_plan_limits`; auto-resume settings via `usage_settings` / `usage_settings_set` (`limit_resume`), `usage_resume_stop` |
 | Delegations | `model_pick` observed blocks, `delegation_list` |
 | Settings | `usage_settings` (read), `usage_settings_set` (`usage` patch) |

@@ -22,6 +22,7 @@ const importers = {
   instances: () =>
     import(/* webpackChunkName: "panel-misc" */ '../../features/instances/instancesPanel.js'),
   fleet: () => import(/* webpackChunkName: "panel-misc" */ '../../features/fleet/fleetPanel.js'),
+  projects: () => import(/* webpackChunkName: "panel-misc" */ '../../features/projects/projectsPanel.js'),
   statusTests: () => import(/* webpackChunkName: "panel-misc" */ '../../features/statusTests/views/statusTestsPanel.js'),
   browser: () =>
     import(/* webpackChunkName: "panel-browser" */ '../../features/browser/browserPanel.js'),

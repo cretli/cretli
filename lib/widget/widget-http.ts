@@ -8,6 +8,7 @@ import { getWidgetInstallation } from './widget-installations.ts';
 import { widgetChatAccessScope, type WidgetAccessRecord } from './widget-chat-scope.ts';
 import { getChatByIdAsync } from '../persist/chats-persist.js';
 import { msg } from '../messages.js';
+import { isCompanionDeviceApiPath } from '../companion/companion-paths.js';
 
 type WidgetRes = ExpressResponse & { removeHeader(name: string): void; redirect(url: string): unknown };
 type WidgetApp = {
@@ -133,6 +134,12 @@ export function installWidgetSecurityHeaders(app: WidgetApp, options: { useHttps
  */
 export function installWidgetApiGate(app: WidgetApp) {
   app.use(async (req, res, next) => {
+    if ((req as { companionDevice?: unknown }).companionDevice) {
+      // Paired Companion phones only reach the device half of the Companion API; pairing and
+      // device management stay human-only inside the route handlers.
+      if (isCompanionDeviceApiPath(String(req.path || ''), req.method)) return next();
+      return res.status(403).json({ ok: false, error: msg(req as unknown as IncomingMessage, 'widget.endpointUnavailable') });
+    }
     if (req.mcpIntegration) {
       const reqPath = String(req.path || '');
       // Docs owns its workspace-bound agent reads/proposals and human-only mutation guards.

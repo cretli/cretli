@@ -134,6 +134,19 @@ runCase('assessParallelImplementParentWidth enforces fanout cap', () => {
   assert.equal(width.code, 'parallel_implement_fanout_full');
 });
 
+runCase('assessParallelImplementParentWidth allows a third disjoint leaf when fanout is 3', () => {
+  const width = assessParallelImplementParentWidth({
+    implementRows: [
+      { id: 'd1', assignment: 'implement', leafId: 'aaaa1111-0000-4000-8000-000000000001' },
+      { id: 'd2', assignment: 'implement', leafId: 'bbbb2222-0000-4000-8000-000000000002' },
+    ],
+    incomingLeafId: 'cccc3333-0000-4000-8000-000000000003',
+    fanout: 3,
+    resolveLeafScopePaths: (leafId) => [`lib/${String(leafId).slice(0, 4)}.js`],
+  });
+  assert.equal(width.ok, true);
+});
+
 runCase('readDelegationParallelImplementFanout defaults to 2', () => {
   const previous = process.env.CRETLI_DELEGATION_PARALLEL_IMPLEMENT_FANOUT;
   delete process.env.CURSOR_REMOTE_DELEGATION_PARALLEL_IMPLEMENT_FANOUT;
@@ -141,6 +154,10 @@ runCase('readDelegationParallelImplementFanout defaults to 2', () => {
   assert.equal(readDelegationParallelImplementFanout(), 2);
   process.env.CRETLI_DELEGATION_PARALLEL_IMPLEMENT_FANOUT = '1';
   assert.equal(readDelegationParallelImplementFanout(), 1);
+  process.env.CRETLI_DELEGATION_PARALLEL_IMPLEMENT_FANOUT = '4';
+  assert.equal(readDelegationParallelImplementFanout(), 4);
+  process.env.CRETLI_DELEGATION_PARALLEL_IMPLEMENT_FANOUT = '9';
+  assert.equal(readDelegationParallelImplementFanout(), 2);
   if (previous === undefined) delete process.env.CRETLI_DELEGATION_PARALLEL_IMPLEMENT_FANOUT;
   else process.env.CRETLI_DELEGATION_PARALLEL_IMPLEMENT_FANOUT = previous;
 });

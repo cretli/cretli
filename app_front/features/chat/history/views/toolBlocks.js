@@ -2,6 +2,8 @@ import { presentSdkActivityTrayStatus, shouldKeepSdkActivityTrayStatus } from '.
 import { canonicalizeSdkToolStatus, isOpenSdkToolStatus, resolveAbandonedToolStatus, setRunningSdkToolCallCount, shouldAcceptSdkToolStatus, updateRunningSdkToolState } from '../../../../../lib/sdk/sdk-thinking-state.ts';
 import { extractTodoSummaryFromToolEvent } from '../../../../../lib/sdk/sdk-todo-summary.ts';
 import { registerRunItem } from '../../../../../lib/sdk/sdk-run-block-registry.ts';
+import { resolveNativeSubagentAlias, subscribeNativeSubagentAliases } from '../../../native-subagents/nativeSubagentAliases.js';
+import { navigateNativeSubagent } from '../../../native-subagents/nativeSubagentNavigation.js';
 import { t } from '../../../../i18n/index.js';
 import { parseToolSearchQuery, readToolSearchQuery } from '../../../../../lib/agent-harness/tool-search-display.ts';
 import { escapeHtml } from '../../chatHtmlUtils.js';
@@ -11,6 +13,7 @@ import { resolveViewOrderKey } from '../../chatHistoryViewOrder.js';
 import { TIMEOUT_PROGRESS_SERIES_CLASS } from '../../timeoutProgressSeries.js';
 import { pathsFromToolArgs } from '../services/sdkEventNormalize.js';
 import { appendInlineImageThumbs, collectToolImageRefs, isImageOnlyToolOutput } from '../services/inlineImages.js';
+import '../../widgets/cr-chat-widget.js';
 
 /**
  * Tool blocks, activity trays and compact tool tiles.
@@ -28,6 +31,24 @@ export function installToolBlocks(rv) {
   rv.createCompactToolRecord = createCompactToolRecord;
   rv.applyUiModeVisibility = applyUiModeVisibility;
   rv.resetRenderedActivity = resetRenderedActivity;
+
+  function refreshNativeLink(body, alias) {
+    const agent = resolveNativeSubagentAlias(rv.chat?.id, alias);
+    const existing = body.querySelector('.sdk-rich-native-subagent-link');
+    if (!agent) { existing?.remove(); return; }
+    if (existing) return;
+    const open = document.createElement('button');
+    open.type = 'button'; open.className = 'sdk-rich-native-subagent-link';
+    open.textContent = t('nativeSubagents.openFromTool');
+    open.addEventListener('click', () => {
+      const current = resolveNativeSubagentAlias(rv.chat?.id, alias);
+      if (current) navigateNativeSubagent(rv.chat.id, current.id);
+    });
+    body.prepend(open);
+  }
+  rv.unsubscribeNativeAliases = subscribeNativeSubagentAliases(rv.chat?.id, () => {
+    for (const body of rv.mountEl?.querySelectorAll('[data-native-tool-alias]') || []) refreshNativeLink(body, body.dataset.nativeToolAlias);
+  });
 
   /**
    * @param {string} name
@@ -123,6 +144,11 @@ export function installToolBlocks(rv) {
     const todoSummary = nameLower === 'updatetodos' ? extractTodoSummaryFromToolEvent(ev) : '';
     const searchQuery = parseToolSearchQuery(readToolSearchQuery(ev.args));
     const body = document.createElement('div');
+    const subagentAlias = /^(agent|task)$/.test(nameLower) ? String(ev.id || ev.callId || ev.toolCallId || '') : '';
+    if (subagentAlias) {
+      body.dataset.nativeToolAlias = subagentAlias;
+      refreshNativeLink(body, subagentAlias);
+    }
     if (todoSummary) {
       const todoPre = document.createElement('pre');
       todoPre.className = 'sdk-rich-todos';
@@ -169,6 +195,7 @@ export function installToolBlocks(rv) {
       resultWrap.innerHTML = resultHtml;
       while (resultWrap.firstChild) body.appendChild(resultWrap.firstChild);
       rv.decorateHistoryCardReports(body);
+      appendChatWidgetMarkers(body, primaryOutput, rv.chat?.id);
     } else if (resultPreview?.text) {
       const resultDetails = document.createElement('details');
       resultDetails.className = 'sdk-rich-nested';
@@ -183,6 +210,16 @@ export function installToolBlocks(rv) {
     }
     appendInlineImageThumbs(body, imageRefs, { large: true });
     return body;
+  }
+
+  function appendChatWidgetMarkers(body, text, chatId) {
+    const widgetIds = [...String(text || '').matchAll(/^cretli-widget\s+id=([A-Za-z0-9-]{1,128})\s*$/gim)].map((match) => match[1]);
+    for (const id of widgetIds) {
+      const host = document.createElement('cr-chat-widget');
+      host.setAttribute('data-widget-id', id);
+      host.setAttribute('data-chat-id', String(chatId || ''));
+      body.appendChild(host);
+    }
   }
 
   /**

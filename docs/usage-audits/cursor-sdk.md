@@ -24,22 +24,23 @@ evidence is a defect in this document.
 
 ### 1.1 Installed package
 
-- `[OBSERVED]` the installed `@cursor/sdk` is **`1.0.40`**. `package.json` declares
-  `"@cursor/sdk": "^1.0.37"` (dependency, not a pinned exact version), and the
+- `[OBSERVED]` the installed `@cursor/sdk` is **`1.5.0`** (re-checked 2026-12-04 after the
+  bump from `1.0.40`). `package.json` declares
+  `"@cursor/sdk": "^1.5.0"` (dependency, not a pinned exact version), and the
   SDK itself declares `"engines": { "node": ">=22.13" }`.
 - `[OBSERVED]` there is **no SDK CLI**: the package declares `"bin": null`; it is
   a Node library. The installed per-platform helper is
-  `node_modules/@cursor/sdk-linux-x64` (optional dependency `1.0.40`), used by
+  `node_modules/@cursor/sdk-linux-x64` (optional dependency `1.5.0`), used by
   the local runtime for sandboxing/ripgrep. Cretli loads the library through
   `lib/sdk/cursor-sdk.ts` (dynamic `import('@cursor/sdk')`); the separate Cursor
   CLI product is not used.
 - `[OBSERVED]` (`md5sum` of the files read) the evidence base is:
-  - `node_modules/@cursor/sdk/dist/esm/usage-types.d.ts` — 2 379 bytes, md5 `14b42ca410a42079de7484c53ef8c2bb`
-  - `node_modules/@cursor/sdk/dist/esm/messages.d.ts` — 3 577 bytes, md5 `0428cca9e94fa5db762178aae28764f3`
-  - `node_modules/@cursor/sdk/dist/esm/agent.d.ts` — 6 909 bytes, md5 `6909b1f48ba1ef67af9156256c48e874`
+  - `node_modules/@cursor/sdk/dist/esm/usage-types.d.ts` — 2 488 bytes, md5 `0596d53293fd7fbb56adf869d8041324`
+  - `node_modules/@cursor/sdk/dist/esm/messages.d.ts` — 4 327 bytes, md5 `d3a8337d24854e97f1ce48d5587fe526`
+  - `node_modules/@cursor/sdk/dist/esm/agent.d.ts` — 7 766 bytes, md5 `5089d4966213bd715b9a566e3826da9a`
 - `[OBSERVED]` the local Node used for the fixture transform is `v24.14.0`
   (`node -v`). This is the runtime requirement, not a claim about the hosted model.
-- `[UNCONFIRMED]` the release date of `1.0.40`. The SDK changelog
+- `[UNCONFIRMED]` the release date of `1.5.0`. The SDK changelog
   (`https://cursor.com/release-notes/sdk`) was fetched but returned no versioned
   content in this leaf.
 
@@ -360,7 +361,7 @@ Cretli matrix entry, not with the installed declarations; see §8 F2.
 | --- | --- | --- | --- |
 | **Fresh session** | `Agent.create()` returns a handle with a new `agent-<uuid>`; "a new `Agent.create()` always starts a fresh agent with a new `agentId`" | Called when there is no persisted `chat.sdkAgentId` (first use, or after a detected model change cleared the binding — see the Reset row) or when `Agent.resume()` throws (`connectAgent()`, `lib/sdk/cursor-agent-sdk-ws.ts`). New agent = fresh conversation. | `[OBSERVED]`/`[DOC]` |
 | **Resume** | `Agent.resume(agentId, options)`; local conversation state loads from the checkpoint store, cloud from the service | Called with the persisted id; on failure it falls through to `Agent.create()` (the resume fallback in `connectAgent()`, `lib/sdk/cursor-agent-sdk-ws.ts`). `local.store` is set to the SDK's `JsonlLocalAgentStore` (`ensureSessionLocalStore`). | `[OBSERVED]`/`[DOC]` |
-| **Reset (drop context)** | No `reset()`/`clear()` on `SDKAgent` in 1.0.40 (`dist/esm/agent.d.ts`) | Partial only, and the two start-input paths differ. **Model change:** `shouldSkipSdkAgentResumeForModelChange()` detects it against the live room's `_agentModelId` and `clearSdkAgentBinding()` (called from `connectAgent()`) closes the handle and clears `chat.sdkAgentId` via `setChatSdkAgentId(..., null)`; `persistedId` is then empty and the next prompt calls `Agent.create()`, i.e. a new agent. **Mode / system-prompt / MCP-revision change:** the handle is closed and `recordContextRestart()` is called, but `chat.sdkAgentId` is **not** cleared, so the next prompt still computes `persistedId` and calls `Agent.resume(persistedId, ...)` (falling back to `Agent.create()` only if the resume throws). That case is **not** a guaranteed fresh session. | `[OBSERVED]`/`[ABSENT]` |
+| **Reset (drop context)** | No `reset()`/`clear()` on `SDKAgent` in 1.5.0 (`dist/esm/agent.d.ts`) | Partial only, and the two start-input paths differ. **Model change:** `shouldSkipSdkAgentResumeForModelChange()` detects it against the live room's `_agentModelId` and `clearSdkAgentBinding()` (called from `connectAgent()`) closes the handle and clears `chat.sdkAgentId` via `setChatSdkAgentId(..., null)`; `persistedId` is then empty and the next prompt calls `Agent.create()`, i.e. a new agent. **Mode / system-prompt / MCP-revision change:** the handle is closed and `recordContextRestart()` is called, but `chat.sdkAgentId` is **not** cleared, so the next prompt still computes `persistedId` and calls `Agent.resume(persistedId, ...)` (falling back to `Agent.create()` only if the resume throws). That case is **not** a guaranteed fresh session. | `[OBSERVED]`/`[ABSENT]` |
 | **Seed** | No public seed/initial-conversation option on `AgentOptions`; `initialState?: ConversationStateStructure` exists only on the internal `executor-types.d.ts` | Cretli never passes a seed. The first turn is always a normal `send()`. | `[ABSENT]`/`[OBSERVED]` |
 | **Native compaction** | Not documented on the SDK page and not typed in `dist/esm/*.d.ts`. The bundled runtime contains a `preCompact` hook name and proto fields `message_count_at_last_compaction`, `messages_to_compact`, `is_first_compaction`, `context_window_size` (`dist/esm/464.js`) | Cretli does not subscribe to `preCompact` and does not read `context_window_size`. Its own "auto compression" is a client-side map-reduce over chat history (`lib/context-compression*.js`), not SDK compaction. | `[INFERRED]`/`[UNCONFIRMED]` |
 | **Context epoch** | No epoch/reset marker in the usage payload | Two separate mechanisms. `recordContextRestart(input)` (`lib/usage/context-restarts.js`) only appends a ledger event and calls `notifyContextInvalidation()`; it does **not** touch `room._contextEpoch`. The epoch is advanced only by `advanceRoomContextEpoch(room, reason)` (same module), which sets `room._contextEpoch = current + 1`. The Cursor SDK adapter calls `recordContextRestart()` on model/mode/system-prompt/MCP/process rebuilds in `connectAgent()` (`lib/sdk/cursor-agent-sdk-ws.ts`) but never calls `advanceRoomContextEpoch()`, so the epoch stays unset on this path. When an epoch is set, the snapshot baseline key includes it (`buildHarnessBaselineKey()`, `lib/usage/harness-usage.js`) and the persisted event carries it (`baseUsagePartial()`, same module). | `[OBSERVED]` |

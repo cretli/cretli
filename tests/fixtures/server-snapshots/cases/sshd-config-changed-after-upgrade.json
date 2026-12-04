@@ -1,0 +1,27 @@
+{
+  "description": "sshdConfigHash changed with a new openssh-server version → medium",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "sshd.sshdConfigHash",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "op": "set",
+      "path": "opensshServerVersion",
+      "value": "1:9.2p1-2+deb12u4"
+    }
+  ],
+  "fires": [
+    "sshd-config-changed"
+  ],
+  "severity": {
+    "sshd-config-changed": "medium"
+  },
+  "details": {
+    "sshd-config-changed": {
+      "annotation": "openssh-upgrade"
+    }
+  }
+}

@@ -5,6 +5,7 @@ import {
   registerViewMemoryRestoreHandler,
   schedulePanelViewMemoryCapture,
 } from '../../app/appShell/viewMemoryBridge.js';
+import { getViewContextRuntimeScope } from '../../app/appShell/viewContextBridge.js';
 import { dom, filesScrollContainer } from './state/filesDom.js';
 import { filesState } from './state/filesState.js';
 import { GIT_STATUS_EVENT, fetchGitStatus } from './services/gitStatus.js';
@@ -61,16 +62,24 @@ function tryApplyPendingViewMemory() {
   applyViewMemorySlice(filesState.pendingViewMemory);
 }
 
+let treeScope = '';
+
 function buildRootTree() {
   if (!dom.tree) return;
   closeRootDropdown();
-  clearFilesTree();
+  const scope = getViewContextRuntimeScope();
+  const scopeKey = JSON.stringify([scope.workspaceFile, scope.workspaceFolder]);
+  const sameScope = scopeKey === treeScope;
+  const previewPath = sameScope ? filesState.previewPath : '';
+  clearFilesTree({ preserveExpanded: sameScope });
+  treeScope = scopeKey;
   closePreview();
   filesState.previewPath = '';
   filesState.previewContent = '';
   refreshRootLabel(renderEmptyTree);
   loadDir('');
   fetchGitStatus().then(renderFilesTree);
+  if (previewPath) openFile(previewPath);
   tryApplyPendingViewMemory();
   scheduleViewMemoryCapture();
 }

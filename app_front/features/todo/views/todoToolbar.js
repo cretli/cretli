@@ -1,6 +1,6 @@
 import { countTodoItemsByReviewState, parseReviewListFilter } from '../todoReviewBadge.js';
 import { t } from '../../../i18n/index.js';
-import { initDropdown, closeAllOpenDropdowns } from '../../../lib/dropdown.js';
+import { CrDropdownMenu } from '../../../components/ui/cr-dropdown-menu.js';
 import {
   filterTodoItemsByRootStatus,
   serializeTodoRootStatusFilter,
@@ -28,6 +28,7 @@ import { S, todoList } from '../state/todoPanelState.js';
 import { syncBatchSelectTrigger } from './todoBatchView.js';
 import { renderList } from './todoListRender.js';
 import { createSpan } from './todoDomBuild.js';
+import { crConfirm } from '../../../lib/crDialogs.js';
 
 export function createFilterCountEl(count) {
   const el = document.createElement('span');
@@ -88,100 +89,80 @@ export function syncStatusFilterTriggerLabel() {
   else S.statusFilterTrigger.append(text);
   S.statusFilterTrigger.title = t('todo.filterStatusTitle');
   S.statusFilterTrigger.setAttribute('aria-label', t('todo.filterStatusAria'));
+  S.onTodoViewOptionsChanged?.();
 }
 
 export function renderStatusFilterMenuItems() {
   const entry = S.statusFilterMenu;
   if (!entry) return;
-  const list = entry.list;
-  list.textContent = '';
-  const showAll = !todoList.rootStatus.get();
-  const selected = todoList.rootStatus.get() || new Set(TODO_ITEM_STATUSES);
-  const addRow = (id, label, checked, count) => {
-    const row = document.createElement('div');
-    row.className = 'todo-status-filter-row';
-    row.dataset.filterId = id;
-    const box = document.createElement('cr-checkbox');
-    box.checked = checked;
-    box.setAttribute('aria-label', label);
-    const text = document.createElement('span');
-    text.textContent = label;
-    box.appendChild(text);
-    row.append(box, createFilterCountEl(count));
-    list.appendChild(row);
-  };
-  addRow('all', t('todo.filterStatusAll'), showAll, S.latestItems.length);
-  TODO_ITEM_STATUSES.forEach((status) => {
-    const count = filterTodoItemsByRootStatus(S.latestItems, new Set([status])).length;
-    addRow(status, t(todoStatusLabelKey(status)), !showAll && selected.has(status), count);
-  });
-  const heading = document.createElement('div');
-  heading.className = 'todo-review-filter-heading';
-  heading.textContent = t('todo.filterReviewHeading');
-  list.appendChild(heading);
-  ['none', 'stale'].forEach((filter) => {
-    const row = document.createElement('div');
-    row.className = 'todo-review-filter-row';
-    row.dataset.reviewFilter = filter;
-    const box = document.createElement('cr-checkbox');
-    box.checked = todoList.review.get() === filter;
-    box.setAttribute('aria-label', reviewFilterLabel(filter));
-    const text = document.createElement('span');
-    text.textContent = reviewFilterLabel(filter);
-    box.appendChild(text);
-    row.append(box, createFilterCountEl(countTodoItemsByReviewState(S.latestItems, filter)));
-    list.appendChild(row);
-  });
-  const integrationHeading = document.createElement('div');
-  integrationHeading.className = 'todo-review-filter-heading';
-  integrationHeading.textContent = t('todo.integrationFilterHeading');
-  list.appendChild(integrationHeading);
-  ['all', 'pending', ...TODO_INTEGRATION_FILTERS].forEach((filter) => {
-    const row = document.createElement('div');
-    row.className = 'todo-integration-filter-row';
-    row.dataset.integrationFilter = filter;
-    const box = document.createElement('cr-checkbox');
-    box.checked = filter === 'all'
-      ? todoList.integration.get().size === 0
-      : filter === 'pending'
-        ? isIntegrationPendingSelection(todoList.integration.get())
-        : todoList.integration.get().has(filter);
-    box.setAttribute('aria-label', integrationFilterLabel(filter));
-    const label = document.createElement('span');
-    label.textContent = integrationFilterLabel(filter);
-    box.appendChild(label);
-    const count = filter === 'pending'
-      ? TODO_INTEGRATION_PENDING_FILTERS.reduce((sum, key) => sum + countTodoItemsByIntegrationState(S.latestItems, key), 0)
-      : countTodoItemsByIntegrationState(S.latestItems, filter);
-    row.append(box, createFilterCountEl(count));
-    list.appendChild(row);
-  });
+  entry.menu.items = statusFilterMenuItems();
 }
 
-export function applyStatusFilterFromUi() {
-  const entry = S.statusFilterMenu;
-  if (!entry) return;
-  /** @type {Set<string>} */
-  const picked = new Set();
-  let allChecked = false;
-  entry.list.querySelectorAll('.todo-status-filter-row').forEach((row) => {
-    if (!(row instanceof HTMLElement)) return;
-    const id = String(row.dataset.filterId || '');
-    const box = row.querySelector('cr-checkbox');
-    const checked = box && 'checked' in box ? !!box.checked : false;
-    if (id === 'all') {
-      allChecked = checked;
-      return;
-    }
-    if (checked) picked.add(id);
-  });
-  if (allChecked || picked.size === 0 || picked.size >= TODO_ITEM_STATUSES.length) {
+/** Status, review and integration rows shared by the filter dropdowns. */
+export function statusFilterMenuItems() {
+  const showAll = !todoList.rootStatus.get();
+  const selected = todoList.rootStatus.get() || new Set(TODO_ITEM_STATUSES);
+  const items = [
+    {
+      kind: 'checkbox',
+      group: 'status',
+      value: 'all',
+      label: t('todo.filterStatusAll'),
+      checked: showAll,
+      count: S.latestItems.length,
+    },
+    ...TODO_ITEM_STATUSES.map((status) => ({
+      kind: 'checkbox',
+      group: 'status',
+      value: status,
+      label: t(todoStatusLabelKey(status)),
+      checked: !showAll && selected.has(status),
+      count: filterTodoItemsByRootStatus(S.latestItems, new Set([status])).length,
+    })),
+    { kind: 'heading', label: t('todo.filterReviewHeading') },
+    ...['none', 'stale'].map((filter) => ({
+      kind: 'checkbox',
+      group: 'review',
+      value: filter,
+      label: reviewFilterLabel(filter),
+      checked: todoList.review.get() === filter,
+      count: countTodoItemsByReviewState(S.latestItems, filter),
+    })),
+    { kind: 'heading', label: t('todo.integrationFilterHeading') },
+    ...['all', 'pending', ...TODO_INTEGRATION_FILTERS].map((filter) => ({
+      kind: 'checkbox',
+      group: 'integration',
+      value: filter,
+      label: integrationFilterLabel(filter),
+      checked: filter === 'all'
+        ? todoList.integration.get().size === 0
+        : filter === 'pending'
+          ? isIntegrationPendingSelection(todoList.integration.get())
+          : todoList.integration.get().has(filter),
+      count: filter === 'pending'
+        ? TODO_INTEGRATION_PENDING_FILTERS.reduce((sum, key) => sum + countTodoItemsByIntegrationState(S.latestItems, key), 0)
+        : countTodoItemsByIntegrationState(S.latestItems, filter),
+    })),
+  ];
+  return items;
+}
+
+export function applyStatusFilterSelection(id, checked) {
+  if (id === 'all') {
     todoList.setRootStatus(null);
   } else {
-    todoList.setRootStatus(picked);
+    const current = todoList.rootStatus.get() ? new Set(todoList.rootStatus.get()) : new Set();
+    if (checked) current.add(id);
+    else current.delete(id);
+    if (current.size === 0 || current.size >= TODO_ITEM_STATUSES.length) {
+      todoList.setRootStatus(null);
+    } else {
+      todoList.setRootStatus(current);
+    }
   }
   saveStatusFilter();
   syncStatusFilterTriggerLabel();
+  renderStatusFilterMenuItems();
   if (S.latestItems.length || S.listEl?.querySelector('.todo-empty')) {
     renderList({ items: S.latestItems });
   }
@@ -248,107 +229,32 @@ export function ensureStatusFilterUi(toolbar) {
   triggerLabel.className = 'todo-status-filter-trigger-label';
   trigger.append(triggerIcon, triggerLabel);
   S.statusFilterTrigger = trigger;
-  const panel = document.createElement('div');
-  panel.className = 'chat-list-modal todo-status-filter-panel';
-  panel.hidden = true;
-  const list = document.createElement('div');
-  list.className = 'chat-list-panel todo-status-filter-list';
-  list.setAttribute('role', 'menu');
-  panel.appendChild(list);
-  document.body.appendChild(panel);
-  /** @type {{ api: ReturnType<typeof initDropdown>, panel: HTMLElement, list: HTMLElement }} */
+  const menu = new CrDropdownMenu();
+  menu.className = 'todo-status-filter-panel';
+  menu.minWidthPx = 220;
+  menu.maxHeightPx = 320;
+  document.body.appendChild(menu);
+  /** @type {{ api: { isOpen: () => boolean, close: (reason?: string) => void }, menu: CrDropdownMenu }} */
   const entry = {
-    api: initDropdown({
-      triggerEl: trigger,
-      floatingEl: panel,
-      compact: true,
-      placement: 'bottom-start',
-      minWidthPx: 220,
-      maxHeightPx: 320,
-      onOpen: () => renderStatusFilterMenuItems(),
-      onClose: (reason) => {
-        if (reason === 'escape' && S.statusFilterTrigger) S.statusFilterTrigger.focus();
-      },
-    }),
-    panel,
-    list,
+    api: {
+      isOpen: () => menu.isOpen(),
+      close: (reason) => menu.close(reason),
+    },
+    menu,
   };
   S.statusFilterMenu = entry;
-  // cr-checkbox toggles itself (clicks on the label text included); only keep the
-  // "All" row and the status rows mutually consistent here.
-  list.addEventListener('cr-change', (event) => {
-    const reviewRow = event.target instanceof Element ? event.target.closest('.todo-review-filter-row') : null;
-    if (reviewRow instanceof HTMLElement) {
-      event.stopPropagation();
-      const filter = parseReviewListFilter(reviewRow.dataset.reviewFilter);
-      const reviewBox = reviewRow.querySelector('cr-checkbox');
-      // The two review filters are mutually exclusive; unchecking clears it.
-      todoList.setReview(reviewBox && 'checked' in reviewBox && reviewBox.checked ? filter : '');
-      entry.list.querySelectorAll('.todo-review-filter-row').forEach((other) => {
-        const box = other.querySelector('cr-checkbox');
-        if (box && other !== reviewRow) box.checked = false;
-      });
-      saveReviewFilter();
-      syncStatusFilterTriggerLabel();
-      if (S.latestItems.length || S.listEl?.querySelector('.todo-empty')) renderList({ items: S.latestItems });
-      scheduleTodoViewMemoryCapture();
-      return;
-    }
-    const integrationRow = event.target instanceof Element ? event.target.closest('.todo-integration-filter-row') : null;
-    if (integrationRow instanceof HTMLElement) {
-      event.stopPropagation();
-      const box = integrationRow.querySelector('cr-checkbox');
-      const filter = String(integrationRow.dataset.integrationFilter || '');
-      if (filter === 'all') {
-        todoList.setIntegration([]);
-        entry.list.querySelectorAll('.todo-integration-filter-row').forEach((other) => {
-          if (other.dataset.integrationFilter !== 'all') other.querySelector('cr-checkbox').checked = false;
-        });
-      } else if (filter === 'pending' && box && 'checked' in box) {
-        todoList.setIntegration(box.checked ? TODO_INTEGRATION_PENDING_FILTERS : []);
-        entry.list.querySelectorAll('.todo-integration-filter-row').forEach((other) => {
-          const key = String(other.dataset.integrationFilter || '');
-          const otherBox = other.querySelector('cr-checkbox');
-          if (!otherBox || key === 'pending') return;
-          otherBox.checked = key === 'all' ? todoList.integration.get().size === 0 : todoList.integration.get().has(key);
-        });
-      } else if (box && 'checked' in box) {
-        todoList.setIntegrationChecked(filter, box.checked);
-        const allBox = entry.list.querySelector('[data-integration-filter="all"] cr-checkbox');
-        if (allBox) allBox.checked = todoList.integration.get().size === 0;
-        const pendingBox = entry.list.querySelector('[data-integration-filter="pending"] cr-checkbox');
-        if (pendingBox) pendingBox.checked = isIntegrationPendingSelection(todoList.integration.get());
-      }
-      saveIntegrationFilter();
-      syncStatusFilterTriggerLabel();
-      if (S.latestItems.length || S.listEl?.querySelector('.todo-empty')) renderList({ items: S.latestItems });
-      scheduleTodoViewMemoryCapture();
-      return;
-    }
-    const row = event.target instanceof Element ? event.target.closest('.todo-status-filter-row') : null;
-    if (!(row instanceof HTMLElement)) return;
-    event.stopPropagation();
-    const id = String(row.dataset.filterId || '');
-    const box = row.querySelector('cr-checkbox');
-    if (!(box && 'checked' in box)) return;
-    const allBox = entry.list.querySelector('[data-filter-id="all"] cr-checkbox');
-    const statusBoxes = [...entry.list.querySelectorAll('.todo-status-filter-row:not([data-filter-id="all"]) cr-checkbox')];
-    if (id === 'all') {
-      box.checked = true;
-      statusBoxes.forEach((statusBox) => {
-        statusBox.checked = false;
-      });
-    } else {
-      if (allBox) allBox.checked = false;
-      if (!statusBoxes.some((statusBox) => statusBox.checked) && allBox) allBox.checked = true;
-    }
-    applyStatusFilterFromUi();
+  menu.addEventListener('cr-menu-toggle', (event) => {
+    applyStatusFilterToggle(/** @type {CustomEvent<{ value: string, checked: boolean, item: { group?: string } }>} */ (event).detail);
   });
   trigger.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
-    if (!entry.api.isOpen()) closeAllOpenDropdowns();
-    entry.api.toggle();
+    if (menu.isOpen()) {
+      menu.close();
+      return;
+    }
+    renderStatusFilterMenuItems();
+    void menu.show(trigger);
   });
   loadStatusFilter();
   loadReviewFilter();
@@ -364,6 +270,43 @@ export function ensureStatusFilterUi(toolbar) {
   ensureTodoSearchUi(toolbar, trigger);
 }
 
+/**
+ * Apply one status / review / integration checkbox of a filter dropdown.
+ *
+ * @param {{ value: string, checked: boolean, item?: { group?: string } }} detail
+ */
+export function applyStatusFilterToggle({ value, checked, item }) {
+  if (item?.group === 'review') {
+    const filter = parseReviewListFilter(value);
+    // The two review filters are mutually exclusive; unchecking clears it.
+    todoList.setReview(checked ? filter : '');
+    saveReviewFilter();
+    syncStatusFilterTriggerLabel();
+    renderStatusFilterMenuItems();
+    if (S.latestItems.length || S.listEl?.querySelector('.todo-empty')) renderList({ items: S.latestItems });
+    scheduleTodoViewMemoryCapture();
+    return;
+  }
+  if (item?.group === 'integration') {
+    if (value === 'all') {
+      todoList.setIntegration([]);
+    } else if (value === 'pending') {
+      todoList.setIntegration(checked ? TODO_INTEGRATION_PENDING_FILTERS : []);
+    } else {
+      todoList.setIntegrationChecked(value, checked);
+    }
+    saveIntegrationFilter();
+    syncStatusFilterTriggerLabel();
+    renderStatusFilterMenuItems();
+    if (S.latestItems.length || S.listEl?.querySelector('.todo-empty')) renderList({ items: S.latestItems });
+    scheduleTodoViewMemoryCapture();
+    return;
+  }
+  if (item?.group === 'status') {
+    applyStatusFilterSelection(value, checked);
+  }
+}
+
 /** @param {string} mode */
 function todoSortLabel(mode) {
   return t(`todo.sort${mode.charAt(0).toUpperCase()}${mode.slice(1)}`);
@@ -377,26 +320,34 @@ export function syncTodoSortTrigger() {
   trigger.title = t('todo.sortTitle');
   trigger.setAttribute('aria-label', `${t('todo.sortTitle')}: ${todoSortLabel(S.todoSort)}`);
   trigger.classList.toggle('todo-sort-trigger--active', S.todoSort !== 'manual');
+  S.onTodoViewOptionsChanged?.();
 }
 
 export function renderTodoSortMenuItems() {
   const entry = S.sortMenu;
   if (!entry) return;
-  entry.list.textContent = '';
-  TODO_SORT_MODES.forEach((mode) => {
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.className = 'todo-sort-row';
-    row.dataset.sortMode = mode;
-    row.setAttribute('role', 'menuitemradio');
-    const checked = S.todoSort === mode;
-    row.setAttribute('aria-checked', String(checked));
-    const icon = createSpan('cr-radio-mark', true);
-    const label = document.createElement('span');
-    label.textContent = todoSortLabel(mode);
-    row.append(icon, label);
-    entry.list.appendChild(row);
-  });
+  entry.menu.value = S.todoSort;
+  entry.menu.items = todoSortMenuItems();
+}
+
+/** @param {string} value */
+export function applyTodoSort(value) {
+  S.todoSort = parseTodoSortMode(value);
+  saveTodoSort();
+  syncTodoSortTrigger();
+  if (S.latestItems.length || S.listEl?.querySelector('.todo-empty')) renderList({ items: S.latestItems });
+  scheduleTodoViewMemoryCapture();
+}
+
+/** Sort radio rows; `prefix` keeps their values apart inside a combined menu. */
+export function todoSortMenuItems(prefix = '') {
+  return TODO_SORT_MODES.map((mode) => ({
+    kind: /** @type {const} */ ('radio'),
+    value: prefix + mode,
+    label: todoSortLabel(mode),
+    checked: S.todoSort === mode,
+    dataset: { sortMode: mode },
+  }));
 }
 
 /**
@@ -415,46 +366,31 @@ export function ensureTodoSortUi(anchor) {
   label.className = 'todo-status-filter-trigger-label';
   trigger.append(createSpan('mdi mdi-sort', true), label);
   S.sortTrigger = trigger;
-  const panel = document.createElement('div');
-  panel.className = 'chat-list-modal todo-status-filter-panel';
-  panel.hidden = true;
-  const list = document.createElement('div');
-  list.className = 'chat-list-panel todo-status-filter-list';
-  list.setAttribute('role', 'menu');
-  panel.appendChild(list);
-  document.body.appendChild(panel);
+  const menu = new CrDropdownMenu();
+  menu.className = 'todo-status-filter-panel';
+  menu.minWidthPx = 200;
+  menu.maxHeightPx = 320;
+  document.body.appendChild(menu);
   const entry = {
-    api: initDropdown({
-      triggerEl: trigger,
-      floatingEl: panel,
-      compact: true,
-      placement: 'bottom-start',
-      minWidthPx: 200,
-      maxHeightPx: 320,
-      onOpen: () => renderTodoSortMenuItems(),
-      onClose: (reason) => {
-        if (reason === 'escape' && S.sortTrigger) S.sortTrigger.focus();
-      },
-    }),
-    panel,
-    list,
+    api: {
+      isOpen: () => menu.isOpen(),
+      close: (reason) => menu.close(reason),
+    },
+    menu,
   };
   S.sortMenu = entry;
-  list.addEventListener('click', (event) => {
-    const row = event.target instanceof Element ? event.target.closest('.todo-sort-row') : null;
-    if (!(row instanceof HTMLElement)) return;
-    S.todoSort = parseTodoSortMode(row.dataset.sortMode);
-    saveTodoSort();
-    syncTodoSortTrigger();
-    entry.api.close?.();
-    if (S.latestItems.length || S.listEl?.querySelector('.todo-empty')) renderList({ items: S.latestItems });
-    scheduleTodoViewMemoryCapture();
+  menu.addEventListener('cr-menu-select', (event) => {
+    applyTodoSort(/** @type {CustomEvent<{ value: string }>} */ (event).detail.value);
   });
   trigger.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
-    if (!entry.api.isOpen()) closeAllOpenDropdowns();
-    entry.api.toggle();
+    if (menu.isOpen()) {
+      menu.close();
+      return;
+    }
+    renderTodoSortMenuItems();
+    void menu.show(trigger);
   });
   loadTodoSort();
   syncTodoSortTrigger();
@@ -501,6 +437,7 @@ export function ensureTodoSearchUi(toolbar, anchor) {
   button.title = t('todo.search');
   button.appendChild(createSpan('mdi mdi-magnify', true));
   const wrap = document.createElement('div');
+  wrap.id = 'todo-search-row';
   wrap.className = 'todo-search panel-toolbar';
   wrap.hidden = true;
   const field = document.createElement('div');
@@ -554,9 +491,8 @@ export function ensureTodoSearchUi(toolbar, anchor) {
 
 /**
  * @param {string} message
- * @returns {boolean}
+ * @returns {Promise<boolean>}
  */
 export function confirmAction(message) {
-  if (typeof window === 'undefined' || typeof window.confirm !== 'function') return true;
-  return window.confirm(message);
+  return crConfirm(message);
 }

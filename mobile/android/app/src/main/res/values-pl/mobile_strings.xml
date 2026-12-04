@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from app_front/i18n by prepare-bootstrap.mjs. -->
+<resources>
+    <string name="mobile_share_title">Dodaj udostępnioną treść</string>
+    <string name="mobile_share_server">Wybierz serwer Cretli</string>
+    <string name="mobile_share_server_hint">Wybierz serwer HTTPS dla tej treści. Następnie wybierzesz czat i potwierdzisz dodanie.</string>
+    <string name="mobile_share_continue">Dalej</string>
+    <string name="mobile_share_cancel">Anuluj</string>
+    <string name="mobile_share_chat">Czat</string>
+    <string name="mobile_share_choose_chat">Wybierz czat</string>
+    <string name="mobile_share_confirm">Dodaj do tego czatu</string>
+    <string name="mobile_share_confirm_hint">Dodaj treść do szkicu w wybranym czacie. Sprawdź ją tam i naciśnij Wyślij, gdy będzie gotowa.</string>
+    <string name="mobile_share_error">Nie udało się dodać treści. Mogła wygasnąć, przekroczyć 16 MB lub utracić dostęp. Udostępnij ją ponownie.</string>
+    <string name="mobile_mic_denied">Odmówiono lub cofnięto zgodę na mikrofon. Nadal możesz pisać wiadomości. Aby nagrywać, włącz mikrofon w ustawieniach aplikacji Android.</string>
+    <string name="mobile_file_denied">Wybór pliku jest niedostępny lub odmówiono dostępu. Nadal możesz korzystać z czatu.</string>
+    <string name="mobile_notification_channel">Zdarzenia Cretli</string>
+    <string name="mobile_notification_quiet_channel">Godziny ciszy Cretli</string>
+    <string name="mobile_configure">Zmień serwer</string>
+</resources>

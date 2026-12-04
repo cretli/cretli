@@ -1,4 +1,10 @@
+#devices-panel > .cr-page {
+  flex: 1 1 0%;
+}
+
 .devices-root {
+  box-sizing: border-box;
+  touch-action: pan-y;
   min-width: 0;
   padding: var(--cr-space-2) var(--cr-space-3);
   font-size: var(--cr-font-size-sm);

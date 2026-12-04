@@ -170,15 +170,18 @@ function refreshCsrfTokenShared(options = {}) {
   return csrfRefreshPromise;
 }
 
-/** @type {Set<() => void>} */
+/** @typedef {{ url: string, method: string, phase: 'start' | 'settled' }} CretliApiWrite */
+
+/** @type {Set<(write: CretliApiWrite) => void>} */
 const apiWriteListeners = new Set();
 
 /**
  * Subscribe to API writes (any non-GET/HEAD request to the Cretli API). Fired
  * before the request leaves and again when it settles, so read caches never
- * serve data older than a write.
+ * serve data older than a write. The listener receives the request URL, method
+ * and phase, so it can react only to the writes it cares about.
  *
- * @param {() => void} listener
+ * @param {(write: CretliApiWrite) => void} listener
  * @returns {() => void} unsubscribe
  */
 export function onCretliApiWrite(listener) {
@@ -186,10 +189,11 @@ export function onCretliApiWrite(listener) {
   return () => apiWriteListeners.delete(listener);
 }
 
-function notifyApiWrite() {
+/** @param {CretliApiWrite} write */
+function notifyApiWrite(write) {
   for (const listener of apiWriteListeners) {
     try {
-      listener();
+      listener(write);
     } catch (_) {}
   }
 }
@@ -207,11 +211,11 @@ export async function cretliApiFetch(url, init = {}, options = {}) {
   const isApi = isCretliApiUrl(url, options.pageOrigin);
   const method = String(init.method || 'GET').toUpperCase();
   if (isApi && method !== 'GET' && method !== 'HEAD' && !options.skipWriteNotify) {
-    notifyApiWrite();
+    notifyApiWrite({ url: String(url), method, phase: 'start' });
     try {
       return await cretliApiFetchOnce(url, init, { ...options, skipWriteNotify: true }, next, isApi);
     } finally {
-      notifyApiWrite();
+      notifyApiWrite({ url: String(url), method, phase: 'settled' });
     }
   }
   return cretliApiFetchOnce(url, init, options, next, isApi);

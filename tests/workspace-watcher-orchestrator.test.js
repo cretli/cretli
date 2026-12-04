@@ -218,6 +218,26 @@ runCase('plan draft is a real CAS write and never approves', async () => {
   }), /updated/);
 });
 
+runCase('plan draft over the markdown limit is rejected, not truncated', async () => {
+  const dataDir = freshDataDir('plan-too-long');
+  const cwd = makeWorkspace('plan-too-long');
+  const todo = addReadyTodo(dataDir, cwd, 'plan too long');
+  const before = getTodoById(dataDir, cwd, todo.id);
+  await assert.rejects(saveWorkspaceWatcherTodoPlanDraft({
+    dataDir,
+    workspaceFolder: cwd,
+    todoId: todo.id,
+    expectedUpdatedAt: before.updatedAt,
+    planMarkdown: 'p'.repeat(32005),
+  }), (err) => {
+    assert.equal(err.code, 'VALIDATION');
+    assert.match(err.message, /32005 chars; the limit is 32000/);
+    assert.deepEqual(err.details, { length: 32005, max_plan_len: 32000 });
+    return true;
+  });
+  assert.equal(getTodoById(dataDir, cwd, todo.id).plan, undefined);
+});
+
 runCase('previous chats block is empty-safe and newest-first', () => {
   assert.equal(buildWorkspaceWatcherPreviousChatsBlock([]), '');
   // Deliberately unsorted input: the builder must sort by close time `at`, not
@@ -273,6 +293,27 @@ runCase('orchestrator resolution honors explicit policy, allow-list and usage li
     },
   });
   assert.equal(picked.ok, false, 'a fully limited favorite must not be picked');
+});
+
+runCase('orchestrator audit records harnesses dropped by allowedHarnesses', async () => {
+  const catalog = [
+    { id: 'mock', enabled: true, ready: true, can_delegate: true },
+    { id: 'fresh-harness', enabled: true, ready: true, can_delegate: true },
+    { id: 'disabled-harness', enabled: false, ready: true, can_delegate: true },
+  ];
+  const resolved = await resolveWorkspaceWatcherOrchestrator({
+    watcher: { policy: { allowedHarnesses: ['mock'] } },
+    deps: {
+      listHarnessCatalog: async () => catalog,
+      listHarnessModels: async () => ({ favorites_configured: true, items: [{ id: 'cheap', roles: ['implement'] }] }),
+      mcpCapabilityProbe: () => ({ ok: true }),
+    },
+  });
+  assert.equal(resolved.ok, true, JSON.stringify(resolved));
+  assert.equal(resolved.harness, 'mock');
+  assert.deepEqual(resolved.modelSelection.excludedHarnesses, [
+    { harness: 'fresh-harness', reason: 'not_in_allowed_harnesses' },
+  ]);
 });
 
 runCase('orchestrator pair excludes reach the shared hard-gate validator', async () => {

@@ -1,0 +1,30 @@
+{
+  "description": "v5: auditJumpConfig absent → present with sshdConfigHash change and unchanged security fields → info only",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "sshd.auditJumpConfig",
+      "value": "present"
+    },
+    {
+      "op": "set",
+      "path": "authorizedKeys.auditJumpConfig",
+      "value": "present"
+    },
+    {
+      "op": "set",
+      "path": "sshd.sshdConfigHash",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "fires": [
+    "audit-jump-config-installed"
+  ],
+  "notFires": [
+    "sshd-config-changed"
+  ],
+  "severity": {
+    "audit-jump-config-installed": "info"
+  }
+}

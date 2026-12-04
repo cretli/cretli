@@ -1,10 +1,18 @@
-/** Recognize file references without changing web URLs or in-page anchors. */
+/** Recognize file references (including local file:// URIs) without changing web URLs or in-page anchors. */
 export function workspaceFilePath(href) {
-  const value = String(href || '').trim();
-  if (!value || /^(?:[a-z][a-z\d+.-]*:|\/\/|[?#])/i.test(value)) return null;
-  if (/^\/(?:api|uploads|dist)(?:\/|$)/.test(value)) return null;
+  let value = String(href || '').trim();
+  if (!value) return null;
+  const localFileMatch = value.match(/^file:\/\/(?:localhost)?(\/.*)$/i);
+  if (localFileMatch) {
+    value = localFileMatch[1];
+  } else if (/^(?:[a-z][a-z\d+.-]*:|\/\/|[?#])/i.test(value)) {
+    return null;
+  } else if (/^\/(?:api|uploads|dist)(?:\/|$)/.test(value)) {
+    return null;
+  }
   let decoded;
   try { decoded = decodeURIComponent(value.split(/[?#]/)[0]); } catch { return null; }
+  if (localFileMatch && /^\/[A-Za-z]:\//.test(decoded)) decoded = decoded.slice(1);
   decoded = decoded.replace(/:\d+(?::\d+)?$/, '');
   if (!decoded || /[\0\r\n\\]/.test(decoded)) return null;
   return decoded;

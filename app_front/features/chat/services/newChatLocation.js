@@ -11,6 +11,7 @@ import { buildNewChatRecency, sortLocationOptionsByRecency } from '../newChatRec
 import { newChatModalState } from '../state/newChatModalState.js';
 import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 import { chatHost } from './chatHost.js';
+import { resolveWorkspaceDefaultFolder } from '../newChatDefaultFolder.js';
 
 export const newChatLocationWorktrees = new Map();
 
@@ -34,9 +35,20 @@ export async function fetchNewChatLocationWorktrees(folder) {
   return request;
 }
 
-/** Default new-chat location: the current workspace folder with no worktree. */
+/**
+ * Default new-chat location: the current workspace folder with no worktree. When the modal
+ * targets another workspace than the header, it is that workspace's default folder, so a
+ * reset never pairs one project's file with another project's folder.
+ */
 export function resolveDefaultNewChatLocation() {
-  const folder = chatHost.getWorkspaceContextForChat()?.workspaceFolder || '';
+  const ctx = chatHost.getWorkspaceContextForChat();
+  const selectedFile = normalizeFolderForCompare(chatRuntime.selectedWorkspaceFile);
+  let folder = ctx?.workspaceFolder || '';
+  if (selectedFile && selectedFile !== normalizeFolderForCompare(ctx?.workspaceFile)) {
+    const workspace = (chatRuntime.workspaces || [])
+      .find((w) => normalizeFolderForCompare(w?.workspaceFile) === selectedFile);
+    folder = resolveWorkspaceDefaultFolder(workspace) || folder;
+  }
   return folder ? { folder, todoId: '' } : null;
 }
 

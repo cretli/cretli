@@ -1,5 +1,6 @@
 import * as api from '../../../core/api/index.js';
 import { t } from '../../../i18n/index.js';
+import { crConfirm } from '../../../lib/crDialogs.js';
 
 /** @typedef {import('../../../components/ui/cr-bar-button.js').CrBarButton} CrBarButton */
 /** @typedef {import('../../../components/ui/cr-bar-input.js').CrBarInput} CrBarInput */
@@ -322,7 +323,7 @@ export function initWidgetPanel(deps = {}) {
     deleteButton.variant = 'danger';
     deleteButton.textContent = t('common.delete');
     deleteButton.addEventListener('click', async () => {
-      if (!window.confirm(t('widgetPanel.deleteConfirm', { name: installation.name }))) return;
+      if (!(await crConfirm(t('widgetPanel.deleteConfirm', { name: installation.name }), { danger: true }))) return;
       await api.deleteWidgetInstallation(installation.id);
       await refresh();
     });

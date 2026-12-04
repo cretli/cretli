@@ -434,19 +434,34 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: 0.45rem;
 }
 
 .todo-row {
   --todo-level: 0;
+  position: relative;
   display: flex;
   align-items: stretch;
   gap: 0.15rem;
-  min-height: 2.25rem;
+  min-height: 2.5rem;
   margin-left: calc(var(--todo-level) * (1.5rem + 0.15rem));
   border: 1px solid var(--cr-border-subtle);
-  border-radius: var(--cr-radius-sm);
-  background: var(--cr-surface-translucent);
+  border-radius: var(--cr-radius-md, 6px);
+  background: var(--cr-surface-1, var(--cr-surface-translucent));
+  transition: border-color var(--cr-transition, 120ms ease), background var(--cr-transition, 120ms ease);
+
+  &:hover {
+    border-color: var(--cr-border-strong);
+    background: var(--cr-surface-raised);
+  }
+}
+
+.todo-row--idea .todo-item-status-icon {
+  color: var(--cr-text-muted);
+}
+
+.todo-row:has(.todo-row-mark[data-mark='blocked']) .todo-item-status-icon {
+  color: var(--cr-error);
 }
 
 .todo-row--dragging {
@@ -548,6 +563,23 @@
 
 .todo-row-toggle {
   flex: 0 0 1.5rem;
+  border-radius: var(--cr-radius-sm);
+  transition: color var(--cr-transition, 120ms ease), background var(--cr-transition, 120ms ease);
+
+  &:hover {
+    color: var(--cr-text);
+    background: var(--cr-hover);
+  }
+}
+
+.todo-row-menu {
+  border-radius: var(--cr-radius-sm);
+  transition: color var(--cr-transition, 120ms ease), background var(--cr-transition, 120ms ease);
+
+  &:hover {
+    color: var(--cr-text);
+    background: var(--cr-hover);
+  }
 }
 
 .todo-row-add:disabled {
@@ -560,8 +592,8 @@
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.2rem 0.35rem;
+  gap: 0.5rem;
+  padding: 0.45rem 0.4rem;
   text-align: left;
 }
 
@@ -569,7 +601,9 @@
   flex: 1;
   min-width: 0;
   font-size: var(--cr-font-size-md);
-  line-height: 1.3;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--cr-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -579,20 +613,31 @@
   flex: 1;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: 0.05rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
 }
 
 .todo-row-text .todo-row-title {
+  flex: 1 0 100%;
+}
+
+.todo-row-stage-host {
+  order: 2;
+  display: inline-flex;
+  align-items: center;
   flex: 0 0 auto;
 }
 
 .todo-row-meta {
+  order: 3;
+  flex: 1 1 8rem;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--cr-font-size-legacy-068);
-  line-height: 1.25;
+  font-size: var(--cr-font-size-xs);
+  line-height: 1.3;
   color: var(--cr-text-muted);
 }
 
@@ -617,8 +662,8 @@
 
 // Compact row variant: the step itself is the dot.
 .todo-row-stage-host .todo-stage-step {
-  width: 0.55rem;
-  height: 0.55rem;
+  width: 0.42rem;
+  height: 0.42rem;
   border-radius: 50%;
   background: var(--cr-border-strong);
 }
@@ -675,8 +720,8 @@
 }
 
 .todo-row-stage-host .todo-stage {
-  gap: 0.25rem;
-  margin-top: 0.1rem;
+  gap: 0.2rem;
+  margin-top: 0;
 }
 
 .chat-list-modal.todo-row-menu-panel {
@@ -761,12 +806,12 @@
   display: none;
 }
 
-.todo-review-detail {
+.todo-review-detail:not(.todo-overview-card) {
   margin: 0 0 var(--cr-space-3);
   padding: var(--cr-space-2) var(--cr-space-3);
-  border: 1px solid var(--cr-border-strong);
+  border: 1px solid var(--cr-border-subtle);
   border-radius: var(--cr-radius-md);
-  background: var(--cr-surface);
+  background: var(--cr-surface-2);
 }
 
 .todo-filter-count {
@@ -831,10 +876,6 @@
    * readable at that depth. */
   .todo-row {
     margin-left: calc(var(--todo-level) * 0.9rem);
-  }
-
-  .todo-row:not([data-level='0']) {
-    border-left: 2px solid var(--cr-border-strong);
   }
 
   .todo-row-add {

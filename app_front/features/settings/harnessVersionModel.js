@@ -258,7 +258,7 @@ export function renderHarnessVersionCardHtml(model, options) {
       parts.push(`<p class="harness-version-docker">${escapeHtml(dockerNote)}</p>`);
     }
     if (model.packages.length > 0) {
-      parts.push('<table class="harness-version-packages"><thead><tr>');
+      parts.push('<div class="harness-version-table-wrap"><table class="harness-version-packages"><thead><tr>');
       parts.push(`<th>${escapeHtml(t('harnessVersion.colPackage'))}</th>`);
       parts.push(`<th>${escapeHtml(t('harnessVersion.colInstalled'))}</th>`);
       parts.push(`<th>${escapeHtml(t('harnessVersion.colLatest'))}</th>`);
@@ -277,7 +277,7 @@ export function renderHarnessVersionCardHtml(model, options) {
         parts.push(`<td class="harness-version-notes${pkg.updateError ? ' is-error' : ''}">${escapeHtml(hint || '—')}</td>`);
         parts.push('</tr>');
       }
-      parts.push('</tbody></table>');
+      parts.push('</tbody></table></div>');
     } else {
       parts.push(`<p class="harness-version-empty">${escapeHtml(t('harnessVersion.noPackages'))}</p>`);
     }

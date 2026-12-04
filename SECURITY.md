@@ -60,9 +60,21 @@ Chromium itself — a Docker image that ships no browser binary, running as root
 means for an operator. It adds no guarantees and weakens nothing here: the Browser is
 still not a network boundary.
 
-- **Default-deny origins.** A workspace must explicitly allowlist each `http(s)://host`
-  before Chromium can reach it. `allowLocalhost` opens loopback only and
-  `allowPrivateNetwork` opens RFC1918/ULA literals only; neither implies the other.
+- **Manual controls and agent access.** An authenticated human using the Browser
+  panel can navigate to any HTTP(S) address, including LAN, localhost and Cretli,
+  without the agent URL policy or chat plan/ask restrictions. This is a server-derived
+  capability, never a request-body flag. Preview logins, agent logins, widgets and MCP
+  integrations cannot enable it. Manual tabs use native networking for redirects,
+  resources and WebSockets; a configured deployment proxy still applies. Manual browsing
+  never adds an origin to the agent allowlist. Before agent tools can inspect or drive
+  a manual document, `browser_open`/`browser_navigate` must replace it through the agent
+  policy, including for same-document URLs. Manual sockets are closed and diagnostic
+  buffers cleared on takeover. Authentication, workspace isolation and resource limits
+  still apply to the panel.
+- **Default-deny agent origins.** A workspace must explicitly allowlist each `http(s)://host`
+  before an agent can reach it. `allowLocalhost` opens loopback only and
+  `allowPrivateNetwork` opens RFC1918/ULA literals and lets allowlisted domains
+  initially resolve to RFC1918/ULA addresses; neither implies the other.
   Agent navigation can ask a live chat to allow a missing public origin. An
   allow-once answer lasts only for that Browser session; always allow saves the
   origin under the session's workspace key. Silence leaves the prompt pending
@@ -78,7 +90,13 @@ still not a network boundary.
   browser cannot reach the Cretli control plane through a reverse proxy unless an
   operator opens it explicitly. The only switch is the `allowSelfOrigin` debug opt-in
   (Settings → App → Storage → "Allow Browser to open Cretli's own origin (debug)"); it is
-  persisted per workspace and stays off unless someone turns it on deliberately. When
+  persisted per workspace and stays off unless someone turns it on deliberately.
+  An agent navigation that hits this block while the user has the chat open
+  raises an in-chat consent card instead: "allow in this chat" grants only that
+  chat's Browser session until it closes (in memory, never persisted, and only
+  with WebSocket routing), "always" sets the same `allowSelfOrigin` switch. The
+  card is raised only for origins the server itself lists as self, so it cannot
+  widen access to any other loopback or private address. When
   it is on, the Browser signs itself in with the in-memory local-login token, and that
   token is attached per request only toward Cretli's own-origin hops — it never leaves
   toward a third-party origin or a foreign redirect.
@@ -101,25 +119,21 @@ still not a network boundary.
   remembered. A later answer may rotate to another public address (CDN or round-robin
   DNS), but a move into a loopback, private, link-local or special range, or away from a
   host pinned to a local address, is refused as `dns-rebinding`. A public hostname that
-  resolves to a local address is refused the same way, even when allowlisted. Exception:
+  resolves to a local address is refused the same way, even when allowlisted, unless
+  `allowPrivateNetwork` is enabled and its initial answer is private (RFC1918/ULA).
+  That opt-in still rejects loopback answers and later address changes. Another exception:
   an allowlisted local-only name (a single label, or a reserved / non-delegated TLD such as
   `.loc`, `.test`, `.lan`, `.local`, `.internal`, `.home.arpa`) may resolve to loopback or
   the LAN, since no public DNS server can answer for it (e.g. `my-app.loc` in the hosts file).
 - **Residual risk.** Chromium resolves hostnames in its own network stack, so Node's policy
-  check and Chromium's connection are separate resolutions. Chromium is launched with a
-  default-deny `--host-resolver-rules` map (`MAP * ~NOTFOUND` plus validated IPv4 pins) as
-  defense in depth. On current Chromium the catch-all also blocks IP-literal connects, so
-  the resolver deny is stricter than a hostname-only map would suggest; this is still not a
-  hard IP-level guarantee. A configured upstream proxy is a separate channel:
-  `context.route()` cannot inspect traffic inside CONNECT/HTTPS tunnels. The main
-  route-invisible hole outside Cretli's separately guarded self hosts is a
-  resolver-pinned allowlisted hostname whose page opens a
-  WebSocket to a **different**, non-allowlisted port — the handshake never reaches
-  `route`, while the equivalent HTTP fetch is blocked. WebRTC uses
+  check and Chromium's connection are separate resolutions. Chromium gets validated IPv4
+  `--host-resolver-rules` pins as defense in depth. Shared manual/agent sessions omit the
+  process-wide DNS catch-all; HTTP and WebSocket routes enforce agent origin, address and
+  port policy per tab. A configured upstream proxy is a separate channel:
+  `context.route()` cannot inspect traffic inside CONNECT/HTTPS tunnels. WebRTC uses
   `--force-webrtc-ip-handling-policy=disable_non_proxied_udp` (no direct UDP candidates
   without a proxy; Cretli does not configure TURN/STUN), but a page can still use its own
-  TURN relay over TCP. WebSocket panel navigations and the always-blocked address list
-  cover other cases; do not treat the Browser as a network boundary.
+  TURN relay over TCP. Do not treat the Browser as a network boundary.
 - **Self-origin debug WebSockets.** `allowSelfOrigin` adds validated resolver pins
   or literal-address exceptions for Cretli's own hosts. Every WebSocket on those
   hosts is intercepted and checked against the current origin/port policy before
@@ -233,8 +247,9 @@ TCP, one port, Private and Domain profiles (never Public), `LocalSubnet`, and on
 rules recorded in the helper state are ever changed or removed. Each firewall rule
 needs a matching live rule spec and a per-rule identity token from the admin-only
 state file before it can be changed or removed. Standard rules store the token in
-`Description`; Hyper-V rules store it in their unique `Name`. An administrator or
-`SYSTEM` attacker is out of scope. Threat model, install and the manual Windows
+`Description`; Hyper-V rules store it in their unique `Name`. Accepting an
+Administrators-owned pipe (`S-1-5-32-544`) alongside `SYSTEM` assumes a trusted
+local administrator. An administrator or `SYSTEM` attacker is out of scope. Threat model, install and the manual Windows
 verification checklist: [docs/apps-and-ports.md](docs/apps-and-ports.md#windows-helper).
 
 The helper can be installed from Settings -> Connection -> Network

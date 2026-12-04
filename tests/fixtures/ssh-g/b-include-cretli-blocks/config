@@ -1,0 +1,4 @@
+Include ~/.ssh/config.d/cretli-0011223344556677
+
+Host *
+  ServerAliveInterval 30

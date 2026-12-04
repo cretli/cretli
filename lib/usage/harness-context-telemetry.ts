@@ -103,7 +103,7 @@ export function recordHarnessContextSample({ room, harness, event, dataDir, role
     role,
     model: typeof event.model === 'string' ? event.model : String(room.modelId || ''),
     contextEpoch: count(room._contextEpoch) ?? 0, observedAt,
-    source: event.source === 'codex-cli' || event.source === 'claude-sdk' ? event.source : 'harness-event',
+    source: ['codex-cli', 'claude-sdk', 'antigravity-cli', 'antigravity-acp'].includes(event.source) ? event.source : 'harness-event',
     provenance: event.estimated === true ? 'estimated' : 'reported',
     inputTokens, outputTokens: count(event.usage.outputTokens), totalTokens,
     reasoningTokens: count(event.usage.reasoningTokens),

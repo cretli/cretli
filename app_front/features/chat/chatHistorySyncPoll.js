@@ -228,6 +228,17 @@ export function notifyRecoveryPresenceChange(chat, previous, next) {
  *   rendered state changed (a new state or a missing one cleared to idle). Callers must
  *   read `.changed`, never the object as a boolean (an object is always truthy).
  */
+/**
+ * A shared agent-states read may have left before this caller asked: use the
+ * earlier of the two so a WS frame newer than the request still wins.
+ * @param {any} response
+ * @param {number} askedAt
+ */
+export function sharedRequestedAt(response, askedAt) {
+  const sentAt = Number(response?.requestedAt);
+  return Number.isFinite(sentAt) && sentAt > 0 ? Math.min(sentAt, askedAt) : askedAt;
+}
+
 export function applyAgentStatesToChats(chats, statesById, options = {}) {
   if (!statesById || typeof statesById !== 'object') return { changed: false, dirtyIds: [] };
   let changed = false;
@@ -621,7 +632,9 @@ async function runChatHistoryRevisionPollPass() {
       const requestedAt = Date.now();
       const stateResponse = await getChatAgentStates();
       if (stateResponse?.ok) {
-        const applied = applyAgentStatesToChats(chats, stateResponse.states, { requestedAt });
+        const applied = applyAgentStatesToChats(chats, stateResponse.states, {
+          requestedAt: sharedRequestedAt(stateResponse, requestedAt),
+        });
         if (applied.changed && typeof deps.onAgentStatesChange === 'function') {
           deps.onAgentStatesChange(applied.dirtyIds);
         }

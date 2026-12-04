@@ -18,14 +18,14 @@ import {
   upsertWorkspaceWatcher,
 } from '../lib/persist/workspace-watchers-persist.js';
 import { reportWorkspaceWatcherCycle } from '../lib/workspace-watcher-cycle.js';
-import { mutateWorktreeRegistry } from '../lib/persist/worktree-registry-persist.js';
+import { mutateWorktreeRegistry, readWorktreeRegistry } from '../lib/persist/worktree-registry-persist.js';
 import { listReadyTodoLeaves } from '../lib/todo-tree.js';
 import {
   buildTreeIntegrationWaitDecision,
   buildWorkspaceWatcherCycleClosePatch,
   resolveWorkspaceWatcherCycleCloseOutcome,
 } from '../lib/workspace-watcher-cycle-close.js';
-import { markTreeWorktreeLeafDone, resolveTreeWorktreeLeaf } from '../lib/workspace-watcher-integration.js';
+import { markTreeWorktreeLeafDone, prepareManualTodoIntegration, resolveTreeWorktreeLeaf } from '../lib/workspace-watcher-integration.js';
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-tree-wt-close-'));
 
@@ -196,4 +196,54 @@ test('report path: a tree-worktree leaf without a review PASS is still not close
   assert.notEqual(getTodoById(ctx.dataDir, ctx.cwd, ctx.leaf1.id).status, 'done');
   const watcher = getWorkspaceWatcher(ctx.cwd, { dataDir: ctx.dataDir });
   assert.ok(!watcher.decisions.some((d) => d.reason === 'waiting_for_tree_integration'));
+});
+
+test('root prepared, then leaf PASS closes done', async () => {
+  const ctx = setupTree();
+  startLeafCycle(ctx, 'passed');
+  // The root was prepared for integration while leaf 1 still ran (the field
+  // case: the shared tree record is `execution_closed` + integration `ready`).
+  mutateWorktreeRegistry((doc) => {
+    doc.items[ctx.root.id] = { ...doc.items[ctx.root.id], executionState: 'execution_closed', integrationState: 'ready' };
+    return doc;
+  }, { dataDir: ctx.dataDir });
+  const found = await resolveTreeWorktreeLeaf({ workspaceFolder: ctx.cwd, dataDir: ctx.dataDir, todoId: ctx.leaf1.id });
+  assert.equal(found?.rootId, ctx.root.id);
+  const result = await report(ctx);
+  assert.equal(result.closed, true, result.reason);
+  const items = loadTodosData(ctx.dataDir, ctx.cwd).items;
+  assert.equal(items.find((row) => row.id === ctx.leaf1.id).status, 'done');
+  const watcher = getWorkspaceWatcher(ctx.cwd, { dataDir: ctx.dataDir });
+  assert.equal(watcher.failures?.[ctx.leaf1.id], undefined, 'failure counter is cleared');
+  assert.ok(watcher.decisions.some((d) => d.reason === 'waiting_for_tree_integration'));
+  assert.ok(!watcher.decisions.some((d) => d.reason === 'cycle_incomplete'));
+});
+
+test('a closed tree record that is not awaiting integration does not hold the leaf', async () => {
+  const ctx = setupTree();
+  for (const integrationState of ['integrated', 'rejected', 'not_applicable']) {
+    mutateWorktreeRegistry((doc) => {
+      doc.items[ctx.root.id] = { ...doc.items[ctx.root.id], executionState: 'execution_closed', integrationState };
+      return doc;
+    }, { dataDir: ctx.dataDir });
+    assert.equal(await resolveTreeWorktreeLeaf({ workspaceFolder: ctx.cwd, dataDir: ctx.dataDir, todoId: ctx.leaf1.id }), null, integrationState);
+  }
+});
+
+test('the root cannot be prepared while a Watcher cycle still runs one of its leaves', async () => {
+  const ctx = setupTree();
+  startLeafCycle(ctx, 'passed');
+  for (const todoId of [ctx.leaf1.id, ctx.root.id]) {
+    const prepared = await prepareManualTodoIntegration({ todoId, workspaceFolder: ctx.cwd, dataDir: ctx.dataDir });
+    assert.equal(prepared.ok, false);
+    assert.equal(prepared.reason, 'busy');
+    assert.match(prepared.detail, /watcher_cycle_active/);
+  }
+  const record = readWorktreeRegistry({ dataDir: ctx.dataDir }).items[ctx.root.id];
+  assert.equal(record.executionState, 'active', 'the running cycle keeps its execution record');
+  assert.equal(getTodoById(ctx.dataDir, ctx.cwd, ctx.root.id).integration?.state, undefined);
+  // The leaf PASS then closes as done as usual.
+  const result = await report(ctx);
+  assert.equal(result.closed, true, result.reason);
+  assert.equal(getTodoById(ctx.dataDir, ctx.cwd, ctx.leaf1.id).status, 'done');
 });

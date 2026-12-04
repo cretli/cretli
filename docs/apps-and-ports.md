@@ -27,14 +27,16 @@ The response is the report object itself:
 | `platform` | `linux`, `wsl2`, `windows`, `macos`, or `unknown` |
 | `partial` | Boolean; true if any probe failed or is unsupported |
 | `reasons` | Array of `{ source, code, description }` strings; e.g. `interop` / `ENOENT` or `ETIMEDOUT` |
-| `availability` | Boolean fields: `listeners`, `portproxy`, `wslAddresses`, `wslConfig`, `interop`. False also means not applicable on this platform. |
+| `availability` | Boolean fields: `listeners`, `portproxy`, `wslAddresses`, `wslConfig`, `interop`, `excludedPorts`, `lanProfile`. False also means not applicable on this platform. |
 | `networkingMode` | `nat`, `mirrored`, `virtioproxy`, `none`, or null when unknown / not WSL |
 | `wslAddresses` | Array of current IP address strings from `hostname -I` |
 | `wslConfig` | Null if absent/unreadable/not applicable; otherwise object with optional `networkingMode` (string), `localhostForwarding` and `firewall` (boolean or null for invalid values) |
 | `listeners` | Array of `{ address: string, port: number, pid: number or null, command: string or null }` |
 | `portproxy` | Array of `{ listenAddress: string, listenPort: number, connectAddress: string, connectPort: number }` |
+| `excludedPorts` | WSL2 only: Windows-reserved TCP ranges, `{ start, end, administered }` |
+| `lanProfile` | WSL2 only: `{ category, interfaceAlias }` of the Windows network that owns `cretli.lanHost` (`category` is `Public`, `Private` or `DomainAuthenticated`), or null when unknown. Read with `Get-NetConnectionProfile` through `powershell.exe` (8 s bound), cached for 5 minutes and refreshed in the background; a `Public` result is read again after 20 seconds and awaited, so switching the network to Private shows on the next check. |
 | `cretli` | `{ lanHost: string or null, bind: string, lanExposed: boolean }`, using the existing LAN host, bind and auth configuration helpers |
-| `helper` | WSL2 only: status of the Windows helper, `{ state, installed, version, mode, rules }`. `state` is `ready` or the failure code that makes Cretli fall back to `manual` (`helper_missing`, `helper_busy`, `server_untrusted`, `no_user_session`, `timeout`, ...). Cached for 30 s. |
+| `helper` | WSL2 only: status of the Windows helper, `{ state, installed, version, mode, rules, scriptsCurrent?, outdatedScripts? }`. `state` is `ready` or the failure code that makes Cretli fall back to `manual` (`helper_missing`, `helper_busy`, `server_untrusted`, `no_user_session`, `wsl_interop_broken`, `timeout`, ...). Cached for 30 s. `version` is the helper protocol version (stays 1 across script changes). For an installed helper, `scriptsCurrent` compares the installed scripts (the helper directory next to the client, `C:\ProgramData\Cretli\netd` by default, read through `/mnt/<drive>`) with this checkout, ignoring CRLF and a BOM: `false` lists the differing files in `outdatedScripts` and Settings -> Network asks for a reinstall; `null` means they could not be read. |
 | `issues` | Array of `{ code, level, description, command, needsAdmin, needsWslRestart }`; level is `info`, `warning`, or `error`; command is a suggested command/template or null; flags are booleans |
 
 Linux listeners come from `ss -ltnpH`. If ownership is omitted, a best-effort
@@ -55,6 +57,12 @@ partial; they are not mistaken for empty, healthy Linux snapshots.
 
 ### Findings and suggestions
 
+- `wsl-interop-broken`: WSL2 cannot execute Windows binaries (`powershell.exe`,
+  `netsh.exe`) because the Linux `binfmt_misc` `WSLInterop` handler is missing
+  or disabled (common on WSL2 with `systemd=true` after a `binfmt` package
+  update). Reinstalling the Windows helper will not fix this; re-register the
+  handler in WSL and persist it under `/etc/binfmt.d/WSLInterop.conf` (or
+  restart WSL).
 - `dead-proxy`: a current local destination has no matching listener. Remove the
   obsolete forwarding rule or start the intended application.
 - `stale-wsl-address`: a NAT forwarding destination differs from all current WSL
@@ -64,6 +72,11 @@ partial; they are not mistaken for empty, healthy Linux snapshots.
   current WSL address. Review a forwarding rule bound to a specific Windows LAN
   address. This is a configuration heuristic, not an end-to-end reachability
   test; external routers, firewalls and other forwarding mechanisms are unknown.
+- `lan-profile-public`: the Windows network that owns the LAN host is Public. Every
+  firewall rule Cretli creates or suggests is scoped to the Private and Domain profiles,
+  so LAN devices are refused on every exposed port, although the rule exists and a probe
+  from this machine succeeds. The suggestion (`Set-NetConnectionProfile ... -NetworkCategory
+  Private`, elevated) is for a trusted network only; Cretli never widens its rules to Public.
 - `loopback-only`: informational finding for `127.0.0.1` / `::1` listeners.
 - `unsafe-debug-proxy`: a wildcard Windows forwarding rule exposes a known debug
   source or destination port (9222, 9229, 9230, 5858 or 6006). The suggestion removes that rule. Debug
@@ -76,8 +89,9 @@ partial; they are not mistaken for empty, healthy Linux snapshots.
   setting but stops all distributions and can interrupt Docker workloads.
 
 Unavailable probes suppress findings that need their evidence. Mirrored mode
-does not produce NAT missing-rule or migration suggestions. Firewall reachability
-is not tested, and the report does not claim that a port is reachable from LAN.
+does not produce NAT missing-rule or migration suggestions. Apart from the network
+category, firewall reachability is not tested, and the report does not claim that a
+port is reachable from LAN.
 For example, fixture addresses `192.0.2.2` (WSL) and `198.51.100.2` (Windows LAN)
 are documentation addresses, not values to use on a real host.
 
@@ -115,7 +129,7 @@ it started itself for that app.
 | `id` | 1-64 characters (letters, digits, `.`, `_`, `-`), unique in the file |
 | `name` | Display name |
 | `start` | Exactly one form: `{ "taskLabel": "<label from .vscode/tasks.json>" }`, `{ "command", "args"?, "cwd"?, "env"? }` or `{ "external": true }`. `cwd` is relative to the workspace folder, or an absolute path; at launch its real path must stay inside the workspace folder or one of its Git worktrees (`git worktree list`), so an app can run from a sibling worktree. `..` escapes and symlinks leaving those roots are rejected (`invalid-cwd`). Without `args`, `command` runs through the shell |
-| `ports[]` | `{ port (1-65535, unique across all apps), bind (default 127.0.0.1; an IP address, `localhost` or `*`), role: http|api|db|other (default other), healthPath? }`. `healthPath` must start with a single `/` (no whitespace, backslash or `#`). Health probes only connect to loopback (wildcards probe 127.0.0.1 / ::1) or to an address of a local network interface; anything else is skipped |
+| `ports[]` | `{ port (1-65535, unique across all apps), bind (default 127.0.0.1; an IP address, `localhost` or `*`), role: http|api|db|other (default other), healthPath?, expectCommand? }`. `expectCommand` is the process name expected on the port (for example `node`); when another process listens there, `app_status` and the Apps panel show the warning `unexpected-listener`. `port_expose` fills it in for the apps it registers. `healthPath` must start with a single `/` (no whitespace, backslash or `#`). Health probes only connect to loopback (wildcards probe 127.0.0.1 / ::1) or to an address of a local network interface; anything else is skipped |
 | `exposure` | `local` (default) or `lan`; the monitor warns when the real bind address contradicts it |
 | `autoStart` | Optional. Starts this non-external app once on Cretli boot; an unexpected exit also raises a notification |
 | `notes` | Optional free text |
@@ -269,7 +283,8 @@ lists the `DefaultInboundAction Allow` switch under `alternatives`, flagged
 
 Entries live in `data/port-exposures.json` (`store.port-exposures`):
 `{ port, backend, owner, createdBy, reason, createdAt, expiresAt, state }` with
-`owner` one of `user`, `chat:<id>`, `app:<id>`. States: `pending_manual`,
+`owner` one of `user`, `chat:<id>`, `app:<id>`, `operator:<clientId>` (an external MCP client in
+operator mode, see [Agents (MCP)](#agents-mcp)). States: `pending_manual`,
 `active`, `drift`, `close_pending`, `closed`. Closed entries are kept (last 100) with `closedAt`,
 `closedBy` and `closeReason`, so every close names its actor (`user`,
 `chat:<id>`, `system:ttl`, `system:app-stop:<id>`).
@@ -289,7 +304,15 @@ again refreshes the commands. Backends whose rules diagnostics cannot observe
 
 - The logged-in operator may close any ledger entry.
 - An agent context may close only `owner = chat:<its own id>` (`403 close-forbidden` otherwise).
+- An external MCP operator may close only `owner = operator:<its own client id>`.
 - An entry closes when its TTL elapses and when its owning app (`app:<id>`) stops or exits.
+- A close the backend fails (`502 close-failed`, for example a helper error) keeps the entry
+  open and managed. The entry records `closeFailures`, `closeFailingSince` and
+  `nextCloseAttemptAt`; the TTL sweep retries only once that time has passed, with the delay
+  doubling from 30 seconds up to 30 minutes. After five failures in a row the user gets one
+  notification (`port-close-stuck`) that the rule may still be open. A close requested by the
+  operator or an agent ignores the backoff. Any successful close, or a manual
+  `close_pending`, ends the streak.
 
 ### Reconcile
 
@@ -312,6 +335,25 @@ removes it.
 | `port-denylisted` | 403 | Port is on the denylist (default 9222, 9229, 9230, 5858, 5037, 2375, 2376) |
 | `port-out-of-range` | 403 | Outside the allowed range (default 3000-9999) |
 | `port-loopback-only` | 409 | The app listens only on 127.0.0.1; change its bind address |
+| `port-reserved-windows` | 409 | WSL2 only: the port is in a range Windows reserved (Hyper-V/WinNAT, `netsh int ipv4 show excludedportrange protocol=tcp`). A portproxy rule there is accepted, but Windows never listens, so the LAN gets a connection refusal. The answer carries `reservedRange` and `suggestedPort` |
+
+### LAN reachability probe (WSL2)
+
+A written rule is not proof that the LAN link works. After a WSL2 exposure (`wsl-nat`,
+`wsl-mirrored`) becomes `active`, Cretli opens a TCP connection to `<lanHost>:<port>` (up to three
+attempts, 500 ms apart) and stores the result on the ledger entry as
+`reachability: { state: reachable | unreachable | unknown, checkedAt, error? }`. The periodic
+reconcile pass and every `port_status` call probe again. While the state is `unreachable`,
+`port_expose` and `port_status` return no `lanUrl` and report `lanReason: "lan-unreachable"`, so an
+agent never hands out a dead link. The state is `unknown` (never `unreachable`) when there is no
+known LAN host (`error: "lan-host-unknown"`) or when nothing listens on the port inside WSL
+(`error: "not-listening"`): a refusal then says nothing about Windows. The probe starts on this
+machine, so the Windows inbound firewall never filters it: when the report's `lanProfile` is
+`Public`, a successful connection is recorded as `unreachable` with `error: "network-profile-public"`,
+and `port_expose` / `port_status` answer `lanReason: "lan-profile-public"` with `lanFixCommand`
+(also for a rule made outside Cretli). The ledger is written only
+when the outcome changes, so `checkedAt` is when the current outcome was first seen, and an entry
+that leaves `active` drops its result. Both tools also report `expiresInMinutes`.
 
 ### Policy
 
@@ -367,7 +409,7 @@ Cretli copies `scripts/windows/*` (scripts and `cretli-netd-rule-spec.json`) to 
 directory in the Windows `%TEMP%` (it does not run scripts from `\\wsl.localhost`), then runs
 `powershell.exe -NoProfile -NonInteractive -Command "$p = Start-Process powershell.exe -Verb RunAs -Wait -PassThru -ArgumentList ...; exit $p.ExitCode"`.
 The argument list is built on the server from a fixed allow list
-(`-NoProfile -ExecutionPolicy Bypass -File <staging>\install-cretli-netd.ps1 -Yes` plus
+(`-NoProfile -ExecutionPolicy Bypass -File <staging>\install-cretli-netd.ps1 -Pause -Yes` plus
 `-Reinstall` or `-Uninstall`). The UAC prompt appears on the Windows desktop; when the UI is
 open remotely the dialog warns that it must be approved on that PC.
 
@@ -376,6 +418,12 @@ Outcome states in the response (`state`): `success`; `cancelled` (exit code 1223
 the reason the installer wrote to `install-error.log` in the staging directory, or the
 last log line; a 5 minute timeout also gives `failed`); `busy` (HTTP 409, one run
 at a time); `unsupported` (HTTP 409, not WSL2). The staging directory is removed afterwards.
+
+**Progress.** The elevated window prints each step with a time stamp (`[08:30:01] (+3s) ...`),
+keeps itself open for 15 s after success and 120 s after a failure (`-Pause`; any key closes it),
+and appends the same lines to `install-progress.log` in the staging directory. While a run is in
+flight the Network settings card polls `GET /api/net-env/netd/install-progress` (no input; returns
+`{ installing, lines }` with the last 30 lines) and shows them under the "waiting" message.
 
 **Threat model.** The scripts come from this checkout, which the WSL user can write, so
 installing from the UI trusts them exactly as much as running them by hand as
@@ -441,7 +489,14 @@ Changing the trusted user needs `-Reinstall`; there is no shared secret in `data
   from the validated integer port. The range and the denylist are enforced here too,
   independent of the Cretli server; the built-in denylist cannot be configured away.
 - The target address comes from `wsl.exe -d <distro> hostname -I` run in the user's
-  session (`CreateProcessAsUser`), never from a client. Any session of the configured
+  session (`CreateProcessAsUser`), never from a client. `wsl.exe` started this way
+  sometimes stalls on its vsock, so it is tried twice (6 s, then 9 s). When both fail,
+  the connect address `state.json` already records is reused, but only while it lies in
+  the IPv4 subnet of a `vEthernet (WSL...)` adapter (audited as `fallback_known_target`);
+  otherwise the answer stays `wsl_unavailable`. The reply carries the `targetIp` the helper
+  used, and Cretli compares it with the WSL address it sees itself: a different one (a remembered
+  target after WSL got a new address) keeps the entry out of `active` with `lastError:
+  "wsl-ip-mismatch"`, and reconcile retries it. Any session of the configured
   user counts: the console, RDP, or one left disconnected. With that user not signed
   in the rules stay in place, and `expose` and `reconcile` answer `no_user_session`. Reconcile
   runs at logon (checked every 5 s until a session exists), then every 60 s.
@@ -468,7 +523,8 @@ Changing the trusted user needs `-Reinstall`; there is no shared secret in `data
 - Firewall rules: TCP, the port, `-Profile Private,Domain` (never Public),
   `-RemoteAddress LocalSubnet`; the same for the Hyper-V rule in mirrored mode.
 - Audit: `%ProgramData%\Cretli\netd\audit.log`, rotated at 256 KiB, plus a rate
-  limit of 60 requests per minute.
+  limit of 60 requests per minute. An unexpected exception answers the bare code
+  `internal`; its audit line adds the exception type, script line and a clipped message.
 
 ### Threat model
 
@@ -487,7 +543,9 @@ attack surface.
 - **Who the client talks to.** Before sending anything the client reads the owner of
   the pipe object from the same handle it will write to (`GetSecurityInfo`), which
   must be `S-1-5-18` or `S-1-5-32-544`; an ordinary user cannot create an object
-  with such an owner. That is the trust boundary. The server image
+  with such an owner. That is the trust boundary. Accepting an Administrators-owned pipe assumes a
+  trusted local administrator; a local administrator (or `SYSTEM`) attacker is outside
+  the threat model. The server image
   (`...\System32\WindowsPowerShell\v1.0\powershell.exe`) is checked as an extra
   hint only: it cannot tell this helper from another PowerShell running as SYSTEM, and an
   ordinary user usually may not open a SYSTEM process, so an unreadable image is ignored
@@ -532,7 +590,7 @@ same services as the REST routes, so policy, hard blocks and ownership are the s
 | `app_status` | read | Live state, port listeners, health and orphans; optional `id`, `refresh`. |
 | `app_start` / `app_stop` | agent mode | Start or stop a registry app (Cretli task runs only). There is no tool that ends a foreign process; [takeover](#takeover) is panel-only. |
 | `port_status { port }` | read | Listening, bind, exposure (owner, state, expiry), local and LAN URL, and `blockCode` if it cannot be exposed. Call it before quoting a LAN URL. |
-| `port_expose { port, ttl_ms?, reason? }` | agent mode | Exposes the port, owned by `chat:<id>`. |
+| `port_expose { port, ttl_ms?, reason?, register_app? }` | agent mode | Exposes the port, owned by `chat:<id>`. A port no app declares is added to the chat workspace's `.cretli/apps.json` as an external LAN app (`register_app: false` skips it). |
 | `port_close { port }` | agent mode | Closes an exposure; only exposures owned by the calling chat. |
 | `net_env` | read | Short summary of the diagnostics report. |
 
@@ -540,7 +598,14 @@ Refusals are returned as errors with a stable code in `structuredContent.error`:
 `port-denylisted`, `port-out-of-range`, `port-loopback-only` (the app listens only on
 `127.0.0.1`), `expose-denied-policy` (policy `never`), `expose-denied-user`,
 `expose-consent-timeout`, `consent-limit`, `close-forbidden` (not your exposure),
-`not-in-ledger`, `already-exposed`.
+`not-in-ledger`, `already-exposed` (a live exposure owned by someone else; the
+result carries its `exposure` owner, state and expiry).
+
+An open ledger entry that no longer serves anyone does not block the port: an
+entry past its TTL (for example because its close failed and the sweep keeps
+retrying) or in `drift` is superseded by a new `port_expose`. The old entry is
+kept in the history with `closeReason: "superseded"` and the result carries
+`superseded`. A live entry and a `close_pending` one are never taken over.
 
 ### Consent for `port_expose`
 
@@ -559,10 +624,29 @@ The exposure policy `agentMode` decides: `allow_in_range` exposes without asking
 4. Archiving a chat denies its cards and closes the exposures it owns; stopping an
    app or the TTL closes them as before.
 
+**External MCP operator.** A client in `operator` mode (docs/mcp/SETUP.md) has no calling
+chat. The host marks its session (never the tool arguments), so `port_expose`, `port_close`
+and `port_status` work for it with the owner `operator:<clientId>` and the same policy, hard
+blocks, TTL, card limit and one-shot grant. Its card is keyed `operator:<clientId>`, shown at
+the top of the **Apps** panel (naming the client) and announced by a `system` notification
+that links there; `port_close` closes only that client's exposures. Ledger `createdBy` /
+`closedBy` record `operator:<clientId>`.
+
+In a chat the card is the shared `consent` chat widget inside the chat history
+([chat-widgets.md](chat-widgets.md#consent-widget)): when the registry creates a chat card the
+server stores a server-only widget instance (`{ kind: 'port_expose', consent_id }`) and appends a
+`meta/chatWidget` history record, so the card appears in the stream while the tool waits, scrolls
+with the conversation and stays there after the answer or the timeout with the server-recorded
+outcome (`resolution`: decision, port, time), also after a reload. Nothing is docked above the
+send bar any more; a light "pending actions" shortcut there scrolls to a live card that is out of
+view. Operator cards (`operator:*`) have no chat and stay in the Apps panel (`cr-expose-consent`).
+
 Routes (login session required, `401` without it): `GET /api/port-exposures/consent?chatId=`
-lists the pending cards (also after a reconnect) and
+lists the pending cards (also after a reconnect; `?scope=operator` lists the operator cards) and
 `POST /api/port-exposures/consent/:id` with `{ chatId, decision: "once" | "deny" }`
-answers one (`404` for an unknown id). The live frame is `portExposeConsentChanged`.
+answers one (`404` for an unknown id); the chat widget answers through this same route. The live
+frame is `portExposeConsentChanged` (the Apps panel listens to it for operator cards); the chat
+widget follows `chatWidgetChanged`.
 The registry is `lib/port-exposure/expose-consent.js`; it mirrors the Browser
 navigation consent but shares no code with it.
 

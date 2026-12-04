@@ -24,6 +24,7 @@ import { adoptCreatedChat } from './chatCreation.js';
 import { processAgentOutput } from './chatTitlesOutput.js';
 import { forceReconnectChat } from './chatContextCompression.js';
 import { chatHost } from './chatHost.js';
+import { crAlert } from '../../../lib/crDialogs.js';
 
 /**
  * Persist an approved plan to the linked Todo when present.
@@ -86,7 +87,7 @@ export async function handleExecuteDelegationCommand(chat, extraInstructions) {
   });
   if (!result?.ok) {
     if (result?.code === 'plan_missing') {
-      alert(result.error || t('chat.delegationNoPlan'));
+      void crAlert(result.error || t('chat.delegationNoPlan'));
       return;
     }
     if (result?.code === 'plan_revision_conflict' || !saved.harness) {
@@ -97,7 +98,7 @@ export async function handleExecuteDelegationCommand(chat, extraInstructions) {
       });
       return;
     }
-    alert(result?.error || t('chat.delegationStartFailed'));
+    void crAlert(result?.error || t('chat.delegationStartFailed'));
     return;
   }
   if (result.chat?.id) {

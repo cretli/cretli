@@ -2,6 +2,7 @@
  * Browser plan-mode guard tests.
  */
 
+import './helpers/isolated-data-dir.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -35,6 +36,13 @@ test('unknown actions are rejected', () => {
   const decision = evaluateBrowserActionGuard({ action: 'browser_evaluate' });
   assert.equal(decision.allowed, false);
   assert.equal(decision.code, 'unknown-action');
+});
+
+test('trusted human controls remain available while agents plan or review', () => {
+  for (const mode of ['', 'plan', 'ask', 'review']) {
+    assert.equal(evaluateBrowserActionGuard({ action: 'navigate', mode, source: 'ui' }).allowed, true);
+    assert.equal(evaluateBrowserActionGuard({ action: 'navigate', mode, source: 'agent' }).allowed, false);
+  }
 });
 
 test('assertBrowserActionAllowed throws a 403-shaped error', () => {

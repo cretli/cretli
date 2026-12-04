@@ -239,11 +239,29 @@ test('cancel: declined confirm makes no request; stale answer is dropped', async
   await declined.actions.cancel();
   const { state, actions, switchTo } = createHarness({ activeBatch: batch, api: { cancelIntegrateBatch: () => slow.promise } });
   const pending = actions.cancel();
+  // The confirmation is an async modal; let it settle so the request is in flight.
+  await new Promise((resolve) => setImmediate(resolve));
   switchTo('/b');
   slow.resolve({ ok: true, batch: { id: 'b1', status: 'cancelling' } });
   await pending;
   assert.deepEqual(state.applied, []);
   assert.notEqual(lastStatus(state).msg, 'todo.batchCancelRequested');
+});
+
+test('cancel: switching views while the confirmation is open sends nothing', async () => {
+  const batch = { id: 'b1', status: 'running' };
+  const answer = deferred();
+  const { state, actions, switchTo } = createHarness({
+    activeBatch: batch,
+    confirm: () => answer.promise,
+    api: { cancelIntegrateBatch: () => assert.fail('no request after a view switch') },
+  });
+  const pending = actions.cancel();
+  switchTo('/b');
+  answer.resolve(true);
+  await pending;
+  assert.deepEqual(state.applied, []);
+  assert.deepEqual(state.statuses, []);
 });
 
 test('cancel: success applies the returned batch', async () => {

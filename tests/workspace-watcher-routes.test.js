@@ -104,6 +104,34 @@ runCase('GET returns an off default without creating a row', withApp(async (invo
   assert.equal(getWorkspaceWatcher(cwd, { dataDir }), null, 'a read must not persist a row');
 }));
 
+runCase('execution settings carry the worktree cleanup block and the janitor routes', withApp(async (invoke) => {
+  const view = await invoke('GET', '/api/execution-settings');
+  assert.equal(view.status, 200);
+  assert.deepEqual(view.body.effective.cleanup, { mode: 'apply', intervalMinutes: 30, maxRemovals: 20 });
+  assert.deepEqual(view.body.cleanupLimits.intervalMinutes, { min: 5, max: 1440 });
+  const bad = await invoke('PATCH', '/api/execution-settings', { body: { cleanup: { intervalMinutes: 3 } } });
+  assert.equal(bad.status, 400);
+  const saved = await invoke('PATCH', '/api/execution-settings', { body: { cleanup: { mode: 'dry-run', maxRemovals: 4 } } });
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  assert.deepEqual(saved.body.effective.cleanup, { mode: 'dry-run', intervalMinutes: 30, maxRemovals: 4 });
+  const status = await invoke('GET', '/api/execution-settings/janitor');
+  assert.equal(status.status, 200);
+  assert.equal(status.body.janitor.settings.mode, 'dry-run');
+  assert.equal(status.body.janitor.lastPass, null);
+  const run = await invoke('POST', '/api/execution-settings/janitor/run', { body: { dryRun: true } });
+  assert.equal(run.status, 202, JSON.stringify(run.body));
+  assert.equal(run.body.ok, true);
+  // The run is in the background; wait until it is no longer reported as running.
+  for (let i = 0; i < 50; i += 1) {
+    const poll = await invoke('GET', '/api/execution-settings/janitor');
+    if (!poll.body.janitor.running) break;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  const after = await invoke('GET', '/api/execution-settings/janitor');
+  assert.equal(after.body.janitor.running, false);
+  await invoke('PATCH', '/api/execution-settings', { body: { cleanup: { mode: '', maxRemovals: '' } } });
+}));
+
 runCase('GET only computes the worktree suggestion when asked', withApp(async (invoke) => {
   const plain = await invoke('GET', '/api/workspace-watcher');
   assert.equal(plain.body.executionSuggest, undefined, 'the live poll must not pay for git');

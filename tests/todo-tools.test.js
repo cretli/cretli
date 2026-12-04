@@ -2,6 +2,7 @@
  * MCP todo tools through both clients (in-process and remote HTTP), plus chat
  * history (`chats[]`) and id-prefix resolution.
  */
+import { ISOLATED_DATA_DIR as dataDir } from './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import './fixtures/fake-transport.js';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -10,9 +11,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { useChatsBackendFromEnv, registerChatsBackendTeardown } from './helpers/chats-backends.js';
 
-
-const dataDir = mkdtempSync(path.join(os.tmpdir(), 'cr-todo-tools-data-'));
-process.env.CRETLI_DATA_DIR = dataDir;
 
 await useChatsBackendFromEnv();
 const { addChatAsync, loadChatsAsync } = await import('../lib/persist/chats-persist.js');
@@ -37,10 +35,27 @@ function check(name, fn) {
   }
 }
 
+// todo_start re-picks server-side for a freshly created orchestrator chat; the
+// fake picker records each call and honours the preferred executor unless a
+// test overrides `fakeStartPick.impl`.
+const fakeStartPick = {
+  calls: [],
+  impl: null,
+};
 setBuiltinMcpRuntimeDeps({
   dataDir,
   workspaceDirForAgent: () => '',
   taskRuns: new Map(),
+  todoStartModelPick: async (args, context) => {
+    fakeStartPick.calls.push({ args, chatId: context?.session?.chatId });
+    if (typeof fakeStartPick.impl === 'function') return fakeStartPick.impl(args, context);
+    const preferred = args.prefer_models?.[0] || {};
+    return {
+      isError: false,
+      content: [{ type: 'text', text: 'pick' }],
+      structuredContent: { pick: { harness: preferred.harness, model: preferred.model, reason: 'pool member' }, pickId: `server-pick-${args.chat_id}` },
+    };
+  },
 });
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'cr-todo-tools-ws-'));
@@ -153,6 +168,153 @@ function handlersFor(client, chatId, workspaceFolder, harness) {
   });
 }
 
+{
+  // Reports af1be650 / 83a3c9b7 / 61aae3d6: a caller cannot know the id of the
+  // chat todo_start creates, so its pick_id must not gate a fresh chat.
+  const startTool = TODO_MCP_TOOLS.find((tool) => tool.name === 'todo_start');
+  const session = { workspaceFolder: wsInProcess, chatId: chatIp.id, harness: 'testfake', mode: 'agent' };
+  async function runStart({ reused = false, args = {}, todo = {}, delegation = { ok: true, delegation: { id: 'deleg-x' } } } = {}) {
+    let current = { id: 'todo-start-repick-0001', title: 'Repick', status: 'ready', updatedAt: '1', ...todo };
+    const starts = [];
+    const delegations = [];
+    const deleted = [];
+    fakeStartPick.calls = [];
+    const client = {
+      async listTodos() { return [current]; },
+      async startTodoAgent(input) {
+        starts.push(input);
+        const id = reused ? (current.chatId || 'linked-chat') : `fresh-chat-${starts.length}`;
+        current = { ...current, status: 'doing', chatId: id, updatedAt: '2' };
+        return { chat: { id }, reused, initialPrompt: 'start', todo: current };
+      },
+      async startDelegation(input) { delegations.push(input); return typeof delegation === 'function' ? delegation(input) : delegation; },
+      async updateTodo(patch) {
+        current = { ...current, status: patch.status ?? current.status, updatedAt: '3' };
+        if (patch.chatId !== undefined) current.chatId = patch.chatId || undefined;
+        return current;
+      },
+      async deleteChat(id) { deleted.push(id); return { ok: true }; },
+    };
+    let result;
+    let error;
+    try {
+      result = await startTool.handler({
+        todo_id: current.id, harness: 'testfake', model: 'testfake/test', idempotency_key: 'repick', ...args,
+      }, { client, session });
+    } catch (err) { error = err; }
+    return { result, error, starts, delegations, deleted, picks: fakeStartPick.calls.slice(), current };
+  }
+
+  const fresh = await runStart({ args: { pick_id: 'pick-for-other-chat' } });
+  check('todo_start on a fresh todo re-picks for the new chat instead of chat_mismatch', () => {
+    assert.equal(fresh.error, undefined);
+    assert.equal(fresh.picks.length, 1);
+    assert.equal(fresh.picks[0].args.chat_id, 'fresh-chat-1');
+    assert.equal(fresh.picks[0].chatId, 'fresh-chat-1');
+    assert.equal(fresh.picks[0].args.todo_id, 'todo-start-repick-0001');
+    assert.equal(fresh.picks[0].args.role, 'implement');
+    assert.deepEqual(fresh.picks[0].args.prefer_models, [{ harness: 'testfake', model: 'testfake/test' }]);
+    assert.equal(fresh.delegations.length, 1);
+    assert.equal(fresh.delegations[0].chatId, 'fresh-chat-1');
+    assert.equal(fresh.delegations[0].pickId, 'server-pick-fresh-chat-1');
+    assert.equal(fresh.delegations[0].harness, 'testfake');
+    assert.equal(fresh.delegations[0].model, 'testfake/test');
+    const pick = fresh.result.structuredContent.pick;
+    assert.equal(pick.source, 'server');
+    assert.equal(pick.reason, 'fresh_orchestrator_chat');
+    assert.equal(pick.caller_pick_id, 'pick-for-other-chat');
+    assert.equal(pick.requested_honoured, true);
+    assert.match(fresh.result.content[0].text, /server-side pick server-pick-fresh-chat-1/);
+  });
+
+  const deletedOrch = await runStart({ todo: { orchestratorChatId: 'deleted-orch', chatId: 'deleted-orch' }, args: { pick_id: 'pick-for-deleted-orch' } });
+  check('todo_start with a deleted orchestrator re-picks for the replacement chat', () => {
+    assert.equal(deletedOrch.error, undefined);
+    assert.equal(deletedOrch.delegations[0].chatId, 'fresh-chat-1');
+    assert.equal(deletedOrch.delegations[0].pickId, 'server-pick-fresh-chat-1');
+    assert.equal(deletedOrch.result.structuredContent.chat_reused, false);
+  });
+
+  const forced = await runStart({ todo: { chatId: 'linked-chat' }, args: { pick_id: 'pick-linked', force_new: true } });
+  check('todo_start force_new re-picks for the fresh chat', () => {
+    assert.equal(forced.error, undefined);
+    assert.equal(forced.starts[0].body.forceNew, true);
+    assert.equal(forced.picks.length, 1);
+    assert.equal(forced.delegations[0].pickId, 'server-pick-fresh-chat-1');
+  });
+
+  const omitted = await runStart({});
+  check('todo_start without pick_id picks server-side', () => {
+    assert.equal(omitted.error, undefined);
+    assert.equal(omitted.picks.length, 1);
+    assert.equal(omitted.delegations[0].pickId, 'server-pick-fresh-chat-1');
+    assert.equal(omitted.result.structuredContent.pick.caller_pick_id, null);
+  });
+
+  const omittedReused = await runStart({ reused: true, todo: { chatId: 'linked-chat' } });
+  check('todo_start without pick_id on a reused chat picks server-side for that chat', () => {
+    assert.equal(omittedReused.error, undefined);
+    assert.equal(omittedReused.picks[0].args.chat_id, 'linked-chat');
+    assert.equal(omittedReused.delegations[0].pickId, 'server-pick-linked-chat');
+    assert.equal(omittedReused.result.structuredContent.pick.reason, 'pick_id_omitted');
+  });
+
+  const reusedOwnPick = await runStart({ reused: true, todo: { chatId: 'linked-chat' }, args: { pick_id: 'caller-pick' } });
+  check('todo_start on a reused chat keeps the caller pick_id (no server re-pick)', () => {
+    assert.equal(reusedOwnPick.error, undefined);
+    assert.equal(reusedOwnPick.picks.length, 0);
+    assert.equal(reusedOwnPick.delegations[0].pickId, 'caller-pick');
+    assert.equal(reusedOwnPick.result.structuredContent.pick, undefined);
+  });
+
+  const reusedMismatch = await runStart({
+    reused: true,
+    todo: { chatId: 'linked-chat' },
+    args: { pick_id: 'foreign-pick' },
+    delegation: { ok: false, error: 'pick_id cannot back this start (chat_mismatch)' },
+  });
+  check('todo_start on a reused chat keeps chat_mismatch and names the chat to pick for', () => {
+    assert.ok(reusedMismatch.error);
+    assert.equal(reusedMismatch.error.code, 'CONFLICT');
+    assert.match(reusedMismatch.error.message, /chat_mismatch/);
+    assert.match(reusedMismatch.error.message, /chat_id=linked-chat/);
+    assert.equal(reusedMismatch.error.details?.chat_id, 'linked-chat');
+    assert.deepEqual(reusedMismatch.deleted, []);
+  });
+
+  fakeStartPick.impl = async () => ({
+    isError: false,
+    content: [{ type: 'text', text: 'pick' }],
+    structuredContent: { pick: { harness: 'claude', model: 'claude-sonnet', reason: 'pool degraded' }, pickId: 'server-pick-alt' },
+  });
+  const substituted = await runStart({ args: { pick_id: 'old' } });
+  check('todo_start uses the server pick and says so when the requested executor is not eligible', () => {
+    assert.equal(substituted.error, undefined);
+    assert.equal(substituted.delegations[0].harness, 'claude');
+    assert.equal(substituted.delegations[0].model, 'claude-sonnet');
+    assert.equal(substituted.delegations[0].pickId, 'server-pick-alt');
+    assert.equal(substituted.result.structuredContent.pick.requested_honoured, false);
+    assert.deepEqual(substituted.result.structuredContent.pick.used, { harness: 'claude', model: 'claude-sonnet' });
+    assert.match(substituted.result.content[0].text, /NOTE: requested testfake\/testfake\/test was not eligible/);
+  });
+
+  fakeStartPick.impl = async () => ({
+    isError: true,
+    content: [{ type: 'text', text: 'MODEL_UNAVAILABLE: no candidate' }],
+    structuredContent: { ok: false, code: 'MODEL_UNAVAILABLE', error: 'no candidate' },
+  });
+  const noPick = await runStart({});
+  check('todo_start rolls back the fresh chat when the server-side pick fails', () => {
+    assert.ok(noPick.error);
+    assert.equal(noPick.error.code, 'MODEL_UNAVAILABLE');
+    assert.match(noPick.error.message, /no candidate/);
+    assert.equal(noPick.delegations.length, 0);
+    assert.deepEqual(noPick.deleted, ['fresh-chat-1']);
+    assert.equal(noPick.current.status, 'ready');
+  });
+  fakeStartPick.impl = null;
+}
+
 const ipClient = createInProcessMcpClient({ harness: 'testfake', chatId: chatIp.id, workspaceFolder: wsInProcess });
 const ip = handlersFor(ipClient, chatIp.id, wsInProcess, 'testfake');
 
@@ -199,7 +361,16 @@ check('MCP todo_update accepts and persists priority', () => {
 });
 check('todo_update schema permits clearing priority with an empty string', () => {
   const updateTool = TODO_MCP_TOOLS.find((tool) => tool.name === 'todo_update');
-  assert.ok(updateTool.inputSchema.properties.patch.properties.priority.enum.includes(''));
+  const prioritySchema = updateTool.inputSchema.properties.patch.properties.priority;
+  assert.equal(prioritySchema.type, 'string');
+  assert.ok(!prioritySchema.enum?.includes(''), 'Gemini rejects empty enum entries');
+  const allowed = new RegExp(prioritySchema.pattern);
+  for (const value of ['', 'urgent', 'high', 'normal', 'low', 'background']) {
+    assert.ok(allowed.test(value), `Priority schema must accept ${JSON.stringify(value)}`);
+  }
+  for (const value of ['invalid', 'URGENT', 'urgent,high']) {
+    assert.ok(!allowed.test(value), `Priority schema must reject ${JSON.stringify(value)}`);
+  }
 });
 const priorityCleared = await ip.todo_update({ todo_id: perfCreated.structuredContent.item.id,
   expected_updated_at: priorityChanged.structuredContent.item.updated_at, patch: { priority: '' } });
@@ -207,6 +378,37 @@ check('MCP todo_update clears the persisted priority with an empty string', () =
   assert.equal(priorityCleared.isError, false);
   assert.equal(loadTodosData(dataDir, wsInProcess).items.find((row) => row.id === perfCreated.structuredContent.item.id).priority, undefined);
 });
+
+// Report 564522a7: an over-long plan used to be cut silently on save.
+const longPlanTodo = await ip.todo_create({ title: 'Long plan', body: 'Plan length limit', idempotency_key: 'long-plan-limit' });
+const longPlanRejected = await ip.todo_update({ todo_id: longPlanTodo.structuredContent.item.id,
+  expected_updated_at: longPlanTodo.structuredContent.item.updated_at, patch: { plan: { markdown: 'z'.repeat(32010) } } });
+check('MCP todo_update rejects plan.markdown over the limit with the limit and the length', () => {
+  assert.equal(longPlanRejected.isError, true);
+  assert.match(longPlanRejected.content[0].text, /VALIDATION_ERROR/);
+  assert.match(longPlanRejected.content[0].text, /32010 chars; the limit is 32000/);
+  assert.equal(loadTodosData(dataDir, wsInProcess).items.find((row) => row.id === longPlanTodo.structuredContent.item.id).plan, undefined);
+});
+{
+  const { WATCHER_MCP_TOOLS } = await import('../lib/mcp/builtin/watcher-tools.js');
+  const watcherUpdate = WATCHER_MCP_TOOLS.find((tool) => tool.name === 'watcher_update');
+  let forwarded = 0;
+  const client = { async workspaceWatcherUpdate() { forwarded += 1; return { ok: true }; } };
+  let error;
+  try {
+    await watcherUpdate.handler(
+      { action: 'save_plan', todo_id: 'whatever-0001', expected_updated_at: '1', plan_markdown: 'q'.repeat(40000) },
+      { client, session: { workspaceFolder: wsInProcess, chatId: chatIp.id, harness: 'testfake', mode: 'agent' } },
+    );
+  } catch (err) { error = err; }
+  check('MCP watcher_update save_plan rejects plan_markdown over the limit', () => {
+    assert.ok(error);
+    assert.equal(error.code, 'VALIDATION_ERROR');
+    assert.match(error.message, /40000 chars; the limit is 32000/);
+    assert.equal(error.details?.length, 40000);
+    assert.equal(forwarded, 0);
+  });
+}
 
 const ipShown = await ip.todo_show({ todo_id: ipId });
 check('in-process todo_show returns chats[] with the creator role', () => {
@@ -690,6 +892,36 @@ try {
       assert.equal(sc.max_depth, 1);
       assert.ok(sc.warning && sc.next_step);
       assert.doesNotMatch(r1.content[0].text, /^Started TODO/);
+    });
+    const runs = [];
+    const runClient = {
+      ...makeClient([]),
+      startTodoOrchestratorRun: async (input) => { runs.push(input); return { runId: 'run-1', accepted: true }; },
+    };
+    const r1b = await run(runClient, items[0].id);
+    check('todo_start tree root with max depth 1 sends the initial prompt as a depth-0 chat run', () => {
+      assert.equal(runs.length, 1);
+      assert.equal(runs[0].chatId, 'orch-chat');
+      assert.equal(runs[0].prompt, 'You orchestrate the entire subtree');
+      assert.equal(runs[0].requestId, `todo_start:${items[0].id}:k1`);
+      const sc = r1b.structuredContent;
+      assert.equal(sc.orchestrator, true);
+      assert.equal(sc.delegation, null);
+      assert.deepEqual(sc.run, { run_id: 'run-1', accepted: true, depth: 0 });
+      assert.equal(sc.depth, 0);
+      assert.equal(sc.warning, undefined);
+      assert.match(r1b.content[0].text, /^Started TODO/);
+    });
+    const busyClient = {
+      ...makeClient([]),
+      startTodoOrchestratorRun: async () => { throw Object.assign(new Error('busy'), { code: 'recipient_busy' }); },
+    };
+    const r1c = await run(busyClient, items[0].id);
+    check('todo_start tree root falls back to warning + next_step when the chat run cannot start', () => {
+      const sc = r1c.structuredContent;
+      assert.equal(sc.initial_prompt, 'You orchestrate the entire subtree');
+      assert.match(sc.warning, /recipient_busy/);
+      assert.ok(sc.next_step);
     });
     process.env.CRETLI_DELEGATION_MAX_DEPTH = '2';
     const calls2 = [];

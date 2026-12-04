@@ -1,0 +1,14 @@
+{
+  "description": "Older host-key-changed followed by ok → nothing",
+  "previous": [],
+  "current": [],
+  "collectorHistory": [
+    {
+      "result": "host-key-changed"
+    },
+    {
+      "result": "ok"
+    }
+  ],
+  "exact": []
+}

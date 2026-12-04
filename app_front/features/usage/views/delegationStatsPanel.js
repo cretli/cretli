@@ -62,7 +62,7 @@ export function renderDelegationStats(result) {
   const hasRows = delegationStatsViewState(payload) === 'ready';
   const lang = getCurrentLang();
   const metaEl = byId('delegation-stats-meta');
-  if (metaEl) metaEl.textContent = delegationStatsMetaText(payload, t);
+  if (metaEl) metaEl.textContent = delegationStatsMetaText(payload, t, lang);
   const head = byId('delegation-stats-head');
   if (head) renderUsage(head, renderDelegationStatsHeadView(t));
   const body = byId('delegation-stats-body');

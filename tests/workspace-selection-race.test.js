@@ -9,6 +9,7 @@ import {
   VIEW_CONTEXT_STATUS,
   createViewContextStore,
   hasExplicitWorkspace,
+  validateResourceAgainstContext,
 } from '../app_front/app/appShell/viewContext.js';
 import { buildSpaRoute, parseSpaRoute } from '../lib/spa-routes.js';
 import { readChatSource } from './helpers/chatSource.js';
@@ -59,6 +60,7 @@ function harness() {
     initDropdown: () => ({}),
     createWorkspaceSettings: () => ({}),
     readChatLocalBootCacheForColdStart: () => null,
+    paintSidebarWorkspaceMarker: () => {},
   });
   const source = fs.readFileSync(new URL('../app_front/app/appShell/workspaceContext.js', import.meta.url), 'utf8')
     .replace(/^import\b[\s\S]*?;\s*/gm, '').replace(/^export /gm, '');
@@ -97,8 +99,8 @@ test('opening a legacy acme chat scopes Scout writes to acme with a local-only s
 
 test('direct chat alignment shares the sidebar project and clone lookup', async () => {
   const source = readChatSource();
-  const alignment = source.slice(source.indexOf('function alignActiveWorkspaceWithChat('),
-    source.indexOf('\n/**\n * The user is looking at this chat'));
+  const alignment = source.slice(source.indexOf('function chatOwnershipRow('),
+    source.indexOf('\n/**\n * The user is looking at this chat')).replace(/^export /gm, '');
   const file = '/projects/acme.code-workspace';
   const catalog = [{ workspaceFile: file, workspaceDir: '/projects' }];
   let active = { workspaceFile: '/projects/other.code-workspace', workspaceFolder: '/other' };
@@ -129,6 +131,51 @@ test('direct chat alignment shares the sidebar project and clone lookup', async 
   context.alignActiveWorkspaceWithChat({ workspaceFile: file, workspaceFolder: '/projects' });
   await settle();
   assert.equal(switches[1].workspaceFolder, '/projects', 'explicit clone scope stays exact');
+});
+
+test('a legacy chat in the workspace-file directory does not conflict with the folder it aligned to', async () => {
+  // Regression: a chat saved with folder = directory of the .code-workspace
+  // file is aligned to the configured project folder. A later route restore
+  // re-selects it without byUser; the ownership check must compare the same
+  // effective folder, not the raw record, or it reports a false conflict.
+  const source = readChatSource();
+  const alignment = source.slice(source.indexOf('function chatOwnershipRow('),
+    source.indexOf('\n/**\n * The user is looking at this chat')).replace(/^export /gm, '');
+  const file = '/projects/acme.code-workspace';
+  const linked = {
+    context: { workspaceKey: 'k-acme', folderKey: 'f-acme' },
+    runtime: { workspaceFile: file, workspaceFolder: '/acme' },
+  };
+  const reports = [];
+  const context = vm.createContext({
+    resolveWorkspaceTargetForChat,
+    isEmbedWidgetMode: () => false,
+    // The tab currently shows another workspace, so alignment reaches the check.
+    getWorkspaceContextForChat: () => ({ workspaceFile: '/projects/other.code-workspace', workspaceFolder: '/other' }),
+    chatShell: {
+      listWorkspaceContextsForChat: () => [{ workspaceFile: file, workspaceDir: '/projects' }],
+      getPreferredWorkspaceFolderForChat: () => '/acme',
+      workspaceRefreshPreserveDepth: 0,
+    },
+    reportViewContextResourceConflict: (kind, row) => {
+      const result = validateResourceAgainstContext(kind, row, linked);
+      reports.push(result);
+      return result;
+    },
+    applyVoiceWorkspaceSwitch: () => Promise.resolve(true),
+  });
+  vm.runInContext(alignment, context);
+  const legacy = { id: 'c1', workspaceFile: file, workspaceFolder: '/projects' };
+  assert.equal(validateResourceAgainstContext('chat', legacy, linked).ok, false,
+    'the raw record alone would conflict');
+  const row = context.chatOwnershipRow(legacy);
+  assert.equal(row.workspaceFolder, '/acme');
+  assert.equal(validateResourceAgainstContext('chat', row, linked).ok, true);
+  context.alignActiveWorkspaceWithChat(legacy);
+  assert.deepEqual(reports.map((r) => r.ok), [true]);
+  // A chat that really lives in another workspace still conflicts.
+  const foreign = { id: 'c2', workspaceFile: '/projects/other.code-workspace', workspaceFolder: '/other' };
+  assert.equal(validateResourceAgainstContext('chat', context.chatOwnershipRow(foreign), linked).ok, false);
 });
 
 test('opening a watcher scopes Todo immediately and keeps its explicit folder despite a stale catalog', async () => {

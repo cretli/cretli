@@ -1,5 +1,6 @@
 import { t } from '../../i18n/index.js';
-import { openSdkImageLightbox } from '../chat/history/services/inlineImages.js';
+import { classifyFile } from '../../lib/filePreview/fileTypes.js';
+import { filePathToUploadRef, openSdkImageLightbox } from '../chat/history/services/inlineImages.js';
 
 /**
  * Replaces the element's content with a decorative Material Design icon (no HTML parsing).
@@ -98,13 +99,34 @@ export function createSendBarAttachments(options) {
       item.className = 'send-keys-attachment-item';
       if (attachment.kind === 'page-selection') item.classList.add('is-page-selection');
       if (attachment.kind === 'video') item.classList.add('is-video');
+      if (attachment.kind === 'file') item.classList.add('is-file');
       if (attachment.uploading) item.classList.add('is-uploading');
 
       const thumb = document.createElement('div');
       thumb.className = 'send-keys-attachment-thumb';
+      let openPreview = null;
+
       if (attachment.kind === 'page-selection') {
         setIcon(thumb, 'mdi-cursor-default-click');
         thumb.title = attachment.label || t('sendBar.pageElement');
+      } else if (attachment.kind === 'file') {
+        const meta = classifyFile(attachment.name || attachment.path);
+        setIcon(thumb, meta.icon);
+        if (!attachment.uploading || attachment.file instanceof File) {
+          openPreview = () => {
+            const upload = filePathToUploadRef(attachment.path);
+            void import('../../lib/filePreview/filePreviewModal.js').then(({ openUploadedFilePreview }) => {
+              void openUploadedFilePreview({
+                file: attachment.file || null,
+                href: upload?.href || '',
+                filename: upload?.filename || attachment.name || '',
+                source: attachment.path || attachment.name || '',
+                name: attachment.name || '',
+                onOpenImage: openSdkImageLightbox,
+              });
+            });
+          };
+        }
       } else if (attachment.kind === 'video') {
         if (attachment.previewUrl) {
           const frame = document.createElement('video');
@@ -121,18 +143,33 @@ export function createSendBarAttachments(options) {
         } else {
           setIcon(thumb, 'mdi-video');
         }
-        thumb.title = attachment.name || attachment.path;
+        if (!attachment.uploading || attachment.file instanceof File || attachment.previewUrl) {
+          openPreview = () => {
+            const upload = filePathToUploadRef(attachment.path);
+            void import('../../lib/filePreview/filePreviewModal.js').then(({ openUploadedFilePreview }) => {
+              void openUploadedFilePreview({
+                file: attachment.file || null,
+                href: upload?.href || '',
+                filename: upload?.filename || attachment.name || '',
+                source: attachment.path || attachment.name || '',
+                name: attachment.name || t('sendBar.videoLabel'),
+                onOpenImage: openSdkImageLightbox,
+              });
+            });
+          };
+        }
       } else if (attachment.previewUrl) {
         thumb.style.backgroundImage = `url("${attachment.previewUrl}")`;
-        if (!attachment.uploading) {
-          thumb.classList.add('is-previewable');
-          thumb.addEventListener('click', () => openSdkImageLightbox(attachment.previewUrl, attachment.name || ''));
+        if (!attachment.uploading || attachment.previewUrl) {
+          openPreview = () => openSdkImageLightbox(attachment.previewUrl, attachment.name || '');
         }
       } else {
         thumb.textContent = 'IMG';
       }
-      if (attachment.kind !== 'page-selection' && attachment.kind !== 'video') {
-        thumb.title = attachment.path;
+
+      if (attachment.kind !== 'page-selection') {
+        const displayTitle = attachment.name || attachment.path || '';
+        thumb.title = openPreview ? t('filePreview.openFileOf', { name: displayTitle }) : displayTitle;
       }
       if (attachment.uploading) {
         const spinner = document.createElement('div');
@@ -140,11 +177,29 @@ export function createSendBarAttachments(options) {
         thumb.appendChild(spinner);
       }
       item.appendChild(thumb);
-      if (attachment.kind === 'page-selection' || attachment.kind === 'video') {
+      if (attachment.kind === 'page-selection' || attachment.kind === 'video' || attachment.kind === 'file') {
         const label = document.createElement('span');
         label.className = 'send-keys-attachment-page-label';
-        label.textContent = attachment.kind === 'video' ? (attachment.name || t('sendBar.videoLabel')) : (attachment.label || t('sendBar.pageElement'));
+        label.textContent = attachment.kind !== 'page-selection' ? (attachment.name || t('sendBar.videoLabel')) : (attachment.label || t('sendBar.pageElement'));
         item.appendChild(label);
+      }
+
+      if (openPreview) {
+        item.classList.add('is-previewable');
+        thumb.classList.add('is-previewable');
+        item.tabIndex = 0;
+        item.setAttribute('role', 'button');
+        item.setAttribute('aria-label', t('filePreview.openFileOf', { name: attachment.name || attachment.path || '' }));
+        item.addEventListener('click', (event) => {
+          if (event.target instanceof Element && event.target.closest('.send-keys-attachment-remove')) return;
+          openPreview();
+        });
+        item.addEventListener('keydown', (event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          if (event.target instanceof Element && event.target.closest('.send-keys-attachment-remove')) return;
+          event.preventDefault();
+          openPreview();
+        });
       }
 
       const removeBtn = document.createElement('button');
@@ -154,7 +209,10 @@ export function createSendBarAttachments(options) {
       removeBtn.title = t('sendBar.removeAttachment');
       setIcon(removeBtn, 'mdi-close');
       removeBtn.disabled = !!attachment.uploading;
-      removeBtn.addEventListener('click', () => removePendingAttachment(attachment.id));
+      removeBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        removePendingAttachment(attachment.id);
+      });
       item.appendChild(removeBtn);
       attachmentsBar.appendChild(item);
     });
@@ -185,7 +243,7 @@ export function createSendBarAttachments(options) {
     return attachment?.context || null;
   }
 
-  function addUploadingAttachment(previewUrl = '', name = 'uploading', kind = 'image') {
+  function addUploadingAttachment(previewUrl = '', name = 'uploading', kind = 'image', file = null) {
     attachmentIdSeq += 1;
     const id = 'att-' + attachmentIdSeq;
     pendingAttachments.push({
@@ -194,6 +252,7 @@ export function createSendBarAttachments(options) {
       path: '',
       name,
       previewUrl,
+      file: file instanceof File ? file : null,
       uploading: true,
     });
     renderAttachmentsBar();
@@ -205,7 +264,8 @@ export function createSendBarAttachments(options) {
     if (!attachment) return;
     attachment.path = path || '';
     attachment.name = file?.name || basenameFromPath(path || '');
-    if (!attachment.previewUrl && file instanceof File) {
+    if (file instanceof File) attachment.file = file;
+    if (!attachment.previewUrl && attachment.kind !== 'file' && file instanceof File) {
       attachment.previewUrl = URL.createObjectURL(file);
     }
     attachment.uploading = false;
@@ -215,7 +275,7 @@ export function createSendBarAttachments(options) {
   function getAttachmentSuffix() {
     return pendingAttachments
       .filter((attachment) => !!attachment.path)
-      .map((attachment) => (attachment.kind === 'video' ? '[Video: ' : '[Screenshot: ') + attachment.path + ']')
+      .map((attachment) => (attachment.kind === 'video' ? '[Video: ' : attachment.kind === 'file' ? '[File: ' : '[Screenshot: ') + attachment.path + ']')
       .join('\n');
   }
 

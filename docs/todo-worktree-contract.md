@@ -701,6 +701,97 @@ worktree.
 - A missing worktree is reported; it is never silently recreated over an
   existing branch/directory.
 
+### 11.1 Automatic cleanup (worktree janitor) — SETTLED
+
+The server runs a janitor (`lib/worktree-janitor.js`). It first checks 5
+minutes after start and then every 5 minutes for the workspaces whose own
+interval has elapsed. Each workspace configures it in Settings -> Execution ->
+Worktree cleanup (the `cleanup` block of the execution settings): mode `apply`
+(default), `dry-run` or `off`, an interval of 5-1440 minutes (default 30) and
+at most 1-200 removed directories per run (default 20). The settings are read on
+every check, so a change needs no restart. The panel shows the last run (kept in
+`data/worktree-janitor-state.json`), its candidates and the next run. **Preview
+(dry run)** and **Run now** start a run for that workspace in the background
+with the saved settings (unsaved edits disable them). A preview, or a run cut
+short by the integration lock, does not move the schedule. The janitor
+calls `cleanupWorktrees` in `strict` mode for every workspace that still has
+live registry records:
+
+- Only todos that exist, are `done` and carry current integration evidence
+  (`integrated`, or confirmed `no_code_changes`) qualify. A sticky
+  `integrationState = integrated` on a reopened todo is not enough. Rejected
+  results stay for an explicit human cleanup. A failed todo read skips the
+  workspace.
+- A worktree is busy, and kept, while a chat linked to its record, any chat
+  whose `executionFolder` is inside it or whose todo is the record's, or an
+  active delegation targeting it or its todo has a live or unknown run.
+- Tree worktrees are kept while a descendant todo is open or a leaf worktree
+  of the tree is still live.
+- An execution left `active` after its todo finished is closed (under the
+  registry lock, after a fresh liveness check) once both the record and the
+  todo have been quiet for an hour, then the worktree is removed.
+- A dirty worktree is removed only when its integration evidence is current
+  and its whole diff against the frozen base (commits, edits, untracked
+  files) reverse-applies cleanly to the workspace checkout. That check is
+  repeated right before removal. The verified patch is first written to
+  `data/worktree-results/_carry/`, where carry patches are kept 7 days per file.
+  Ignored files (local `.env`, build output) are not part of that check.
+- When the workspace moved on after the integration, the diff no longer
+  reverse-applies. Such a dirty worktree is still removed (reason
+  `integrated_unchanged`) when it is byte-for-byte the result that was
+  integrated: the todo holds current integration evidence, and the sha256 of
+  its full diff against the frozen base (collected exactly like the
+  integration result) equals `patchSha256` of the result of the integrated
+  cycle (`integration.cycleId`) on the same base. Any later edit, deletion or
+  commit changes the hash and keeps the worktree. Both this check and the
+  containment check also refuse a worktree whose index holds a staged version
+  of a file that differs from the file on disk, since the diff cannot carry it.
+  Neither check sees git-ignored files, the agent-secret paths the collector
+  leaves out of every result (`.env*`, `.mcp.json`, local agent settings) or
+  edits inside a submodule; those are removed with the worktree. The workspace may have
+  reverted or rewritten that work since, so the patch is kept longer, in
+  `data/worktree-results/_carry/long/` for 30 days per file, and the check is
+  repeated right before removal like the containment check.
+- When neither check holds (for example a result recorded by an older diff
+  collector, or a merge that rewrote the patch), a dirty worktree is still
+  removed (reason `integrated_in_target`) when every change is already in the
+  commit the integration landed in. The current evidence must name
+  `targetCommit` and `targetBranch`. The commit must exist in the workspace
+  repository and be an ancestor of that local branch. A worktree branch (this
+  todo's, its tree's or another one with the same prefix) does not count,
+  because those are deleted with their trees. A branch rewritten after that
+  check can still let the commit be garbage-collected, and then the carry patch
+  is the only copy. For every path changed against the frozen base (commits,
+  edits, deletions, untracked files) the blob git would store for the file on
+  disk must equal a regular-file blob at that commit with the same executable
+  bit (when `core.fileMode` is on), and a deleted path must be absent there.
+  Symlinks, directories, nested repositories, paths that cannot be read and
+  names `hash-object --stdin-paths` would rewrite (a leading `"`, a CR) are
+  refused, as is a staged version that differs from the file on disk. Like the
+  other checks it does not see git-ignored files, files marked
+  `skip-worktree`/`assume-unchanged` or edits inside a submodule its
+  configuration ignores; those are removed with the worktree. The full diff
+  is kept in `data/worktree-results/_carry/long/` for 30 days, its hash (with
+  the target commit) pins the state, and the check is repeated with a freshly
+  read todo right before removal. A process outside Cretli that writes to
+  the directory between that re-check and the forced removal is not detected;
+  the same holds for the other two rules.
+- Right before a directory is removed the janitor re-reads the todo and the
+  record, re-classifies them and rebuilds the busy check from fresh chat and
+  delegation sources. A failed read counts as busy. Inside the registry lock
+  that `removeWorktree` holds, the check also reads the in-process chat index
+  and the active delegations again. A Watcher cycle start marks the record
+  `preparing`/`active` under the same lock, and `removeWorktree` refuses that.
+  A chat attached to the worktree by hand does not change the record. The
+  busy check sees it through its `executionFolder` and `todoId`.
+- The integration lock is re-checked before every worktree. A run removes at
+  most the configured number of directories. Records whose directory is
+  already gone are only marked cleaned. Branches are never deleted.
+- `CRETLI_WORKTREE_JANITOR=0` disables the janitor on the whole server and
+  `=dry-run` caps every workspace at a dry run, whatever the settings say.
+  Runs with candidates are logged as `worktree-janitor-swept` in the
+  delegation log.
+
 ## 12. Worked scenarios
 
 These walk the contract through the two cases required by the leaf's

@@ -59,8 +59,9 @@ body[data-sidebar-mode="settings"] {
 #sidebar-settings-body, #sidebar-settings-search { display: none; }
 body[data-sidebar-mode="settings"] {
   #app-sidebar > .sidebar-body,
-  #sidebar-search, #sidebar-filter-btn, #sidebar-view-modes, #sidebar-workspace-bar { display: none !important; }
-  #sidebar-settings-search { display: inline-block; min-width: 0; flex: 1; }
+  #sidebar-search, #sidebar-filter-btn, #sidebar-view-modes, #sidebar-mode-bar, #sidebar-workspace-bar { display: none !important; }
+  .sidebar-resource-body, #sidebar-docs-body, #sidebar-search-row, #sidebar-search-btn, #sidebar-docs-refresh { display: none; }
+  #sidebar-settings-search { display: block; width: auto; min-width: 0; flex: 0 0 auto; margin: var(--cr-space-2) var(--cr-space-2) 0; }
   #sidebar-settings-body { display: block; flex: 1; min-height: 0; overflow: auto; }
   #settings-panel.active { grid-template-columns: minmax(0, 1fr); }
   #settings-panel .settings-content { display: flex; }
@@ -69,7 +70,6 @@ body[data-sidebar-mode="settings"] {
     border: 0; padding: 0; pointer-events: none;
   }
   #settings-panel .settings-nav { display: none; }
-  #header-settings-btn.is-active { background: var(--cr-primary); color: var(--cr-text); }
 }
 #sidebar-settings-tree[hidden] { display: none; }
 // The settings tree mirrors the sidebar chat views: each group is an

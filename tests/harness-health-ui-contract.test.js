@@ -71,7 +71,7 @@ test('card controller is lazy, cached and accessible', () => {
   assert.match(cardSource, /getHarnessHealth\(\{ from, to, fresh \}\)/);
   assert.match(cardSource, /toggle\.setAttribute\('aria-expanded'/);
   assert.match(cardSource, /aria-controls/);
-  assert.match(cardSource, /window\.confirm\(t\('harnessHealth\.unlockConfirm'/);
+  assert.match(cardSource, /crConfirm\(t\('harnessHealth\.unlockConfirm'/);
   assert.match(cardSource, /clearHarnessUsageLimit\(record\.harnessId, \{ model \}\)/);
   assert.match(cardSource, /data-role="notice"/);
 });

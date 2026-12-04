@@ -23,10 +23,10 @@
 
 .todo-usage-state {
   margin: 0;
-  padding: 0.5rem 0.65rem;
+  padding: 0.55rem 0.7rem;
   border: 1px solid var(--cr-border-subtle);
-  border-radius: var(--cr-radius-sm);
-  background: var(--cr-surface);
+  border-radius: var(--cr-radius-md);
+  background: var(--cr-surface-2);
   color: var(--cr-text-muted);
 }
 
@@ -56,10 +56,10 @@
 
 .todo-usage-tile {
   min-width: 0;
-  padding: 0.45rem 0.6rem;
+  padding: 0.55rem 0.7rem;
   border: 1px solid var(--cr-border-subtle);
-  border-radius: var(--cr-radius-sm);
-  background: var(--cr-surface);
+  border-radius: var(--cr-radius-md);
+  background: var(--cr-surface-2);
 }
 
 .todo-usage-tile dt {

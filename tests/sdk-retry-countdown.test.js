@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { runRichViewScenario } from './helpers/rich-view-chromium.js';
+
+test('retry countdown updates in place, restores once and clears when cancelled (Chromium)', { timeout: 60000 }, async () => {
+  const { result, pageErrors } = await runRichViewScenario(async ({ viewUrl }) => {
+    const { createSdkRichView } = await import(viewUrl);
+    const mount = document.getElementById('mount');
+    const rich = createSdkRichView({ id: 'retry-test' }, mount, { appendPlain() {} });
+    const retry = { reason: 'capacity', retryAt: Date.now() + 3000, attempt: 2, maxAttempts: 3 };
+    rich.syncRetry(retry);
+    rich.syncRetry(retry);
+    const element = mount.querySelector('cr-sdk-retry');
+    await element.updateComplete;
+    const initial = element.shadowRoot.textContent;
+    const originalNow = Date.now;
+    Date.now = () => retry.retryAt - 1000;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await element.updateComplete;
+    const later = element.shadowRoot.textContent;
+    Date.now = () => retry.retryAt + 1000;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await element.updateComplete;
+    const starting = element.shadowRoot.textContent;
+    Date.now = originalNow;
+    const count = mount.querySelectorAll('cr-sdk-retry').length;
+    rich.syncRetry(null);
+    const cleared = mount.querySelectorAll('cr-sdk-retry').length;
+    rich.syncRetry({ ...retry, retryAt: Date.now() + 5000 });
+    const restored = mount.querySelectorAll('cr-sdk-retry').length;
+    rich.destroy();
+    return { initial, later, starting, count, cleared, restored, destroyed: mount.childElementCount };
+  });
+  assert.deepEqual(pageErrors, []);
+  assert.match(result.initial, /3s.*2\/3/);
+  assert.match(result.later, /1s.*2\/3/);
+  assert.match(result.starting, /Retrying/);
+  assert.equal(result.count, 1);
+  assert.equal(result.cleared, 0);
+  assert.equal(result.restored, 1);
+  assert.equal(result.destroyed, 0);
+});

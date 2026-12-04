@@ -1,8 +1,10 @@
 import { matchesSidebarSearch } from '../sidebarSearch.js';
 import { collectActiveChatChain, filterChatsByWorktree, filterChatsToLive, chatWorktreeTodoId } from '../sidebarOnlyActiveFilter.js';
 import { readSidebarFavoritesFirstFlag, readSidebarOnlyFavoritesFlag, readSidebarSortMode, filterChatsToFavorites } from '../sidebarListSort.js';
+import { readSidebarHideWatcherChatsFlag, filterChatsExcludingWatcher } from '../sidebarWatcherChat.js';
+import { readSidebarHideDelegationSubchatsFlag, filterChatsExcludingDelegationSubchats } from '../sidebarHideSubagents.js';
 import { listCloneFoldersForWorkspaceFile, chatBelongsToWorkspaceGroup, findWorkspaceForFolder } from '../workspaceChatMatch.js';
-import { sortChatsByOpened } from '../sidebarOpenedOrder.js';
+import { readViewMode } from '../state/sidebarPersistence.js';
 
 /** Search and workspace scoping for the sidebar list. */
 export function createSidebarSearchService({
@@ -20,6 +22,8 @@ export function createSidebarSearchService({
   normalizePath,
   isFavorite = (/** @type {string} */ _id) => false,
   readChatOrder = () => /** @type {string[]} */ ([]),
+  getActiveWorkspaceFolder = () => '',
+  readSidebarOnlyActiveWorkspaceFlag = () => false,
 }) {
   let query = '';
   /** Filter/sort runs, exposed for memo tests. */
@@ -69,9 +73,12 @@ export function createSidebarSearchService({
     return ['live', getActiveChatId() || '', ...ids].join('\u0001');
   }
 
-  /** Sort mode + favorites-only flag; part of every memo key the order or membership depends on. */
+  /** Sort mode + favorites-only + hide-watcher flags; part of every memo key the order or membership depends on. */
   function listPrefsKey() {
-    return readSidebarSortMode() + (readSidebarFavoritesFirstFlag() ? '' : '-nofav') + (readSidebarOnlyFavoritesFlag() && !isActive() ? '+fav@' + (getActiveChatId() || '') : '');
+    return readSidebarSortMode(readViewMode())
+      + (readSidebarFavoritesFirstFlag() ? '' : '-nofav')
+      + (readSidebarOnlyFavoritesFlag() && !isActive() ? '+fav@' + (getActiveChatId() || '') : '')
+      + (readSidebarHideWatcherChatsFlag() && !isActive() ? '+nowatcher@' + (getActiveChatId() || '') : '');
   }
 
   /** Open chat + fork ancestors (across workspaces), kept by every list filter. */
@@ -88,15 +95,16 @@ export function createSidebarSearchService({
    */
   function chatsFingerprint() {
     const chats = getChats();
-    const sortByUpdated = readSidebarSortMode() === 'updated';
+    const sortByUpdated = readSidebarSortMode(readViewMode()) === 'updated';
     const parts = new Array(chats.length);
     for (let i = 0; i < chats.length; i += 1) {
       const c = chats[i] || {};
       parts[i] = [
-        c.id, c.workspaceFile, c.workspaceFolder, c.forkParentChatId, c.archived ? 1 : 0,
+        c.id, c.workspaceFile, c.workspaceFolder, c.forkParentChatId, c.archived ? 1 : 0, c.archivedAt,
         isFavorite(c.id) ? 1 : 0, c.createdAt, c.title, c.watcherPinned === true ? 1 : 0,
-        // Read by activeWorktreeFilterId / filterChatsByWorktree.
-        c.todoId, c.onWorktree === true ? 1 : 0,
+        // Read by activeWorktreeFilterId / filterChatsByWorktree and hide-watcher filter.
+        c.todoId, c.onWorktree === true ? 1 : 0, c.pickPurpose || '',
+        c.delegationParentChatId || '', c.delegationRootChatId || '', c.forkKind || '', c.delegationId || '',
         // Read by the "updated" sort mode only.
         sortByUpdated ? c.updatedAt : '',
       ].join('\u0001');
@@ -120,9 +128,28 @@ export function createSidebarSearchService({
     );
   }
 
+  /**
+   * Flat-view chats of the active workspace group while the workspace picker is
+   * scoped to one workspace, plus the open chat's fork chain so the chat in use
+   * never disappears. Returns null when the scope is "all workspaces", suspended
+   * by a search, or the active folder is not a workspace group.
+   * @returns {any[] | null}
+   */
+  function activeWorkspaceFlatChats() {
+    if (!readSidebarOnlyActiveWorkspaceFlag() || isActive()) return null;
+    const activeFolder = normalizePath(getActiveWorkspaceFolder() || '');
+    if (!activeFolder) return null;
+    const workspace = findWorkspaceForFolder(getWorkspaces(), activeFolder, getPreferredWorkspaceFolder);
+    if (!workspace) return null;
+    const chain = activeChainIds();
+    const own = new Set(chatsForWorkspace(workspace).map((chat) => chat?.id));
+    return getChats().filter((chat) => own.has(chat?.id) || chain.has(chat?.id));
+  }
+
   function chatsForWorkspace(workspace) {
-    // The virtual flat view owns every chat; per-chat scoping happens in the caller.
-    if (workspace.isAllChats === true) return getChats();
+    // The virtual flat view owns every chat, or only the active group's chats
+    // when the workspace picker is scoped to one workspace.
+    if (workspace.isAllChats === true) return activeWorkspaceFlatChats() || getChats();
     const workspaceFile = normalizePath(workspace.workspaceFile);
     if (!workspaceFile) return [];
     const memoKey = chatsFingerprint() + '\u0004' + workspacesFingerprint(workspace);
@@ -146,7 +173,7 @@ export function createSidebarSearchService({
   function visibleChatsForWorkspace(workspace) {
     // The search pool expansion depends on external hydration state: no memo while searching.
     // The flat view re-sorts on every open (last-opened time is not in the fingerprint).
-    const memoable = workspace.isAllChats !== true
+    const memoable = readSidebarSortMode(readViewMode()) !== 'opened' && workspace.isAllChats !== true
       && (typeof expandWorkspaceChatsForSearch !== 'function' || !isActive());
     const worktreeId = activeWorktreeFilterId();
     const liveKey = liveFilterKey();
@@ -160,21 +187,25 @@ export function createSidebarSearchService({
     stats.visibleChatsForWorkspace += 1;
     const workspaceName = workspace.name || workspace.workspaceFile || '';
     const scoped = filterChatsByWorktree(
-      workspace.isAllChats === true
-        ? sortChatsByOpened(chatsForWorkspace(workspace), readSidebarFavoritesFirstFlag() ? (chat) => isFavorite(chat.id) : () => false)
-        : orderedChats(chatsForWorkspace(workspace)),
+      orderedChats(chatsForWorkspace(workspace), workspace.isAllChats === true ? 'all' : 'workspaces'),
       worktreeId,
     );
     const chain = activeChainIds();
     const live = liveKey
       ? filterChatsToLive(scoped, { isLive: isChatLive, activeChatId: getActiveChatId(), keepIds: chain })
       : scoped;
-    const filtered = readSidebarOnlyFavoritesFlag() && !isActive()
+    const favFiltered = readSidebarOnlyFavoritesFlag() && !isActive()
       ? filterChatsToFavorites(live, { isFavorite: (chat) => isFavorite(chat.id), activeChatId: getActiveChatId(), keepIds: chain })
       : live;
-    const pool = typeof expandWorkspaceChatsForSearch === 'function' && workspace.isAllChats !== true
-      ? expandWorkspaceChatsForSearch(workspace, filtered)
+    const filtered = readSidebarHideWatcherChatsFlag() && !isActive()
+      ? filterChatsExcludingWatcher(favFiltered, { activeChatId: getActiveChatId(), keepIds: chain, allChats: getChats() })
+      : favFiltered;
+    const delegationFiltered = readSidebarHideDelegationSubchatsFlag() && !isActive()
+      ? filterChatsExcludingDelegationSubchats(filtered, { activeChatId: getActiveChatId(), keepIds: chain })
       : filtered;
+    const pool = typeof expandWorkspaceChatsForSearch === 'function' && workspace.isAllChats !== true
+      ? expandWorkspaceChatsForSearch(workspace, delegationFiltered)
+      : delegationFiltered;
     const value = pool
       .filter((chat) => chat?.watcherPinned !== true && chat?.operatorChat !== true)
       .filter((chat) => matchesSidebarSearch(query, {

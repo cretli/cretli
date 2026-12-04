@@ -29,7 +29,7 @@ for (const invalid of [false, true, 'missing']) test(`needs_human closes cycle w
   assert.equal(Boolean(result.warning), Boolean(invalid));
   assert.equal(result.decision.options[0].risk, 'medium');
   assert.equal(result.decision.options[0].reversible, false);
-  assert.equal(result.decision.options[0].label, invalid ? 'Odpowiedz w czacie' : 'Retry');
+  assert.equal(result.decision.options[0].label, invalid ? 'Reply in chat' : 'Retry');
   const row = getWorkspaceWatcher(workspaceFolder, { dataDir });
   assert.equal(row.activeCycle, null);
   assert.equal(row.decisionProducerViolations[chatId] || 0, invalid ? 1 : 0);
@@ -75,4 +75,27 @@ test('two cycles reporting the same blockerKey on one todo reuse one pending car
   assert.equal(pending[0].title, 'Which API version?');
   assert.equal(pending[0].options[0].continuation, 'resume');
   assert.equal(pending[0].origin.kind, 'watcher_report');
+});
+
+test('plan-only approval wait stores the report without a decision, including replay', async () => {
+  const workspaceFolder = `/tmp/plan-wait-${randomUUID()}`;
+  const chatId = randomUUID();
+  const todo = (await addTodo(dataDir, workspaceFolder, { title: 'Draft', status: 'ready' })).item;
+  const cycleId = randomUUID();
+  upsertWorkspaceWatcher(workspaceFolder, { mode: 'autopilot', policy: { requirePlanApproval: true } }, { dataDir });
+  mutateWorkspaceWatcherRow(workspaceFolder, () => ({ activeCycle: {
+    cycleId, chatId, todoIds: [todo.id], planOnly: true, mode: 'plan', startedAt: new Date().toISOString(), phase: 'running',
+  } }), { dataDir });
+  const input = { dataDir, workspaceFolder, sourceChatId: chatId, outcome: 'blocked', reasonCode: 'needs_human',
+    blockerKey: `plan_approval:${todo.id}`, cycleId, deps: { loadDelegations: () => [] } };
+  for (const replay of [false, true]) {
+    const result = await reportWorkspaceWatcherCycle(input);
+    assert.equal(result.ok, true);
+    assert.equal(Boolean(result.replayed), replay);
+    assert.equal(result.warning, 'plan_wait_is_not_a_decision');
+    assert.equal(result.decision, undefined);
+    assert.equal(result.report.blockerKey, input.blockerKey);
+    assert.equal((await listPendingDecisions(dataDir, workspaceFolder)).items.length, 0);
+    assert.equal(getWorkspaceWatcher(workspaceFolder, { dataDir }).reports.length, 1);
+  }
 });

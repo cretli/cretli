@@ -1,0 +1,45 @@
+{
+  "description": "Acknowledged grant whose from= is dropped fires restriction lost",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "authorizedKeys.accounts[user=svc].files[0]",
+      "value": {
+        "path": "/home/svc/.ssh/authorized_keys",
+        "status": "ok",
+        "invalidLines": 0,
+        "keys": [
+          {
+            "fingerprint": "SHA256:BobBobBobBobBobBobBobBobBobBobBobBobBobBobB",
+            "type": "ssh-ed25519",
+            "comment": "x",
+            "options": {
+              "other": []
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "expectedAccess": {
+    "baselineFrom": "previous",
+    "acknowledged": [
+      {
+        "account": "svc",
+        "fingerprint": "SHA256:BobBobBobBobBobBobBobBobBobBobBobBobBobBobB",
+        "options": {
+          "from": "10.0.0.0/8",
+          "other": []
+        }
+      }
+    ]
+  },
+  "fires": [
+    "grant-restriction-lost"
+  ],
+  "notFires": [
+    "grant-new",
+    "grant-options-changed"
+  ]
+}

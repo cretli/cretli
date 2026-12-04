@@ -90,16 +90,14 @@ export function bindScoutProfiles(root) {
 export function bindWatcherDashboard(root) {
   const container = queryField(root, '#watcher-dashboard');
   if (!container) return;
+  container.addEventListener('cr-segmented-change', (event) => {
+    if (!(event.target instanceof Element) || !event.target.matches('[data-watcher-ranges]')) return;
+    const key = /** @type {CustomEvent} */ (event).detail.value;
+    if (WATCHER_TIMELINE_RANGES.some((range) => range.key === key)) ws.dash = { ...ws.dash, range: key };
+  });
   container.addEventListener('click', (event) => {
-    const target = event.target instanceof Element ? event.target.closest('[data-watcher-range],[data-watcher-tl-select],[data-watcher-open-chat],[data-watcher-action]') : null;
+    const target = event.target instanceof Element ? event.target.closest('[data-watcher-tl-select],[data-watcher-open-chat],[data-watcher-action]') : null;
     if (!target) return;
-    if (target.hasAttribute('data-watcher-range')) {
-      const key = String(target.getAttribute('data-watcher-range') || '24h');
-      if (WATCHER_TIMELINE_RANGES.some((r) => r.key === key)) {
-        ws.dash = { ...ws.dash, range: key };
-      }
-      return;
-    }
     if (target.matches('[data-watcher-tl-select]')) {
       const id = String(target.getAttribute('data-cycle-id') || target.getAttribute('data-chat-id') || '').trim();
       ws.dash = { ...ws.dash, selectedCycleId: ws.dash.selectedCycleId === id ? '' : id };

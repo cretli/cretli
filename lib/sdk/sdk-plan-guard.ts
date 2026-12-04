@@ -156,12 +156,16 @@ const PLAN_MODE_READONLY_SHELL_COMMANDS = new Set([
 const PLAN_MODE_READONLY_GIT_SUBCOMMANDS = new Set([
   'blame',
   'cat-file',
+  // Prints the ignore rule matching a path; never writes (`--stdin` only reads).
+  'check-ignore',
   'describe',
   'diff',
   'grep',
   'log',
   'ls-files',
   'ls-tree',
+  // Prints the common ancestor (`--is-ancestor` only sets the exit status).
+  'merge-base',
   'rev-list',
   'rev-parse',
   'shortlog',

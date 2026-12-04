@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from app_front/i18n by prepare-bootstrap.mjs. -->
+<resources>
+    <string name="mobile_share_title">Add shared content</string>
+    <string name="mobile_share_server">Choose a Cretli server</string>
+    <string name="mobile_share_server_hint">Choose the HTTPS server for this share. You will select a chat and confirm there.</string>
+    <string name="mobile_share_continue">Continue</string>
+    <string name="mobile_share_cancel">Cancel</string>
+    <string name="mobile_share_chat">Chat</string>
+    <string name="mobile_share_choose_chat">Choose a chat</string>
+    <string name="mobile_share_confirm">Add to this chat</string>
+    <string name="mobile_share_confirm_hint">Add this content to the selected chat draft. Review it there and press Send when ready.</string>
+    <string name="mobile_share_error">The shared content could not be added. It may have expired, exceeded 16 MB or lost access. Share it again.</string>
+    <string name="mobile_mic_denied">Microphone permission was denied or revoked. You can still type messages. Enable the microphone in Android app settings to record.</string>
+    <string name="mobile_file_denied">The file picker is unavailable or access was denied. You can still use the chat.</string>
+    <string name="mobile_notification_channel">Cretli events</string>
+    <string name="mobile_notification_quiet_channel">Cretli quiet hours</string>
+    <string name="mobile_configure">Change server</string>
+</resources>

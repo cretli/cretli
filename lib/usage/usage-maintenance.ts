@@ -4,7 +4,8 @@
  * Runs at server startup and then on fixed intervals:
  *   1. journal retention (`pruneUsageJournal` + ledger key pruning),
  *   2. optional usage alerts (plan window / lockout / budget),
- *   3. optional credit-balance forecast alerts.
+ *   3. optional credit-balance forecast alerts,
+ *   4. "API credit expires unused" alerts for grants with an expiry date.
  *
  * Alerts are polled more often than retention so a plan window crossing or a
  * fresh lockout is surfaced promptly, while the alert state file still makes
@@ -16,6 +17,11 @@ import { getUsageSettings, normalizeUsageSettings } from './usage-settings.ts';
 import { runUsageRetention } from './usage-retention.ts';
 import { dispatchUsageAlerts } from './usage-alerts.ts';
 import { dispatchBalanceForecastAlerts } from '../credit-ledger/balance-forecast.ts';
+import { dispatchGrantExpiryAlerts } from '../credit-ledger/grant-expiry-alerts.ts';
+import { dispatchIncludedCreditReminders } from '../credit-ledger/included-credit-reminders.ts';
+import { dispatchPaymentReminders } from '../credit-ledger/subscription-payment-reminders.ts';
+import { PROVIDER_COST_REFRESH_MS, dispatchAdminKeyExpiryAlerts, getCostLinks, refreshProviderCosts } from '../credit-ledger/provider-costs.ts';
+import { readBillingSummary } from '../credit-ledger/billing-summary.ts';
 
 /** Journal/key retention changes slowly; six hours is plenty. */
 export const USAGE_RETENTION_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -62,6 +68,78 @@ export async function runBalanceForecastAlertsMaintenance(input: Partial<{ dataD
     return await dispatchBalanceForecastAlerts({ dataDir: input.dataDir, now: input.now });
   } catch (error) {
     console.warn('[usage-maintenance] balance forecast alerts failed:', error?.message || error);
+    return null;
+  }
+}
+
+/**
+ * Grant expiry alerts (7 and 2 days before a grant expires with credit left).
+ *
+ * @param {{ dataDir?: unknown, now?: unknown }} [input]
+ */
+export async function runGrantExpiryAlertsMaintenance(input: Partial<{ dataDir?: unknown, now?: unknown }> = {}) {
+  try {
+    return await dispatchGrantExpiryAlerts({
+      dataDir: input.dataDir ? String(input.dataDir) : undefined,
+      now: Number.isFinite(Number(input.now)) && input.now !== undefined ? Number(input.now) : undefined,
+    });
+  } catch (error) {
+    console.warn('[usage-maintenance] grant expiry alerts failed:', error?.message || error);
+    return null;
+  }
+}
+
+/**
+ * Reminder when a plan's bundled credit for the current cycle is not in its
+ * wallet a few days after the renewal (e.g. an unapplied Google credit).
+ *
+ * @param {{ dataDir?: unknown, now?: unknown }} [input]
+ */
+export async function runIncludedCreditRemindersMaintenance(input: Partial<{ dataDir?: unknown, now?: unknown }> = {}) {
+  try {
+    return await dispatchIncludedCreditReminders({
+      dataDir: input.dataDir ? String(input.dataDir) : undefined,
+      now: Number.isFinite(Number(input.now)) && input.now !== undefined ? Number(input.now) : undefined,
+    });
+  } catch (error) {
+    console.warn('[usage-maintenance] included credit reminders failed:', error?.message || error);
+    return null;
+  }
+}
+
+/**
+ * Reminder when a subscription renewal is still unconfirmed a few days later
+ * (a failed provider charge) or a plan is marked past due.
+ *
+ * @param {{ dataDir?: unknown, now?: unknown }} [input]
+ */
+export async function runPaymentRemindersMaintenance(input: Partial<{ dataDir?: unknown, now?: unknown }> = {}) {
+  try {
+    return await dispatchPaymentReminders({
+      dataDir: input.dataDir ? String(input.dataDir) : undefined,
+      now: Number.isFinite(Number(input.now)) && input.now !== undefined ? Number(input.now) : undefined,
+    });
+  } catch (error) {
+    console.warn('[usage-maintenance] subscription payment reminders failed:', error?.message || error);
+    return null;
+  }
+}
+
+/**
+ * Admin API cost since each linked wallet's latest reading (hourly; no-op
+ * without links).
+ *
+ * @param {{ dataDir?: unknown }} [input]
+ */
+export async function runProviderCostMaintenance(input: Partial<{ dataDir?: unknown }> = {}) {
+  try {
+    if (!Object.keys(getCostLinks()).length) return null;
+    const dataDir = input.dataDir ? String(input.dataDir) : undefined;
+    const summary = readBillingSummary({ dataDir, providerCosts: {} });
+    const readingAt = Object.fromEntries(summary.credits.wallets.map((w) => [w.accountId, w.observedAt]));
+    return await refreshProviderCosts({ dataDir, readingAt });
+  } catch (error) {
+    console.warn('[usage-maintenance] provider cost refresh failed:', error?.message || error);
     return null;
   }
 }
@@ -118,6 +196,16 @@ export function startUsageMaintenance(input: Partial<{ dataDir?: unknown, retent
   startLoop(() => {
     void runBalanceForecastAlertsMaintenance({ dataDir: input.dataDir });
   }, alertIntervalMs);
+  startLoop(() => {
+    void runGrantExpiryAlertsMaintenance({ dataDir: input.dataDir });
+    void runIncludedCreditRemindersMaintenance({ dataDir: input.dataDir });
+    void runPaymentRemindersMaintenance({ dataDir: input.dataDir });
+    void dispatchAdminKeyExpiryAlerts({ dataDir: input.dataDir ? String(input.dataDir) : undefined })
+      .catch((error) => console.warn('[usage-maintenance] admin key expiry alerts failed:', error?.message || error));
+  }, alertIntervalMs);
+  startLoop(() => {
+    void runProviderCostMaintenance({ dataDir: input.dataDir });
+  }, PROVIDER_COST_REFRESH_MS);
   return () => {
     for (const timer of timers) clearTimeout(timer);
   };

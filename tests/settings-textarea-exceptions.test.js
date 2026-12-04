@@ -16,6 +16,7 @@ const HTML_EXCEPTIONS = {
   'browser-policy-allowed-origins': 'Settings, kept native (audit sections 2.2 and 6): URL list needs spellcheck=false, autocapitalize=off, autocomplete=off and monospace, which cr-bar-textarea cannot express.',
   'status-tests-input': 'Tests panel, kept native (audit sections 2.2 and 7): dark monospace paste buffer, not a Settings form.',
   'chat-settings-sdk-system-prompt': 'Chat settings modal, kept native (audit sections 2.2, 6 and 7): chat module outside the Settings leaf, legacy chat layer by owner decision.',
+  'chat-new-message-input': 'New chat dialog, kept native: chat module outside the Settings leaf whose first-message composer reads image paste (clipboardData) and Enter-to-send keydown straight off the field.',
 };
 
 /** Native textarea sources allowed under app_front/features/settings (repo path -> reason). Empty on purpose. */

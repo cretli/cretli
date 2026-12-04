@@ -19,6 +19,7 @@ import {
   packageCanBeUpdated,
   renderHarnessVersionCardHtml,
 } from './harnessVersionModel.js';
+import { crConfirm } from '../../lib/crDialogs.js';
 
 /** @type {object|null} */
 let cachedVersionsPayload = null;
@@ -132,7 +133,7 @@ async function runUpdatePackages(harnessId) {
   const targets = model.packages.filter((pkg) => packageCanBeUpdated(pkg));
   if (!targets.length) return;
   const list = targets.map((pkg) => `${pkg.name} ${pkg.installed} → ${pkg.latest}`).join('\n');
-  if (!window.confirm(t('harnessVersion.updateConfirm', { packages: list }))) return;
+  if (!(await crConfirm(t('harnessVersion.updateConfirm', { packages: list })))) return;
   record.busy = 'update';
   record.error = '';
   record.installNotice = '';

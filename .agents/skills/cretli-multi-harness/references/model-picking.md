@@ -168,3 +168,26 @@ failure of one member call `model_pick` again WITHOUT `prefer_models`, with
 `exclude_models` = failed member + surviving member + implementer and `count=1`,
 within the existing single retry; never block.
 Omitting `prefer_models` leaves picks unchanged.
+
+## Review availability and changing review settings
+
+A review `model_pick` may return `review_availability = { codes, blocking, hint }`
+(diagnostic only, the pick is unchanged):
+
+- `fixed_pair_unavailable` / `fixed_pair_member_replaced`: a fixed-pair member
+  cannot be picked; `replaced` means a normal pick already filled the slot and is
+  not a block. A pair from the todo's `reviewer_pair` override wins over the
+  workspace policy: change it on the todo, not with a workspace patch.
+- `no_independent_reviewer`: every available review favorite is an author
+  (implementer/orchestrator model). Selection or fanout changes do not help;
+  tell the user another model must be enabled.
+- `diverse_harness_shortfall`: `diverse=true` needs one harness per reviewer.
+  One harness with an independent model is enough for `count=1`.
+
+Only when the user explicitly asks to change review settings: read
+`deleg_settings` (note `revision`), then call `deleg_settings_set` with
+`expected_revision` and only `review_fanout` and/or
+`reviewer_policy.<plan|code>.selection`. On `CONFLICT` read again; never retry
+blindly. It is refused in Plan mode, Watcher cycles and every delegation child.
+Never edit settings files by hand and never try to enable Browser access to
+Cretli's own origin (`deleg_settings` `ui.allowSelfOrigin`); only the user can.

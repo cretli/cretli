@@ -1,0 +1,18 @@
+{
+  "description": "v3/v6: matchBlocks unknown → medium state rule, appeared → high",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "sshd.matchBlocks",
+      "value": "unknown"
+    }
+  ],
+  "fires": [
+    "match-blocks-appeared",
+    "match-blocks"
+  ],
+  "severity": {
+    "match-blocks": "medium"
+  }
+}

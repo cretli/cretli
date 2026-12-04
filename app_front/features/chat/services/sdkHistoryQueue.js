@@ -29,6 +29,9 @@ import {
 import { stripAnsi } from '../chatTitleParsing.js';
 import { chatHost } from './chatHost.js';
 
+/** Coalescing window for the local IndexedDB history mirror while a run streams. */
+const SDK_HISTORY_MIRROR_DEBOUNCE_MS = 1000;
+
 /** SDK event types present in the API snapshot (agentConversationTurn). */
 const STANDARD_SDK_EVENT_TYPES = new Set([
   'system',
@@ -191,7 +194,9 @@ export function enqueueSdkStructuredHistoryRecord(chat, rec) {
     // The client only keeps a local mirror (IDB) for fast offline reloads and never pushes to the server.
     appendSdkChatHistoryRecordsSync(chat.id, chat.cursorSessionId || '', batch);
     void mirrorSdkChatHistoryToIndexedDb(chat.id).catch(() => {});
-  }, 320);
+    // One mirror write per second while streaming; hide/pagehide flush at once
+    // (flushSdkStructuredHistoryNow), so a reload never loses the tail.
+  }, SDK_HISTORY_MIRROR_DEBOUNCE_MS);
 }
 
 /**
@@ -273,6 +278,9 @@ export function appendSdkUserPromptLine(chat, userText, opts = {}) {
     userText == null ? '' : String(userText),
     inheritedPromptLabels()
   );
+  // Mark live activity so an in-flight open hydration does not replay this prompt
+  // a second time from the plain buffer fallback.
+  allowSdkLiveEventsDuringHydration(chat);
   // A new prompt makes the previous answer stale — stop reading it mid-sentence.
   getChatSpeaker().resetAnswer();
   chat._sdkLastLocalUserEcho = raw;

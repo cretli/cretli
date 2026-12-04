@@ -172,11 +172,17 @@ export function initNotificationCenter(options = {}) {
 
   const api = options.api || createNotificationCenterApi();
   const logger = options.logger && typeof options.logger.log === 'function' ? options.logger : null;
-  const onNavigate = typeof options.onNavigate === 'function'
+  const navigate = typeof options.onNavigate === 'function'
     ? options.onNavigate
     : (url) => {
       if (typeof window !== 'undefined' && url) window.location.assign(url);
     };
+
+  const onNavigate = (url) => {
+    if (new URL(url, window.location.origin).searchParams.has('serverOperation')) {
+      void import('../servers/operationsDialog.js').then((module) => module.openOperationNotification(url));
+    } else navigate(url);
+  };
 
   const badgeEl = el('header-notifications-badge');
   const listEl = el('notifications-list');
@@ -419,8 +425,18 @@ export function initNotificationCenter(options = {}) {
    */
   function setSettingsStatus(message, isError) {
     if (!settingsStatusEl) return;
-    settingsStatusEl.textContent = message || '';
+    const text = message || '';
+    settingsStatusEl.textContent = isError ? text : '';
     settingsStatusEl.style.color = isError ? 'var(--cr-error)' : '';
+    if (text && typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('cretli:toast', {
+        detail: {
+          message: text,
+          tone: isError ? 'error' : 'success',
+          durationMs: isError ? 4500 : 2200,
+        },
+      }));
+    }
   }
 
   /**
@@ -429,6 +445,11 @@ export function initNotificationCenter(options = {}) {
   async function savePreferences(next) {
     savingSettings = true;
     setSettingsStatus('', false);
+    if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('cretli:toast', {
+        detail: { message: t('common.saving'), tone: 'loading', durationMs: 0 },
+      }));
+    }
     try {
       const response = await api.savePreferences(next);
       const saved = response?.notificationCenter || next;

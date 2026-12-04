@@ -72,6 +72,38 @@ test('closed or leafless jobs are archived after the trim age; open leaves wait 
   assert.ok(!getDelegationById('r-fresh').archivedAt);
 });
 
+test('archived jobs past the verify compaction age keep the verify outcome but drop manifest and output tails', async () => {
+  const verifyResult = {
+    status: 'failed',
+    exitCode: 1,
+    ids: ['a', 'b'],
+    outputTail: 'x'.repeat(3000),
+    manifest: { schemaVersion: 1, attemptId: 'att', materialRevision: 'rev', envKey: 'e', testSetKey: 't', entries: [{ id: 'a', path: 'tests/a.test.js', sha256: 'h', origin: 'audited' }] },
+    rawOk: false,
+    baseline: { source: 'none', baseCommit: '', reason: '' },
+    results: [{ id: 'a', ok: true, durationMs: 5, outputTail: '' }, { id: 'b', ok: false, durationMs: 7, outputTail: 'boom' }],
+  };
+  finished('v-old', { leafId: LEAF_DONE, finishedAt: daysAgo(10), verifyResult });
+  finished('v-recent', { leafId: LEAF_DONE, finishedAt: daysAgo(5), verifyResult });
+  finished('v-open', { leafId: LEAF_OPEN, finishedAt: daysAgo(10), verifyResult });
+  await applyDelegationRetention({ now: NOW, isLeafOpen: leafOpen(new Set([LEAF_OPEN])) });
+
+  const old = getDelegationById('v-old').verifyResult;
+  assert.equal(old.status, 'failed');
+  assert.deepEqual(old.ids, ['a', 'b']);
+  assert.equal(old.outputTail, '');
+  assert.equal(old.manifest, undefined);
+  assert.deepEqual(old.results.map((r) => [r.id, r.ok, r.outputTail]), [['a', true, ''], ['b', false, '']]);
+  // Archived but younger than the compaction age, or on an open leaf: evidence untouched.
+  assert.equal(getDelegationById('v-recent').verifyResult.manifest.entries.length, 1);
+  assert.equal(getDelegationById('v-open').verifyResult.outputTail.length, 3000);
+
+  // Idempotent: a second pass does not rewrite the compacted row.
+  const updatedAt = getDelegationById('v-old').updatedAt;
+  await applyDelegationRetention({ now: NOW, isLeafOpen: leafOpen(new Set([LEAF_OPEN])) });
+  assert.equal(getDelegationById('v-old').updatedAt, updatedAt);
+});
+
 test('undelivered outbox, queued parent reply and uncertain accept are never archived', async () => {
   finished('r-outbox', { outbox: [{ id: 'o1', type: 'mailbox', deliveredAt: '', snapshot: { report: 'x' } }] });
   finished('r-uncertain', { acceptState: 'uncertain' });

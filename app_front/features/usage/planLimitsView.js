@@ -2,6 +2,37 @@ import { html, nothing } from 'lit';
 import { formatPercent } from './usageCharts.js';
 import { formatErrorTime } from '../harness-health/harnessHealthModel.js';
 
+/**
+ * One provider rate-limit window from `payload.planLimits`.
+ * @typedef {{
+ *   harness?: string,
+ *   rateLimitType?: string,
+ *   status?: string,
+ *   expired?: boolean,
+ *   stale?: boolean,
+ *   scopeMismatch?: boolean,
+ *   utilization?: number | null,
+ *   remainingPercent?: number | null,
+ *   resetsAt?: string | number | null,
+ *   resetInMs?: number | null,
+ *   observedAt?: string,
+ *   utilizationObservedAt?: string,
+ *   source?: string,
+ *   forecast?: { beforeReset?: boolean, exhaustsAt?: string | number | null } | null,
+ * }} PlanLimitRow
+ */
+
+/**
+ * One model lockout from `payload.lockouts`.
+ * @typedef {{
+ *   harness?: string,
+ *   model?: string,
+ *   rateLimitType?: string,
+ *   resetAt?: string | number | null,
+ *   resetSource?: string,
+ * }} PlanLockoutRow
+ */
+
 /** @type {Record<string, string>} */
 const WINDOW_TYPE_I18N = Object.freeze({
   five_hour: 'harnessHealth.windowFiveHour',
@@ -11,6 +42,13 @@ const WINDOW_TYPE_I18N = Object.freeze({
   seven_day_overage_included: 'harnessHealth.windowSevenDay',
   session: 'harnessHealth.windowSession',
   overage: 'harnessHealth.windowOverage',
+});
+
+/** Model pools that share one quota (Antigravity `agy /usage`). */
+/** @type {Record<string, string>} */
+const PLAN_POOL_I18N = Object.freeze({
+  gemini: 'usage.planPoolGemini',
+  claude_gpt: 'usage.planPoolClaudeGpt',
 });
 
 /** @type {Record<string, string>} */
@@ -24,7 +62,9 @@ const STATUS_I18N = Object.freeze({
 const SOURCE_I18N = Object.freeze({
   'claude-sdk-rate-limit-event': 'usage.planSourceSdkRateLimit',
   'rate-limit-event': 'usage.planSourceSdkRateLimit',
+  'claude-sdk-usage': 'usage.planSourceClaudeUsage',
   'codex-app-server': 'usage.planSourceCodex',
+  'antigravity-cli-usage': 'usage.planSourceAntigravityCli',
   'error-text': 'usage.planSourceErrorText',
 });
 
@@ -38,6 +78,16 @@ export function resolvePlanWindowTypeLabel(rateLimitType, t) {
   if (!raw) return t('usage.planWindowUnspecified');
   const key = WINDOW_TYPE_I18N[raw];
   if (key) return t(key);
+  // `<pool>:<window>` (Antigravity model pools, Codex limit ids): label both parts.
+  const sep = raw.lastIndexOf(':');
+  if (sep > 0) {
+    const windowKey = WINDOW_TYPE_I18N[raw.slice(sep + 1)];
+    if (windowKey) {
+      const pool = raw.slice(0, sep);
+      const poolKey = PLAN_POOL_I18N[pool];
+      return `${poolKey ? t(poolKey) : pool} · ${t(windowKey)}`;
+    }
+  }
   return t('usage.planWindowUnknown', { type: raw });
 }
 
@@ -66,7 +116,7 @@ export function isPlanLockoutResetConfirmed(resetSource) {
 }
 
 /**
- * @param {object} row
+ * @param {PlanLimitRow} row
  * @param {(key: string, vars?: object) => string} t
  * @returns {string}
  */
@@ -78,55 +128,99 @@ function resolvePlanStatusLabel(row, t) {
 }
 
 /**
- * @param {object} row
+ * Time left until a reset as a short human duration (`45 min`, `5 h 10 min`,
+ * `6 d 18 h`). Units come from i18n.
+ *
+ * @param {unknown} ms
+ * @param {(key: string, vars?: object) => string} t
+ * @returns {string}
+ */
+export function formatPlanDuration(ms, t) {
+  const total = Number(ms);
+  if (!Number.isFinite(total) || total <= 0) return '';
+  const minutes = Math.max(1, Math.ceil(total / 60000));
+  if (minutes < 60) return t('usage.durationMinutes', { m: minutes });
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) {
+    const rest = minutes % 60;
+    return rest ? t('usage.durationHours', { h: hours, m: rest }) : t('usage.durationHoursOnly', { h: hours });
+  }
+  return t('usage.durationDays', { d: Math.floor(hours / 24), h: hours % 24 });
+}
+
+/**
+ * Severity of a status badge; plain "allowed" is the quiet default and gets none.
+ *
+ * @param {PlanLimitRow} row
+ * @returns {'error'|'warn'|'muted'|''}
+ */
+function planStatusTone(row) {
+  if (row.expired === true) return 'muted';
+  const status = String(row.status || '').trim();
+  if (status === 'rejected') return 'error';
+  if (status === 'allowed_warning') return 'warn';
+  if (status && status !== 'allowed') return 'muted';
+  return '';
+}
+
+/**
+ * @param {PlanLimitRow} row
  * @param {(value: unknown) => string} time
  * @param {(key: string, vars?: object) => string} t
  * @param {string} lang
  * @returns {import('lit').TemplateResult}
  */
 function renderPlanLimitCard(row, time, t, lang) {
-  const text = [];
-  if (row.scopeMismatch === true) text.push(t('usage.planScopeMismatch'));
-  if (row.expired) text.push(t('usage.planExpired'));
+  const notes = [];
+  if (row.scopeMismatch === true) notes.push({ tone: 'warn', text: t('usage.planScopeMismatch') });
+  if (row.expired) notes.push({ tone: 'muted', text: t('usage.planExpired') });
   else {
-    if (row.remainingPercent != null) {
-      text.push(t('usage.planRemaining', { percent: formatPercent(row.remainingPercent / 100, lang) }));
-    }
-    if (row.resetsAt) {
-      text.push(t('usage.planReset', { time: time(row.resetsAt), minutes: Math.ceil(row.resetInMs / 60000) }));
-    } else if (!row.expired && row.status === 'rejected') {
-      text.push(t('usage.planNoReset'));
-    }
-    if (row.stale) text.push(t('harnessHealth.planLimitStaleShort'));
+    if (!row.resetsAt && row.status === 'rejected') notes.push({ tone: 'error', text: t('usage.planNoReset') });
+    if (row.stale) notes.push({ tone: 'warn', text: t('harnessHealth.planLimitStaleShort') });
     else if (row.forecast) {
-      text.push(row.forecast.beforeReset
-        ? t('usage.planForecast', { time: time(row.forecast.exhaustsAt) })
-        : t('usage.planSafeForecast'));
-    } else if (!row.expired) text.push(t('usage.planNoForecast'));
+      notes.push(row.forecast.beforeReset
+        ? { tone: 'warn', icon: 'mdi-trending-up', text: t('usage.planForecast', { time: time(row.forecast.exhaustsAt) }) }
+        : { tone: 'ok', icon: 'mdi-check-circle-outline', text: t('usage.planSafeForecast') });
+    }
   }
-  text.push(t('usage.planObserved', { time: time(row.observedAt) }));
   const utilizationObservedAt = String(row.utilizationObservedAt || '').trim();
   const observedAt = String(row.observedAt || '').trim();
+  const meta = [t('usage.planObserved', { time: time(row.observedAt) })];
   if (utilizationObservedAt && utilizationObservedAt !== observedAt) {
-    text.push(t('usage.planUtilizationObserved', { time: time(utilizationObservedAt) }));
+    meta.push(t('usage.planUtilizationObserved', { time: time(utilizationObservedAt) }));
   }
   const sourceLabel = resolvePlanSourceLabel(row.source, t);
-  if (sourceLabel) text.push(t('usage.planSource', { label: sourceLabel }));
   const known = !row.expired && row.utilization != null && Number.isFinite(Number(row.utilization));
   const percent = known ? Math.max(0, Math.min(100, Number(row.utilization))) : null;
+  const percentText = percent == null ? '' : formatPercent(percent / 100, lang);
   const windowLabel = resolvePlanWindowTypeLabel(row.rateLimitType, t);
-  const statusLabel = resolvePlanStatusLabel(row, t);
-  const title = `${String(row.harness || '').trim() || '—'} · ${windowLabel}`;
-  return html`<article class="settings-usage-card"><h5 class="settings-usage-card-title">${title}</h5>
-    ${statusLabel ? html`<p>${statusLabel}</p>` : nothing}
-    ${percent == null ? nothing : html`<p class="settings-hint"><progress max="100" value=${percent} aria-label=${t('harnessHealth.planLimitUsageAria', { percent: formatPercent(percent / 100, lang) })}></progress> ${t('usage.planUtilization', { percent: formatPercent(percent / 100, lang) })}</p>`}
-    ${percent == null && row.expired !== true ? html`<p class="settings-hint">${t('harnessHealth.planNoPercentage')}</p>` : nothing}
-    ${text.map((value) => html`<p class="settings-hint">${value}</p>`)}
+  const statusTone = planStatusTone(row);
+  const statusLabel = statusTone ? resolvePlanStatusLabel(row, t) : '';
+  const tone = row.expired ? 'muted' : (row.status === 'rejected' ? 'error' : '');
+  const resetIn = !row.expired && row.resetsAt ? formatPlanDuration(row.resetInMs, t) : '';
+  return html`<article class="usage-limit-card" data-tone=${tone}>
+    <header class="usage-limit-card-head">
+      <h6 class="usage-limit-card-title">${windowLabel}</h6>
+      ${statusLabel ? html`<span class="usage-badge" data-tone=${statusTone}>${statusLabel}</span>` : nothing}
+    </header>
+    ${percent == null
+      ? (row.expired === true ? nothing : html`<p class="usage-limit-unknown">${t('harnessHealth.planNoPercentage')}</p>`)
+      : html`<div class="usage-limit-figure">
+          <span class="usage-limit-percent">${percentText}</span>
+          <span class="usage-limit-percent-label">${t('usage.planUsedLabel')}</span>
+          ${row.remainingPercent == null ? nothing : html`<span class="usage-limit-left">${t('usage.planRemaining', { percent: formatPercent(row.remainingPercent / 100, lang) })}</span>`}
+        </div>
+        <cr-meter size="lg" value=${percent} label=${t('usage.planUtilization', { percent: percentText })}></cr-meter>`}
+    ${!row.expired && row.resetsAt ? html`<p class="usage-limit-reset"><span class="mdi mdi-timer-refresh-outline" aria-hidden="true"></span>${resetIn
+      ? t('usage.planResetIn', { duration: resetIn, time: time(row.resetsAt) })
+      : t('usage.planResetAt', { time: time(row.resetsAt) })}</p>` : nothing}
+    ${notes.map((note) => html`<p class="usage-limit-note" data-tone=${note.tone}>${note.icon ? html`<span class="mdi ${note.icon}" aria-hidden="true"></span>` : nothing}${note.text}</p>`)}
+    <footer class="usage-limit-meta">${meta.join(' · ')}${sourceLabel ? html` · <span title=${t('usage.planSource', { label: sourceLabel })}>${sourceLabel}</span>` : nothing}</footer>
   </article>`;
 }
 
 /**
- * @param {object} lock
+ * @param {PlanLockoutRow} lock
  * @param {(value: unknown) => string} time
  * @param {(key: string, vars?: object) => string} t
  * @returns {import('lit').TemplateResult}
@@ -134,33 +228,64 @@ function renderPlanLimitCard(row, time, t, lang) {
 function renderLockoutCard(lock, time, t) {
   const model = lock.model || '—';
   const resetConfirmed = isPlanLockoutResetConfirmed(lock.resetSource);
-  const windowPart = lock.rateLimitType
-    ? ` · ${resolvePlanWindowTypeLabel(lock.rateLimitType, t)}`
-    : '';
-  const title = `${String(lock.harness || '').trim() || '—'}${windowPart}`;
+  const title = lock.rateLimitType ? resolvePlanWindowTypeLabel(lock.rateLimitType, t) : t('usage.planLockoutTitle');
   const body = resetConfirmed && lock.resetAt
     ? t('usage.planLocked', { model, time: time(lock.resetAt) })
     : t('usage.planLockedUnconfirmed', { model });
-  return html`<article class="settings-usage-card"><h5 class="settings-usage-card-title">${title}</h5><p>${body}</p></article>`;
+  return html`<article class="usage-limit-card" data-tone="error">
+    <header class="usage-limit-card-head">
+      <h6 class="usage-limit-card-title">${title}</h6>
+      <span class="usage-badge" data-tone="error">${t('usage.planLockoutBadge')}</span>
+    </header>
+    <p class="usage-limit-note" data-tone="error"><span class="mdi mdi-lock-outline" aria-hidden="true"></span>${body}</p>
+  </article>`;
 }
 
-/** Latest plan state is independent of the selected ledger date range. */
+/**
+ * @param {string} harness
+ * @param {import('lit').TemplateResult[]} cards
+ * @returns {import('lit').TemplateResult}
+ */
+function renderHarnessGroup(harness, cards) {
+  return html`<section class="usage-limit-group">
+    <h5 class="usage-group-title">${harness}<span class="usage-group-count">${cards.length}</span></h5>
+    <div class="usage-limit-grid">${cards}</div>
+  </section>`;
+}
+
+/**
+ * Latest plan state is independent of the selected ledger date range. Windows,
+ * lockouts and Codex credits are grouped per harness so the harness name is
+ * read once instead of on every card.
+ */
 export function renderPlanLimitsView(payload, { t, lang = 'en' }) {
   const time = (value) => formatErrorTime(value, { lang }) || '—';
   const rows = Array.isArray(payload?.planLimits) ? payload.planLimits : [];
   const locks = Array.isArray(payload?.lockouts) ? payload.lockouts : [];
-  const items = rows.map((row) => renderPlanLimitCard(row, time, t, lang));
-  for (const lock of locks) items.push(renderLockoutCard(lock, time, t));
+  /** @type {Map<string, import('lit').TemplateResult[]>} */
+  const groups = new Map();
+  const push = (harness, card) => {
+    const key = String(harness || '').trim() || '—';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(card);
+  };
+  for (const row of rows) push(row.harness, renderPlanLimitCard(row, time, t, lang));
+  for (const lock of locks) push(lock.harness, renderLockoutCard(lock, time, t));
+  const trailing = [];
   if (payload?.codex?.available) {
     const codex = payload.codex;
     const details = [];
     if (codex.credits?.balance != null) details.push(t('usage.planCodexCredits', { balance: codex.credits.balance }));
     if (codex.resetCreditsAvailable != null) details.push(t('usage.planCodexResets', { count: codex.resetCreditsAvailable }));
     if (details.length) {
-      items.push(html`<article class="settings-usage-card"><h5 class="settings-usage-card-title">Codex</h5>${details.map((text) => html`<p class="settings-hint">${text}</p>`)}</article>`);
+      push('codex', html`<article class="usage-limit-card">
+        <header class="usage-limit-card-head"><h6 class="usage-limit-card-title">${t('usage.planCodexCreditsTitle')}</h6></header>
+        ${details.map((text) => html`<p class="usage-limit-note">${text}</p>`)}
+      </article>`);
     }
   } else if (payload?.codex?.reason === 'read-failed') {
-    items.push(html`<p class="settings-hint">${t('usage.planCodexReadFailed')}</p>`);
+    trailing.push(html`<p class="settings-hint">${t('usage.planCodexReadFailed')}</p>`);
   }
-  return items.length ? html`${items}` : html`<p class="settings-hint">${t('usage.planEmpty')}</p>`;
+  if (!groups.size && !trailing.length) return html`<p class="settings-hint">${t('usage.planEmpty')}</p>`;
+  return html`${[...groups].map(([harness, cards]) => renderHarnessGroup(harness, cards))}${trailing}`;
 }

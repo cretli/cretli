@@ -28,8 +28,16 @@ Prostymi słowy: Cretli wybiera spośród modeli, które włączysz jako ulubion
 
 Możesz też ustawić **stałą parę** recenzentów dla danego rodzaju przeglądu. Przeglądy planu mają trzy tryby współpracy: niezależny (domyślny, recenzenci się nie widzą), wymiana (jedna runda z podsumowaniami kolegów) oraz współpraca.
 
+## Praca z jednym silnikiem
+
+Jeden silnik wystarcza do niezależnego przeglądu, o ile ma drugi model, który nie tworzył ocenianej pracy. Jeśli stała para zależy od niedostępnego silnika, możesz poprosić czat o przełączenie przeglądu na wybór automatyczny i jednego recenzenta na rundę. Czat robi to narzędziem `deleg_settings_set`, wyłącznie po Twoim wyraźnym poleceniu. Zmienia tylko sposób wyboru recenzentów i ich liczbę w tym obszarze roboczym; przegląd kodu, piaskownica przeglądu i zasada, że autor nie recenzuje własnej pracy, nadal obowiązują. Każda zmiana jest zapisywana razem z czatem, który ją wykonał.
+
+Gdy nie da się wybrać recenzenta, `model_pick` wyjaśnia przyczynę: stała para jest niedostępna, każdy dostępny model jest autorem pracy (wtedy zmiana ustawień nie pomoże; włącz inny model) albo przegląd wymagający różnych silników ma ich za mało.
+
+Czat może też podać adres interfejsu Cretli. Nie otworzy go we wbudowanej przeglądarce, dopóki nie zezwolisz na to w **Ustawieniach → Aplikacja → Przeglądarka**; żaden agent nie może tego włączyć.
+
 ## Limity pod Twoją kontrolą
 
 Czaty potomne domyślnie nie uruchamiają kolejnych delegacji; zagnieżdżanie wymaga jawnej zgody i ma limit głębokości. Dla zadania możesz ustawić budżety rund, czasu i kosztów. Zanim pozwolisz na pracę automatyczną, sprawdź, które silniki są włączone, a różnice przeczytaj sam przed integracją.
 
-<!-- sources: docs/delegation-workflow-per-leaf.md, docs/plan-reviewer-cooperation.md, docs/todo-review-contract.md, docs/workspace-watcher.md -->
+<!-- sources: docs/mcp/SETUP.md, docs/delegation-workflow-per-leaf.md, docs/plan-reviewer-cooperation.md, docs/todo-review-contract.md, docs/workspace-watcher.md -->

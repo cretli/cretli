@@ -1,0 +1,9 @@
+{"operationId":"33333333-3333-4333-a333-333333333333",
+"instanceId":"inst-1",
+"verb":"restart",
+"arg":"app@web-1.service",
+"state":"running",
+"reason":"",
+"startedAt":"2026-11-28T12:00:00Z",
+"finishedAt":"",
+"result":null}

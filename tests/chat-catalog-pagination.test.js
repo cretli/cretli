@@ -12,6 +12,18 @@ import {
 import { toChatListDtos } from '../lib/chat-list-dto.js';
 import { mapChatsForClientList, countArchivedChatsByWorkspace } from '../lib/chat-list-payload.js';
 import { registerChatsRoutes } from '../lib/routes/chats-routes.js';
+import { resetChatsCacheForTests } from '../lib/persist/chats-legacy-store.js';
+
+/**
+ * Writes a fixture straight to chats.json. The store refuses to adopt a file that lost many chats against its cache
+ * (a guard against foreign writers), so the cache is dropped first.
+ *
+ * @param {string} text
+ */
+function writeChatsFile(text) {
+  resetChatsCacheForTests();
+  fs.writeFileSync(path.join(ISOLATED_DATA_DIR, 'chats.json'), text);
+}
 
 const folders = [0, 1, 2].map((i) => path.join(ISOLATED_DATA_DIR, `ws-${i}`));
 const fixture = (count = 237) => Array.from({ length: count }, (_, i) => ({
@@ -118,7 +130,7 @@ test('archivedCountsByWorkspace equals countArchivedChatsByWorkspace on the same
 
 test('GET /api/chats/page route walks the persisted list and matches the catalog order', async () => {
   const rows = fixture(60);
-  fs.writeFileSync(path.join(ISOLATED_DATA_DIR, 'chats.json'), JSON.stringify({ chats: rows }));
+  writeChatsFile(JSON.stringify({ chats: rows }));
   const routes = new Map();
   registerChatsRoutes({ get: (r, h) => routes.set(`GET ${r}`, h), post() {}, patch() {}, put() {}, delete() {} }, {});
   const call = async (query) => {
@@ -163,7 +175,7 @@ test('GET /api/chats/page: default archived mode keeps archived parents of live 
     { id: 'lonely', archivedAt: '2026-01-01T00:00:00Z' },
     { id: 'live' },
   ];
-  fs.writeFileSync(path.join(ISOLATED_DATA_DIR, 'chats.json'), JSON.stringify({ chats: rows }));
+  writeChatsFile(JSON.stringify({ chats: rows }));
   const call = makeRouteCaller();
   assert.deepEqual((await call({})).body.chats.map((c) => c.id), ['parent', 'live', 'child']);
   assert.deepEqual((await call({ archived: 'exclude' })).body.chats.map((c) => c.id), ['live', 'child']);
@@ -172,7 +184,7 @@ test('GET /api/chats/page: default archived mode keeps archived parents of live 
 
 test('GET /api/chats/page: workspaceFolder and workspaceFile params scope the page and archivedCounts', async () => {
   const rows = fixture(30);
-  fs.writeFileSync(path.join(ISOLATED_DATA_DIR, 'chats.json'), JSON.stringify({ chats: rows }));
+  writeChatsFile(JSON.stringify({ chats: rows }));
   const call = makeRouteCaller();
   const byFolder = await call({ workspaceFolder: folders[1], archived: 'include' });
   assert.deepEqual(byFolder.body.chats.map((c) => c.id), catalogOrder(rows.filter((c) => c.workspaceFolder === folders[1])).map((c) => c.id));
@@ -190,7 +202,7 @@ test('GET /api/chats/page: widget access limits rows by installation and control
     { id: 'c', widgetInstallationId: 'w2' },
     { id: 'd' },
   ];
-  fs.writeFileSync(path.join(ISOLATED_DATA_DIR, 'chats.json'), JSON.stringify({ chats: rows }));
+  writeChatsFile(JSON.stringify({ chats: rows }));
   const call = makeRouteCaller({ widgetChatListScope: (chat) => chat.id !== 'b' });
   const widgetAccess = { installationId: 'w1', pageSessionId: 'p1' };
   const res = await call({}, { widgetAccess });
@@ -204,12 +216,11 @@ test('GET /api/chats/page: widget access limits rows by installation and control
 
 test('GET /api/chats/page: keyset cursor survives a store revision and rejects bad archived or cursor', async () => {
   const rows = fixture(20);
-  const store = path.join(ISOLATED_DATA_DIR, 'chats.json');
-  fs.writeFileSync(store, JSON.stringify({ chats: rows }));
+  writeChatsFile(JSON.stringify({ chats: rows }));
   const call = makeRouteCaller();
   const first = await call({ limit: '5', archived: 'include' });
   assert.ok(first.body.nextCursor);
-  fs.writeFileSync(store, JSON.stringify({ chats: [...rows, { id: 'extra-chat-with-longer-record', title: 'x'.repeat(50) }] }));
+  writeChatsFile(JSON.stringify({ chats: [...rows, { id: 'extra-chat-with-longer-record', title: 'x'.repeat(50) }] }));
   const stale = await call({ limit: '5', archived: 'include', cursor: first.body.nextCursor });
   assert.equal(stale.status, 200);
   assert.equal(stale.body.revision === first.body.revision, false);
@@ -226,7 +237,7 @@ test('GET /api/chats/page: pinnedTo returns linkedChat for a matching pinned cha
     { id: 'foreign', widgetInstallationId: 'w2', widgetPinnedUrl: pageUrl },
     { id: 'out-of-scope', widgetInstallationId: 'w1', widgetPinnedUrl: `${pageUrl}?x=1` },
   ];
-  fs.writeFileSync(path.join(ISOLATED_DATA_DIR, 'chats.json'), JSON.stringify({ chats: rows }));
+  writeChatsFile(JSON.stringify({ chats: rows }));
   // The archived pinned chat is dropped from `chats` (tree mode), but linkedChat is still resolved.
   const call = makeRouteCaller({ widgetChatListScope: (chat) => chat.id === 'a' || chat.id === 'pinned-hidden' });
   const widgetAccess = { installationId: 'w1', pageSessionId: 'p1' };
@@ -271,7 +282,7 @@ test('GET /api/chats/page bounds all views, reduces hostile rows and walks witho
     claudeSessionId: 'a'.repeat(4096),
     createdAt: '2026-01-01T00:00:00Z',
   }));
-  fs.writeFileSync(path.join(ISOLATED_DATA_DIR, 'chats.json'), JSON.stringify({ chats: rows }));
+  writeChatsFile(JSON.stringify({ chats: rows }));
   const call = makeRouteCaller();
   for (const view of ['', 'list']) {
     for (const includeSummaries of ['', '1']) {
@@ -304,7 +315,7 @@ test('GET /api/chats/page returns a bounded error for oversized identity or meta
     { id: 'x'.repeat(256 * 1024), title: 'T' },
     { id: 'a', archivedAt: '2026-01-01', workspaceFolder: 'w'.repeat(256 * 1024) },
   ]) {
-    fs.writeFileSync(path.join(ISOLATED_DATA_DIR, 'chats.json'), JSON.stringify({ chats: [row] }));
+    writeChatsFile(JSON.stringify({ chats: [row] }));
     for (const view of ['', 'list']) {
       const { status, body } = await call({ view, archived: 'include' });
       assert.equal(status, 413);
@@ -320,7 +331,7 @@ test('GET /api/chats/page normal wire body matches the existing default/list res
     { id: 'normal-b', title: 'B', summaries: ['summary'], executionFolder: '/execution', codexThreadId: 'thread' },
     { id: 'normal-a', title: 'A', workspaceFolder: folders[0] },
   ];
-  fs.writeFileSync(path.join(ISOLATED_DATA_DIR, 'chats.json'), JSON.stringify({ chats: rows }));
+  writeChatsFile(JSON.stringify({ chats: rows }));
   const catalog = await readChatCatalog();
   const page = catalog.page({ archived: 'include', limit: 1 });
   const call = makeRouteCaller();
@@ -342,7 +353,7 @@ test('GET /api/chats/page normal wire body matches the existing default/list res
 });
 
 test('GET /api/chats/page bounds the asynchronous local-harness-state response too', async () => {
-  fs.writeFileSync(path.join(ISOLATED_DATA_DIR, 'chats.json'), JSON.stringify({ chats: [
+  writeChatsFile(JSON.stringify({ chats: [
     { id: 'local-huge', agentTransport: 'unavailable-local-harness', title: 'x'.repeat(2 * 1024 * 1024) },
   ] }));
   const { status, body } = await makeRouteCaller()({});

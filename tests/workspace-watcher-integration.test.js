@@ -14,7 +14,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { addTodo, getTodoById, loadTodosData } from '../lib/persist/todos-legacy-adapter.js';
+import { addTodo, getTodoById, loadTodosData, updateTodo } from '../lib/persist/todos-legacy-adapter.js';
+import { fingerprintTodoMaterial } from '../lib/todo-integration-proof.js';
 import { createDelegationRecord, updateDelegationRecord } from '../lib/persist/delegations-persist.js';
 import { getWorkspaceWatcher, upsertWorkspaceWatcher } from '../lib/persist/workspace-watchers-persist.js';
 import {
@@ -34,7 +35,10 @@ import { ensureWorktree, removeWorktree } from '../lib/worktree-manager.js';
 import { buildWorkspaceWatcherCyclePromptPlan } from '../lib/workspace-watcher-prompt.js';
 import {
   confirmWorkspaceTodoIntegration,
+  hasCurrentTodoIntegrationDecision,
+  isManuallyPreparedDoneTodo,
   isTodoAwaitingIntegration,
+  markTodoIntegrationReady,
   prepareWorktreeIntegrationResult,
   resolveIntegrationTargetFromItems,
   rejectWorkspaceTodoIntegration,
@@ -540,6 +544,8 @@ test('the cycle prompt tells a worktree orchestrator not to mark the todo done',
   const worktree = buildWorkspaceWatcherCyclePromptPlan({ ...base, executionMode: 'worktree' });
   assert.match(worktree.prompt, /do NOT mark this todo done/i);
   assert.match(worktree.prompt, /manual human integration/);
+  // Mid-cycle `todo_integration prepare` is refused (watcher_cycle_active); the prompt says why.
+  assert.match(worktree.prompt, /never call `todo_integration`: the server integrates after the review PASS/);
   const project = buildWorkspaceWatcherCyclePromptPlan({ ...base, executionMode: 'project' });
   assert.doesNotMatch(project.prompt, /do NOT mark this todo done/i);
   assert.match(project.prompt, /mark this todo done with `todo_update`/);
@@ -617,4 +623,68 @@ test('readTodo reads one todo by id without listing the workspace', async () => 
   } finally {
     setTodosBackend(previous);
   }
+});
+
+test('a late cycle success never overwrites an integration confirmed while the cycle ran', async (t) => {
+  const suite = makeSuite('late-success');
+  t.after(suite.cleanup);
+  const todo = addReadyTodo(suite.dataDir, suite.repo, 'confirmed mid-cycle', { executionMode: 'worktree' });
+  setAutopilotWorktree(suite.repo, suite.dataDir, suite.baseDir);
+  const chatId = await startCycle(suite, todo);
+  const record = getWorktreeRecord(todo.id, { dataDir: suite.dataDir });
+  fs.writeFileSync(path.join(record.worktreePath, 'feature.js'), 'export const x = 1;\n');
+  // The operator lands the change and confirms it (operator_todo_integrated) before the report.
+  const head = git(suite.repo, ['rev-parse', 'HEAD']).trim();
+  const confirmed = await confirmWorkspaceTodoIntegration({
+    workspaceFolder: suite.repo, dataDir: suite.dataDir, todoId: todo.id,
+    expectedUpdatedAt: getTodoById(suite.dataDir, suite.repo, todo.id).updatedAt, proof: { commit: head },
+  });
+  assert.equal(confirmed.ok, true, JSON.stringify(confirmed));
+  assert.equal(confirmed.item.status, 'done');
+  const closedRecord = getWorktreeRecord(todo.id, { dataDir: suite.dataDir });
+  assert.equal(closedRecord.integrationState, 'integrated');
+  assert.equal(closedRecord.executionState, 'execution_closed', 'confirm ends the execution');
+  const evidence = getTodoById(suite.dataDir, suite.repo, todo.id).integration.evidence;
+
+  const cycleId = String(getWorkspaceWatcher(suite.repo, { dataDir: suite.dataDir }).activeCycles[0].cycleId);
+  const late = await reportPass(suite, chatId, todo, { cycleId, reportId: 'late-1' });
+  assert.equal(late.ok, true, late.reason);
+  assert.equal(late.closed, true);
+  const after = getTodoById(suite.dataDir, suite.repo, todo.id);
+  assert.equal(after.status, 'done', 'the late success does not force doing');
+  assert.equal(after.integration.state, 'integrated');
+  assert.deepEqual(after.integration.evidence, evidence);
+  const stored = getWorktreeRecord(todo.id, { dataDir: suite.dataDir });
+  assert.equal(stored.integrationState, 'integrated');
+  assert.deepEqual(Object.keys(stored.results || {}), [], 'no new integration result is recorded');
+  assert.equal(getWorkspaceWatcher(suite.repo, { dataDir: suite.dataDir }).activeCycles.length, 0);
+});
+
+test('markTodoIntegrationReady refuses a current decision but accepts a reopened todo', async (t) => {
+  const suite = makeSuite('ready-guard');
+  t.after(suite.cleanup);
+  const todo = addTodo(suite.dataDir, suite.repo, { title: 'guarded', status: 'doing' }).item;
+  const fingerprint = fingerprintTodoMaterial(getTodoById(suite.dataDir, suite.repo, todo.id));
+  await updateTodo(suite.dataDir, suite.repo, todo.id, {
+    integration: { state: 'integrated', cycleId: 'c-1', evidence: { confirmedAt: new Date(T0).toISOString(), todoMaterialFingerprint: fingerprint } },
+  });
+  const current = getTodoById(suite.dataDir, suite.repo, todo.id);
+  assert.equal(hasCurrentTodoIntegrationDecision(current), true);
+  const refused = await markTodoIntegrationReady({
+    todoId: todo.id, workspaceFolder: suite.repo, dataDir: suite.dataDir, cycleId: 'c-2', result: { resultHash: 'h' },
+  });
+  assert.deepEqual({ ok: refused.ok, reason: refused.reason }, { ok: false, reason: 'already_integrated' });
+  assert.equal(getTodoById(suite.dataDir, suite.repo, todo.id).integration.state, 'integrated');
+  // A new Watcher claim changes the execution, so the old proof is no longer current.
+  await updateTodo(suite.dataDir, suite.repo, todo.id, { execution: { attemptId: 'a-2', cycleId: 'c-2', source: 'watcher_claim', phase: 'claimed', at: new Date(T0).toISOString() } });
+  assert.equal(hasCurrentTodoIntegrationDecision(getTodoById(suite.dataDir, suite.repo, todo.id)), false);
+  // No-code decisions are current only for the material they were recorded on.
+  assert.equal(hasCurrentTodoIntegrationDecision({ ...current, integration: { state: 'integrated', changeScope: 'none', noCodeMaterialFingerprint: fingerprint } }), true);
+  assert.equal(hasCurrentTodoIntegrationDecision({ ...current, integration: { state: 'integrated', evidence: null } }), false);
+});
+
+test('isManuallyPreparedDoneTodo only matches a manual prepare on a done todo', () => {
+  assert.equal(isManuallyPreparedDoneTodo({ status: 'done', integration: { state: 'ready', cycleId: 'manual-chat' } }), true);
+  assert.equal(isManuallyPreparedDoneTodo({ status: 'doing', integration: { state: 'ready', cycleId: 'manual-chat' } }), false);
+  assert.equal(isManuallyPreparedDoneTodo({ status: 'done', integration: { state: 'ready', cycleId: 'a1b2c3-cycle' } }), false);
 });

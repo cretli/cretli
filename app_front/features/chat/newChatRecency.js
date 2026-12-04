@@ -5,14 +5,25 @@ import { decodeNewChatLocation } from './newChatLocationOptions.js';
 
 /**
  * "Recently used" ordering for the new-chat modal. Recency comes from the chats themselves:
- * a workspace, harness+model pair, folder or worktree counts as used when a chat that
- * carries it was last opened.
+ * a harness+model pair, folder or worktree counts as used when a chat that carries it was
+ * last opened; a workspace only when the user last wrote to one of its chats.
  */
 
 /** @param {any} chat */
 function usedMs(chat) {
   const created = typeof chat?.createdAt === 'string' ? Date.parse(chat.createdAt) : 0;
   return Math.max(chatOpenedMs(chat), Number.isFinite(created) ? created : 0);
+}
+
+/**
+ * When the user last wrote to the chat (server `lastPromptAt`). Opening a chat or a chat an
+ * agent created does not count, so only real work lifts a workspace.
+ *
+ * @param {any} chat
+ */
+function promptedMs(chat) {
+  const ms = typeof chat?.lastPromptAt === 'string' ? Date.parse(chat.lastPromptAt) : 0;
+  return Number.isFinite(ms) ? ms : 0;
 }
 
 /** Keep the newest time per key. */
@@ -31,9 +42,9 @@ export function buildNewChatRecency(chats) {
   const worktree = new Map();
   for (const chat of Array.isArray(chats) ? chats : []) {
     if (!chat || chat.archived) continue;
+    bump(workspace, chat.workspaceFile, promptedMs(chat));
     const ms = usedMs(chat);
     if (!ms) continue;
-    bump(workspace, chat.workspaceFile, ms);
     const harness = String(chat.agentTransport || 'sdk').trim().toLowerCase();
     if (chat.model) bump(model, `${harness}\u0000${chat.model}`, ms);
     const dir = chat.workspaceFolder;

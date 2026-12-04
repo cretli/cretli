@@ -60,6 +60,7 @@ import { noteRoomPayloadForLocalImages } from '../agent-harness/assistant-local-
 import { createHistoryFlusher } from '../persist/history-room-flusher.js';
 import { buildServerProducerId } from '../persist/history-pending-buffer.js';
 import { noteRoomRunFinishedForAutoTitle } from '../chat-title-dispatcher.js';
+import { noteRoomRunFinishedForQuickReplies } from '../chat-quick-reply-suggestions.js';
 import {
   readSdkRunStreamStep,
   resolveConfiguredSdkRunIdleTimeoutMs,
@@ -146,6 +147,12 @@ import {
   schedulePendingPromptRun,
   SDK_AUTH_RECOVERY_RETRY_DELAY_MS,
 } from './sdk-retry-delay.ts';
+import {
+  computeCapacityRetryDelayMs,
+  isSdkCapacityError,
+  SDK_CAPACITY_RECOVERY_MAX_RETRIES,
+  shouldRetrySdkCapacityRecovery,
+} from './sdk-capacity-recovery.ts';
 import {
   buildSetupRetryMessage,
   shouldRetrySetupFailure,
@@ -1059,6 +1066,7 @@ function broadcastRoom(
   }
   noteDelegationRoomEvent(room, outgoingPayload);
   noteRoomRunFinishedForAutoTitle(room, outgoingPayload);
+  noteRoomRunFinishedForQuickReplies(room, outgoingPayload);
 }
 
 function refreshSdkRoomOwnerLease(room: SdkRoom) {
@@ -1254,9 +1262,9 @@ function applyRemoteRoomEventToRoom(room: SdkRoom, payload: Record<string, unkno
 
 // Test seam: the owner-side history write is the internal broadcastRoom ->
 // pushRoomEvent -> persistRoomEventFromPayload chain, which a unit test cannot
-// reach through the public API without a live Agent. Exporting the two real
-// production functions keeps the test on production code instead of a copy.
-export { broadcastRoom, flushPersistBuffer, resolveMutableSdkRoom, sdkRooms as sdkRoomsForTests };
+// reach through the public API without a live Agent. The retry seams likewise
+// exercise run settlement and queue cancellation without provider requests.
+export { broadcastRoom, flushPersistBuffer, resolveMutableSdkRoom, sdkRooms as sdkRoomsForTests, finishSdkRun, bindSdkPromptRunner };
 
 /**
  * Initializes optional Redis pub-sub for multi-instance SDK rooms.
@@ -1559,6 +1567,7 @@ function resetSdkAutomaticRetryCounters(room: SdkRoom) {
   if (!room) return;
   room._authRecoveryRetries = 0;
   room._rateLimitRecoveryRetries = 0;
+  room._capacityRecoveryRetries = 0;
   room._setupFailureRetries = 0;
   room._registryModelRecoveryRetries = 0;
 }
@@ -1796,6 +1805,33 @@ async function tryScheduleAuthRecoveryRetry(room: SdkRoom, sessionKey: string, t
  * @param {number | null} clientSentAt
  * @returns {boolean}
  */
+async function tryScheduleCapacityRecoveryRetry(room: SdkRoom, sessionKey: string, text: string, modeOverride: string | null | undefined, clientSentAt: number | null, message: string) {
+  const retryCount = Number(room._capacityRecoveryRetries) || 0;
+  if (!isSdkCapacityError(message) || !shouldRetrySdkCapacityRecovery(retryCount)) return false;
+  room._capacityRecoveryRetries = retryCount + 1;
+  const delayMs = computeCapacityRetryDelayMs(room._capacityRecoveryRetries);
+  const freshChat = await getChatByCursorSessionIdAsync(sessionKey);
+  unshiftAutomaticPromptRetry(room, {
+    text,
+    mode: normalizeSdkMode(modeOverride ?? freshChat?.sdkMode ?? room.sdkMode),
+    clientSentAt,
+    scheduleAfterMs: delayMs,
+  });
+  room._sdkCapacityRetry = {
+    retryAt: Date.now() + delayMs,
+    attempt: room._capacityRecoveryRetries,
+    maxAttempts: SDK_CAPACITY_RECOVERY_MAX_RETRIES,
+    reason: 'capacity',
+  };
+  broadcastRoom(room, {
+    type: 'sdkBusy',
+    busy: true,
+    message,
+    retry: room._sdkCapacityRetry,
+  });
+  return true;
+}
+
 async function tryScheduleRateLimitRecoveryRetry(room: SdkRoom, sessionKey: string, text: string, modeOverride: string | null | undefined, clientSentAt: number | null) {
   const retryCount = Number(room?._rateLimitRecoveryRetries) || 0;
   if (!shouldRetrySdkRateLimitRecovery(retryCount)) {
@@ -1834,6 +1870,20 @@ async function tryScheduleRateLimitRecoveryRetry(room: SdkRoom, sessionKey: stri
 async function finishSdkRun(room: SdkRoom, sessionKey: string, text: string, modeOverride: string | null | undefined, clientSentAt: number | null, input: SdkRunFinishedInput) {
   const { payload, isAuthError, isRateLimitError, isRegistryModelError } =
     buildSdkRunFinishedPayload(room, input);
+  const capacityMessage = isSdkCapacityError(room._currentRunStatusError)
+    ? room._currentRunStatusError : payload.result;
+  const isCapacityError = isSdkRunFailureStatus(input.status) && isSdkCapacityError(capacityMessage);
+  if (isCapacityError) {
+    payload.result = capacityMessage;
+    payload.lastErrorCode = 'cursor_model_capacity';
+    payload.lastErrorMessage = capacityMessage;
+  }
+  if (isSdkRunFailureStatus(input.status) && await tryScheduleCapacityRecoveryRetry(
+    room, sessionKey, text, modeOverride, clientSentAt, capacityMessage
+  )) {
+    clearCurrentRunDiagnostics(room);
+    return true;
+  }
   if (
     isAuthError &&
     isSdkRunFailureStatus(input.status) &&
@@ -1871,7 +1921,9 @@ async function finishSdkRun(room: SdkRoom, sessionKey: string, text: string, mod
   }
   broadcastRoom(room, payload);
   notifyRunFinished(room, payload.runId, payload.status);
-  if (isAuthError && isSdkRunFailureStatus(input.status)) {
+  if (isCapacityError) {
+    broadcastRoom(room, { type: 'sdkError', code: 'cursor_model_capacity', message: capacityMessage });
+  } else if (isAuthError && isSdkRunFailureStatus(input.status)) {
     broadcastRoom(room, {
       type: 'sdkError',
       code: 'cursor_auth_error',
@@ -2978,6 +3030,10 @@ function bindSdkPromptRunner(room: SdkRoom, chat: SdkChatRow, roomDeps: SdkRoomD
           typeof room.currentRun.id === 'string'
             ? room.currentRun.id
             : '';
+        if (await tryScheduleCapacityRecoveryRetry(room, sessionKey, text, modeOverride, clientSentAt, message)) {
+          clearCurrentRunDiagnostics(room);
+          return;
+        }
         if (isSdkRateLimitError(message)) {
           if (await tryScheduleRateLimitRecoveryRetry(room, sessionKey, text, modeOverride, clientSentAt)) {
             clearCurrentRunDiagnostics(room);
@@ -2987,9 +3043,6 @@ function bindSdkPromptRunner(room: SdkRoom, chat: SdkChatRow, roomDeps: SdkRoomD
           broadcastSdkRateLimitError(room, message);
           clearCurrentRunDiagnostics(room);
           return;
-        }
-        if (!isSdkRunRegistryModelRejection('error', message)) {
-          broadcastRoom(room, { type: 'sdkError', code: 'run_failed', message });
         }
         if (isSdkAuthenticationError(message)) {
           if (await tryScheduleAuthRecoveryRetry(room, sessionKey, text, modeOverride, clientSentAt)) {
@@ -3004,6 +3057,9 @@ function bindSdkPromptRunner(room: SdkRoom, chat: SdkChatRow, roomDeps: SdkRoomD
           });
           clearCurrentRunDiagnostics(room);
           return;
+        }
+        if (!isSdkRunRegistryModelRejection('error', message) && !isSdkCapacityError(message)) {
+          broadcastRoom(room, { type: 'sdkError', code: 'run_failed', message });
         }
         await finishSdkRun(room, sessionKey, text, modeOverride, clientSentAt, {
           runId,
@@ -3109,6 +3165,19 @@ function bindSdkPromptRunner(room: SdkRoom, chat: SdkChatRow, roomDeps: SdkRoomD
       }
       resetAgentAfterSetupFailure(room);
       persistSdkAgentId(room.chatId || chat.id, null);
+      if (await tryScheduleCapacityRecoveryRetry(room, sessionKey, text, modeOverride, clientSentAt, message)) {
+        clearCurrentRunDiagnostics(room);
+        return;
+      }
+      if (isSdkCapacityError(message)) {
+        captureCursorSdkErrorOnly(room, 'cursor_model_capacity', message, {
+          providerRejectedBeforeGeneration: true,
+          errorSource: 'provider',
+        });
+        broadcastRoom(room, { type: 'sdkError', code: 'cursor_model_capacity', message });
+        clearCurrentRunDiagnostics(room);
+        return;
+      }
       if (isSdkRateLimitError(message)) {
         if (await tryScheduleRateLimitRecoveryRetry(room, sessionKey, text, modeOverride, clientSentAt)) {
           clearCurrentRunDiagnostics(room);
@@ -3175,9 +3244,7 @@ function bindSdkPromptRunner(room: SdkRoom, chat: SdkChatRow, roomDeps: SdkRoomD
       clearEnforcedSdkMode(room);
       refreshSdkRoomOwnerLease(room);
       const drained = drainOnePendingPrompt(room, (next) => {
-        schedulePendingPromptRun(next as PendingPromptItem, (item: SdkPromptItem) => {
-          void runPrompt(item.text, item.mode, true, item.clientSentAt ?? null, item.displayText, undefined, item.selection);
-        });
+        scheduleRoomPrompt(next as SdkPromptItem);
       });
       if (!drained) {
         setImmediate(() => {
@@ -3190,6 +3257,17 @@ function bindSdkPromptRunner(room: SdkRoom, chat: SdkChatRow, roomDeps: SdkRoomD
 
 
   async function cancelCurrentRun() {
+    if (room._cancelPendingPromptRetry) {
+      room._cancelPendingPromptRetry();
+      room._cancelPendingPromptRetry = null;
+      room._sdkCapacityRetry = null;
+      room.busy = false;
+      broadcastRoom(room, { type: 'sdkBusy', busy: false });
+      broadcastRoom(room, { type: 'sdkRunFinished', runId: '', status: 'cancelled', remaining: room.pendingPrompts.length });
+      notifyRunFinished(room, '', 'cancelled');
+      drainQueue();
+      return;
+    }
     if (room._setupAbort && typeof room._setupAbort.abort === 'function') {
       room._setupAbort.abort();
     }
@@ -3201,10 +3279,21 @@ function bindSdkPromptRunner(room: SdkRoom, chat: SdkChatRow, roomDeps: SdkRoomD
 
   function drainQueue() {
     drainOnePendingPrompt(room, (next) => {
-      schedulePendingPromptRun(next as PendingPromptItem, (item: SdkPromptItem) => {
-        void runPrompt(item.text, item.mode, true, item.clientSentAt ?? null, item.displayText, undefined, item.selection, item.origin, item.requestId);
-      });
+      scheduleRoomPrompt(next as SdkPromptItem);
     });
+  }
+
+  function scheduleRoomPrompt(next: SdkPromptItem) {
+    const delayed = Number(next.scheduleAfterMs) > 0;
+    // Reserve the room during backoff so a new prompt cannot overtake the retry.
+    if (delayed) room.busy = true;
+    const cancel = schedulePendingPromptRun(next as PendingPromptItem, (item: SdkPromptItem) => {
+      room._cancelPendingPromptRetry = null;
+      room._sdkCapacityRetry = null;
+      if (delayed) room.busy = false;
+      void room.startPrompt(item.text, item.mode, true, item.clientSentAt ?? null, item.displayText, undefined, item.selection, item.origin, item.requestId);
+    });
+    if (delayed) room._cancelPendingPromptRetry = cancel;
   }
 
   room.connectAgent = connectAgent;
@@ -3442,6 +3531,7 @@ export async function handleAgentSdkWebSocket(ws: SdkWs, sessionKey: string, dep
         eventStreamId: room.eventStreamId,
         replayTagged: true,
         busy: !!room.busy,
+        retry: room._sdkCapacityRetry || null,
         hasCurrentRun: !!room.currentRun,
         remoteStub: isSdkRemoteRoomStub(room),
         ownerInstanceId: room.ownerInstanceId || null,

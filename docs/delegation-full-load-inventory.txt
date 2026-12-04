@@ -1,0 +1,106 @@
+Inwentaryzacja pełnych odczytów delegacji — stan wejściowy liścia 2026-12-01
+
+Lokalizacje odnoszą się do numerów linii sprzed zmian. Wykaz obejmuje także
+callbacki o tej samej nazwie, komentarze i definicje — samo wyszukiwanie tekstowe
+nie jest liczbą rzeczywistych pełnych odczytów SQLite. Kategorie opisują minimalny
+zakres semantyczny; przy zmianie kolejnych konsumentów trzeba zachować historię,
+reguły drzewa i globalne budżety. Nie zmieniano tych konsumentów w tym liściu,
+jeżeli nie oznaczono tego jawnie.
+
+lib/verified-by-trailer.js:32 — jeden workspace (wstrzyknięty loader; domyślnie już zapytanie workspace)
+lib/workspace-watcher-stats.js:433 — jeden workspace; statystyki historii
+lib/delegation-workflow-budget.js:144 — jeden czat korzenia/drzewo; historia budżetu
+lib/usage/keep-alive-service.ts:180 — jeden czat dziecka (180: aktywne, 184: także historia)
+lib/usage/keep-alive-service.ts:184 — jeden czat dziecka (180: aktywne, 184: także historia)
+lib/model-pick-service.js:169 — wszystkie wiersze historii dla globalnego doboru i kosztów; ledger może mieć filtr workspace
+lib/model-pick-service.js:499 — wszystkie wiersze historii dla globalnego doboru i kosztów; ledger może mieć filtr workspace
+lib/model-pick-service.js:562 — wszystkie wiersze historii dla globalnego doboru i kosztów; ledger może mieć filtr workspace
+lib/delegation-service.js:958 — tylko aktywne; licznik
+lib/delegation-service.js:979 — tylko aktywne; przerwanie przy shutdown
+lib/delegation-service.js:3066 — jeden identyfikator delegacji
+lib/delegation-service.js:3977 — jeden workspace / czat kontrolera; polityka recenzji
+lib/delegation-service.js:4094 — jeden czat kontrolera / leaf; historia fallback
+lib/delegation-service.js:4105 — jeden poprzednik fallback (identyfikator)
+lib/delegation-service.js:4443 — jeden czat kontrolera / workspace; para recenzentów
+lib/delegation-service.js:4499 — wszystkie wiersze; globalny budżet eksploracji
+lib/delegation-service.js:4601 — jeden czat kontrolera / workspace; polityka recenzentów
+lib/delegation-service.js:4743 — jeden czat kontrolera / leaf; historia kontynuacji
+lib/delegation-service.js:4770 — jeden czat kontrolera / leaf; historia kontynuacji między rolami
+lib/delegation-service.js:4806 — jeden czat kontrolera / leaf; historia sesji
+lib/delegation-service.js:6320 — jeden czat; aktywne rekordy
+lib/delegation-service.js:6854 — tylko aktywne queued, opcjonalnie jeden kontroler
+lib/delegation-service.js:6931 — aktywne i terminalne z niedokończonymi skutkami; ZMIENIONE
+lib/routes/delegations-routes.js:482 — jeden workspace lub wszystkie według zakresu żądania; 1180: jeden czat dziecka
+lib/routes/delegations-routes.js:506 — jeden workspace lub wszystkie według zakresu żądania; 1180: jeden czat dziecka
+lib/routes/delegations-routes.js:525 — jeden workspace lub wszystkie według zakresu żądania; 1180: jeden czat dziecka
+lib/routes/delegations-routes.js:1180 — jeden workspace lub wszystkie według zakresu żądania; 1180: jeden czat dziecka
+lib/workspace-watcher-todo-recover.js:427 — jeden workspace; callback loadera, potrzebna także historia zakończonych prac
+lib/workspace-watcher-todo-recover.js:567 — jeden workspace; callback loadera, potrzebna także historia zakończonych prac
+lib/workspace-watcher-todo-recover.js:593 — jeden workspace; callback loadera, potrzebna także historia zakończonych prac
+lib/workspace-watcher-todo-recover.js:862 — jeden workspace; callback loadera, potrzebna także historia zakończonych prac
+lib/routes/harness-diagnostics-routes.js:304 — wszystkie wiersze historii; 361: rozgrzanie cache
+lib/routes/harness-diagnostics-routes.js:361 — wszystkie wiersze historii; 361: rozgrzanie cache
+lib/workspace-watcher-cycle-close.js:1294 — jeden czat cyklu i jego potomkowie; historia atrybucji
+lib/delegation-runtime-boot.js:143 — wszystkie zakończone po dacie; globalny warunek wakeup
+lib/delegation-runtime-boot.js:316 — aktywne / niearchiwalne oraz powiązania oczekującej poczty; ZMIENIONE
+lib/delegation-runtime-boot.js:743 — tylko starting; shutdown
+lib/model-pick-cost-policy-layer.js:146 — wszystkie wiersze lub rekordy wskazane przez historię doboru
+lib/workspace-watcher-cycle.js:1863 — jeden workspace lub czat cyklu; 2580, 2835–2836: aktywne dzieci; 2552: współdzielony loader
+lib/workspace-watcher-cycle.js:2552 — jeden workspace lub czat cyklu; 2580, 2835–2836: aktywne dzieci; 2552: współdzielony loader
+lib/workspace-watcher-cycle.js:2580 — jeden workspace lub czat cyklu; 2580, 2835–2836: aktywne dzieci; 2552: współdzielony loader
+lib/workspace-watcher-cycle.js:2835 — jeden workspace lub czat cyklu; 2580, 2835–2836: aktywne dzieci; 2552: współdzielony loader
+lib/workspace-watcher-cycle.js:2836 — jeden workspace lub czat cyklu; 2580, 2835–2836: aktywne dzieci; 2552: współdzielony loader
+lib/model-pick-history.js:210 — komentarz, brak wywołania
+lib/model-pick-history.js:244 — wszystkie wiersze historii globalnych statystyk
+lib/model-pick-history.js:1078 — komentarz, brak wywołania
+lib/model-pick-history.js:1169 — komentarz, brak wywołania
+lib/delegation-retention.js:272 — niearchiwalne / aktywne / archiwalne wymagające kompakcji lub skrócenia; ZMIENIONE
+lib/persist/delegations-persist.js:731 — komentarz, brak wywołania
+lib/persist/delegations-persist.js:736 — definicja pełnego API, nie konsument
+lib/persist/delegations-persist.js:798 — komentarz, brak wywołania
+lib/persist/delegations-persist.js:802 — komentarz, brak wywołania
+lib/persist/delegations-persist.js:807 — definicja pełnego API, nie konsument
+lib/persist/delegations-persist.js:826 — komentarz, brak wywołania
+lib/persist/delegations-persist.js:891 — komentarz, brak wywołania
+lib/persist/delegations-persist.js:1140 — wszystkie wiersze: wyłącznie fallback JSON przy zapisie całego dokumentu
+lib/persist/delegations-persist.js:1507 — wszystkie wiersze: wyłącznie fallback JSON przy zapisie całego dokumentu
+lib/persist/delegations-persist.js:1851 — wszystkie wiersze: wyłącznie fallback JSON przy zapisie całego dokumentu
+lib/persist/delegations-persist.js:1890 — wszystkie wiersze: wyłącznie fallback JSON przy zapisie całego dokumentu
+lib/todo-review-sync-hooks.js:576 — wszystkie wiersze historii przy globalnej naprawie snapshotów; można czytać osobno workspace
+lib/workspace-watcher.js:374 — jeden workspace; 2863–2864, 2910–2911: aktywne dzieci jednego czatu; 3115: globalna pętla workspace
+lib/workspace-watcher.js:743 — jeden workspace; 2863–2864, 2910–2911: aktywne dzieci jednego czatu; 3115: globalna pętla workspace
+lib/workspace-watcher.js:2863 — jeden workspace; 2863–2864, 2910–2911: aktywne dzieci jednego czatu; 3115: globalna pętla workspace
+lib/workspace-watcher.js:2864 — jeden workspace; 2863–2864, 2910–2911: aktywne dzieci jednego czatu; 3115: globalna pętla workspace
+lib/workspace-watcher.js:2910 — jeden workspace; 2863–2864, 2910–2911: aktywne dzieci jednego czatu; 3115: globalna pętla workspace
+lib/workspace-watcher.js:2911 — jeden workspace; 2863–2864, 2910–2911: aktywne dzieci jednego czatu; 3115: globalna pętla workspace
+lib/workspace-watcher.js:3115 — jeden workspace; 2863–2864, 2910–2911: aktywne dzieci jednego czatu; 3115: globalna pętla workspace
+lib/workspace-watcher.js:3447 — jeden workspace; 2863–2864, 2910–2911: aktywne dzieci jednego czatu; 3115: globalna pętla workspace
+lib/delegation-workspace-guard.js:161 — tylko aktywne / zajmujące slot, bez kolejki
+lib/delegation-takeover.js:100 — 100: jeden workspace i drzewo plus kontrola czatu docelowego; 161: wskazane identyfikatory
+lib/delegation-takeover.js:161 — 100: jeden workspace i drzewo plus kontrola czatu docelowego; 161: wskazane identyfikatory
+lib/wakeup-condition-predicates.js:34 — wszystkie zakończone po dacie; globalny warunek transportu
+lib/delegation-health.js:191 — jeden workspace lub wszystkie według zakresu filtra
+lib/workspace-watcher-review-gate-guard.js:127 — jeden czat kontrolera i powiązane prace workspace
+lib/model-pick-explore.js:182 — wszystkie wiersze historii globalnego budżetu eksploracji
+lib/mcp/builtin/catalog-tools.js:437 — jeden czat kontrolera / workspace; polityka recenzentów
+
+Dodatkowe pełne odczyty ukryte za API:
+- listDelegationsForChatIds → readSqliteChatIndex: wszystkie wiersze; potrzebuje
+  tylko wskazanych czatów controller/parent/child. Usunięto indeks całej tabeli.
+- listDelegationsForWorkspace → readSqliteWorkspaceIndex: wszystkie wiersze;
+  potrzebuje jednego workspace. Teraz normalizuje tylko DISTINCT workspace_folder
+  (w tym symlinki), a następnie pobiera pasujące JSON po indeksowanej kolumnie.
+
+Ograniczenia i dalszy etap:
+- Retencja i uzgadnianie startu sprawdzają wyjątkowe pola przez funkcje JSON SQLite.
+  Nie parsują wszystkich rekordów w JS, ale SQLite nadal może skanować i parsować
+  JSON w swoim synchronicznym zapytaniu. Nie ma pomiaru kosztu na produkcyjnym zbiorze.
+- Globalna naprawa todo-review-sync-hooks i odtwarzanie watcherów nadal mają pełne
+  odczyty; nie gwarantujemy wyeliminowania wszystkich pełnych odczytów całego startu.
+- Nie zmieniano recovery-store/listRuns (~0,8 s z profilu).
+- Kolejny etap: lekka tabela delegations z indeksowanymi flagami pending_verify,
+  history_pending, retention_pending i osobna tabela delegation_payload dla report,
+  sourceText, planMarkdown, verifyResult, attempts. Zapis obu w jednej transakcji;
+  odczyt szczegółów leniwy. Migracja z kopią zapasową, testem round-trip wszystkich
+  pól/defaultów, walidacją liczby rekordów i flagą powrotu do starego odczytu.
+  Migracji ani zmiany wersji schematu nie wykonano w tym liściu.

@@ -413,7 +413,7 @@ export async function confirmTodoIntegrationFromMenu(item) {
   const revision = String(/** @type {any} */ (item)?.updatedAt || '').trim();
   const ctx = getWorkspaceContext();
   if (!id || !revision || !ctx.workspaceFolder) return;
-  if (!confirmAction(t('todo.integrationSimpleConfirm', { title: item.title || id }))) return;
+  if (!(await confirmAction(t('todo.integrationSimpleConfirm', { title: item.title || id })))) return;
   setStatus(t('todo.integrationSaving'));
   try {
     const result = await api.integrateTodo(id, ctx.workspaceFolder, 'confirm', revision, '', { simple: true });
@@ -467,7 +467,7 @@ export async function runVerifyIntegration(todoId, options) {
       return;
     }
     await refreshTodoList();
-    openTodoAgentChat(data.chat, { initialPrompt: data.initialPrompt });
+    openTodoAgentChat(data.chat, { initialPrompt: data.initialPrompt, initialDisplayText: data.initialDisplayText });
     S.showPanelFn('chat');
     setStatus(t('todo.verifyIntegrationStarted'));
   } catch {
@@ -489,7 +489,7 @@ export async function mergeTodoWithWorkspace(item) {
   if (!id || !ctx.workspaceFolder) return;
   const ownerTodoId = String(item?.worktree?.ownerTodoId || id).trim();
   const branch = String(item?.worktree?.branch || '').trim() || t('todo.gitBadgeGeneric');
-  if (!confirmAction(t('todo.integrationMergeConfirm', { branch }))) return;
+  if (!(await confirmAction(t('todo.integrationMergeConfirm', { branch })))) return;
   setStatus(t('todo.integrationMerging'));
   try {
     const result = await api.integrateTodo(id, ctx.workspaceFolder, 'merge', '');
@@ -503,7 +503,7 @@ export async function mergeTodoWithWorkspace(item) {
           : t('todo.integrationMergeFailed');
       setStatus(message, true);
       // A conflicting worktree is handed to an agent instead of dead-ending.
-      if (error === 'integration_conflict' && confirmAction(t('todo.smartMergeOffer', { paths: conflicts.join(', ') || '—' }))) {
+      if (error === 'integration_conflict' && await confirmAction(t('todo.smartMergeOffer', { paths: conflicts.join(', ') || '—' }))) {
         openSmartMergePicker(item, conflicts);
       }
       return;
@@ -558,7 +558,7 @@ export async function runSmartMerge(todoId, options) {
       return;
     }
     await refreshTodoList();
-    openTodoAgentChat(data.chat, { initialPrompt: data.initialPrompt });
+    openTodoAgentChat(data.chat, { initialPrompt: data.initialPrompt, initialDisplayText: data.initialDisplayText });
     S.showPanelFn('chat');
     setStatus(t('todo.smartMergeStarted'));
   } catch {
@@ -602,7 +602,7 @@ export function openWatcherChat(chatId) {
 
 /** @param {string} id */
 export async function deleteTodoWithConfirm(id) {
-  if (!confirmAction(t('todo.confirmDelete'))) return;
+  if (!(await confirmAction(t('todo.confirmDelete')))) return;
   try {
     const data = await api.deleteTodo(id);
     if (!data?.ok) {

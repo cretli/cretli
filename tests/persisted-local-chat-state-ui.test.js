@@ -576,7 +576,7 @@ assert.match(
 );
 
 const transportSource = read('app_front/features/chat/chatTransport.js');
-const ensureStart = transportSource.indexOf('function ensureChatConnection(chat)');
+const ensureStart = transportSource.indexOf('function ensureChatConnection(chat');
 const ensureGuard = transportSource.indexOf('isBlockingPersistedLocalChatHarnessState(chat)', ensureStart);
 const ensureSocket = transportSource.indexOf('new WebSocket(', ensureStart);
 assert.ok(ensureStart > -1 && ensureGuard > ensureStart, 'ensureChatConnection must consult the blocking helper');

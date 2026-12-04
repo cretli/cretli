@@ -34,7 +34,16 @@ export async function activateChatsBackend(kind) {
   const { legacyChatsBackend, saveChatsAsync } = await persist();
   const { createChatsRuntime, setActiveChatsRuntime } = await runtimes();
   if (kind === 'legacy') {
-    await saveChatsAsync([]);
+    // Wiping the list is only safe in an isolated data dir: a test that was run without one once emptied the real
+    // chats.json. Fail loudly instead of writing.
+    const { resolveDataPath } = await import('../../lib/runtime-paths.js');
+    const chatsFile = path.resolve(resolveDataPath('chats.json'));
+    const tmpRoot = path.resolve(fs.realpathSync(os.tmpdir()));
+    const underTmp = (p) => p.startsWith(tmpRoot + path.sep) || p.startsWith(path.resolve(os.tmpdir()) + path.sep);
+    if (!underTmp(chatsFile)) {
+      throw new Error(`activateChatsBackend refuses to wipe ${chatsFile}: import tests/helpers/isolated-data-dir.js first`);
+    }
+    await saveChatsAsync([], { allowShrink: true });
     const runtime = createChatsRuntime({ backend: legacyChatsBackend, backendKind: 'legacy' });
     setActiveChatsRuntime(runtime);
     return { kind, runtime, close: async () => { setActiveChatsRuntime(null); } };

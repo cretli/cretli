@@ -2,7 +2,7 @@
  * Placement contract for the workspace quick menu in the static shell.
  *
  * The chip lives in the sidebar workspace bar (between the sidebar head and
- * body, NOT inside the hidden `.header-workspace-wrap` fallback) below the search row, whose chat filter toggle sits next to the search field; the popover is a sibling of the hidden wrap and its
+ * body, NOT inside the hidden `.header-workspace-wrap` fallback) below the mode bar (chat tabs, search and filter toggles) and the search row; the popover is a sibling of the hidden wrap and its
  * branch section sits OUTSIDE the workspace `ul[role=listbox]`.
  */
 import test from 'node:test';
@@ -30,7 +30,8 @@ test('the branch chip and the filter toggle live in the sidebar workspace bar', 
   const bodyIndex = indexOfOne('class="sidebar-body"');
   assert.ok(headIndex < barIndex && barIndex < chipIndex, 'chip is inside the bar');
   const searchIndex = indexOfOne('id="sidebar-search"');
-  assert.ok(headIndex < searchIndex && searchIndex < filterIndex, 'filter toggle sits in the search row');
+  const modeBarIndex = indexOfOne('id="sidebar-mode-bar"');
+  assert.ok(headIndex < modeBarIndex && modeBarIndex < filterIndex && filterIndex < searchIndex, 'filter toggle sits in the mode bar above the search row');
   assert.ok(filterIndex < barIndex && chipIndex < bodyIndex, 'filter toggle precedes the bar');
   assert.ok(html.indexOf('header-workspace-wrap') > -1);
 });

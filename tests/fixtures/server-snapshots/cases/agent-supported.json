@@ -1,0 +1,12 @@
+{
+  "description": "Supported agent schema → nothing",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "schemaVersion",
+      "value": 2
+    }
+  ],
+  "exact": []
+}

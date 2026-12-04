@@ -5,6 +5,7 @@ import '../../components/ui/cr-dialog.js';
 import '../../components/ui/cr-bar-input.js';
 import '../../components/ui/cr-bar-button.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
+import { crConfirm } from '../../lib/crDialogs.js';
 
 const headers = { 'Content-Type': 'application/json' };
 
@@ -54,7 +55,7 @@ class CrFleetPanel extends LitElement {
     } catch { this.error = t('fleet.saveError'); }
   }
   async remove(row) {
-    if (!window.confirm(t('fleet.removeConfirm'))) return;
+    if (!(await crConfirm(t('fleet.removeConfirm'), { danger: true }))) return;
     await cretliApiFetch(`/api/fleet/instances/${row.id}`, { method: 'DELETE' }); await this.refresh();
   }
   render() {

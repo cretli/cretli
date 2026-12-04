@@ -26,6 +26,7 @@ import {
   renderModelRoleConfigDiffHtml,
   renderModelRoleConfigHtml,
 } from './harnessModelRoleConfigModel.js';
+import { crConfirm } from '../../lib/crDialogs.js';
 
 let wired = false;
 let loadSeq = 0;
@@ -227,8 +228,7 @@ async function save() {
  */
 async function reset() {
   if (!currentModel) return;
-  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
-    && !window.confirm(t('harnessModelRole.resetConfirm'))) return;
+  if (!(await crConfirm(t('harnessModelRole.resetConfirm'), { danger: true }))) return;
   flash(t('harnessModelRole.resetting'));
   try {
     /** @type {Record<string, any>} */
@@ -313,8 +313,7 @@ async function revokeOverride(id) {
  */
 async function resetOverrides() {
   if (!currentModel) return;
-  if (typeof window !== 'undefined' && typeof window.confirm === 'function'
-    && !window.confirm(t('harnessModelRole.resetConfirm'))) return;
+  if (!(await crConfirm(t('harnessModelRole.resetConfirm'), { danger: true }))) return;
   flash(t('harnessModelRole.overridesResetting'));
   try {
     /** @type {Record<string, any>} */

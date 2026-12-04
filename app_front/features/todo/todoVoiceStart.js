@@ -12,7 +12,7 @@
  *   startAgent: (todoId: string, body: object) => Promise<any>,
  *   pollStatus: (todoId: string, workspaceFolder: string) => Promise<any>,
  *   renderList: (data: any) => void,
- *   openChat: (chat: any, options: { initialPrompt?: string, reused: boolean }) => void,
+ *   openChat: (chat: any, options: { initialPrompt?: string, initialDisplayText?: string, reused: boolean }) => void,
  *   showChatPanel: () => void,
  *   messages: { sdkRequiresApiKey: string, startFailed: string, networkError: string },
  * }} TodoVoiceStartDeps
@@ -51,7 +51,7 @@ export async function startTodoForVoice(todoId, options, deps) {
       return { ok: false, code: data?.code, error: data?.error || deps.messages.startFailed };
     }
     deps.renderList(data);
-    deps.openChat(data.chat, { initialPrompt: data.initialPrompt, reused: !!data.reused });
+    deps.openChat(data.chat, { initialPrompt: data.initialPrompt, initialDisplayText: data.initialDisplayText, reused: !!data.reused });
     deps.showChatPanel();
     return { ok: true };
   } catch {

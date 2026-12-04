@@ -98,6 +98,10 @@ export function ensurePanelReady(panelKey) {
       initPanelOnce(panelKey, () => /** @type {any} */ (mod).initFleetPanel());
       return;
     }
+    if (panelKey === 'projects') {
+      initPanelOnce(panelKey, () => /** @type {any} */ (mod).initProjectsPanel());
+      return;
+    }
     if (panelKey === 'browser') {
       initPanelOnce(panelKey, () => mod.initBrowserPanel({
         getActiveChatId: getActiveChatIdValue,

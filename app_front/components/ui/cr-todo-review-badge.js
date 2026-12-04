@@ -14,6 +14,7 @@ import {
   shouldShowLeafReviewBadge,
 } from '../../features/todo/todoReviewBadge.js';
 import { createManualAcceptController } from '../../features/todo/todoReviewAccept.js';
+import { crConfirm } from '../../lib/crDialogs.js';
 
 /**
  * Review badge of a todo (`docs/todo-review-contract.md`).
@@ -40,6 +41,7 @@ class CrTodoReviewBadge extends LitElement {
     hasChildren: { type: Boolean },
     compact: { type: Boolean, reflect: true },
     detail: { type: Boolean, reflect: true },
+    iconOnly: { type: Boolean, reflect: true, attribute: 'icon-only' },
     _reportStates: { state: true },
     _accept: { state: true },
   };
@@ -128,15 +130,24 @@ class CrTodoReviewBadge extends LitElement {
       font-size: 1rem;
     }
     :host([compact]) .label,
-    :host([compact]) .independence-text {
+    :host([compact]) .independence-text,
+    /* Sidebar rows: the tone icon alone; the label stays in title/aria-label. */
+    :host([icon-only]) .label,
+    :host([icon-only]) .independence-text {
       display: none;
     }
-    /* Compact badges sit in a toolbar-style row next to 2rem controls. */
+    /* Compact badges sit in a toolbar-style row next to 1.85rem chips. */
     :host([compact]) .badge,
     :host([compact]) .independence {
       box-sizing: border-box;
-      min-height: 2rem;
+      min-height: 1.85rem;
       padding: 0 0.5rem;
+    }
+    :host([compact]) .badge[data-tone='muted'],
+    :host([compact]) .badge:not([data-tone]),
+    :host([compact]) .independence {
+      border-color: var(--cr-border-subtle);
+      background: var(--cr-surface-2);
     }
     @media (max-width: 640px) {
       :host(:not([detail])) .label,
@@ -234,6 +245,7 @@ class CrTodoReviewBadge extends LitElement {
     this.hasChildren = false;
     this.compact = false;
     this.detail = false;
+    this.iconOnly = false;
     /** @type {Record<string, string>} report link states resolved on click */
     this._reportStates = {};
     /**
@@ -246,8 +258,7 @@ class CrTodoReviewBadge extends LitElement {
       loadContext: getDelegationAcceptContext,
       accept: postDelegationAccept,
       resolveErrorKey: resolveAcceptErrorKey,
-      confirm: () => typeof window === 'undefined' || typeof window.confirm !== 'function'
-        || window.confirm(t('chat.delegationAcceptConfirm')),
+      confirm: () => crConfirm(t('chat.delegationAcceptConfirm')),
       onChange: () => { this._accept = this._acceptCtl.entries; },
       onAccepted: (target) => {
         this.dispatchEvent(new CustomEvent('todo-review-accepted', {
@@ -498,6 +509,7 @@ class CrTodoReviewBadge extends LitElement {
         <h4 class="detail-heading">${t(`todo.reviewDetails.${subject}`)}</h4>
         <div class="detail-line">${this._renderSubject({ ...badge })}</div>
         ${badge.pairPending ? html`<p class="hint">${t(badge.pairHintKey)}</p>` : nothing}
+        ${snapshot?.state === 'unknown' && acceptTargets.length ? html`<p class="hint">${t('todo.reviewBadge.unknownAcceptHint')}</p>` : nothing}
         ${reviewers.length ? html`
           <ul class="reviewers">${reviewers.map((row) => this._renderReviewer(row, acceptTargets))}</ul>
         ` : html`<p class="hint">${t('todo.reviewDetails.noReviewers')}</p>`}

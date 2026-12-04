@@ -59,5 +59,47 @@ export async function listAntigravityModels({ run = execFileAsync } = {}) {
   const { stdout } = await run(resolveAntigravityCli(), ['models'], { timeout: 20000, maxBuffer: 1024 * 1024, windowsHide: true });
   const models = parseAntigravityModels(stdout);
   const catalog = [{ value: 'default', label: 'Antigravity default', modelId: 'default' }, ...models.map((row) => ({ value: row.id, modelId: row.id, label: row.name, group: row.name.replace(/\s+\([^()]+\)$/, '') }))];
-  return { models: catalog.map((row) => ({ id: row.value, name: row.label })), catalog, modelsSource: 'cli' };
+  const result = { models: catalog.map((row) => ({ id: row.value, name: row.label })), catalog, modelsSource: 'cli' };
+  // Any successful CLI read (including an explicit refresh) feeds the cache the picker reads.
+  if (run === execFileAsync) modelsCache = { value: result, at: Date.now(), cli: resolveAntigravityCli() };
+  return result;
+}
+
+/** `agy models` takes ~1.5 s; the model picker opens far more often than the CLI's list changes. */
+export const ANTIGRAVITY_MODELS_CACHE_TTL_MS = 10 * 60_000;
+/** @type {{ value: Awaited<ReturnType<typeof listAntigravityModels>>, at: number, cli: string } | null} */
+let modelsCache = null;
+/** @type {Promise<Awaited<ReturnType<typeof listAntigravityModels>>> | null} */
+let modelsInFlight = null;
+
+/**
+ * Model list for pickers: fresh cache as is; a stale one is returned at once and refreshed in the background;
+ * without one the CLI read is awaited. Concurrent callers share one CLI run.
+ * @param {{ list?: typeof listAntigravityModels, now?: () => number }} [deps]
+ */
+export async function getAntigravityModelsCached(deps = {}) {
+  const list = deps.list || listAntigravityModels;
+  const now = (deps.now || Date.now)();
+  const revalidate = () => {
+    if (!modelsInFlight) {
+      const cli = resolveAntigravityCli();
+      modelsInFlight = list()
+        .then((value) => { modelsCache = { value, at: (deps.now || Date.now)(), cli }; return value; })
+        .finally(() => { modelsInFlight = null; });
+    }
+    return modelsInFlight;
+  };
+  const cached = modelsCache && modelsCache.cli === resolveAntigravityCli() ? modelsCache : null;
+  if (cached && now - cached.at < ANTIGRAVITY_MODELS_CACHE_TTL_MS) return cached.value;
+  if (cached) {
+    revalidate().catch(() => {});
+    return cached.value;
+  }
+  return revalidate();
+}
+
+/** Test hook. */
+export function resetAntigravityModelsCacheForTests(value = null) {
+  modelsCache = value;
+  modelsInFlight = null;
 }

@@ -1,3 +1,5 @@
+import { prepareMobileAudio } from '../../core/mobileMediaPermissions.js';
+import { t } from '../../i18n/index.js';
 /**
  * Microphone recorder for server-side transcription.
  *
@@ -102,6 +104,7 @@ export function createMicRecorder(options = {}) {
       epoch += 1;
       const myEpoch = epoch;
       try {
+        await prepareMobileAudio();
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {
             echoCancellation: true,
@@ -114,7 +117,7 @@ export function createMicRecorder(options = {}) {
         const name = error && typeof error === 'object' ? String(error.name || '') : '';
         return {
           ok: false,
-          error: name === 'NotAllowedError' ? 'Microphone permission denied' : 'Microphone is unavailable',
+          error: name === 'NotAllowedError' ? t('mobile.micDenied') : t('mobile.micUnavailable'),
         };
       }
       // A newer start (or a stop) happened while permission was pending.
@@ -122,17 +125,31 @@ export function createMicRecorder(options = {}) {
         releaseStream();
         return { ok: false, error: 'Recording was superseded' };
       }
-      const mimeType = pickMimeType();
-      chunks = [];
-      recorder = new window.MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-      recorder.ondataavailable = (event) => {
-        if (event.data && event.data.size > 0) chunks.push(event.data);
-      };
-      recorder.start();
-      notifyState(true);
-      autoStopTimer = window.setTimeout(() => {
-        if (recorder && recorder.state === 'recording') recorder.stop();
-      }, MAX_RECORDING_MS);
+      try {
+        const mimeType = pickMimeType();
+        chunks = [];
+        recorder = new window.MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+        recorder.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) chunks.push(event.data);
+        };
+        stream.getAudioTracks().forEach((track) => track.addEventListener('ended', () => {
+          // Runtime revocation releases capture without changing the chat's input state.
+          epoch += 1;
+          if (recorder?.state === 'recording') recorder.stop();
+          chunks = [];
+          releaseStream();
+          notifyState(false);
+        }, { once: true }));
+        recorder.start();
+        notifyState(true);
+        autoStopTimer = window.setTimeout(() => {
+          if (recorder && recorder.state === 'recording') recorder.stop();
+        }, MAX_RECORDING_MS);
+      } catch {
+        releaseStream();
+        notifyState(false);
+        return { ok: false, error: t('mobile.micUnavailable') };
+      }
       return { ok: true };
     },
 

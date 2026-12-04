@@ -161,19 +161,16 @@ function describeEvent(entry, kind, t, lang) {
 }
 
 /**
- * Chart of context size and cache reads over the calls of one chat. Compactions
- * (context collapses) and cache breaks are marked on the plot and listed below.
- * Harness-agnostic: it only needs the shared series. Call
- * {@link bindChatContextCacheChart} after inserting the HTML to enable hover/tap.
- * @param {{ points: object[], breaks: object[], compactions?: object[] }|null} series
- * @param {(key: string, params?: object) => string} t
+ * Build independently replaceable chart content and persistent controls.
+ * @param {Parameters<typeof renderChatContextCacheChartHtml>[0]} series
+ * @param {Parameters<typeof renderChatContextCacheChartHtml>[1]} t
  * @param {string} [lang]
- * @param {{ range?: number }} [options] `range`: show only the newest N calls (0 = all)
+ * @param {Parameters<typeof renderChatContextCacheChartHtml>[3]} [options]
  */
-export function renderChatContextCacheChartHtml(series, t, lang = 'en', options = {}) {
+function chartParts(series, t, lang = 'en', options = {}) {
   const heading = `<h3>${escapeHtml(t('chat.contextSeriesTitle'))}</h3>`;
   if (!series || !Array.isArray(series.points) || series.points.length < 2) {
-    return series ? heading + `<p class="settings-hint">${escapeHtml(t('chat.contextSeriesEmpty'))}</p>` : '';
+    return { heading: series ? heading : '', modes: '', presets: '', content: series ? `<p class="settings-hint">${escapeHtml(t('chat.contextSeriesEmpty'))}</p>` : '' };
   }
   const range = Number(options.range) > 0 ? Number(options.range) : 0;
   const composition = options.mode === 'composition' && series.points.some((point) => point.categories);
@@ -205,17 +202,35 @@ export function renderChatContextCacheChartHtml(series, t, lang = 'en', options 
     ? `<ul class="chat-context-series-breaks">${rows.join('')}</ul>`
     : `<p class="settings-hint">${escapeHtml(t('chat.contextBreakNone'))}</p>`;
   const presets = series.points.length > RANGE_PRESETS[2]
-    ? `<div class="chat-context-series-ranges" role="group">${RANGE_PRESETS.map((value) => {
+    ? `<cr-segmented-control class="chat-context-series-ranges" data-chart-range aria-label="${escapeHtml(t('chat.contextSeriesZoom'))}" value="${range}">${RANGE_PRESETS.map((value) => {
       const label = value === 0 ? t('chat.contextSeriesRangeAll') : t('chat.contextSeriesRangeLast', { count: value });
-      return `<button type="button" class="chat-context-series-range" data-range="${value}"${value === range ? ' aria-pressed="true"' : ''}>${escapeHtml(label)}</button>`;
-    }).join('')}</div>`
+      return `<button type="button" value="${value}" data-range="${value}"${value === range ? ' aria-pressed="true"' : ''}>${escapeHtml(label)}</button>`;
+    }).join('')}</cr-segmented-control>`
     : '';
   const hasCategories = series.points.some((point) => point.categories);
   const modes = hasCategories
-    ? `<div class="chat-context-series-ranges" role="group">${['total', 'composition'].map((value) => `<button type="button" class="chat-context-series-range" data-mode="${value}"${(value === 'composition') === composition ? ' aria-pressed="true"' : ''}>${escapeHtml(t(value === 'total' ? 'chat.contextSeriesModeTotal' : 'chat.contextSeriesModeComposition'))}</button>`).join('')}</div>`
+    ? `<cr-segmented-control class="chat-context-series-ranges" data-chart-mode aria-label="${escapeHtml(t('chat.contextSeriesView'))}" value="${composition ? 'composition' : 'total'}">${['total', 'composition'].map((value) => `<button type="button" value="${value}" data-mode="${value}"${(value === 'composition') === composition ? ' aria-pressed="true"' : ''}>${escapeHtml(t(value === 'total' ? 'chat.contextSeriesModeTotal' : 'chat.contextSeriesModeComposition'))}</button>`).join('')}</cr-segmented-control>`
     : '';
-  return heading + modes + presets + svg + rangeNote + legend + (composition ? renderJumps(series, t, lang) : '') + list;
+  return { heading, modes, presets, content: svg + rangeNote + legend + (composition ? renderJumps(series, t, lang) : '') + list };
 }
+
+/**
+ * Chart of context size and cache reads over the calls of one chat. Compactions
+ * (context collapses) and cache breaks are marked on the plot and listed below.
+ * Harness-agnostic: it only needs the shared series. Call
+ * {@link bindChatContextCacheChart} after inserting the HTML to enable hover/tap.
+ * @param {{ points: object[], breaks: object[], compactions?: object[] }|null} series
+ * @param {(key: string, params?: object) => string} t
+ * @param {string} [lang]
+ * @param {{ range?: number, mode?: string }} [options] `range`: show only the newest N calls (0 = all)
+ */
+export function renderChatContextCacheChartHtml(series, t, lang = 'en', options = {}) {
+  if (!series) return '';
+  const parts = chartParts(series, t, lang, options);
+  return parts.heading + parts.modes + parts.presets + `<div data-context-chart-body>${parts.content}</div>`;
+}
+
+const chartBindings = new WeakMap();
 
 /**
  * Wire hover/tap on a chart rendered by {@link renderChatContextCacheChartHtml}:
@@ -227,16 +242,19 @@ export function renderChatContextCacheChartHtml(series, t, lang = 'en', options 
  * @param {string} [lang]
  */
 export function bindChatContextCacheChart(container, series, t, lang = 'en') {
-  container?.querySelectorAll?.('button[data-range]').forEach((button) => button.addEventListener('click', () => {
-    container.dataset.chartRange = button.dataset.range;
-    container.innerHTML = renderChatContextCacheChartHtml(series, t, lang, { range: Number(button.dataset.range), mode: container.dataset.chartMode });
+  if (!container) return;
+  chartBindings.get(container)?.abort();
+  const binding = new AbortController();
+  chartBindings.set(container, binding);
+  const listenerOptions = { signal: binding.signal };
+  container.querySelectorAll('cr-segmented-control').forEach((control) => control.addEventListener('cr-segmented-change', (event) => {
+    const value = /** @type {CustomEvent} */ (event).detail.value;
+    if (control.hasAttribute('data-chart-range')) container.dataset.chartRange = value;
+    else container.dataset.chartMode = value;
+    const body = container.querySelector('[data-context-chart-body]');
+    if (body) body.innerHTML = chartParts(series, t, lang, { range: Number(container.dataset.chartRange) || 0, mode: container.dataset.chartMode }).content;
     bindChatContextCacheChart(container, series, t, lang);
-  }));
-  container?.querySelectorAll?.('button[data-mode]').forEach((button) => button.addEventListener('click', () => {
-    container.dataset.chartMode = button.dataset.mode;
-    container.innerHTML = renderChatContextCacheChartHtml(series, t, lang, { range: Number(container.dataset.chartRange) || 0, mode: button.dataset.mode });
-    bindChatContextCacheChart(container, series, t, lang);
-  }));
+  }, listenerOptions));
   const svg = container?.querySelector?.('svg.chat-context-series');
   const tooltip = container?.querySelector?.('.chat-context-series-tooltip');
   const cursor = svg?.querySelector('.chat-context-series-cursor');
@@ -278,9 +296,9 @@ export function bindChatContextCacheChart(container, series, t, lang = 'en') {
     tooltip.style.left = flip ? 'auto' : `${(x / WIDTH * 100).toFixed(1)}%`;
     tooltip.style.right = flip ? `${((WIDTH - x) / WIDTH * 100).toFixed(1)}%` : 'auto';
   };
-  svg.addEventListener('pointermove', (event) => show(event.clientX));
-  svg.addEventListener('pointerdown', (event) => show(event.clientX));
-  svg.addEventListener('pointerleave', hide);
+  svg.addEventListener('pointermove', (event) => show(event.clientX), listenerOptions);
+  svg.addEventListener('pointerdown', (event) => show(event.clientX), listenerOptions);
+  svg.addEventListener('pointerleave', hide, listenerOptions);
 }
 
 /**
@@ -297,8 +315,8 @@ export function mergeSeriesIntoContextSnapshot(snapshot, series) {
   if (last && merged.cacheReadTokens == null) {
     merged.cacheReadTokens = last.cacheReadTokens;
     merged.cacheInputTokens = last.inputTokens;
-    // Codex measures the cache share against its own input count.
-    if (merged.transport === 'codex' && merged.inputTokens == null) merged.inputTokens = last.inputTokens;
+    // Codex and Antigravity measure the cache share against their own input count.
+    if ((merged.transport === 'codex' || merged.transport === 'antigravity') && merged.inputTokens == null) merged.inputTokens = last.inputTokens;
   }
   if (!merged.breakdown && series.latestBreakdown) {
     merged.breakdown = series.latestBreakdown;

@@ -74,6 +74,20 @@ test('claude session source maps through dispatcher response', async () => {
   assert.ok(listed.items.some((row) => row.id === 'claude-session-id'));
 });
 
+test('antigravity cli source maps through dispatcher response and persists snapshot', async () => {
+  const entry = { value: 'claude-opus-5-5-high', label: 'Claude Opus 5.5 (High)', modelId: 'claude-opus-5-5-high' };
+  const result = await refreshHarnessModelsCatalog('antigravity', {
+    snapshotPath,
+    async listAntigravityModels() {
+      return fakeListed([entry], 'cli');
+    },
+  });
+  assert.equal(result.source, 'cli');
+  assert.equal(result.stale, false);
+  const snap = readHarnessModelsSnapshot({ snapshotPath });
+  assert.ok(snap.harnesses.antigravity.entries.some((row) => row.value === 'claude-opus-5-5-high'));
+});
+
 test('unknown harness returns validation error from refresh', async () => {
   await assert.rejects(
     () => refreshHarnessModelsCatalog('cursor-typo', { snapshotPath }),

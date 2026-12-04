@@ -1,0 +1,16 @@
+{
+  "description": "fail2ban absent → medium",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "fail2ban",
+      "value": {
+        "status": "absent"
+      }
+    }
+  ],
+  "fires": [
+    "fail2ban-inactive"
+  ]
+}

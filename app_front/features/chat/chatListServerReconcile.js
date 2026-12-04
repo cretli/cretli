@@ -134,6 +134,11 @@ export function mergeExistingChatFromServerRow(existing, serverChat, ctx) {
   } else {
     delete existing.autoArchivePostponedAt;
   }
+  if (typeof serverChat.lastPromptAt === 'string' && serverChat.lastPromptAt) {
+    existing.lastPromptAt = serverChat.lastPromptAt;
+  } else {
+    delete existing.lastPromptAt;
+  }
   if (!existing._buffer) {
     const saved = ctx.readChatBufferForChatRestore(serverChat.id, true);
     if (saved && saved.length > 0) existing._buffer = saved.slice(-ctx.chatBufferMax);
@@ -215,6 +220,9 @@ export function createRuntimeChatFromServerRow(serverChat, ctx) {
   }
   if (typeof serverChat.autoArchivePostponedAt === 'string' && serverChat.autoArchivePostponedAt) {
     created.autoArchivePostponedAt = serverChat.autoArchivePostponedAt;
+  }
+  if (typeof serverChat.lastPromptAt === 'string' && serverChat.lastPromptAt) {
+    created.lastPromptAt = serverChat.lastPromptAt;
   }
   const saved = ctx.readChatBufferForChatRestore(created.id, true);
   if (saved && saved.length > 0) created._buffer = saved.slice(-ctx.chatBufferMax);

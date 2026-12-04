@@ -41,6 +41,7 @@
     "start:termux:lan": "CURSOR_RIPGREP_PATH=./node_modules/.bin/rg CRETLI_BIND=0.0.0.0 bash ./scripts/start-termux.sh",
     "postinstall": "node scripts/install-optional-claude-sdk.js",
     "hooks:install": "node scripts/install-git-hooks.js",
+    "package:chrome-extension": "python3 scripts/package-chrome-extension.py",
     "build:front": "npm run build -w cretli-front",
     "watch:front": "npm run watch:front -w cretli-front",
     "build:front:prod": "npm run build:pwa-icons && npm run build:pwa-screenshots && npm run prod -w cretli-front",
@@ -221,7 +222,7 @@
     "ws": "^8.21.3"
   },
   "optionalDependencies": {
-    "@cursor/sdk": "^1.0.37",
+    "@cursor/sdk": "^1.5.0",
     "@deepseek-ai/dsh": "0.1.2-alpha.5",
     "@deepseek-ai/dsh-sdk-client": "0.1.2-alpha.5",
     "@img/sharp-wasm32": "^0.35.4",

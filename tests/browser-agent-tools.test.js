@@ -440,10 +440,10 @@ test('browser_open forwards browserMode only when creating, reports the actual m
   const manager = new FakeManager();
   const tools = toolsFor(manager);
   const schema = tools.browser_open.inputSchema.properties.browserMode;
-  assert.deepEqual(schema.enum, ['builtin', 'external']);
+  assert.deepEqual(schema.enum, ['builtin', 'external', 'auto']);
 
   await assert.rejects(
-    () => tools.browser_open.execute({ url: 'https://example.test/a', browserMode: 'auto' }),
+    () => tools.browser_open.execute({ url: 'https://example.test/a', browserMode: 'chromium' }),
     (err) => err.code === 'invalid-browser-mode' && err.status === 400,
   );
   assert.equal(manager.calls.some((call) => call.method === 'createSession'), false);
@@ -460,6 +460,11 @@ test('browser_open forwards browserMode only when creating, reports the actual m
   assert.equal(reused.browserSessionId, created.browserSessionId);
   assert.equal(reused.browserMode, 'external');
   assert.equal(manager.calls.some((call) => call.method === 'createSession'), false);
+
+  // auto (external with a built-in fallback) is forwarded as is.
+  const autoManager = new FakeManager();
+  await toolsFor(autoManager).browser_open.execute({ url: 'https://example.test/auto', browserMode: 'auto' });
+  assert.equal(autoManager.calls.find((call) => call.method === 'createSession').input.browserMode, 'auto');
 
   // Omitting browserMode does not send the key (Settings default applies).
   const other = new FakeManager();

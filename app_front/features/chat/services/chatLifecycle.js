@@ -268,7 +268,7 @@ export function teardownChatRuntime(chat) {
 /**
  * Full chat delete: close the connection, UI, clear localStorage, remove on the backend.
  * @param {string} id - chat id (uuid)
- * @param {{ skipApiDelete?: boolean, switchToChatId?: string|null, keepRow?: boolean, render?: boolean }} [options]
+ * @param {{ skipApiDelete?: boolean, switchToChatId?: string|null, keepRow?: boolean, render?: boolean, byUser?: boolean }} [options]
  *   `keepRow` closes runtime/presence/local data but leaves the list row in place (archive);
  *   `render:false` defers the repaint to a batched caller.
  */
@@ -295,7 +295,7 @@ export function closeChat(id, options = {}) {
           ? switchToChatId
           : findLastVisibleChatId(id);
       chatRuntime.activeChatId = fallbackId;
-      if (chatRuntime.activeChatId) selectChat(chatRuntime.activeChatId);
+      if (chatRuntime.activeChatId) selectChat(chatRuntime.activeChatId, { byUser: options.byUser === true });
     }
     if (shouldRender) renderChatList();
     return;
@@ -314,7 +314,7 @@ export function closeChat(id, options = {}) {
         : findLastVisibleChatId(id);
     chatRuntime.activeChatId = fallbackId;
     if (chatRuntime.activeChatId) {
-      selectChat(chatRuntime.activeChatId);
+      selectChat(chatRuntime.activeChatId, { byUser: options.byUser === true });
     } else {
       if (typeof localStorage !== 'undefined') removeStorageValueWithAlias(localStorage, chatHost.LAST_CHAT_ID_KEY);
       document.querySelectorAll('.chat-tab-pane').forEach((p) => p.classList.remove('active'));

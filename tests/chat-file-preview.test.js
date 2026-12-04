@@ -4,18 +4,42 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import MarkdownIt from 'markdown-it';
 import { readChatFilePreview } from '../lib/chat-file-preview.js';
 import { resolveExecutionFolderForChat } from '../lib/execution-folder.js';
+import { allowLocalFileLinks } from '../app_front/lib/render-markdown.js';
 import { workspaceFilePath } from '../app_front/features/chat/history/services/workspaceFileLinks.js';
 
-test('file links preserve workspace paths and leave web and media URLs alone', () => {
+test('file links preserve workspace paths and local file:// URIs while leaving web and media URLs alone', () => {
   assert.equal(workspaceFilePath('docs/report.md'), 'docs/report.md');
   assert.equal(workspaceFilePath('./docs/my%20report.md#results'), './docs/my report.md');
   assert.equal(workspaceFilePath('/workspace/my-app/app.js:12:4'), '/workspace/my-app/app.js');
   assert.equal(workspaceFilePath('../README.md'), '../README.md');
-  for (const href of ['https://example.com/report.md', 'http://localhost:5173/', '//example.com', 'mailto:a@example.com', '#results', '?tab=chat', '/api/chats/id/media/a.png', '/uploads/a.png', 'javascript:alert(1)', 'docs/%00.md', '%broken']) {
+  assert.equal(workspaceFilePath('file:///workspace/my-app/app.js'), '/workspace/my-app/app.js');
+  assert.equal(workspaceFilePath('file:///workspace/my-app/app.js#L10-L20'), '/workspace/my-app/app.js');
+  assert.equal(workspaceFilePath('file:///workspace/my-app/my%20plan.md:42:3'), '/workspace/my-app/my plan.md');
+  assert.equal(workspaceFilePath('file://localhost/workspace/my-app/app.js'), '/workspace/my-app/app.js');
+  assert.equal(workspaceFilePath('file:///C:/Users/dev/my-app/app.js#L5'), 'C:/Users/dev/my-app/app.js');
+  for (const href of ['https://example.com/report.md', 'http://localhost:5173/', '//example.com', 'mailto:a@example.com', '#results', '?tab=chat', '/api/chats/id/media/a.png', '/uploads/a.png', 'javascript:alert(1)', 'file://remote-host/share/secret.txt', 'file:relative.md', 'docs/%00.md', '%broken']) {
     assert.equal(workspaceFilePath(href), null, href);
   }
+});
+
+test('markdown allows local file:// links while keeping remote file:// and dangerous schemes blocked', () => {
+  const md = allowLocalFileLinks(new MarkdownIt({ html: false, linkify: true, breaks: true }));
+  assert.match(
+    md.render('[app.js](file:///workspace/my-app/app.js#L10-L20)'),
+    /<a href="file:\/\/\/workspace\/my-app\/app\.js#L10-L20">app\.js<\/a>/,
+  );
+  assert.match(
+    md.render('[plan.md](file://localhost/workspace/my-app/plan.md)'),
+    /<a href="file:\/\/localhost\/workspace\/my-app\/plan\.md">plan\.md<\/a>/,
+  );
+  assert.doesNotMatch(md.render('[smb](file://remote-host/share/a.txt)'), /<a /);
+  assert.doesNotMatch(md.render('[rel](file:relative.md)'), /<a /);
+  assert.doesNotMatch(md.render('[xss](javascript:alert(1))'), /<a /);
+  assert.doesNotMatch(md.render('[data](data:text/html,<script>alert(1)</script>)'), /<a /);
+  assert.equal(allowLocalFileLinks(md), md);
 });
 
 test('preview follows the chat execution folder and confines reads including symlinks', () => {

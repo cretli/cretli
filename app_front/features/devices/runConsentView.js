@@ -1,4 +1,5 @@
 import { html } from 'lit';
+import '../../components/ui/cr-bar-button.js';
 
 export function renderRunConsentView(prompts, t, busyId, error, answer) {
   return html`${prompts.map((prompt) => html`

@@ -48,12 +48,13 @@ function isClaudeSnapshot(snapshot) {
 
 /** Cached input is already included in prompt/context tokens, never subtracted from occupancy. */
 export function renderChatContextCacheHtml(snapshot, t) {
-  if (snapshot?.transport !== 'codex' && !isClaudeSnapshot(snapshot)) return '';
-  const input = snapshot.transport === 'codex' ? snapshot.inputTokens : snapshot.cacheInputTokens;
+  const isMeasured = snapshot?.transport === 'codex' || snapshot?.transport === 'antigravity';
+  if (!isMeasured && !isClaudeSnapshot(snapshot)) return '';
+  const input = isMeasured ? snapshot.inputTokens : snapshot.cacheInputTokens;
   const cached = snapshot.cacheReadTokens;
   const known = typeof input === 'number' && input >= 0 && typeof cached === 'number' && cached >= 0 && cached <= input;
   // Claude reports cache only when a call was measured; stay silent otherwise.
-  if (!known && snapshot.transport !== 'codex') return '';
+  if (!known && !isMeasured) return '';
   const heading = `<h3>${escapeHtml(t('chat.contextCacheTitle'))}</h3>`;
   if (!known) return heading + `<p class="settings-hint">${escapeHtml(t('chat.contextCacheUnknown'))}</p>`;
   const percent = input > 0 ? cached / input * 100 : null;

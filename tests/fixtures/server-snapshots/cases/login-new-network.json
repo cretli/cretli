@@ -1,0 +1,21 @@
+{
+  "description": "Successful login from a new /24 → high",
+  "previous": [],
+  "current": [
+    {
+      "op": "push",
+      "path": "logins.successful.entries",
+      "value": {
+        "user": "alice",
+        "time": "2026-11-19T10:00:00+00:00",
+        "network": "192.0.2.0/24"
+      }
+    }
+  ],
+  "fires": [
+    "login-new-network"
+  ],
+  "notFires": [
+    "login-new-account"
+  ]
+}

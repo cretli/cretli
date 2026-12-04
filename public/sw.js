@@ -530,7 +530,11 @@ self.addEventListener('push', (event) => {
   // When a Cretli window is visible it plays the in-app signal itself, so the
   // SW delegates the event and suppresses the OS notification vibration. This
   // keeps a single event from producing two vibrations (app + notification).
+  const nativeTypes = ['agent-finished', 'agent-needs-input', 'chat-created', 'harness-recovery', 'usage-limit-resume', 'balance-alert'];
+  const nativeOwner = readDevicePreference('mobile-native-notifications')
+    .then((enabled) => enabled === true && nativeTypes.includes(payload?.data?.type));
   const delegateToVisibleClient = (async () => {
+    if (await nativeOwner === true) return null;
     const signalPolicy = self.cretliInAppSignal;
     if (!signalPolicy || !self.clients) return null;
     try {
@@ -559,6 +563,8 @@ self.addEventListener('push', (event) => {
     }
   })();
   const showNotification = (async () => {
+    // Native Android owns alerts in its isolated WebView profile, even while closed.
+    if (await nativeOwner === true) return;
     const quietPolicy = self.cretliQuietHours;
     let suppressDeviceVibrate = false;
     if (quietPolicy) {

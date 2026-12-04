@@ -113,7 +113,8 @@ first failure; the first two compare against different row sets.
 Details:
 
 - Parent width: one implement/fix at a time per parent by default
-  (`CRETLI_DELEGATION_PARALLEL_IMPLEMENT_FANOUT=1`). When fanout is 2 (default),
+  (`CRETLI_DELEGATION_PARALLEL_IMPLEMENT_FANOUT=1`). When fanout is 2 (default) or
+  higher (max 5, Settings → Delegations → Limits),
   additional implement/fix jobs on the same parent are allowed only for a
   different leaf id with disjoint `## Leaf scope` paths (`lib/todo-parallel-scope.js`).
   Active implement rows still block incoming reviews. Reviews fan out up to

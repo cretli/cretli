@@ -5,6 +5,8 @@ import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 import { createChatArchiveNoticeController } from '../chatArchiveNotice.js';
 import { resolveChatFamilyArchiveCountdown } from '../../sidebar/sidebarChatRowVisualPatch.js';
 import { getSidebarChatStateMeta } from './chatSidebarHooks.js';
+import { finishArchivedChat, requestArchiveChatConfirmed } from './chatDeleteArchive.js';
+import { checkChatCompletion } from './chatCompletionCheck.js';
 
 /** @type {ReturnType<typeof createChatArchiveNoticeController> | null} */
 let controller = null;
@@ -31,6 +33,14 @@ function getController() {
         if (previous) chat.autoArchivePostponedAt = previous;
         else delete chat.autoArchivePostponedAt;
         return { ok: false, error: String(result?.error || '') };
+      },
+      checkCompletion: (chat) => {
+        if (!chat?.id) return;
+        void checkChatCompletion(chat.id, finishArchivedChat, { mode: 'immediate' });
+      },
+      archiveNow: (chat) => {
+        if (!chat?.id) return;
+        void requestArchiveChatConfirmed(chat.id);
       },
     });
   }

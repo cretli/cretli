@@ -15,10 +15,83 @@ import { WORKTREE_ERROR_CODES, WorktreeError } from './worktree-errors.ts';
 
 export const GIT_TIMEOUT_MS = 30_000;
 
+/**
+ * Local agent configuration and secrets that Cretli snapshots, leaf checkpoints
+ * and execution diffs never capture, whatever the project's .gitignore says:
+ * `.mcp.json` carries the Cretli MCP token (lib/mcp/mcp-external-install.js).
+ * Matched at any depth. `.env.example` is a template and stays captured.
+ */
+export const AGENT_SECRET_PATH_PATTERNS: readonly string[] = Object.freeze(['.mcp.json', '.claude/settings.local.json', '.env', '.env.*']);
+/** `:(exclude)` pathspecs for {@link AGENT_SECRET_PATH_PATTERNS}; they need pathspec magic (GIT_LITERAL_PATHSPECS unset or 0). */
+export const AGENT_SECRET_EXCLUDE_PATHSPECS: readonly string[] = Object.freeze(AGENT_SECRET_PATH_PATTERNS.map((pattern) => `:(exclude,glob)**/${pattern}`));
+const AGENT_SECRET_INCLUDE_PATHSPECS = AGENT_SECRET_PATH_PATTERNS.map((pattern) => `:(glob)**/${pattern}`);
+const ENV_EXAMPLE_PATHSPEC = ':(glob)**/.env.example';
+/** Pathspec magic must work even when the server inherited GIT_LITERAL_PATHSPECS=1. */
+const PATHSPEC_MAGIC_ENV = { GIT_LITERAL_PATHSPECS: '0' };
+
+/** JS twin of {@link AGENT_SECRET_EXCLUDE_PATHSPECS} for path lists (repo-relative, `/` or `\\`). */
+export function isAgentSecretPath(filePath: unknown): boolean {
+  const normalized = String(filePath ?? '').replace(/\\/g, '/').replace(/^\.\//, '');
+  const base = path.posix.basename(normalized);
+  if (base === '.env.example') return false;
+  if (base === '.mcp.json' || base === '.env' || base.startsWith('.env.')) return true;
+  return normalized === '.claude/settings.local.json' || normalized.endsWith('/.claude/settings.local.json');
+}
+
+const splitNul = (stdout: string): string[] => stdout.split('\0').filter(Boolean);
+
+/**
+ * Stage every change into the (temporary) index except agent secrets. The
+ * `.env.*` exclude also covers the `.env.example` template, which is staged on
+ * its own. Excluded tracked paths keep the index (parent) version.
+ */
+function stageAllExceptAgentSecrets(execute: (args: string[]) => string): void {
+  execute(['add', '-A', '--', '.', ...AGENT_SECRET_EXCLUDE_PATHSPECS]);
+  const examples = splitNul(execute(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ENV_EXAMPLE_PATHSPEC]));
+  if (examples.length) execute(['add', '-A', '--', ...examples.map((file) => `:(literal)${file}`)]);
+}
+
+async function stageAllExceptAgentSecretsAsync(execute: (args: string[]) => Promise<string>): Promise<void> {
+  await execute(['add', '-A', '--', '.', ...AGENT_SECRET_EXCLUDE_PATHSPECS]);
+  const examples = splitNul(await execute(['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', ENV_EXAMPLE_PATHSPEC]));
+  if (examples.length) await execute(['add', '-A', '--', ...examples.map((file) => `:(literal)${file}`)]);
+}
+
+type SecretBackup = { file: string; content: Buffer | null };
+
+/**
+ * Tracked agent-secret files whose working copy differs from `commit`. The
+ * checkpoint leaves them out, so the `reset --hard` that follows would revert
+ * them; they are saved here and restored afterwards (null = deleted).
+ */
+function readSecretBackups(cwd: string, stdout: string): SecretBackup[] {
+  return splitNul(stdout).filter(isAgentSecretPath).map((file) => {
+    const full = path.join(cwd, file);
+    return { file, content: fs.existsSync(full) ? fs.readFileSync(full) : null };
+  });
+}
+
+function restoreSecretBackups(cwd: string, backups: SecretBackup[]): void {
+  for (const { file, content } of backups) {
+    const full = path.join(cwd, file);
+    if (content === null) { fs.rmSync(full, { force: true }); continue; }
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content);
+  }
+}
+
+const secretDiffArgs = (commit: string): string[] => ['diff', '--name-only', '-z', commit, '--', ...AGENT_SECRET_INCLUDE_PATHSPECS];
+
 export interface GitResult {
   status: number;
   stdout: string;
   stderr: string;
+  /**
+   * Set when Git did not run to its own exit code: killed by a timeout or a
+   * signal, or its output exceeded maxBuffer. `status` is then 1, so callers
+   * that accept exit 1 as a result must check this flag; stdout may be cut.
+   */
+  incomplete?: boolean;
 }
 
 export interface RunGitOptions {
@@ -141,13 +214,16 @@ function buildGitInvocation(args: string[], cwd: string, options: RunGitOptions)
 }
 
 function failGit(error: unknown, args: string[], cwd: string, allowFailure: boolean): GitResult {
-  const source = error as { status?: unknown; stdout?: unknown; stderr?: unknown; code?: unknown };
+  const source = error as { status?: unknown; stdout?: unknown; stderr?: unknown; code?: unknown; signal?: unknown; killed?: unknown };
   // execFile (async) reports the exit code as `code`; execFileSync as `status`.
   const rawStatus = Number.isInteger(source?.status) ? source.status : source?.code;
   const status = Number.isInteger(rawStatus) ? Number(rawStatus) : 1;
   const stdout = Buffer.isBuffer(source?.stdout) ? source.stdout.toString('utf8') : String(source?.stdout ?? '');
   const stderr = Buffer.isBuffer(source?.stderr) ? source.stderr.toString('utf8') : String(source?.stderr ?? '');
-  if (allowFailure) return { status, stdout, stderr };
+  // execFileSync reports a maxBuffer overflow as status 1 with code ENOBUFS;
+  // execFile as a string code with no exit status; a timeout as a signal.
+  const incomplete = !Number.isInteger(rawStatus) || typeof source?.code === 'string' || Boolean(source?.signal) || source?.killed === true;
+  if (allowFailure) return incomplete ? { status, stdout, stderr, incomplete } : { status, stdout, stderr };
   if (error instanceof WorktreeError) throw error;
   throw new WorktreeError(
     isGitOwnershipRefusal(stderr) ? WORKTREE_ERROR_CODES.GIT_OWNERSHIP : WORKTREE_ERROR_CODES.GIT_FAILED,
@@ -324,11 +400,11 @@ export function createDirtyTreeSnapshot(
   const headCommit = resolveHeadCommit(repoRoot);
   const indexPath = path.join(os.tmpdir(), `cretli-index-${randomUUID()}`);
   const ref = `refs/cretli/snapshots/${String(todoId).replace(/[^a-zA-Z0-9-]/g, '-')}`;
-  const env = { ...process.env, GIT_INDEX_FILE: indexPath, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
+  const env = { ...process.env, ...PATHSPEC_MAGIC_ENV, GIT_INDEX_FILE: indexPath, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
   const execute = (args: string[]): string => runGit(args, repoRoot, { env }).stdout;
   try {
     execute(['read-tree', headCommit]);
-    execute(['add', '-A', '--', '.']);
+    stageAllExceptAgentSecrets(execute);
     const tree = execute(['write-tree']).trim();
     const parent = headCommit ? ['-p', headCommit] : [];
     const authorName = runGit(['config', 'user.name'], repoRoot, { allowFailure: true }).stdout.trim() || 'Cretli';
@@ -365,11 +441,11 @@ export function createWorktreeLeafCheckpoint(
   const repoRoot = resolveRepositoryRoot(cwd);
   const parent = resolveHeadCommit(cwd);
   const indexPath = path.join(os.tmpdir(), `cretli-leaf-ckpt-index-${randomUUID()}`);
-  const env = { ...process.env, GIT_INDEX_FILE: indexPath, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
+  const env = { ...process.env, ...PATHSPEC_MAGIC_ENV, GIT_INDEX_FILE: indexPath, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
   const execute = (args: string[]): string => runGit(args, cwd, { env }).stdout;
   try {
     execute(['read-tree', parent]);
-    execute(['add', '-A', '--', '.']);
+    stageAllExceptAgentSecrets(execute);
     const tree = execute(['write-tree']).trim();
     const authorName = runGit(['config', 'user.name'], cwd, { allowFailure: true }).stdout.trim() || 'Cretli';
     const authorEmail = runGit(['config', 'user.email'], cwd, { allowFailure: true }).stdout.trim() || 'cretli@localhost';
@@ -378,7 +454,9 @@ export function createWorktreeLeafCheckpoint(
       env: { ...env, GIT_AUTHOR_NAME: authorName, GIT_COMMITTER_NAME: authorName, GIT_AUTHOR_EMAIL: authorEmail, GIT_COMMITTER_EMAIL: authorEmail },
     }).stdout.trim();
     runGit(['update-ref', `refs/heads/${branchName}`, commit], repoRoot);
+    const secrets = readSecretBackups(cwd, runGit(secretDiffArgs(commit), cwd, { allowFailure: true, env: PATHSPEC_MAGIC_ENV }).stdout);
     runGit(['reset', '--hard', commit], cwd);
+    restoreSecretBackups(cwd, secrets);
     return { commit, parent, branch: branchName };
   } finally {
     try { fs.unlinkSync(indexPath); } catch {}
@@ -504,7 +582,7 @@ function readNumstat(
   worktreePath: string,
   baseCommit: string,
 ): Map<string, { additions: number | null; deletions: number | null }> {
-  return parseNumstat(runGit(['diff', '--numstat', baseCommit, '--'], worktreePath, { allowFailure: true }));
+  return parseNumstat(runGit(['diff', '--numstat', '--no-textconv', '--no-ext-diff', baseCommit, '--'], worktreePath, { allowFailure: true }));
 }
 
 function parseNumstat(result: GitResult): Map<string, { additions: number | null; deletions: number | null }> {
@@ -560,15 +638,17 @@ export function collectWorktreeExecutionDiff(params: { worktreePath: string; bas
   if (!baseCommit) {
     throw new WorktreeError(WORKTREE_ERROR_CODES.CONFIG_INVALID, 'A base commit is required to build the worktree diff.');
   }
-  const statuses = listWorktreeStatusEntries(worktreePath);
+  // Agent secrets (`.mcp.json` with the MCP token, `.env`) never enter the result patch.
+  const statuses = listWorktreeStatusEntries(worktreePath).filter((entry) => !isAgentSecretPath(entry.path));
   const numstat = readNumstat(worktreePath, baseCommit);
   const summary = summarizeChanges(worktreePath, statuses, numstat);
-  const tracked = runGit(['diff', '--binary', baseCommit, '--'], worktreePath, { allowFailure: true });
+  const tracked = runGit(['diff', '--binary', '--no-textconv', '--no-ext-diff', baseCommit, '--', '.', ...AGENT_SECRET_EXCLUDE_PATHSPECS], worktreePath, { allowFailure: true, env: PATHSPEC_MAGIC_ENV });
   assertTrackedDiff(tracked, worktreePath);
   const chunks = [tracked.stdout];
   for (const entry of statuses.filter((row) => row.untracked)) {
     // `--no-index` exits 1 when the files differ; that is the expected result.
-    const untracked = runGit(['diff', '--no-index', '--binary', '--', '/dev/null', entry.path], worktreePath, { allowFailure: true });
+    const untracked = runGit(['diff', '--no-index', '--binary', '--no-textconv', '--no-ext-diff', '--', '/dev/null', entry.path], worktreePath, { allowFailure: true });
+    assertUntrackedDiff(untracked, worktreePath, entry.path);
     if (untracked.stdout) chunks.push(untracked.stdout);
   }
   return { ...summary, patch: chunks.filter(Boolean).join('') };
@@ -599,8 +679,22 @@ function summarizeChanges(
   return { changedFiles, diffStat: { files: changedFiles.length, insertions, deletions } };
 }
 
+/**
+ * `git diff --no-index` exits 1 when the files differ, which is the expected
+ * result; anything else (a real error, a timeout, a cut-off output) must not
+ * leave a partial patch behind.
+ */
+function assertUntrackedDiff(untracked: GitResult, worktreePath: string, file: string): void {
+  if (untracked.incomplete || (untracked.status !== 0 && untracked.status !== 1)) {
+    throw new WorktreeError(
+      WORKTREE_ERROR_CODES.GIT_FAILED,
+      `Could not diff the untracked file ${file} in ${worktreePath}: ${untracked.stderr.trim() || (untracked.incomplete ? 'git was interrupted or its output was too large' : 'unknown error')}`,
+    );
+  }
+}
+
 function assertTrackedDiff(tracked: GitResult, worktreePath: string): void {
-  if (tracked.status !== 0) {
+  if (tracked.status !== 0 || tracked.incomplete) {
     throw new WorktreeError(
       WORKTREE_ERROR_CODES.GIT_FAILED,
       `Could not build the worktree diff for ${worktreePath}: ${tracked.stderr.trim() || 'unknown error'}`,
@@ -615,14 +709,15 @@ export async function collectWorktreeExecutionDiffAsync(params: { worktreePath: 
   if (!baseCommit) {
     throw new WorktreeError(WORKTREE_ERROR_CODES.CONFIG_INVALID, 'A base commit is required to build the worktree diff.');
   }
-  const statuses = await listWorktreeStatusEntriesAsync(worktreePath);
-  const numstat = parseNumstat(await runGitAsync(['diff', '--numstat', baseCommit, '--'], worktreePath, { allowFailure: true }));
+  const statuses = (await listWorktreeStatusEntriesAsync(worktreePath)).filter((entry) => !isAgentSecretPath(entry.path));
+  const numstat = parseNumstat(await runGitAsync(['diff', '--numstat', '--no-textconv', '--no-ext-diff', baseCommit, '--'], worktreePath, { allowFailure: true }));
   const summary = summarizeChanges(worktreePath, statuses, numstat);
-  const tracked = await runGitAsync(['diff', '--binary', baseCommit, '--'], worktreePath, { allowFailure: true });
+  const tracked = await runGitAsync(['diff', '--binary', '--no-textconv', '--no-ext-diff', baseCommit, '--', '.', ...AGENT_SECRET_EXCLUDE_PATHSPECS], worktreePath, { allowFailure: true, env: PATHSPEC_MAGIC_ENV });
   assertTrackedDiff(tracked, worktreePath);
   const chunks = [tracked.stdout];
   for (const entry of statuses.filter((row) => row.untracked)) {
-    const untracked = await runGitAsync(['diff', '--no-index', '--binary', '--', '/dev/null', entry.path], worktreePath, { allowFailure: true });
+    const untracked = await runGitAsync(['diff', '--no-index', '--binary', '--no-textconv', '--no-ext-diff', '--', '/dev/null', entry.path], worktreePath, { allowFailure: true });
+    assertUntrackedDiff(untracked, worktreePath, entry.path);
     if (untracked.stdout) chunks.push(untracked.stdout);
   }
   return { ...summary, patch: chunks.filter(Boolean).join('') };
@@ -809,11 +904,11 @@ export async function createDirtyTreeSnapshotAsync(
   const headCommit = await resolveHeadCommitAsync(repoRoot);
   const indexPath = path.join(os.tmpdir(), `cretli-index-${randomUUID()}`);
   const ref = `refs/cretli/snapshots/${String(todoId).replace(/[^a-zA-Z0-9-]/g, '-')}`;
-  const env = { ...process.env, GIT_INDEX_FILE: indexPath, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
+  const env = { ...process.env, ...PATHSPEC_MAGIC_ENV, GIT_INDEX_FILE: indexPath, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
   const execute = async (args: string[]): Promise<string> => (await runGitAsync(args, repoRoot, { env })).stdout;
   try {
     await execute(['read-tree', headCommit]);
-    await execute(['add', '-A', '--', '.']);
+    await stageAllExceptAgentSecretsAsync(execute);
     const tree = (await execute(['write-tree'])).trim();
     const parent = headCommit ? ['-p', headCommit] : [];
     const author = await readAuthorAsync(repoRoot);
@@ -842,11 +937,11 @@ export async function createWorktreeLeafCheckpointAsync(
   const repoRoot = await resolveRepositoryRootAsync(cwd);
   const parent = await resolveHeadCommitAsync(cwd);
   const indexPath = path.join(os.tmpdir(), `cretli-leaf-ckpt-index-${randomUUID()}`);
-  const env = { ...process.env, GIT_INDEX_FILE: indexPath, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
+  const env = { ...process.env, ...PATHSPEC_MAGIC_ENV, GIT_INDEX_FILE: indexPath, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C' };
   const execute = async (args: string[]): Promise<string> => (await runGitAsync(args, cwd, { env })).stdout;
   try {
     await execute(['read-tree', parent]);
-    await execute(['add', '-A', '--', '.']);
+    await stageAllExceptAgentSecretsAsync(execute);
     const tree = (await execute(['write-tree'])).trim();
     const author = await readAuthorAsync(cwd);
     const message = [`Cretli leaf checkpoint for ${todoId}`, String(extraMessage || '').trim()].filter(Boolean).join('\n\n');
@@ -854,7 +949,9 @@ export async function createWorktreeLeafCheckpointAsync(
       env: { ...env, ...author },
     })).stdout.trim();
     await runGitAsync(['update-ref', `refs/heads/${branchName}`, commit], repoRoot);
+    const secrets = readSecretBackups(cwd, (await runGitAsync(secretDiffArgs(commit), cwd, { allowFailure: true, env: PATHSPEC_MAGIC_ENV })).stdout);
     await runGitAsync(['reset', '--hard', commit], cwd);
+    restoreSecretBackups(cwd, secrets);
     return { commit, parent, branch: branchName };
   } finally {
     try { fs.unlinkSync(indexPath); } catch {}

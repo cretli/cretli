@@ -11,6 +11,9 @@
 <meta property="og:url" content="{{canonical}}">
 <meta property="og:title" content="{{title}}">
 <meta property="og:description" content="{{description}}">
+<meta property="og:image" content="{{ogImage}}">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<script type="application/ld+json">{{jsonLd}}</script>
 <script>try{var t=localStorage.getItem('cretli-docs-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
 <link rel="stylesheet" href="/docs/assets/docs.css">
 </head>
@@ -24,7 +27,7 @@
 <section aria-labelledby="screens"><h2 id="screens">{{screensTitle}}</h2><div class="screenshots">{{screenshots}}</div></section>
 <section aria-labelledby="start"><h2 id="start">{{startTitle}}</h2><p>{{installNote}}</p><pre><code>git clone https://github.com/cretli/cretli.git &amp;&amp; cd cretli &amp;&amp; npm ci &amp;&amp; npm run build:front:prod &amp;&amp; npm start</code></pre><p>{{security}} <a href="{{docs}}security-basics.html">{{docsLabel}}</a></p></section>
 </main>
-<footer class="site-footer">Cretli · MIT · <a href="https://github.com/cretli/cretli">GitHub</a></footer>
+<footer class="site-footer">Cretli · {{versionLabel}} · MIT · <a href="https://github.com/cretli/cretli">GitHub</a></footer>
 <script src="/docs/assets/docs.js" defer></script>
 </body>
 </html>

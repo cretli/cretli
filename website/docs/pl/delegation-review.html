@@ -63,6 +63,10 @@
 <li>rozkłada pracę między silniki, żeby jeden dostawca nie był jedynym recenzentem.</li>
 </ul>
 <p>Możesz też ustawić <strong>stałą parę</strong> recenzentów dla danego rodzaju przeglądu. Przeglądy planu mają trzy tryby współpracy: niezależny (domyślny, recenzenci się nie widzą), wymiana (jedna runda z podsumowaniami kolegów) oraz współpraca.</p>
+<h2 id="praca-z-jednym-silnikiem">Praca z jednym silnikiem</h2>
+<p>Jeden silnik wystarcza do niezależnego przeglądu, o ile ma drugi model, który nie tworzył ocenianej pracy. Jeśli stała para zależy od niedostępnego silnika, możesz poprosić czat o przełączenie przeglądu na wybór automatyczny i jednego recenzenta na rundę. Czat robi to narzędziem <code>deleg_settings_set</code>, wyłącznie po Twoim wyraźnym poleceniu. Zmienia tylko sposób wyboru recenzentów i ich liczbę w tym obszarze roboczym; przegląd kodu, piaskownica przeglądu i zasada, że autor nie recenzuje własnej pracy, nadal obowiązują. Każda zmiana jest zapisywana razem z czatem, który ją wykonał.</p>
+<p>Gdy nie da się wybrać recenzenta, <code>model_pick</code> wyjaśnia przyczynę: stała para jest niedostępna, każdy dostępny model jest autorem pracy (wtedy zmiana ustawień nie pomoże; włącz inny model) albo przegląd wymagający różnych silników ma ich za mało.</p>
+<p>Czat może też podać adres interfejsu Cretli. Nie otworzy go we wbudowanej przeglądarce, dopóki nie zezwolisz na to w <strong>Ustawieniach → Aplikacja → Przeglądarka</strong>; żaden agent nie może tego włączyć.</p>
 <h2 id="limity-pod-twoją-kontrolą">Limity pod Twoją kontrolą</h2>
 <p>Czaty potomne domyślnie nie uruchamiają kolejnych delegacji; zagnieżdżanie wymaga jawnej zgody i ma limit głębokości. Dla zadania możesz ustawić budżety rund, czasu i kosztów. Zanim pozwolisz na pracę automatyczną, sprawdź, które silniki są włączone, a różnice przeczytaj sam przed integracją.</p>
     </article>
@@ -76,6 +80,7 @@
     <ul>
       <li><a href="#pętla-pracy">Pętla pracy</a></li>
       <li><a href="#jak-wybierany-jest-recenzent">Jak wybierany jest recenzent</a></li>
+      <li><a href="#praca-z-jednym-silnikiem">Praca z jednym silnikiem</a></li>
       <li><a href="#limity-pod-twoją-kontrolą">Limity pod Twoją kontrolą</a></li>
     </ul>
   </aside>

@@ -4,11 +4,14 @@
 
 import { t } from '../../../../i18n/index.js';
 import { escapeHtml } from '../../chatHtmlUtils.js';
+import { classifyFile, formatFileDisplayName } from '../../../../lib/filePreview/fileTypes.js';
 import { initImageLightboxZoom } from './imageLightboxZoom.js';
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|svg)(?:[?#].*)?$/i;
 const SCREENSHOT_MARKER_RE = /\[Screenshot:\s*([^\]\n]+)\]/gi;
 const VIDEO_MARKER_RE = /\[Video:\s*([^\]\n]+)\]/gi;
+const FILE_MARKER_RE = /\[File:\s*([^\]\n]+)\]/gi;
+const UPLOAD_FILE_NAME_RE = /(?:^|\/)uploads\/([a-f0-9-]{36}(?:\.file\.[a-z0-9]{1,12}|\.[a-z0-9]{1,12}))$/i;
 const IMAGE_URL_RE = /\bhttps?:\/\/[^\s<>"')\]]+\.(?:png|jpe?g|webp|gif|bmp|svg)(?:[^\s<>"')]*)?/gi;
 let sdkImageLightboxEl = null;
 let sdkImageLightboxImgEl = null;
@@ -77,8 +80,25 @@ export function collectInlineImageRefs(text) {
 }
 
 /**
- * Strips technical screenshot markers from the displayed content.
- * Thumbnails are still rendered separately from those markers.
+ * Resolves a Cretli upload path (e.g. `.../data/uploads/<uuid>.file.csv`)
+ * into its `/api/uploads/<filename>` URL.
+ *
+ * @param {string} rawPath
+ * @returns {{ filename: string, href: string } | null}
+ */
+export function filePathToUploadRef(rawPath) {
+  const value = String(rawPath || '').trim();
+  if (!value) return null;
+  const normalized = value.replace(/\\/g, '/');
+  const match = normalized.match(UPLOAD_FILE_NAME_RE);
+  if (!match) return null;
+  return { filename: match[1], href: `/api/uploads/${encodeURIComponent(match[1])}` };
+}
+
+/**
+ * Strips technical attachment markers (`[Screenshot: ...]`, `[Video: ...]`,
+ * and upload `[File: ...]`) from displayed content. Cards and thumbnails are
+ * rendered separately from those markers.
  *
  * @param {string} text
  * @returns {string}
@@ -88,12 +108,113 @@ export function stripScreenshotMarkers(text) {
   if (!raw) return '';
   SCREENSHOT_MARKER_RE.lastIndex = 0;
   VIDEO_MARKER_RE.lastIndex = 0;
+  FILE_MARKER_RE.lastIndex = 0;
   return raw
     .replace(SCREENSHOT_MARKER_RE, '')
     .replace(VIDEO_MARKER_RE, '')
+    .replace(FILE_MARKER_RE, (full, source) => (filePathToUploadRef(source) ? '' : full))
     .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+/**
+ * Collects `[File: <path>]` markers that point at Cretli uploads.
+ *
+ * @param {string} text
+ * @returns {Array<{ source: string, href: string, filename: string, label: string, badge: string, icon: string, kind: string }>}
+ */
+export function collectInlineFileRefs(text) {
+  const raw = String(text || '');
+  const refs = [];
+  const seen = new Set();
+  FILE_MARKER_RE.lastIndex = 0;
+  let match;
+  while ((match = FILE_MARKER_RE.exec(raw)) !== null) {
+    const source = String(match[1] || '').trim();
+    const upload = filePathToUploadRef(source);
+    if (!upload || seen.has(upload.filename)) continue;
+    seen.add(upload.filename);
+    const meta = classifyFile(upload.filename);
+    refs.push({
+      source,
+      href: upload.href,
+      filename: upload.filename,
+      label: formatFileDisplayName(upload.filename),
+      badge: meta.badge,
+      icon: meta.icon,
+      kind: meta.kind,
+    });
+  }
+  return refs;
+}
+
+/**
+ * Renders clickable attachment chips for uploaded files (`[File: ...]`).
+ * Clicking a chip opens the rich file preview modal (CSV table, PDF viewer,
+ * JSON tree, Markdown, code, media or download).
+ *
+ * @param {HTMLElement} container
+ * @param {Array<{ source: string, href: string, filename: string, label: string, badge: string, icon: string, kind: string }>} refs
+ */
+export function appendInlineFiles(container, refs) {
+  if (!(container instanceof HTMLElement) || !Array.isArray(refs) || refs.length === 0) return;
+  const strip = document.createElement('div');
+  strip.className = 'sdk-rich-inline-files';
+
+  refs.forEach((ref) => {
+    if (!ref || !ref.href) return;
+    const chip = document.createElement('div');
+    chip.className = 'sdk-rich-inline-file';
+
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'sdk-rich-inline-file-btn';
+    openBtn.title = ref.source;
+    openBtn.setAttribute('aria-label', t('filePreview.openFileOf', { name: ref.label }));
+
+    const icon = document.createElement('span');
+    icon.className = `mdi ${ref.icon || 'mdi-file-document-outline'} sdk-rich-inline-file-icon`;
+    icon.setAttribute('aria-hidden', 'true');
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'sdk-rich-inline-file-name';
+    nameEl.textContent = ref.label;
+
+    const badgeEl = document.createElement('span');
+    badgeEl.className = 'sdk-rich-inline-file-badge';
+    badgeEl.textContent = ref.badge || 'FILE';
+
+    openBtn.append(icon, nameEl, badgeEl);
+    openBtn.addEventListener('click', () => {
+      void import('../../../../lib/filePreview/filePreviewModal.js').then(({ openUploadedFilePreview }) => {
+        void openUploadedFilePreview({
+          href: ref.href,
+          source: ref.source,
+          filename: ref.filename,
+          name: ref.label,
+          onOpenImage: openSdkImageLightbox,
+        });
+      });
+    });
+
+    const downloadLink = document.createElement('a');
+    downloadLink.className = 'sdk-rich-inline-file-dl';
+    downloadLink.href = ref.href;
+    downloadLink.download = ref.filename;
+    downloadLink.title = t('files.downloadMedia');
+    downloadLink.setAttribute('aria-label', t('files.downloadMedia'));
+    const dlIcon = document.createElement('span');
+    dlIcon.className = 'mdi mdi-download';
+    dlIcon.setAttribute('aria-hidden', 'true');
+    downloadLink.append(dlIcon);
+
+    chip.append(openBtn, downloadLink);
+    strip.append(chip);
+  });
+
+  if (strip.childElementCount === 0) return;
+  container.appendChild(strip);
 }
 
 /**

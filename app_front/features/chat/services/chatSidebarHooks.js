@@ -1,4 +1,5 @@
 /** Sidebar hooks, notification scheduling and agent-state timers. */
+import { isNativePreviewChat } from '../../native-subagents/nativeSubagentModel.js';
 import { createSidebarStatusStabilizer } from '../../sidebar/sidebarChatStatusStability.js';
 import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 import { hasConfirmedAgentRun, hasLiveHarnessWork, hasProtocolAgentRun, resolveFinishedReadMeta, SIDEBAR_CONNECTING_GRACE_MS } from '../chatStatusMeta.js';
@@ -39,7 +40,7 @@ export const sidebarStatusStabilizer = createSidebarStatusStabilizer({
  * @returns {boolean}
  */
 export function chatExpectsLiveSocket(chat) {
-  if (!chat) return false;
+  if (!chat || isNativePreviewChat(chat)) return false;
   if (chat.id === chatRuntime.activeChatId) return true;
   const mode = chat._backgroundMonitorMode;
   if (mode === 'ws' || mode === 'ws-active') return true;

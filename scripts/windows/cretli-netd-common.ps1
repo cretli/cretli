@@ -158,12 +158,17 @@ function Get-NetdFirewallFacts {
         $null -eq $rule.PSObject.Properties['PolicyStoreSourceType']) { return $null }
     if ($port.Count -ne 1 -or $address.Count -ne 1 -or $app.Count -ne 1 -or $service.Count -ne 1 -or
         $interface.Count -ne 1 -or $type.Count -ne 1 -or $security.Count -ne 1) { return $null }
+    # Windows builds differ on where Owner lives (the rule on 26200+, the security filter before).
+    # Under StrictMode reading an absent property throws, which used to fail every expose/close.
+    $owner = if ($null -ne $rule.PSObject.Properties['Owner']) { [string]$rule.Owner }
+        elseif ($null -ne $security[0].PSObject.Properties['Owner']) { [string]$security[0].Owner }
+        else { '' }
     return @{ Name = [string]$rule.Name; DisplayName = [string]$rule.DisplayName; Description = [string]$rule.Description;
         Enabled = [string]$rule.Enabled; Direction = [string]$rule.Direction; Action = [string]$rule.Action;
         Profile = [string]$rule.Profile; InterfaceType = [string]$type[0].InterfaceType;
         InterfaceAlias = [string]$interface[0].InterfaceAlias; EdgeTraversalPolicy = [string]$rule.EdgeTraversalPolicy;
         Program = [string]$app[0].Program; Service = [string]$service[0].Service; Package = [string]$app[0].Package;
-        Owner = [string]$security[0].Owner; PolicyStoreSource = [string]$rule.PolicyStoreSource;
+        Owner = $owner; PolicyStoreSource = [string]$rule.PolicyStoreSource;
         PolicyStoreSourceType = [string]$rule.PolicyStoreSourceType;
         Protocol = [string]$port[0].Protocol; LocalPort = @($port[0].LocalPort); RemotePort = @($port[0].RemotePort);
         LocalAddress = @($address[0].LocalAddress); RemoteAddress = @($address[0].RemoteAddress) }

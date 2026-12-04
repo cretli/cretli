@@ -157,7 +157,7 @@ test('restoration refuses changed families and preserves unrelated archived desc
   assert.equal(w.updates.length, 1);
   const mixed = world();
   mixed.chats.push({ id: 'archived-child', forkParentChatId: 'root', updatedAt: OLD, archivedAt: 'old' });
-  await assert.rejects(() => mixed.service.assess('root'), { code: 'family_blocked' });
+  await assert.rejects(() => mixed.service.assess('root'), { code: 'family_archived_member' });
 });
 
 test('concurrent archive requests serialize and only one changes the store', async () => {
@@ -181,7 +181,7 @@ test('manual grace is retained for both archive operations; idle and old records
   for (const followups of [false, true]) {
     const w = followups ? followupWorld() : world();
     w.chats[0].updatedAt = new Date(NOW - 3600000).toISOString();
-    await assert.rejects(() => w.service.assess('root'), { code: 'family_blocked' });
+    await assert.rejects(() => w.service.assess('root'), { code: 'family_recent' });
     const a = await w.service.assess('root', { mode: 'manual' });
     assert.equal(a.graceMs, CHAT_ARCHIVE_GRACE_MS);
     assert.equal(a.refSeq, 2);
@@ -189,7 +189,7 @@ test('manual grace is retained for both archive operations; idle and old records
   }
   const recent = world();
   recent.chats[0].updatedAt = new Date(NOW - 300000).toISOString();
-  await assert.rejects(() => recent.service.assess('root', { mode: 'manual' }), { code: 'family_blocked' });
+  await assert.rejects(() => recent.service.assess('root', { mode: 'manual' }), { code: 'family_recent', details: { retryAfterMs: CHAT_ARCHIVE_GRACE_MS - 300000 } });
   const old = world();
   const a = await old.service.assess('root');
   const doc = JSON.parse(fs.readFileSync(old.deps.storePath));
@@ -302,4 +302,20 @@ test('followup validation and expiry happen before any write, with old assessmen
   delete doc.items[0].graceMs;
   fs.writeFileSync(w.deps.storePath, JSON.stringify(doc));
   assert.equal((await w.service.archiveWithFollowups(a.id, selection)).status, 'archived');
+});
+
+test('a refused family names the gate: pinned, running, recent fork, too large', async () => {
+  const pinned = world();
+  pinned.chats.push({ id: 'pin', forkParentChatId: 'root', updatedAt: OLD, watcherPinned: true });
+  await assert.rejects(() => pinned.service.assess('root', { mode: 'manual' }), { code: 'family_pinned' });
+  const running = world({ isChatRunConfirmedIdle: ({ chatId }) => chatId !== 'busy' });
+  running.chats.push({ id: 'busy', forkParentChatId: 'root', updatedAt: OLD });
+  await assert.rejects(() => running.service.assess('root', { mode: 'manual' }), { code: 'family_running' });
+  const recentFork = world();
+  recentFork.chats.push({ id: 'fresh', forkParentChatId: 'root', updatedAt: new Date(NOW - 60000).toISOString() });
+  await assert.rejects(() => recentFork.service.assess('root', { mode: 'manual' }), { code: 'family_recent', details: { retryAfterMs: CHAT_ARCHIVE_GRACE_MS - 60000 } });
+  const large = world();
+  for (let i = 0; i < 10; i += 1) large.chats.push({ id: `fork-${i}`, forkParentChatId: 'root', updatedAt: OLD });
+  await assert.rejects(() => large.service.assess('root', { mode: 'manual' }), { code: 'family_too_large', details: { count: 11, max: 10 } });
+  assert.deepEqual([pinned, running, recentFork, large].flatMap((w) => w.updates), []);
 });

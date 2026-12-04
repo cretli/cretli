@@ -1,0 +1,192 @@
+// Native agents use ordinary subchat density while keeping their own read-only actions.
+cr-sidebar-native-subagents { display: contents; }
+.sidebar-native-subagents { list-style: none; min-width: 0; }
+
+.native-subagents-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.native-subagent-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: var(--sidebar-row-height, 2rem);
+  gap: 0.4rem;
+  padding: 0.2rem 0.5rem 0.2rem calc(0.5rem + var(--sidebar-nest-level, 1) * 1.05rem);
+  border: 0;
+  border-radius: var(--cr-radius-sm);
+  background: transparent;
+  color: var(--cr-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  touch-action: pan-y;
+
+  &:hover { background: var(--cr-hover); }
+  &.is-selected { background: var(--cr-active); }
+  &:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: -2px; }
+
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    left: calc(0.72rem + (var(--sidebar-nest-level, 1) - 1) * 1.05rem);
+    pointer-events: none;
+    opacity: 0.9;
+  }
+
+  &::before { top: 0; bottom: 0; border-left: 1px solid var(--cr-border); }
+  &::after { top: calc(50% - 0.5px); width: 0.52rem; border-top: 1px solid var(--cr-border); }
+  &.is-last-child::before { bottom: 50%; }
+}
+
+.native-subagent-row-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cr-text-muted);
+  font-size: var(--cr-font-size-xs);
+  line-height: 1.15;
+}
+
+// Subagent rows have no archive/favorite actions, so the status icon reserves
+// their width on its right to stay in the same column as chat-row status cogs.
+.native-subagent-row-status {
+  --native-subagent-action-slot: calc(1.8rem + 0.4rem);
+  flex: 0 0 1.8rem;
+  margin-right: calc(2 * var(--native-subagent-action-slot));
+  text-align: center;
+  font-size: var(--cr-font-size-lg);
+  color: var(--cr-text-muted);
+
+  // Running and finished subagents reuse the chat-row glyphs in a distinct colour.
+  &[data-status='running'],
+  &[data-status='completed'] { color: var(--cr-info); }
+  &[data-status='waiting'] { color: var(--cr-warn); }
+  &[data-status='failed'] { color: var(--cr-error); }
+}
+
+@container sidebar-chat-list (min-width: 260px) {
+  .native-subagent-row-status {
+    --native-subagent-action-slot: calc(1.55rem + 0.25rem);
+    flex-basis: 1.55rem;
+  }
+}
+
+// Touch rows drop the archive button and keep only the favorite action.
+@media (pointer: coarse) {
+  .native-subagent-row-status { margin-right: var(--native-subagent-action-slot); }
+}
+
+cr-native-subagents-panel {
+  display: block;
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  font-size: var(--cr-font-size-md);
+}
+
+.native-subagent-back,
+.native-subagent-older {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cr-space-2);
+  min-height: var(--cr-control-height);
+  padding: var(--cr-space-1) var(--cr-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--cr-radius-sm);
+  background: transparent;
+  color: var(--cr-text-muted);
+  font: inherit;
+  font-size: var(--cr-font-size-sm);
+  cursor: pointer;
+
+  &:hover { background: var(--cr-hover); color: var(--cr-text); }
+  &:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: 1px; }
+}
+
+.native-subagent-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-2);
+  min-width: 0;
+  padding: 0 0.55rem var(--cr-space-4);
+  background: var(--cr-bg);
+}
+
+.native-subagent-viewer-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-1);
+  padding: var(--cr-space-2) 0;
+  border-bottom: 1px solid var(--cr-border);
+}
+
+.native-subagent-viewer-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cr-space-2);
+  min-width: 0;
+}
+
+.native-subagent-back { padding-left: 0; text-align: left; }
+.native-subagent-kind {
+  flex-shrink: 0;
+  color: var(--cr-text-muted);
+  font-size: var(--cr-font-size-xs);
+}
+
+.native-subagent-task {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--cr-font-size-md);
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.native-subagent-meta,
+.native-subagent-readonly,
+.native-subagent-note,
+.native-subagent-label,
+.native-subagent-empty,
+.native-subagent-notice {
+  margin: 0;
+  color: var(--cr-text-muted);
+  font-size: var(--cr-font-size-xs);
+  overflow-wrap: anywhere;
+}
+
+.native-subagent-status {
+  &[data-status='failed'] { color: var(--cr-error); }
+  &[data-status='completed'] { color: var(--cr-success); }
+}
+
+.native-subagent-readonly { padding: var(--cr-space-2) var(--cr-space-1) 0; }
+.native-subagent-label { margin-block: var(--cr-space-2) var(--cr-space-1); }
+.native-subagent-older { align-self: center; }
+.native-subagent-log { list-style: none; margin: 0; padding: 0; }
+.native-subagent-entry, .native-subagent-task-prompt { min-width: 0; }
+.native-subagent-text { overflow-wrap: anywhere; }
+
+// The shared bounded renderer supplies content controls; the SDK block supplies its surface.
+.native-subagent-text .sdk-rich-delegation-report {
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  background: transparent;
+}
+
+// A preview fills the same pane and scroll area as the parent transcript.
+.chat-tab-pane.has-native-subagent-viewer > :not(cr-native-subagents-panel) { display: none; }
+.chat-tab-pane.has-native-subagent-viewer > cr-native-subagents-panel { flex: 1; }

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  buildAutomaticRunLabel,
   isQueuedPromptText,
   readClientDisplayText,
   resolvePromptUiText,
@@ -40,3 +41,8 @@ assert.equal(resolveQueuedPromptUiText({ text: inputFull }), inputFull);
 assert.equal(resolveQueuedPromptUiText(inputDisplay), inputDisplay);
 
 console.log('All prompt UI text tests passed.');
+
+assert.equal(buildAutomaticRunLabel('Workspace Watcher cycle', ['todo: Fix  the\nparser', '', 'cycle abcd1234']),
+  'Workspace Watcher cycle · todo: Fix the parser · cycle abcd1234');
+assert.equal(buildAutomaticRunLabel('', []), 'Automatic run');
+assert.equal(buildAutomaticRunLabel('X', ['y'.repeat(500)]).length, 200);

@@ -443,6 +443,35 @@ receipts, fencing, marker, export. Includes: *runtime wiring* of `openTodosRunti
 that builds rows, blobs, counters, derived columns, FTS and material refs from JSON, verifying
 per-status counts and logical export hashes; root-causing the earlier export-hash mismatch.
 
+**Phase 2a status (row repository in the storage worker).** Shipped: schema v11
+(`lib/storage/schema/0011-todo-rows.js`: `todo`, `todo_blob`, `todo_material_ref`, `todo_chat_link`,
+`todo_idempotency`, `workspace_counts`, `workspace_meta`, contentless FTS5 `todo_fts`, plus `todo_int_target`,
+`todo_bulk_job`, `todo_published_job`; all section 3.2 indexes with `staged_job_id` and the `active` archive
+key); worker handlers `todos.rows.*` (`lib/storage/todos-rows.js`) and the main-thread
+`lib/persist/todo-repository-sqlite.js`; sparse fractional `order_key`; per-row node-local facts and
+direct-child status/review counters, subtree open/integration counters, the ported 5-state roll-up (each
+ancestor rolled up against its status from the start of the command); `ChangeSet`, CAS, receipts with
+`resolveUnknown`, `todo_idempotency` in the create transaction; fenced bulk jobs (archive, restore, reparent,
+staged cross-workspace move with `todo_published_job` visibility and k-way merged range reads); a drift
+verifier (`todos.rows.verify`). Integration "via follow-ups" (`sourceTodoId`, see
+`attachTodoIntegrationReadModels`) is maintained per command: a done leaf settled by its follow-ups carries the
+derived facts in its row (`integration_via = 1`) so ancestors count it; the sources a command can affect are
+reset and re-derived to the least fixpoint, and a container's own follow-up derivation is computed at detail
+read time only. Cross-workspace moves (inline and staged) re-settle the moved rows in the target and the sources
+they leave behind in the origin, since follow-up links do not cross workspaces. The 16-pass bound of the
+reference applies per command, starting from the persisted state of the unaffected rows rather than globally
+from zero, so a follow-up chain longer than 16 links can settle further than the reference would. Row target
+identities are `todoIntegrationTargetKey` values (repository-scoped proofs compare by repository set); a
+container's `targetBranch` for a single-repository key is the branch inside the key. Derived and container
+summaries do not carry the shared target's `repositories`/`repoFolder` (the rows store only the key). `lib/persist/todos-backend-sqlite.js` is row-level (no overlay). Evidence:
+`tests/todo-rows-property.test.js` (0 differences vs `lib/todo-tree.js`, review/integration read models),
+`tests/todo-rows-repository.test.js`. Deviations from this section: parallel-scope collisions run the existing
+matcher on the capped row set they read (`SCOPE_ROW_CAP` 5 000, conservative when capped) instead of a
+maintained `todo_scope_contrib` table; the v2 incremental fingerprint (3.3.1) is not built, so container
+integration aggregates exclude tree-scope proofs (`coveredByTreeId`) and `material_fp`/`tree_fp` columns are
+absent; `leafMaterial` is stored as a blob (`todo_material_ref` records `$ref` references only); bulk-job
+cancellation, `order_key` rebalancing jobs and the subtree-height depth check on reparent are not implemented.
+
 **Phase 3 — paged API and front end** on top of the repository (works on JSON from phase 1,
 before SQLite exists, so it is testable early). Version-negotiated routes; consumers migrated; then
 legacy deprecation.

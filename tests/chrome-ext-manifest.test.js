@@ -7,7 +7,7 @@ const manifest = JSON.parse(readFileSync(new URL('manifest.json', dir), 'utf8'))
 
 test('MV3 manifest: optional host permissions only, no <all_urls>, no downloads', () => {
   assert.equal(manifest.manifest_version, 3);
-  assert.deepEqual(manifest.optional_host_permissions, ['https://*/*']);
+  assert.deepEqual(manifest.optional_host_permissions, ['https://*/*', 'http://127.0.0.1/*', 'http://localhost/*']);
   assert.equal(manifest.host_permissions, undefined);
   assert.equal(manifest.content_scripts, undefined);
   assert.ok(!JSON.stringify(manifest).includes('<all_urls>'));
@@ -17,10 +17,9 @@ test('MV3 manifest: optional host permissions only, no <all_urls>, no downloads'
 
 test('referenced files exist and the popup carries the kill switch', () => {
   for (const file of [manifest.background.service_worker, manifest.action.default_popup, manifest.options_ui.page,
-    'content-script.js', 'popup.js', 'options.js', 'domains.js']) {
+    'content-script.js', 'popup.js', 'options.js', 'domains.js', 'messaging.js', 'updates.js']) {
     assert.ok(existsSync(new URL(file, dir)), file);
   }
   assert.match(readFileSync(new URL('popup.html', dir), 'utf8'), /id="kill"/);
-  assert.match(readFileSync(new URL('popup.js', dir), 'utf8'), /type: 'kill'/);
   assert.ok(!/chrome\.downloads/.test(readFileSync(new URL('service-worker.js', dir), 'utf8')));
 });

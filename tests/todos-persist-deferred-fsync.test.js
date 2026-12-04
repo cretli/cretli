@@ -90,8 +90,9 @@ function workspace(name) {
   console.log('OK: fsync errors keep the debt; ENOENT ignored');
 }
 
-// F5: SIGKILL inside a real write (after the temp file, before the rename) keeps the previous committed version.
-for (const mode of ['mid-write', 'after-commit']) {
+// F5: SIGKILL inside a real write (after the temp file, before the rename) keeps the previous committed version;
+// SIGKILL after a completed update, with the fsync owed or already flushed, keeps that update.
+for (const mode of ['mid-write', 'after-commit', 'after-flush']) {
   const { dataDir, project } = workspace(`kill-${mode}`);
   const helper = fileURLToPath(new URL('./helpers/todos-kill-child.js', import.meta.url));
   const res = spawnSync(process.execPath, [helper, dataDir, project, mode], { env: { ...process.env, CRETLI_DATA_DIR: dataDir }, encoding: 'utf8' });
@@ -157,6 +158,34 @@ for (const mode of ['mid-write', 'after-commit']) {
   assert.equal(hasPendingDeferredFsync(file), true);
   flushDeferredFsyncs();
   console.log('OK: reference dropped after another process wrote it takes the durable path');
+  delete process.env.CRETLI_TODO_MATERIAL_EXTERNAL;
+}
+
+// Restart: the first routine write of a fresh process must not republish (pin + fsync) every done item's
+// unchanged material; refs verified while loading count as known-durable.
+{
+  process.env.CRETLI_TODO_MATERIAL_EXTERNAL = '1';
+  const { dataDir, project } = workspace('restart');
+  const done = 20;
+  let target = null;
+  for (let i = 0; i < done; i += 1) {
+    const t = addTodo(dataDir, project, { title: `m${i}`, status: 'done' }).item;
+    updateTodo(dataDir, project, t.id, { leafMaterial: { mode: 'worktree', baseCommit: String(i).padStart(40, '0') } });
+    target = target || t;
+  }
+  flushDeferredFsyncs();
+  const helper = fileURLToPath(new URL('./helpers/todos-material-restart-child.js', import.meta.url));
+  const res = spawnSync(process.execPath, [helper, dataDir, project, target.id], {
+    env: { ...process.env, CRETLI_DATA_DIR: dataDir, CRETLI_TODO_MATERIAL_EXTERNAL: '1' }, encoding: 'utf8',
+  });
+  assert.equal(res.status, 0, res.stderr);
+  const fsyncs = Number(res.stdout.trim());
+  // The durable document write itself needs the temp-file and directory fsync; republishing would add ~4 per item.
+  assert.ok(fsyncs <= 4, `first write after restart made ${fsyncs} fsyncs for ${done} unchanged done items`);
+  const doc = loadTodosData(dataDir, project);
+  assert.equal(doc.items.find((i) => i.id === target.id)?.title, 'renamed after restart');
+  assert.equal(doc.items.filter((i) => i.leafMaterial).length, done, 'material still resolves after the write');
+  console.log(`OK: first write after restart skips unchanged material (${fsyncs} fsyncs)`);
   delete process.env.CRETLI_TODO_MATERIAL_EXTERNAL;
 }
 

@@ -1,0 +1,3628 @@
+{
+ "version": 1,
+ "generatedFor": "scout-triage dry run (synthetic, generic names)",
+ "trees": [
+  {
+   "id": "t01",
+   "archetype": "done_on_head",
+   "signals": [
+    "tree_done_unintegrated"
+   ],
+   "items": [
+    {
+     "id": "t01-root",
+     "title": "Generic feature A",
+     "status": "done",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 1. Touches `lib/generic-module-1.js` and `genericHandler1`; test `tests/generic-module-1.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t01-leaf1",
+     "title": "Generic feature A — stage 1",
+     "status": "done",
+     "parentId": "t01-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t01-leaf2",
+     "title": "Generic feature A — stage 2",
+     "status": "done",
+     "parentId": "t01-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t01-leaf1": [
+      {
+       "sha": "da9b0e0026492600fab95e00ef9138008fe50800",
+       "subject": "Cretli leaf checkpoint for t01-leaf1"
+      }
+     ],
+     "t01-leaf2": [
+      {
+       "sha": "609d2e009af0c60078d87e00de91d600b74c4e00",
+       "subject": "Cretli leaf checkpoint for t01-leaf2"
+      }
+     ]
+    },
+    "pickaxe": {
+     "genericHandler1": [
+      {
+       "sha": "276b1400e0afb4006ba7d400f10d740074129400",
+       "subject": "Add genericHandler1"
+      }
+     ]
+    },
+    "files": [
+     "lib/generic-module-1.js",
+     "tests/generic-module-1.test.js"
+    ]
+   },
+   "owner": "close"
+  },
+  {
+   "id": "t02",
+   "archetype": "done_on_head",
+   "signals": [
+    "leaf_done_unconfirmed"
+   ],
+   "items": [
+    {
+     "id": "t02-root",
+     "title": "Generic feature B",
+     "status": "done",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 2. Touches `lib/generic-module-2.js` and `genericHandler2`; test `tests/generic-module-2.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t02-leaf1",
+     "title": "Generic feature B — stage 1",
+     "status": "done",
+     "parentId": "t02-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t02-leaf2",
+     "title": "Generic feature B — stage 2",
+     "status": "done",
+     "parentId": "t02-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t02-leaf3",
+     "title": "Generic feature B — stage 3",
+     "status": "done",
+     "parentId": "t02-root",
+     "siblingIndex": 2,
+     "body": "Stage 3 of the synthetic tree.",
+     "updatedAt": "2026-11-15T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-15T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t02-leaf1": [
+      {
+       "sha": "2f33cc00a9360c00cbab4c00b1178c00dbaecc00",
+       "subject": "Cretli leaf checkpoint for t02-leaf1"
+      }
+     ],
+     "t02-leaf2": [
+      {
+       "sha": "b535eb803ab67600dba46e00b2870600cb51be00",
+       "subject": "Cretli leaf checkpoint for t02-leaf2"
+      }
+     ],
+     "t02-leaf3": [
+      {
+       "sha": "3b380b00cc36df00254f2400d7aa8400dfd26400",
+       "subject": "Cretli leaf checkpoint for t02-leaf3"
+      }
+     ]
+    },
+    "pickaxe": {},
+    "files": [
+     "lib/generic-module-2.js",
+     "tests/generic-module-2.test.js"
+    ]
+   },
+   "owner": "close"
+  },
+  {
+   "id": "t03",
+   "archetype": "done_on_head",
+   "signals": [
+    "tree_done_unintegrated"
+   ],
+   "items": [
+    {
+     "id": "t03-root",
+     "title": "Generic feature C",
+     "status": "done",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 3. Touches `lib/generic-module-3.js` and `genericHandler3`; test `tests/generic-module-3.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t03-leaf1",
+     "title": "Generic feature C — stage 1",
+     "status": "done",
+     "parentId": "t03-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t03-leaf2",
+     "title": "Generic feature C — stage 2",
+     "status": "done",
+     "parentId": "t03-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t03-leaf1": [
+      {
+       "sha": "83cc8a002c22f2009c9d3a00729de200b4156a00",
+       "subject": "Cretli leaf checkpoint for t03-leaf1"
+      }
+     ],
+     "t03-leaf2": [
+      {
+       "sha": "09ceaa00a0ca92408c4ff6005effee00817c8600",
+       "subject": "Cretli leaf checkpoint for t03-leaf2"
+      }
+     ]
+    },
+    "pickaxe": {},
+    "files": [
+     "lib/generic-module-3.js",
+     "tests/generic-module-3.test.js"
+    ]
+   },
+   "owner": "close"
+  },
+  {
+   "id": "t04",
+   "archetype": "done_on_head",
+   "signals": [
+    "leaf_done_unconfirmed"
+   ],
+   "items": [
+    {
+     "id": "t04-root",
+     "title": "Generic feature D",
+     "status": "done",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 4. Touches `lib/generic-module-4.js` and `genericHandler4`; test `tests/generic-module-4.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t04-leaf1",
+     "title": "Generic feature D — stage 1",
+     "status": "done",
+     "parentId": "t04-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t04-leaf2",
+     "title": "Generic feature D — stage 2",
+     "status": "done",
+     "parentId": "t04-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t04-leaf3",
+     "title": "Generic feature D — stage 3",
+     "status": "done",
+     "parentId": "t04-root",
+     "siblingIndex": 2,
+     "body": "Stage 3 of the synthetic tree.",
+     "updatedAt": "2026-11-15T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-15T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t04-leaf1": [
+      {
+       "sha": "d8654900755e440049db24000f468400153e6440",
+       "subject": "Cretli leaf checkpoint for t04-leaf1"
+      }
+     ],
+     "t04-leaf2": [
+      {
+       "sha": "5e67680023b77800ebae48002324d80040802800",
+       "subject": "Cretli leaf checkpoint for t04-leaf2"
+      }
+     ],
+     "t04-leaf3": [
+      {
+       "sha": "e4698800985f180069cd680012257800f4844840",
+       "subject": "Cretli leaf checkpoint for t04-leaf3"
+      }
+     ]
+    },
+    "pickaxe": {
+     "genericHandler4": [
+      {
+       "sha": "25355000f613400023b270003119e0000a449000",
+       "subject": "Add genericHandler4"
+      }
+     ]
+    },
+    "files": [
+     "lib/generic-module-4.js",
+     "tests/generic-module-4.test.js"
+    ]
+   },
+   "owner": "close"
+  },
+  {
+   "id": "t05",
+   "archetype": "done_on_head",
+   "signals": [
+    "tree_done_unintegrated"
+   ],
+   "items": [
+    {
+     "id": "t05-root",
+     "title": "Generic feature E",
+     "status": "done",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 5. Touches `lib/generic-module-5.js` and `genericHandler5`; test `tests/generic-module-5.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t05-leaf1",
+     "title": "Generic feature E — stage 1",
+     "status": "done",
+     "parentId": "t05-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t05-leaf2",
+     "title": "Generic feature E — stage 2",
+     "status": "done",
+     "parentId": "t05-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t05-leaf1": [
+      {
+       "sha": "2cfe0780db7261803268b400956cd400bfee7400",
+       "subject": "Cretli leaf checkpoint for t05-leaf1"
+      }
+     ],
+     "t05-leaf2": [
+      {
+       "sha": "b30027006cf2cc0025890c0005024c009d228c40",
+       "subject": "Cretli leaf checkpoint for t05-leaf2"
+      }
+     ]
+    },
+    "pickaxe": {},
+    "files": [
+     "lib/generic-module-5.js",
+     "tests/generic-module-5.test.js"
+    ]
+   },
+   "owner": "close"
+  },
+  {
+   "id": "t06",
+   "archetype": "done_on_head",
+   "signals": [
+    "leaf_done_unconfirmed"
+   ],
+   "items": [
+    {
+     "id": "t06-root",
+     "title": "Generic feature F",
+     "status": "done",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 6. Touches `lib/generic-module-6.js` and `genericHandler6`; test `tests/generic-module-6.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t06-leaf1",
+     "title": "Generic feature F — stage 1",
+     "status": "done",
+     "parentId": "t06-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t06-leaf2",
+     "title": "Generic feature F — stage 2",
+     "status": "done",
+     "parentId": "t06-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t06-leaf3",
+     "title": "Generic feature F — stage 3",
+     "status": "done",
+     "parentId": "t06-root",
+     "siblingIndex": 2,
+     "body": "Stage 3 of the synthetic tree.",
+     "updatedAt": "2026-11-15T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-15T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t06-leaf1": [
+      {
+       "sha": "8196c60041867e0054a7d600b2aa4e004a476600",
+       "subject": "Cretli leaf checkpoint for t06-leaf1"
+      }
+     ],
+     "t06-leaf2": [
+      {
+       "sha": "0798e600b62e1e40445a92009f0c5a0017ae8200",
+       "subject": "Cretli leaf checkpoint for t06-leaf2"
+      }
+     ],
+     "t06-leaf3": [
+      {
+       "sha": "8d9b04009e38e4000bb144009532244016e52000",
+       "subject": "Cretli leaf checkpoint for t06-leaf3"
+      }
+     ]
+    },
+    "pickaxe": {},
+    "files": [
+     "lib/generic-module-6.js",
+     "tests/generic-module-6.test.js"
+    ]
+   },
+   "owner": "close"
+  },
+  {
+   "id": "t07",
+   "archetype": "done_on_head",
+   "signals": [
+    "tree_done_unintegrated"
+   ],
+   "items": [
+    {
+     "id": "t07-root",
+     "title": "Generic feature G",
+     "status": "done",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 7. Touches `lib/generic-module-7.js` and `genericHandler7`; test `tests/generic-module-7.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t07-leaf1",
+     "title": "Generic feature G — stage 1",
+     "status": "done",
+     "parentId": "t07-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t07-leaf2",
+     "title": "Generic feature G — stage 2",
+     "status": "done",
+     "parentId": "t07-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t07-leaf1": [
+      {
+       "sha": "d62f8400c47364002599c4007430a40022ae0400",
+       "subject": "Cretli leaf checkpoint for t07-leaf1"
+      }
+     ],
+     "t07-leaf2": [
+      {
+       "sha": "5c31a30072cc9700011e7b00e5748f3833943a00",
+       "subject": "Cretli leaf checkpoint for t07-leaf2"
+      }
+     ]
+    },
+    "pickaxe": {
+     "genericHandler7": [
+      {
+       "sha": "22ff8b0045285f003922a300f369970099f77c00",
+       "subject": "Add genericHandler7"
+      }
+     ]
+    },
+    "files": [
+     "lib/generic-module-7.js",
+     "tests/generic-module-7.test.js"
+    ]
+   },
+   "owner": "close"
+  },
+  {
+   "id": "t08",
+   "archetype": "done_on_head",
+   "signals": [
+    "tree_done_unintegrated"
+   ],
+   "items": [
+    {
+     "id": "t08-root",
+     "title": "Generic feature H",
+     "status": "done",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 8. Touches `lib/generic-module-8.js` and `genericHandler8`; test `tests/generic-module-8.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t08-leaf1",
+     "title": "Generic feature H — stage 1",
+     "status": "done",
+     "parentId": "t08-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t08-leaf2",
+     "title": "Generic feature H — stage 2",
+     "status": "done",
+     "parentId": "t08-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t08-leaf1": [
+      {
+       "sha": "2ac8420047604a00f68bb20035b6fa00fb14a200",
+       "subject": "Cretli leaf checkpoint for t08-leaf1"
+      }
+     ],
+     "t08-leaf2": [
+      {
+       "sha": "b0ca6200bc07ea0074aad20024b79a00af18c200",
+       "subject": "Cretli leaf checkpoint for t08-leaf2"
+      }
+     ]
+    },
+    "pickaxe": {},
+    "files": [
+     "lib/generic-module-8.js",
+     "tests/generic-module-8.test.js"
+    ]
+   },
+   "owner": "port",
+   "note": "Owner wanted the change re-done on the new module layout despite the commit."
+  },
+  {
+   "id": "t09",
+   "archetype": "patch_conflict",
+   "signals": [
+    "worktree_patch_conflict"
+   ],
+   "items": [
+    {
+     "id": "t09-root",
+     "title": "Generic feature I",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 9. Touches `lib/generic-module-9.js` and `genericHandler9`; test `tests/generic-module-9.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t09-leaf1",
+     "title": "Generic feature I — stage 1",
+     "status": "done",
+     "parentId": "t09-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t09-leaf2",
+     "title": "Generic feature I — stage 2",
+     "status": "doing",
+     "parentId": "t09-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t09-leaf1": [
+      {
+       "sha": "7f610000ca4d3000c77da000f73d5000d37b4000",
+       "subject": "Cretli leaf checkpoint for t09-leaf1"
+      }
+     ]
+    },
+    "pickaxe": {},
+    "files": [
+     "tests/generic-module-9.test.js"
+    ]
+   },
+   "owner": "port"
+  },
+  {
+   "id": "t10",
+   "archetype": "patch_conflict",
+   "signals": [
+    "worktree_patch_conflict"
+   ],
+   "items": [
+    {
+     "id": "t10-root",
+     "title": "Generic feature J",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 10. Touches `lib/generic-module-10.js` and `genericHandler10`; test `tests/generic-module-10.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t10-leaf1",
+     "title": "Generic feature J — stage 1",
+     "status": "done",
+     "parentId": "t10-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t10-leaf2",
+     "title": "Generic feature J — stage 2",
+     "status": "doing",
+     "parentId": "t10-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t10-leaf3",
+     "title": "Generic feature J — stage 3",
+     "status": "ready",
+     "parentId": "t10-root",
+     "siblingIndex": 2,
+     "body": "Stage 3 of the synthetic tree.",
+     "updatedAt": "2026-11-15T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-15T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": [
+     "tests/generic-module-10.test.js"
+    ]
+   },
+   "owner": "port"
+  },
+  {
+   "id": "t11",
+   "archetype": "patch_conflict",
+   "signals": [
+    "worktree_patch_conflict"
+   ],
+   "items": [
+    {
+     "id": "t11-root",
+     "title": "Generic feature K",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 11. Touches `lib/generic-module-11.js` and `genericHandler11`; test `tests/generic-module-11.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t11-leaf1",
+     "title": "Generic feature K — stage 1",
+     "status": "done",
+     "parentId": "t11-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t11-leaf2",
+     "title": "Generic feature K — stage 2",
+     "status": "doing",
+     "parentId": "t11-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t11-leaf1": [
+      {
+       "sha": "28927e005cc3d600ae964e0075c3660091469e00",
+       "subject": "Cretli leaf checkpoint for t11-leaf1"
+      }
+     ]
+    },
+    "pickaxe": {},
+    "files": [
+     "tests/generic-module-11.test.js"
+    ]
+   },
+   "owner": "port"
+  },
+  {
+   "id": "t12",
+   "archetype": "patch_conflict",
+   "signals": [
+    "worktree_patch_conflict"
+   ],
+   "items": [
+    {
+     "id": "t12-root",
+     "title": "Generic feature L",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 12. Touches `lib/generic-module-12.js` and `genericHandler12`; test `tests/generic-module-12.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t12-leaf1",
+     "title": "Generic feature L — stage 1",
+     "status": "done",
+     "parentId": "t12-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t12-leaf2",
+     "title": "Generic feature L — stage 2",
+     "status": "doing",
+     "parentId": "t12-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t12-leaf3",
+     "title": "Generic feature L — stage 3",
+     "status": "ready",
+     "parentId": "t12-root",
+     "siblingIndex": 2,
+     "body": "Stage 3 of the synthetic tree.",
+     "updatedAt": "2026-11-15T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-15T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": [
+     "tests/generic-module-12.test.js"
+    ]
+   },
+   "owner": "port"
+  },
+  {
+   "id": "t13",
+   "archetype": "patch_conflict",
+   "signals": [
+    "worktree_patch_conflict"
+   ],
+   "items": [
+    {
+     "id": "t13-root",
+     "title": "Generic feature M",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 13. Touches `lib/generic-module-13.js` and `genericHandler13`; test `tests/generic-module-13.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t13-leaf1",
+     "title": "Generic feature M — stage 1",
+     "status": "done",
+     "parentId": "t13-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t13-leaf2",
+     "title": "Generic feature M — stage 2",
+     "status": "doing",
+     "parentId": "t13-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t13-leaf1": [
+      {
+       "sha": "d1c3fa600cfb0a00bfef72404b43560013dfce00",
+       "subject": "Cretli leaf checkpoint for t13-leaf1"
+      }
+     ]
+    },
+    "pickaxe": {},
+    "files": [
+     "tests/generic-module-13.test.js"
+    ]
+   },
+   "owner": "port"
+  },
+  {
+   "id": "t14",
+   "archetype": "patch_conflict",
+   "signals": [
+    "worktree_patch_conflict"
+   ],
+   "items": [
+    {
+     "id": "t14-root",
+     "title": "Generic feature N",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 14. Touches `lib/generic-module-14.js` and `genericHandler14`; test `tests/generic-module-14.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t14-leaf1",
+     "title": "Generic feature N — stage 1",
+     "status": "done",
+     "parentId": "t14-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t14-leaf2",
+     "title": "Generic feature N — stage 2",
+     "status": "doing",
+     "parentId": "t14-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": []
+   },
+   "owner": "defer",
+   "note": "Owner lost interest in the feature."
+  },
+  {
+   "id": "t15",
+   "archetype": "base_behind",
+   "signals": [
+    "worktree_base_behind"
+   ],
+   "items": [
+    {
+     "id": "t15-root",
+     "title": "Generic feature O",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 15. Touches `lib/generic-module-15.js` and `genericHandler15`; test `tests/generic-module-15.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t15-leaf1",
+     "title": "Generic feature O — stage 1",
+     "status": "doing",
+     "parentId": "t15-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t15-leaf2",
+     "title": "Generic feature O — stage 2",
+     "status": "ready",
+     "parentId": "t15-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": []
+   },
+   "owner": "port"
+  },
+  {
+   "id": "t16",
+   "archetype": "base_behind",
+   "signals": [
+    "worktree_base_behind"
+   ],
+   "items": [
+    {
+     "id": "t16-root",
+     "title": "Generic feature P",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 16. Touches `lib/generic-module-16.js` and `genericHandler16`; test `tests/generic-module-16.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t16-leaf1",
+     "title": "Generic feature P — stage 1",
+     "status": "doing",
+     "parentId": "t16-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t16-leaf2",
+     "title": "Generic feature P — stage 2",
+     "status": "ready",
+     "parentId": "t16-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": []
+   },
+   "owner": "port"
+  },
+  {
+   "id": "t17",
+   "archetype": "base_behind",
+   "signals": [
+    "worktree_base_behind"
+   ],
+   "items": [
+    {
+     "id": "t17-root",
+     "title": "Generic feature Q",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 17. Touches `lib/generic-module-17.js` and `genericHandler17`; test `tests/generic-module-17.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t17-leaf1",
+     "title": "Generic feature Q — stage 1",
+     "status": "doing",
+     "parentId": "t17-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t17-leaf2",
+     "title": "Generic feature Q — stage 2",
+     "status": "ready",
+     "parentId": "t17-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": []
+   },
+   "owner": "port"
+  },
+  {
+   "id": "t18",
+   "archetype": "stale_open",
+   "signals": [
+    "stale_doing_tree"
+   ],
+   "items": [
+    {
+     "id": "t18-root",
+     "title": "Generic feature R",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 18. Touches `lib/generic-module-18.js` and `genericHandler18`; test `tests/generic-module-18.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t18-leaf1",
+     "title": "Generic feature R — stage 1",
+     "status": "doing",
+     "parentId": "t18-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t18-leaf2",
+     "title": "Generic feature R — stage 2",
+     "status": "ready",
+     "parentId": "t18-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t18-leaf3",
+     "title": "Generic feature R — stage 3",
+     "status": "ready",
+     "parentId": "t18-root",
+     "siblingIndex": 2,
+     "body": "Stage 3 of the synthetic tree.",
+     "updatedAt": "2026-11-15T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-15T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": []
+   },
+   "owner": "defer"
+  },
+  {
+   "id": "t19",
+   "archetype": "stale_open",
+   "signals": [
+    "stale_doing_tree"
+   ],
+   "items": [
+    {
+     "id": "t19-root",
+     "title": "Generic feature S",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 19. Touches `lib/generic-module-19.js` and `genericHandler19`; test `tests/generic-module-19.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t19-leaf1",
+     "title": "Generic feature S — stage 1",
+     "status": "doing",
+     "parentId": "t19-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t19-leaf2",
+     "title": "Generic feature S — stage 2",
+     "status": "ready",
+     "parentId": "t19-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t19-leaf3",
+     "title": "Generic feature S — stage 3",
+     "status": "ready",
+     "parentId": "t19-root",
+     "siblingIndex": 2,
+     "body": "Stage 3 of the synthetic tree.",
+     "updatedAt": "2026-11-15T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-15T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t19-leaf4",
+     "title": "Generic feature S — stage 4",
+     "status": "idea",
+     "parentId": "t19-root",
+     "siblingIndex": 3,
+     "body": "Stage 4 of the synthetic tree.",
+     "updatedAt": "2026-11-16T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-16T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→idea"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": []
+   },
+   "owner": "defer"
+  },
+  {
+   "id": "t20",
+   "archetype": "stale_open",
+   "signals": [
+    "stale_doing_tree"
+   ],
+   "items": [
+    {
+     "id": "t20-root",
+     "title": "Generic feature T",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 20. Touches `lib/generic-module-20.js` and `genericHandler20`; test `tests/generic-module-20.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t20-leaf1",
+     "title": "Generic feature T — stage 1",
+     "status": "doing",
+     "parentId": "t20-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t20-leaf2",
+     "title": "Generic feature T — stage 2",
+     "status": "ready",
+     "parentId": "t20-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t20-leaf3",
+     "title": "Generic feature T — stage 3",
+     "status": "ready",
+     "parentId": "t20-root",
+     "siblingIndex": 2,
+     "body": "Stage 3 of the synthetic tree.",
+     "updatedAt": "2026-11-15T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-15T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": []
+   },
+   "owner": "defer"
+  },
+  {
+   "id": "t21",
+   "archetype": "stale_open",
+   "signals": [
+    "stale_doing_tree"
+   ],
+   "items": [
+    {
+     "id": "t21-root",
+     "title": "Generic feature U",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 21. Touches `lib/generic-module-21.js` and `genericHandler21`; test `tests/generic-module-21.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t21-leaf1",
+     "title": "Generic feature U — stage 1",
+     "status": "doing",
+     "parentId": "t21-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t21-leaf2",
+     "title": "Generic feature U — stage 2",
+     "status": "ready",
+     "parentId": "t21-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t21-leaf3",
+     "title": "Generic feature U — stage 3",
+     "status": "ready",
+     "parentId": "t21-root",
+     "siblingIndex": 2,
+     "body": "Stage 3 of the synthetic tree.",
+     "updatedAt": "2026-11-15T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-15T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t21-leaf4",
+     "title": "Generic feature U — stage 4",
+     "status": "idea",
+     "parentId": "t21-root",
+     "siblingIndex": 3,
+     "body": "Stage 4 of the synthetic tree.",
+     "updatedAt": "2026-11-16T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-16T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→idea"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": []
+   },
+   "owner": "defer"
+  },
+  {
+   "id": "t22",
+   "archetype": "stale_open",
+   "signals": [
+    "stale_doing_tree"
+   ],
+   "items": [
+    {
+     "id": "t22-root",
+     "title": "Generic feature V",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 22. Touches `lib/generic-module-22.js` and `genericHandler22`; test `tests/generic-module-22.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t22-leaf1",
+     "title": "Generic feature V — stage 1",
+     "status": "doing",
+     "parentId": "t22-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t22-leaf2",
+     "title": "Generic feature V — stage 2",
+     "status": "ready",
+     "parentId": "t22-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t22-leaf3",
+     "title": "Generic feature V — stage 3",
+     "status": "ready",
+     "parentId": "t22-root",
+     "siblingIndex": 2,
+     "body": "Stage 3 of the synthetic tree.",
+     "updatedAt": "2026-11-15T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-15T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": []
+   },
+   "owner": "defer"
+  },
+  {
+   "id": "t23",
+   "archetype": "stale_open",
+   "signals": [
+    "stale_doing_tree"
+   ],
+   "items": [
+    {
+     "id": "t23-root",
+     "title": "Generic feature W",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 23. Touches `lib/generic-module-23.js` and `genericHandler23`; test `tests/generic-module-23.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t23-leaf1",
+     "title": "Generic feature W — stage 1",
+     "status": "doing",
+     "parentId": "t23-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t23-leaf2",
+     "title": "Generic feature W — stage 2",
+     "status": "ready",
+     "parentId": "t23-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t23-leaf3",
+     "title": "Generic feature W — stage 3",
+     "status": "ready",
+     "parentId": "t23-root",
+     "siblingIndex": 2,
+     "body": "Stage 3 of the synthetic tree.",
+     "updatedAt": "2026-11-15T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-15T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": []
+   },
+   "owner": "resume",
+   "note": "Owner wanted it now for an upcoming release."
+  },
+  {
+   "id": "t24",
+   "archetype": "stale_almost_done",
+   "signals": [
+    "stale_doing_tree"
+   ],
+   "items": [
+    {
+     "id": "t24-root",
+     "title": "Generic feature X",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 24. Touches `lib/generic-module-24.js` and `genericHandler24`; test `tests/generic-module-24.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t24-leaf1",
+     "title": "Generic feature X — stage 1",
+     "status": "done",
+     "parentId": "t24-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t24-leaf2",
+     "title": "Generic feature X — stage 2",
+     "status": "done",
+     "parentId": "t24-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t24-leaf3",
+     "title": "Generic feature X — stage 3",
+     "status": "ready",
+     "parentId": "t24-root",
+     "siblingIndex": 2,
+     "body": "Stage 3 of the synthetic tree.",
+     "updatedAt": "2026-11-15T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-15T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t24-leaf1": [
+      {
+       "sha": "745428001c053800d5490840b21c3400a5da5400",
+       "subject": "Cretli leaf checkpoint for t24-leaf1"
+      }
+     ],
+     "t24-leaf2": [
+      {
+       "sha": "fa56480090acd800536828002f8938005c7d0800",
+       "subject": "Cretli leaf checkpoint for t24-leaf2"
+      }
+     ]
+    },
+    "pickaxe": {},
+    "files": [
+     "lib/generic-module-24.js",
+     "tests/generic-module-24.test.js"
+    ]
+   },
+   "owner": "resume"
+  },
+  {
+   "id": "t25",
+   "archetype": "stale_almost_done",
+   "signals": [
+    "stale_doing_tree"
+   ],
+   "items": [
+    {
+     "id": "t25-root",
+     "title": "Generic feature Y",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 25. Touches `lib/generic-module-25.js` and `genericHandler25`; test `tests/generic-module-25.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t25-leaf1",
+     "title": "Generic feature Y — stage 1",
+     "status": "done",
+     "parentId": "t25-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t25-leaf2",
+     "title": "Generic feature Y — stage 2",
+     "status": "done",
+     "parentId": "t25-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t25-leaf3",
+     "title": "Generic feature Y — stage 3",
+     "status": "ready",
+     "parentId": "t25-root",
+     "siblingIndex": 2,
+     "body": "Stage 3 of the synthetic tree.",
+     "updatedAt": "2026-11-15T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-15T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t25-leaf4",
+     "title": "Generic feature Y — stage 4",
+     "status": "ready",
+     "parentId": "t25-root",
+     "siblingIndex": 3,
+     "body": "Stage 4 of the synthetic tree.",
+     "updatedAt": "2026-11-16T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-16T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t25-leaf1": [
+      {
+       "sha": "c8ece6009ef21e00a63af600020eee0080df8638",
+       "subject": "Cretli leaf checkpoint for t25-leaf1"
+      }
+     ],
+     "t25-leaf2": [
+      {
+       "sha": "4eef06001399be00245a164062a329006bf6a500",
+       "subject": "Cretli leaf checkpoint for t25-leaf2"
+      }
+     ]
+    },
+    "pickaxe": {},
+    "files": [
+     "lib/generic-module-25.js",
+     "tests/generic-module-25.test.js"
+    ]
+   },
+   "owner": "resume"
+  },
+  {
+   "id": "t26",
+   "archetype": "stale_almost_done",
+   "signals": [
+    "stale_doing_tree"
+   ],
+   "items": [
+    {
+     "id": "t26-root",
+     "title": "Generic feature Z",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 26. Touches `lib/generic-module-26.js` and `genericHandler26`; test `tests/generic-module-26.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t26-leaf1",
+     "title": "Generic feature Z — stage 1",
+     "status": "done",
+     "parentId": "t26-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t26-leaf2",
+     "title": "Generic feature Z — stage 2",
+     "status": "done",
+     "parentId": "t26-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t26-leaf3",
+     "title": "Generic feature Z — stage 3",
+     "status": "ready",
+     "parentId": "t26-root",
+     "siblingIndex": 2,
+     "body": "Stage 3 of the synthetic tree.",
+     "updatedAt": "2026-11-15T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-15T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t26-leaf1": [
+      {
+       "sha": "1d85a500e82d71408b5ae8007864f800d68dc800",
+       "subject": "Cretli leaf checkpoint for t26-leaf1"
+      }
+     ],
+     "t26-leaf2": [
+      {
+       "sha": "a387c48079adda0063720200a0270a00d1ab7200",
+       "subject": "Cretli leaf checkpoint for t26-leaf2"
+      }
+     ]
+    },
+    "pickaxe": {},
+    "files": [
+     "lib/generic-module-26.js",
+     "tests/generic-module-26.test.js"
+    ]
+   },
+   "owner": "resume"
+  },
+  {
+   "id": "t27",
+   "archetype": "stale_almost_done",
+   "signals": [
+    "stale_doing_tree"
+   ],
+   "items": [
+    {
+     "id": "t27-root",
+     "title": "Generic feature A2",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 27. Touches `lib/generic-module-27.js` and `genericHandler27`; test `tests/generic-module-27.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t27-leaf1",
+     "title": "Generic feature A2 — stage 1",
+     "status": "done",
+     "parentId": "t27-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t27-leaf2",
+     "title": "Generic feature A2 — stage 2",
+     "status": "done",
+     "parentId": "t27-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t27-leaf3",
+     "title": "Generic feature A2 — stage 3",
+     "status": "ready",
+     "parentId": "t27-root",
+     "siblingIndex": 2,
+     "body": "Stage 3 of the synthetic tree.",
+     "updatedAt": "2026-11-15T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-15T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t27-leaf4",
+     "title": "Generic feature A2 — stage 4",
+     "status": "ready",
+     "parentId": "t27-root",
+     "siblingIndex": 3,
+     "body": "Stage 4 of the synthetic tree.",
+     "updatedAt": "2026-11-16T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-16T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→ready"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t27-leaf1": [
+      {
+       "sha": "721e64003168c4008d53a400809504003eaae400",
+       "subject": "Cretli leaf checkpoint for t27-leaf1"
+      }
+     ],
+     "t27-leaf2": [
+      {
+       "sha": "f820820019738a00c63df240e5afd600e3124e00",
+       "subject": "Cretli leaf checkpoint for t27-leaf2"
+      }
+     ]
+    },
+    "pickaxe": {},
+    "files": [
+     "lib/generic-module-27.js",
+     "tests/generic-module-27.test.js"
+    ]
+   },
+   "owner": "resume"
+  },
+  {
+   "id": "t28",
+   "archetype": "plan",
+   "signals": [
+    "plan_draft_unreviewed"
+   ],
+   "items": [
+    {
+     "id": "t28-root",
+     "title": "Generic feature B2",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 28. Touches `lib/generic-module-28.js` and `genericHandler28`; test `tests/generic-module-28.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ],
+     "plan": {
+      "markdown": "# Draft plan\nSynthetic."
+     }
+    },
+    {
+     "id": "t28-leaf1",
+     "title": "Generic feature B2 — stage 1",
+     "status": "idea",
+     "parentId": "t28-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→idea"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t28-leaf2",
+     "title": "Generic feature B2 — stage 2",
+     "status": "idea",
+     "parentId": "t28-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→idea"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": []
+   },
+   "owner": "plan_review"
+  },
+  {
+   "id": "t29",
+   "archetype": "plan",
+   "signals": [
+    "plan_draft_unreviewed"
+   ],
+   "items": [
+    {
+     "id": "t29-root",
+     "title": "Generic feature C2",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 29. Touches `lib/generic-module-29.js` and `genericHandler29`; test `tests/generic-module-29.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ],
+     "plan": {
+      "markdown": "# Draft plan\nSynthetic."
+     }
+    },
+    {
+     "id": "t29-leaf1",
+     "title": "Generic feature C2 — stage 1",
+     "status": "idea",
+     "parentId": "t29-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→idea"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    },
+    {
+     "id": "t29-leaf2",
+     "title": "Generic feature C2 — stage 2",
+     "status": "idea",
+     "parentId": "t29-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→idea"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": []
+   },
+   "owner": "plan_review"
+  },
+  {
+   "id": "t30",
+   "archetype": "plan",
+   "signals": [
+    "plan_draft_unreviewed"
+   ],
+   "items": [
+    {
+     "id": "t30-root",
+     "title": "Generic feature D2",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 30. Touches `lib/generic-module-30.js` and `genericHandler30`; test `tests/generic-module-30.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ],
+     "plan": {
+      "markdown": "# Draft plan\nSynthetic."
+     }
+    },
+    {
+     "id": "t30-leaf1",
+     "title": "Generic feature D2 — stage 1",
+     "status": "idea",
+     "parentId": "t30-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→idea"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": []
+   },
+   "owner": "defer",
+   "note": "Owner parked the idea."
+  },
+  {
+   "id": "t31",
+   "archetype": "rescope",
+   "signals": [
+    "leaf_needs_rescope"
+   ],
+   "items": [
+    {
+     "id": "t31-root",
+     "title": "Generic feature E2",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 31. Touches `lib/generic-module-31.js` and `genericHandler31`; test `tests/generic-module-31.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t31-leaf1",
+     "title": "Generic feature E2 — stage 1",
+     "status": "done",
+     "parentId": "t31-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t31-leaf2",
+     "title": "Generic feature E2 — stage 2",
+     "status": "doing",
+     "parentId": "t31-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t31-leaf1": [
+      {
+       "sha": "c4815c80204392003f415a00743f820064a68a00",
+       "subject": "Cretli leaf checkpoint for t31-leaf1"
+      }
+     ]
+    },
+    "pickaxe": {},
+    "files": [
+     "lib/generic-module-31.js",
+     "tests/generic-module-31.test.js"
+    ]
+   },
+   "owner": "extend_scope"
+  },
+  {
+   "id": "t32",
+   "archetype": "rescope",
+   "signals": [
+    "leaf_needs_rescope"
+   ],
+   "items": [
+    {
+     "id": "t32-root",
+     "title": "Generic feature F2",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 32. Touches `lib/generic-module-32.js` and `genericHandler32`; test `tests/generic-module-32.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t32-leaf1",
+     "title": "Generic feature F2 — stage 1",
+     "status": "done",
+     "parentId": "t32-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t32-leaf2",
+     "title": "Generic feature F2 — stage 2",
+     "status": "doing",
+     "parentId": "t32-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t32-leaf1": [
+      {
+       "sha": "191a1c004ca61c4058d5b7007ac11b00fc72af00",
+       "subject": "Cretli leaf checkpoint for t32-leaf1"
+      }
+     ]
+    },
+    "pickaxe": {},
+    "files": [
+     "lib/generic-module-32.js",
+     "tests/generic-module-32.test.js"
+    ]
+   },
+   "owner": "extend_scope"
+  },
+  {
+   "id": "t33",
+   "archetype": "done_no_code",
+   "signals": [
+    "tree_done_unintegrated"
+   ],
+   "items": [
+    {
+     "id": "t33-root",
+     "title": "Generic feature G2",
+     "status": "done",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 33. Touches `lib/generic-module-33.js` and `genericHandler33`; test `tests/generic-module-33.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t33-leaf1",
+     "title": "Generic feature G2 — stage 1",
+     "status": "done",
+     "parentId": "t33-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": ""
+     }
+    },
+    {
+     "id": "t33-leaf2",
+     "title": "Generic feature G2 — stage 2",
+     "status": "done",
+     "parentId": "t33-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": ""
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": []
+   },
+   "owner": "close"
+  },
+  {
+   "id": "t34",
+   "archetype": "done_no_code",
+   "signals": [
+    "tree_done_unintegrated"
+   ],
+   "items": [
+    {
+     "id": "t34-root",
+     "title": "Generic feature H2",
+     "status": "done",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 34. Touches `lib/generic-module-34.js` and `genericHandler34`; test `tests/generic-module-34.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t34-leaf1",
+     "title": "Generic feature H2 — stage 1",
+     "status": "done",
+     "parentId": "t34-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": ""
+     }
+    },
+    {
+     "id": "t34-leaf2",
+     "title": "Generic feature H2 — stage 2",
+     "status": "done",
+     "parentId": "t34-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": ""
+     }
+    }
+   ],
+   "git": {
+    "grep": {},
+    "pickaxe": {},
+    "files": []
+   },
+   "owner": "close"
+  },
+  {
+   "id": "t35",
+   "archetype": "needs_human",
+   "signals": [
+    "leaf_needs_human"
+   ],
+   "items": [
+    {
+     "id": "t35-root",
+     "title": "Generic feature I2",
+     "status": "doing",
+     "parentId": "",
+     "siblingIndex": 0,
+     "body": "## Wynik\nSynthetic tree 35. Touches `lib/generic-module-35.js` and `genericHandler35`; test `tests/generic-module-35.test.js`.",
+     "updatedAt": "2026-11-12T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-10T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: idea→ready"
+      }
+     ]
+    },
+    {
+     "id": "t35-leaf1",
+     "title": "Generic feature I2 — stage 1",
+     "status": "done",
+     "parentId": "t35-root",
+     "siblingIndex": 0,
+     "body": "Stage 1 of the synthetic tree.",
+     "updatedAt": "2026-11-13T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-13T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→done"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "passed"
+      },
+      "plan": {
+       "state": "none"
+      }
+     },
+     "integration": {
+      "state": "ready"
+     }
+    },
+    {
+     "id": "t35-leaf2",
+     "title": "Generic feature I2 — stage 2",
+     "status": "doing",
+     "parentId": "t35-root",
+     "siblingIndex": 1,
+     "body": "Stage 2 of the synthetic tree.",
+     "updatedAt": "2026-11-14T00:00:00.000Z",
+     "changelog": [
+      {
+       "at": "2026-11-14T00:00:00.000Z",
+       "kind": "note",
+       "text": "status: ready→doing"
+      }
+     ],
+     "review": {
+      "code": {
+       "state": "none"
+      },
+      "plan": {
+       "state": "none"
+      }
+     }
+    }
+   ],
+   "git": {
+    "grep": {
+     "t35-leaf1": [
+      {
+       "sha": "16e45600d56cce40cbab820085a28a002840f200",
+       "subject": "Cretli leaf checkpoint for t35-leaf1"
+      }
+     ]
+    },
+    "pickaxe": {},
+    "files": [
+     "lib/generic-module-35.js",
+     "tests/generic-module-35.test.js"
+    ]
+   },
+   "owner": "resume"
+  }
+ ]
+}

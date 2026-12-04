@@ -84,6 +84,20 @@ export interface HarnessRoom {
   getDiag: (sessionId: string) => unknown;
   dispose: (sessionId: string) => unknown;
   syncModel: ((sessionId: string, model: string) => unknown) | null;
+  /**
+   * Optional: read the harness plan-limit windows from the provider and store
+   * them as plan-limit readings (Settings → Usage → Limits asks for a fresh read).
+   */
+  refreshPlanLimits?: (options: { dataDir?: string }) => Promise<unknown>;
+  /**
+   * Optional: read the newest per-call context usage of one session from the
+   * harness's native transcript (used by the chat diag route).
+   */
+  readContextUsage?: (input: {
+    sessionId?: string;
+    model?: string;
+    contextWindowTokens?: number | null;
+  }) => Record<string, any> | null;
 }
 
 /**

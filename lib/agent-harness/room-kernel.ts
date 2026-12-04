@@ -3,6 +3,9 @@
  * persist buffer, empty-room grace shutdown, replay, heartbeat).
  */
 
+import type { NativeSubagentEvent } from '../shared-types/native-subagent.ts';
+import { getNativeSubagentService } from '../native-subagents/index.js';
+import { resolveDataPath } from '../runtime-paths.js';
 import { randomUUID } from 'node:crypto';
 import { subscribeChatHistoryUpdates, unsubscribeChatHistoryUpdates } from '../sdk/sdk-history-updates.ts';
 import { subscribeChatListUpdates } from '../chat-list-updates.js';
@@ -14,6 +17,7 @@ import { createHistoryFlusher } from '../persist/history-room-flusher.js';
 import { noteRoomPayloadForLocalImages } from './assistant-local-images.ts';
 import { buildServerProducerId } from '../persist/history-pending-buffer.js';
 import { noteRoomRunFinishedForAutoTitle } from '../chat-title-dispatcher.js';
+import { noteRoomRunFinishedForQuickReplies } from '../chat-quick-reply-suggestions.js';
 import { noteHarnessWsPayloadForPlanSync } from '../sdk/harness-plan-sync.ts';
 import { notifySdkClientsChatGone } from '../sdk/sdk-ws-chat-gone.ts';
 import { scheduleSdkWsEventLogReplay } from '../sdk/sdk-ws-handshake.ts';
@@ -134,6 +138,8 @@ export interface AgentRoomKernelOptions {
    * same records and re-sends them with the same `retryToken` (see persist/history-room-flusher.js).
    */
   persistHistory?: (room: Room, recs: object[], callOptions?: { retryToken?: string, producerId?: string }) => void | Promise<unknown>;
+  /** Native capture is independent of parent-turn filters and never enters its transcript/broadcast. */
+  persistNativeSubagents?: (parentChatId: string, events: NativeSubagentEvent[]) => Promise<unknown>;
   abortRoom?: (room: object) => void;
   /** Keeps a client-less room alive for work the kernel cannot see, such as a harness's background tasks. */
   holdRoom?: (room: object) => boolean;
@@ -593,6 +599,7 @@ export function createAgentRoomKernel(options: AgentRoomKernelOptions) {
     if (afterBroadcast) afterBroadcast(room, outgoing);
     broadcastToRoomClients(room, outgoing);
     noteRoomRunFinishedForAutoTitle(room, outgoing);
+    noteRoomRunFinishedForQuickReplies(room, outgoing);
   }
 
   /**
@@ -726,6 +733,11 @@ export function createAgentRoomKernel(options: AgentRoomKernelOptions) {
     applySdkModeIfChanged,
     persistRoomEvent,
     persistRoomEventFromPayload,
+    async persistNativeSubagentEvents(room: Room, events: NativeSubagentEvent[]) {
+      if (!room?.chatId || events.some((event) => event.harness !== transport)) throw new Error('native_subagent_parent_or_harness_mismatch');
+      if (options.persistNativeSubagents) return options.persistNativeSubagents(room.chatId, events);
+      return getNativeSubagentService({ dataDir: resolveDataPath() }).ingest(room.chatId, events);
+    },
     flushPersistBuffer,
     sendRoomState,
     scheduleRoomShutdown,

@@ -96,6 +96,8 @@ export function getModelContextWindowTokens(modelId: unknown): number | null {
     ['claude-opus-4', 200000],
     ['claude-sonnet-4', 200000],
     ['claude-haiku-4', 200000],
+    ['gemini-4', 1048576],
+    ['gemini-pro-orchestrator', 1048576],
     ['gemini-3', 1048576],
     ['gemini-2', 1048576],
     ['kimi-k2', 256000],

@@ -46,6 +46,18 @@ test('end to end: a hostile result is stripped before it reaches the caller', as
   } finally { await fx.close(); }
 });
 
+test('object-valued result fields are contained as E_INTERNAL', async () => {
+  const fx = await createFixture();
+  try {
+    const client = await fx.pairedClient();
+    await openShopTab(fx, client);
+    client.respondWith(() => ({ ok: true, data: { items: [{ selector: { toString: null } }] } }));
+    const out = await fx.bridge.execute(ctxFor(), 'list_documents', { tabId: 7 });
+    assert.equal(out.error.code, 'E_INTERNAL');
+    assert.equal(fx.bridge.status(OWNER).connected, true);
+  } finally { await fx.close(); }
+});
+
 test('timeout, cancel and one command per owner (E_BUSY)', async () => {
   const fx = await createFixture();
   try {

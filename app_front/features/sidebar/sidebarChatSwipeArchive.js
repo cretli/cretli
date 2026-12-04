@@ -7,6 +7,7 @@
  */
 
 import { haptic } from '../../lib/haptics.js';
+import { cancelSidebarRowFlipAnimation } from './sidebarRowFlipAnimation.js';
 
 const LOCK_PX = 10;
 const COMMIT_PX = 84;
@@ -40,10 +41,11 @@ export function shouldCommitArchiveSwipe({ dx, velocityX }) {
  *   isBlocked: (chatId: string) => boolean,
  *   onArchive: (chatId: string) => void,
  *   onDelete?: (chatId: string) => void,
+ *   onSettled?: () => void,
  * }} options
  */
 export function initSidebarChatSwipeArchive(options) {
-  const { body, isEnabled = () => true, isBlocked, onArchive, onDelete } = options;
+  const { body, isEnabled = () => true, isBlocked, onArchive, onDelete, onSettled = () => {} } = options;
   /** @type {null | { li: HTMLElement, pointerId: number, startX: number, startY: number, lastX: number, lastT: number, velocityX: number, phase: 'pending' | 'tracking', armed: boolean, hint: HTMLElement | null, deleteHint: HTMLElement | null, side: 'archive' | 'delete' }} */
   let gesture = null;
   let suppressClick = false;
@@ -58,9 +60,11 @@ export function initSidebarChatSwipeArchive(options) {
     gesture.hint?.remove();
     gesture.deleteHint?.remove();
     gesture = null;
+    onSettled();
   }
 
   function onPointerDown(ev) {
+    suppressClick = false;
     if (gesture || !isEnabled()) return;
     if (ev.pointerType !== 'touch' && ev.pointerType !== 'pen') return;
     const raw = ev.target;
@@ -87,6 +91,7 @@ export function initSidebarChatSwipeArchive(options) {
   }
 
   function startTracking(g) {
+    cancelSidebarRowFlipAnimation(g.li);
     g.phase = 'tracking';
     const hint = document.createElement('span');
     hint.className = 'sidebar-chat-swipe-hint mdi mdi-archive-arrow-down-outline';
@@ -160,26 +165,12 @@ export function initSidebarChatSwipeArchive(options) {
       haptic('warn');
       onDelete?.(chatId);
     } else if (commit && chatId) {
-      li.style.setProperty('--sidebar-swipe-x', (isDelete ? -li.offsetWidth : li.offsetWidth) + 'px');
-      haptic(isDelete ? 'warn' : 'select');
-      window.setTimeout(() => (isDelete ? onDelete?.(chatId) : onArchive(chatId)), SETTLE_MS);
-      window.setTimeout(() => li.classList.remove('is-swipe-settling'), SETTLE_MS + 40);
-      // Keep the row displaced until the archive re-render replaces it; if the
-      // archive is declined or fails, the row slides back.
-      window.setTimeout(() => {
-        if (!li.isConnected) return;
-        li.classList.add('is-swipe-settling');
-        li.style.setProperty('--sidebar-swipe-x', '0px');
-        window.setTimeout(() => {
-          li.classList.remove('is-swiping-archive', 'is-swipe-armed', 'is-swipe-armed-delete', 'is-swipe-settling');
-          li.style.removeProperty('--sidebar-swipe-x');
-    li.style.removeProperty('--sidebar-swipe-reveal');
-    li.style.removeProperty('--sidebar-swipe-reveal-delete');
-          g.hint?.remove();
-          g.deleteHint?.remove();
-        }, SETTLE_MS + 40);
-      }, 1800);
-      gesture = null;
+      // Release the gesture before the optimistic list update. The next row is
+      // usable immediately; animation timers must never gate another archive.
+      reset();
+      li.classList.remove('is-swipe-settling');
+      haptic('select');
+      onArchive(chatId);
       return;
     }
     li.style.setProperty('--sidebar-swipe-x', '0px');
@@ -198,7 +189,16 @@ export function initSidebarChatSwipeArchive(options) {
   window.addEventListener('pointermove', onPointerMove, { passive: false });
   window.addEventListener('pointerup', (ev) => finish(ev, false));
   window.addEventListener('pointercancel', (ev) => finish(ev, true));
+  window.addEventListener('blur', reset);
+  window.addEventListener('lostpointercapture', (ev) => {
+    // Taking capture from a touched child emits a loss on that child first.
+    // Only losing the row's own capture interrupts the gesture.
+    if (gesture?.pointerId === ev.pointerId && ev.target === gesture.li) reset();
+  });
   body.addEventListener('click', onClickCapture, true);
 
-  return { isSwiping: () => gesture?.phase === 'tracking' };
+  return {
+    isSwiping: () => gesture?.phase === 'tracking',
+    isInteracting: () => gesture !== null,
+  };
 }

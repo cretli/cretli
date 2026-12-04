@@ -40,7 +40,7 @@ class CrBarSelect extends LitElement {
       color: var(--cr-text);
       border: 1px solid var(--cr-field-border);
       border-radius: var(--cr-radius-sm, 4px);
-      font-size: 0.8rem;
+      font-size: var(--cr-font-size-sm);
       line-height: 1.2;
       cursor: pointer;
       font-family: inherit;
@@ -80,7 +80,7 @@ class CrBarSelect extends LitElement {
     :host([size='sm']) .trigger {
       height: 1.5rem;
       min-width: 6.5rem;
-      font-size: 0.75rem;
+      font-size: var(--cr-font-size-legacy-075);
       padding: 0 0.4rem;
     }
 
@@ -88,13 +88,13 @@ class CrBarSelect extends LitElement {
     :host(:not([size])) .trigger {
       height: var(--cr-toolbar-control-height, 1.75rem);
       min-width: 8rem;
-      font-size: 0.8rem;
+      font-size: var(--cr-font-size-sm);
     }
 
     :host([size='lg']) .trigger {
       height: 2rem;
       min-width: 10rem;
-      font-size: 0.9rem;
+      font-size: var(--cr-font-size-legacy-09);
       padding: 0 0.55rem;
     }
 
@@ -103,7 +103,7 @@ class CrBarSelect extends LitElement {
       :host([size='md']) .trigger,
       :host(:not([size])) .trigger,
       :host([size='lg']) .trigger {
-        font-size: 16px;
+        font-size: var(--cr-font-size-legacy-0875);
       }
     }
   `;
@@ -182,12 +182,25 @@ class CrBarSelect extends LitElement {
       .map((opt) => {
         const val = opt?.value != null ? String(opt.value) : '';
         const label = opt?.label != null ? String(opt.label) : val;
+        const description = opt?.description != null ? String(opt.description).trim() : '';
         const selected = val === String(this.value);
         const optDisabled = opt?.disabled === true;
+        const bodyHtml = description
+          ? '<span class="cr-bar-select-item-body">' +
+            '<span class="chat-list-item-title">' +
+            this._escapeHtml(label) +
+            '</span>' +
+            '<span class="cr-bar-select-item-desc">' +
+            this._escapeHtml(description) +
+            '</span></span>'
+          : '<span class="chat-list-item-title">' +
+            this._escapeHtml(label) +
+            '</span>';
         return (
           '<li class="chat-list-item cr-bar-select-item' +
           (selected ? ' is-active' : '') +
           (optDisabled ? ' is-disabled' : '') +
+          (description ? ' has-description' : '') +
           '" role="option" tabindex="-1" data-value="' +
           this._escapeHtml(val) +
           '" aria-selected="' +
@@ -195,9 +208,8 @@ class CrBarSelect extends LitElement {
           '"' +
           (optDisabled ? ' aria-disabled="true"' : '') +
           '>' +
-          '<span class="chat-list-item-title">' +
-          this._escapeHtml(label) +
-          '</span></li>'
+          bodyHtml +
+          '</li>'
         );
       })
       .join('');

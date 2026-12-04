@@ -197,3 +197,18 @@ test('stale owned post-integrate block releases only when idle', async (t) => {
   assert.equal(releaseStalePostIntegrateBlock({ dataDir: f.dataDir, now, maxAgeMs: 500, activeCycles: { count: 0 } }).released, true);
   assert.equal(getWorkspaceWatcherRuntimeControl({ dataDir: f.dataDir }).startsEnabled, true);
 });
+
+test('flaky tests reported by the integration gate land in the automatic integration audit', async (t) => {
+  const f = await fixture(t);
+  const { upsertWorkspaceWatcher, getWorkspaceWatcher } = await import('../lib/persist/workspace-watchers-persist.js');
+  const policy = { autoIntegrate: true };
+  upsertWorkspaceWatcher(f.repo, { mode: 'autopilot', policy }, { dataDir: f.dataDir });
+  const outcome = await automaticallyIntegrateWorkspaceTodo({
+    workspaceFolder: f.repo, dataDir: f.dataDir, todoId: f.todo.id, policy,
+    deps: { gates: async () => ({ flakyTests: ['tests/flaky.test.js'] }) },
+  });
+  assert.equal(outcome.ok, true, JSON.stringify(outcome));
+  const audit = getWorkspaceWatcher(f.repo, { dataDir: f.dataDir }).automaticIntegrations;
+  assert.equal(audit.at(-1).ok, true);
+  assert.deepEqual(audit.at(-1).flakyTests, ['tests/flaky.test.js']);
+});

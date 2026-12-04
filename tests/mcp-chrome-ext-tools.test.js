@@ -8,7 +8,17 @@ import { createFixture, openShopTab, OWNER } from './helpers/chrome-ext-fixture.
 
 const folder = '/work/acme';
 const session = { chatId: 'chat-1', sessionId: 'run-1', harness: 'codex', workspaceFolder: folder, mode: 'agent' };
-const NAMES = ['chrome_ext_status', 'chrome_ext_open', 'chrome_ext_docs', 'chrome_ext_fetch'];
+const NAMES = [
+  'chrome_ext_status',
+  'chrome_ext_open',
+  'chrome_ext_docs',
+  'chrome_ext_fetch',
+  'chrome_ext_state',
+  'chrome_ext_elems',
+  'chrome_ext_fill',
+  'chrome_ext_click',
+  'chrome_ext_upload',
+];
 
 function fixture(overrides = {}) {
   const calls = [];

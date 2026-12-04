@@ -1,0 +1,14 @@
+{
+  "description": "PermitRootLogin yes → high",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "sshd.fields.permitrootlogin",
+      "value": "yes"
+    }
+  ],
+  "fires": [
+    "permit-root-login"
+  ]
+}

@@ -17,6 +17,7 @@ import {
   buildWorkspaceAlwaysApplyRulesPrompt,
 } from './shared-cursor-context.ts';
 import { buildAgentTitleHint } from '../chat-title-agent.js';
+import { buildCommunicationLanguageBlock } from '../communication-language.js';
 import { isAskSdkMode } from './sdk-mode.ts';
 import { getContextRestartForChat } from '../usage/context-restarts.ts';
 import {
@@ -39,6 +40,8 @@ type DecorationBlocks = {
   /** Pasted AGENTS.md chain ('' unless Cretli itself delivers it). Part of `staticBlock`. */
   agentsMdBlock?: string;
   claudeMdBlock?: string;
+  /** `[COMMUNICATION LANGUAGE]` instruction ('' for English). Last part of `staticBlock`. */
+  communicationLanguageBlock?: string;
   /** `staticBlock` without the AGENTS.md and CLAUDE.md blocks (the legacy baseline shape). */
   coreStaticBlock?: string;
   agentsMdWarnings?: string[];
@@ -113,6 +116,8 @@ function buildDecorationBlocks(input: {
   sharedDirs?: string[];
   agentsMd?: { text: string; warnings?: string[] };
   profile?: { skillsCatalog?: boolean } | null;
+  /** Pinned language block (tests); resolved from settings when omitted. */
+  communicationLanguageBlock?: string;
 }): DecorationBlocks {
   const cwd = input.cwd || process.cwd();
   const builtSkills = buildSkillPromptBlocks(cwd, input.skillOptions || {}, input.prompt || '', input.selection || null);
@@ -137,12 +142,17 @@ function buildDecorationBlocks(input: {
   const agentsMdBlock = input.agentsMd?.text || '';
   const claudeMdBlock = buildClaudeMdPromptBlock({ cwd, projectRoot: input.projectRoot, transport: input.transport });
   const agentsPart = [agentsMdBlock, claudeMdBlock].filter(Boolean);
+  // Static, so it is re-sent when the language changes (hash change) and deduped otherwise.
+  const communicationLanguageBlock = typeof input.communicationLanguageBlock === 'string'
+    ? input.communicationLanguageBlock
+    : buildCommunicationLanguageBlock();
   return {
-    staticBlock: [skills.catalog, ...agentsPart, ...ruleParts].filter(Boolean).join('\n\n'),
-    legacyStaticBlock: [combinedSkills, ...agentsPart, ...ruleParts].filter(Boolean).join('\n\n'),
+    staticBlock: [skills.catalog, ...agentsPart, ...ruleParts, communicationLanguageBlock].filter(Boolean).join('\n\n'),
+    legacyStaticBlock: [combinedSkills, ...agentsPart, ...ruleParts, communicationLanguageBlock].filter(Boolean).join('\n\n'),
     coreStaticBlock: [skills.catalog, ...ruleParts].filter(Boolean).join('\n\n'),
     agentsMdBlock,
     claudeMdBlock,
+    communicationLanguageBlock,
     agentsMdWarnings: input.agentsMd?.warnings || [],
     skillsBlock: skills.selected,
     selection: summarizeSkillSelection(skills.selectionResult, skills.selection),
@@ -383,6 +393,7 @@ export function buildHarnessDecorationParts(
     selection: input.selection,
     sharedDirs: input.sharedDirs,
     profile: input.profile !== undefined ? input.profile : resolveChatContextProfile(input.chatId),
+    ...(typeof input.communicationLanguageBlock === 'string' ? { communicationLanguageBlock: input.communicationLanguageBlock } : {}),
     agentsMd: buildAgentsMdBlockForTurn({
       cwd: input.cwd,
       chatId: input.chatId,
@@ -514,6 +525,7 @@ export function buildSdkDecorationParts(
     selection: input.selection,
     sharedDirs: input.sharedDirs,
     profile: input.profile !== undefined ? input.profile : resolveChatContextProfile(input.chatId),
+    ...(typeof input.communicationLanguageBlock === 'string' ? { communicationLanguageBlock: input.communicationLanguageBlock } : {}),
     agentsMd: buildAgentsMdBlockForTurn({
       cwd: input.cwd,
       chatId: input.chatId,

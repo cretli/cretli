@@ -1,0 +1,53 @@
+#!/bin/sh
+# Forced SSH command of the cretli-ops account (the separate operations key).
+# Accepts exactly:
+#   security-upgrade <operationId> <instanceId>
+#   restart <operationId> <instanceId> <unit>.service   (unit listed in restart-units)
+# Anything else returns {"error":"bad-request"} with exit 2 and runs nothing.
+# The root ops-helper validates every argument again on its own.
+# BEGIN BIN
+BIN_SUDO=/usr/bin/sudo
+HELPER=/usr/local/lib/cretli-agent/ops-helper
+RESTART_UNITS=/etc/cretli-agent/restart-units
+# END BIN
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+LC_ALL=C
+export PATH LC_ALL
+IFS=' '
+set -f
+umask 077
+
+bad() { printf '%s\n' '{"error":"bad-request"}'; exit 2; }
+
+[ "${SSH_ORIGINAL_COMMAND+x}" = x ] || bad
+raw=$SSH_ORIGINAL_COMMAND
+[ "${#raw}" -le 256 ] || bad
+case "$raw" in ''|*[!A-Za-z0-9._@\ -]*) bad;; esac
+# Exactly one space between words.
+case "$raw" in ' '*|*' '|*'  '*) bad;; esac
+# Split on single spaces with pathname expansion disabled.
+# shellcheck disable=SC2086
+set -- $raw
+case "$1" in
+  security-upgrade) [ "$#" -eq 3 ] || bad; verb=$1; op=$2; instance=$3; unit='';;
+  restart) [ "$#" -eq 4 ] || bad; verb=$1; op=$2; instance=$3; unit=$4;;
+  *) bad;;
+esac
+case "$op" in ????????-????-4???-[89abAB]???-????????????) ;; *) bad;; esac
+case "$op" in *[!0-9a-fA-F-]*|*-*-*-*-*-*) bad;; esac
+case "$instance" in ''|-*|*[!A-Za-z0-9._-]*) bad;; esac
+[ "${#instance}" -le 64 ] || bad
+if [ "$verb" = restart ]; then
+  case "$unit" in ''|-*|*[!A-Za-z0-9@._-]*) bad;; esac
+  case "$unit" in *.service) ;; *) bad;; esac
+  [ "${#unit}" -le 128 ] || bad
+  [ -f "$RESTART_UNITS" ] || bad
+  allowed=0
+  while IFS= read -r entry || [ -n "$entry" ]; do [ "$entry" = "$unit" ] && allowed=1; done < "$RESTART_UNITS"
+  [ "$allowed" = 1 ] || bad
+fi
+# Signal completed SSH authentication before the helper waits for a long operation.
+# Leading whitespace preserves the helper's JSON response.
+printf ' '
+exec "$BIN_SUDO" -n -- "$HELPER" "$verb" "$op" "$instance" "$unit"

@@ -1,0 +1,7 @@
+{
+  "appId": "com.cretli.mobile",
+  "appName": "Cretli",
+  "webDir": "bootstrap",
+  "server": { "cleartext": false },
+  "android": { "allowMixedContent": false, "webContentsDebuggingEnabled": false }
+}

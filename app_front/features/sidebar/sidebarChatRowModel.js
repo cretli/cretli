@@ -6,6 +6,7 @@
 import { MAX_SIDEBAR_NEST_INDENT } from './sidebarChatDragBlock.js';
 import { resolvePersistedLocalChatHarnessDisplay, resolvePersistedLocalChatUnavailableMessage } from '../chat/persistedLocalChatState.js';
 import { renderTreeContinuationHtml } from './sidebarSubchatGroups.js';
+import { formatSidebarChatTitle, getWatcherChatKind } from './sidebarWatcherChat.js';
 
 /**
  * @param {object} chat
@@ -74,6 +75,13 @@ export function buildSidebarChatRowHtml(chat, activeChatId, opts, deps) {
   const archiveLogicalIndex = Number.isFinite(Number(opts.archiveLogicalIndex))
     ? Math.max(0, Math.round(Number(opts.archiveLogicalIndex)))
     : -1;
+  const watcherKind = getWatcherChatKind(chat);
+  const showWatcherBadge = Boolean(watcherKind && level === 0);
+  const displayTitle = formatSidebarChatTitle(chat);
+  const watcherBadgeTitle = watcherKind === 'scout'
+    ? t('sidebar.scoutChatTitle')
+    : (watcherKind === 'watcher' ? t('sidebar.watcherChatTitle') : '');
+  const watcherIcon = watcherKind === 'scout' ? 'mdi-radar' : 'mdi-robot-outline';
   return (
     '<li class="sidebar-chat-item'
     + (chat.id === activeChatId ? ' is-active' : '')
@@ -83,6 +91,7 @@ export function buildSidebarChatRowHtml(chat, activeChatId, opts, deps) {
     + (hasPinAction ? ' has-pin-actions' : '')
     + (pushPreview ? ' has-push-preview' : '')
     + (workspaceLineHtml ? ' has-workspace-line' : '')
+    + (watcherKind ? ' is-watcher' + (watcherKind === 'scout' ? ' is-watcher--scout' : '') : '')
     + '" role="option" aria-selected="'
     + (chat.id === activeChatId ? 'true' : 'false')
     + '" data-chat-id="'
@@ -92,6 +101,7 @@ export function buildSidebarChatRowHtml(chat, activeChatId, opts, deps) {
     + '" data-parent-id="'
     + escapeHtml(parentId)
     + '"'
+    + (watcherKind ? ' data-watcher-kind="' + escapeHtml(watcherKind) + '"' : '')
     + (inArchiveList ? ' data-archived="1"' : '')
     + (inArchiveList && archiveLogicalIndex >= 0
       ? ' data-archive-logical-index="' + String(archiveLogicalIndex) + '"'
@@ -113,8 +123,19 @@ export function buildSidebarChatRowHtml(chat, activeChatId, opts, deps) {
     + '</span>'
     + '<span class="sidebar-chat-item-main">'
     + '<span class="sidebar-chat-item-title">'
+    + (showWatcherBadge
+      ? '<span class="sidebar-chat-item-watcher-badge sidebar-chat-item-watcher-badge--'
+        + escapeHtml(watcherKind)
+        + '" role="img" title="'
+        + escapeHtml(watcherBadgeTitle)
+        + '" aria-label="'
+        + escapeHtml(watcherBadgeTitle)
+        + '"><span class="mdi '
+        + watcherIcon
+        + '" aria-hidden="true"></span></span>'
+      : '')
     + '<span class="sidebar-chat-item-title-text">'
-    + escapeHtml(chat.title)
+    + escapeHtml(displayTitle)
     + '</span>'
     + (archived
       ? '<span class="sidebar-chat-item-temp-badge" title="'

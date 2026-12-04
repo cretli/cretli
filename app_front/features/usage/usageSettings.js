@@ -471,15 +471,21 @@ function setSectionError(id, message) {
  * @returns {Promise<void>}
  */
 async function refreshCacheFreshness() {
-  const select = byId('usage-cache-chat-select');
+  const select = /** @type {any} */ (byId('usage-cache-chat-select'));
   const el = byId('usage-cache-freshness');
   if (!select || !el) return;
   const lang = getCurrentLang();
   try {
-    if (select.options.length === 0) {
+    if (!Array.isArray(select.options) || select.options.length === 0) {
       const data = await getChats();
       const chats = Array.isArray(data?.chats) ? data.chats : [];
-      renderUsage(select, chats.map((chat) => html`<option value=${chat.id}>${chat.title || chat.id}</option>`));
+      const options = chats.map((chat) => ({
+        value: String(chat.id || ''),
+        label: String(chat.title || chat.id || ''),
+        keywords: String(chat.id || ''),
+      }));
+      select.options = options;
+      if (!select.value && options.length) select.value = options[0].value;
     }
     if (!select.value) {
       renderUsage(el, sectionHint(t('usage.cacheNoData')));
@@ -849,7 +855,7 @@ export function initUsageSettings() {
   });
   byId('usage-top-group')?.addEventListener('change', () => { void refreshUsageTop(); });
   byId('usage-top-metric')?.addEventListener('change', () => { void refreshUsageTop(); });
-  byId('usage-cache-chat-select')?.addEventListener('change', () => {
+  byId('usage-cache-chat-select')?.addEventListener('cr-change', () => {
     void refreshCacheFreshness();
   });
   if (rangeSelect) {
@@ -875,12 +881,11 @@ export function initUsageSettings() {
       void refreshUsageSettings();
     });
   }
-  const tzSelect = byId('usage-tz-select');
+  const tzSelect = /** @type {any} */ (byId('usage-tz-select'));
   if (tzSelect) {
-    renderUsage(tzSelect, timeZoneOptions()
-      .map((zone) => html`<option value=${zone}>${zone}</option>`));
+    tzSelect.options = timeZoneOptions().map((zone) => ({ value: zone, label: zone }));
     tzSelect.value = state.tz;
-    tzSelect.addEventListener('change', () => {
+    tzSelect.addEventListener('cr-change', () => {
       state.tz = tzSelect.value || 'UTC';
       void refreshUsageSettings();
     });

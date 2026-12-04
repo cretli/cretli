@@ -12,6 +12,7 @@ import { applyEditorRelatedTodos, findItem, loadTodoDetail } from '../services/t
 import { setStatus } from '../services/todoPanelContext.js';
 import { S } from '../state/todoPanelState.js';
 import { renderList } from './todoListRender.js';
+import '../crTodoAttachments.js';
 
 export function ensureEditor() {
   if (S.editorDialog) return;
@@ -27,6 +28,10 @@ export function ensureEditor() {
   bindCardHandlers(card);
   card.addEventListener('cr-doc-open', () => closeEditor());
   wrap.appendChild(card);
+  const attachments = document.createElement('cr-todo-attachments');
+  attachments.className = 'todo-attachments';
+  attachments.addEventListener('cr-todo-attachments-change', (e) => applyAttachmentsChange(/** @type {CustomEvent} */ (e).detail));
+  wrap.appendChild(attachments);
   dialog.appendChild(wrap);
   dialog.addEventListener('cr-dialog-close', () => {
     S.editorTodoId = '';
@@ -35,6 +40,27 @@ export function ensureEditor() {
   document.body.appendChild(dialog);
   S.editorDialog = dialog;
   S.editorCard = card;
+  S.editorAttachments = attachments;
+}
+
+/**
+ * Fold an accepted attachment change into the in-memory row so the strip, the
+ * list count and later CAS saves see the server's new revision immediately.
+ *
+ * @param {{ id: string, attachments: Array<Record<string, any>>, updatedAt: string }} detail
+ */
+function applyAttachmentsChange(detail) {
+  const id = String(detail?.id || '');
+  if (!id) return;
+  S.latestItems = S.latestItems.map((row) => (String(row?.id || '') === id
+    ? { ...row, attachments: detail.attachments, ...(detail.updatedAt ? { updatedAt: detail.updatedAt } : {}) }
+    : row));
+  const item = findItem(id);
+  if (item && S.editorTodoId === id) {
+    S.editorCard.item = item;
+    S.editorAttachments.item = item;
+  }
+  renderList({ items: S.latestItems });
 }
 
 export function openEditor(id) {
@@ -53,6 +79,7 @@ export function openEditor(id) {
   S.editorTodoId = id;
   S.editorDialog.heading = t('todo.editTask');
   S.editorCard.item = item;
+  if (S.editorAttachments) S.editorAttachments.item = item;
   S.editorCard.statusIcon = resolveTodoStatusIcon(item, S.latestItems, getChatsList(), getTerminalStateMetaPublic);
   S.editorCard.planInherited = hasApprovedAncestorPlan(S.latestItems, item);
   S.editorCard.recoveryState = findTodoRecoveryState(getWatcherView(), id);
@@ -66,7 +93,9 @@ export function openEditor(id) {
   if (S.editorTabTodoId !== id) {
     S.editorTabTodoId = id;
     const hasPlan = typeof item.plan?.markdown === 'string' && item.plan.markdown.trim() !== '';
-    S.editorCard.activeTab = hasPlan ? 'plan' : 'notes';
+    // An open scope proposal needs a human decision, so start on Overview.
+    const hasScopeRequest = Array.isArray(item.scopeRequest?.files) && item.scopeRequest.files.length > 0;
+    S.editorCard.activeTab = hasScopeRequest ? 'overview' : hasPlan ? 'plan' : 'notes';
   }
   S.editorDialog.show();
   // The card rendered while the dialog was hidden, so auto-grow saw a

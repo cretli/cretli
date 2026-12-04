@@ -7,8 +7,10 @@ import { isUiFreezeTraceActive } from '../../../../lib/uiFreezeTrace.js';
 import { t } from '../../../../i18n/index.js';
 import { isTimeoutProgressSeriesBlock } from '../../timeoutProgressSeries.js';
 import { decorateCodeForCopy, mdEngine, mdReadyListeners, renderMarkdownSource, renderMermaidDiagrams, whenHljsReady } from './markdownEngine.js';
-import { appendInlineImageThumbs, collectInlineImageRefs, isImageLikeHref, screenshotPathToPreviewUrl, stripScreenshotMarkers } from './inlineImages.js';
+import { appendInlineFiles, appendInlineImageThumbs, collectInlineFileRefs, collectInlineImageRefs, isImageLikeHref, screenshotPathToPreviewUrl, stripScreenshotMarkers } from './inlineImages.js';
 import { formatTimeoutProgressSeconds } from './sdkEventNormalize.js';
+import '../../widgets/cr-chat-widget.js';
+import { replaceChatWidgetMarkers } from '../../widgets/widgetMarkers.js';
 
 /**
  * History persistence hooks, markdown painting and thinking/assistant block adoption.
@@ -102,6 +104,7 @@ export function installStreamBlocks(rv) {
     const textForDisplay = stripScreenshotMarkers(r);
     mdHost.dataset.rawMd = r;
     mdHost.innerHTML = renderMarkdownSource(textForDisplay);
+    replaceChatWidgetMarkers(mdHost, chat?.id);
     if (!mdEngine) {
       mdReadyListeners.add(() => {
         if (mdHost.dataset.rawMd !== r || !mdHost.isConnected) return;
@@ -130,6 +133,7 @@ export function installStreamBlocks(rv) {
       thumbRefs.push(ref);
     }
     appendInlineImageThumbs(mdHost, thumbRefs);
+    appendInlineFiles(mdHost, collectInlineFileRefs(r));
     rv.scrollToBottom();
   }
 

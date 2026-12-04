@@ -89,10 +89,12 @@ The mode of a new session is `browserMode` when the caller passes one, else the 
   for the action guard and is unrelated.
 - **MCP** `browser_open { url, browserMode? }` — applied only when a new session is
   created; an adopted or chat-bound session keeps its mode and the result reports it as
-  `browserMode`. Agents cannot pass `auto`; omit the field for the default.
+  `browserMode`. Agents may pass `builtin`, `external` or `auto`; omit the field for
+  the default.
 - **Default** `browserDefaultMode` in Settings (`builtin` | `external` | `auto`). When
-  it is unset, an install with an endpoint configured keeps the old behaviour
-  (`external`) and one without uses `builtin`. `CRETLI_BROWSER_DEFAULT_MODE` pins it.
+  it is unset, an install with an endpoint configured uses `auto` (an unreachable
+  Chrome falls back to the built-in Chromium) and one without uses `builtin`; choose
+  `external` explicitly to refuse the fallback. `CRETLI_BROWSER_DEFAULT_MODE` pins it.
 
 `auto` tries the external Chrome first. If the endpoint is not configured, the
 workspace has not allowed the external browser, its single slot is busy, the
@@ -101,11 +103,35 @@ the session is created in the built-in Chromium and the response carries a non-f
 `warning: { code: "external-fallback", message }` (the message never contains the
 endpoint address). An explicit `browserMode: "external"` never falls back and fails with
 `external-not-configured`, `external-browser-consent-required`, `external-session-busy`
-or `browser-unavailable`. A fallback session is an ordinary built-in session: workspace
+or `browser-unavailable`; the `browser-unavailable` message names the probed
+`host:port` (under WSL with a loopback endpoint it adds a hint to use the Windows host
+address) and tells the caller to retry with `browserMode: "builtin"`. A fallback session is an ordinary built-in session: workspace
 consent and policy are unchanged and native networking never applies to it. The
 external slot limit counts external sessions only, so built-in sessions are unaffected.
 A crashed Chromium is relaunched without touching the external driver, and a CDP
-disconnect closes only the external sessions.
+disconnect closes only the external sessions. New external-session attempts retry
+failed startup discovery, with concurrent attempts sharing one probe and a
+five-second cooldown after failure. Recovery reads the current endpoint settings
+and never replaces a driver changed while the probe was in flight. Saving an
+unchanged endpoint also retries discovery when no external driver is installed.
+CDP reconnects refresh `/json/version` because Chrome changes its browser
+WebSocket identifier after a restart. Connections are shared across concurrent
+sessions and use a bounded timeout. For `localhost`, discovery tries the validated
+IPv6 and IPv4 addresses within one probe deadline; it never broadens the host
+allowlist or falls back to a public address.
+
+## Chrome access approval scope
+
+The global Browser access dialog offers **Allow for this run** and **Allow for
+this chat session** for Claude in Chrome. The latter covers subsequent agent
+runs in the same chat and workspace until the approving Cretli login ends or
+the server restarts. The grant stays in memory and is never inherited by a fork
+or another workspace. Every action still checks the active login, Agent mode,
+chat scope and delegation restrictions; extension site approvals still apply.
+
+Built-in Browser navigation approval is separate: **Allow this site for the
+browser session** already covers that origin until the Browser session closes.
+**Always allow** saves the origin in the workspace allowlist.
 
 ## Browser run ownership
 
@@ -182,8 +208,13 @@ endpoint is needed.
 
 The global dialog also shows pending built-in Browser navigation consent, with
 the requesting chat name, origin, allow-once, workspace allowlist and deny actions.
-It refreshes immediately on a consent event and when the app becomes visible;
-while visible, a five-second fallback covers panels without a chat socket.
+It refreshes immediately on a consent event (`browserConsentChanged`) and when the
+app becomes visible; while visible, a five-second fallback covers panels without a
+chat socket. Inside the chat the same prompt is the shared `consent` chat widget in
+the chat history (`{ kind: 'browser_nav', consent_id }`, see
+[chat-widgets.md](chat-widgets.md#consent-widget)): it answers through
+`POST /api/browser/consent/:id` (`once | allow | deny`) and stays in the history with
+the server-recorded outcome after the answer or the timeout.
 
 It needs Claude CLI installed, Chrome open, the connected extension signed in to
 the same organization as Claude and an existing Claude Code subscription login,
@@ -276,6 +307,90 @@ exposes the debugging port, and the whole Chrome profile, to the local network. 
 gateway address can change after a Windows or WSL restart. `networkingMode=mirrored`
 in `.wslconfig` makes `http://127.0.0.1:9222` work directly, at the cost of changing
 networking for all of WSL.
+
+## Cretli Chrome extension
+
+Cretli ships its own Manifest V3 extension (`extensions/cretli-chrome`) that lists and
+downloads PDF/CSV documents from sites where you are already signed in, without
+download dialogs or coordinate clicks. It is independent of Claude in Chrome and of
+CDP. Design and decisions: [chrome-extension-bridge.md](chrome-extension-bridge.md).
+
+1. **Install unpacked.** Download `/extensions/cretli-chrome.zip` from your Cretli
+   origin (for example `https://127.0.0.1:3011/extensions/cretli-chrome.zip` on the
+   same computer), extract to a permanent folder, then open `chrome://extensions`,
+   enable Developer mode, choose "Load unpacked" and select the extracted
+   `cretli-chrome` folder containing `manifest.json`. A checkout can also load
+   `extensions/cretli-chrome` directly.
+2. **Enable for the workspace.** Settings -> Interface -> Browser: tick "Let chats use
+   my Chrome through the Cretli extension" (`allowCretliChromeExtension`) and save.
+3. **Pair.** In the same tab press "Pair extension" and enter the one-time code in the
+   extension options before it expires. Pairing, unpairing, domain approval and the
+   kill switch need an interactive login.
+4. **Approve domains.** Consent is per exact host and the first domain always needs
+   your approval. Redirects to other hosts are never followed.
+
+Downloads are streamed into `data/chrome-ext-downloads/<chatId>/` (PDF/CSV only,
+20 MiB per file, 10 files and 50 MiB per command); each one is logged in the audit
+table. The kill switch deletes the token, so the extension must be paired again.
+
+### Pairing connection problems
+
+Open the extension options and click **Open Cretli server** in the same Chrome
+profile. Check the HTTPS certificate and allow local-network access if Chrome
+requests it. `localhost` and `127.0.0.1` are different origins: use the exact
+origin configured in the WebSocket URL. For the local server the default is
+`wss://127.0.0.1:3011/ws-chrome-ext`.
+
+Click **Pair**, allow the optional server host permission, and use a freshly
+issued code (valid for two minutes). Version 0.2.1 checks reachability first and
+waits for server authentication before reporting success. Certificate/network
+failures, rejected codes and timeouts appear inline; the popup also shows
+connection errors. No TLS validation is disabled and failed codes are not
+silently retried. The workspace Browser policy must also enable Cretli Chrome
+extension access before chats can use a paired extension.
+
+Version 0.2.2 separates service-worker command messages from status broadcasts.
+Options and the popup can stay open together without answering each other's
+status requests. Missing worker replies are reported inline and status-dependent
+buttons remain disabled until a valid reply arrives. The regression test
+`tests/chrome-ext-browser.test.js` loads the real MV3 extension in a disposable
+Chromium profile and covers simultaneous Options/popup, pairing against the test
+bridge, update checks, kill/resume and unavailable-worker feedback.
+
+### Extension releases and updates
+
+Open the extension popup and click **Check for updates** once to grant optional
+access to the paired Cretli server. Checks then run every six hours and on Chrome
+startup/extension installation. A `NEW` toolbar badge and a versioned ZIP link in
+the popup announce an available release. Checks use the paired server's HTTPS
+origin, omit credentials, reject redirects and validate the version/download path.
+They never download or execute JavaScript automatically. The feed includes the
+archive's SHA-256 for manual verification.
+
+Unpacked extensions cannot overwrite themselves. Extract the update over the
+**same installed folder**, then click **Reload** at `chrome://extensions` while
+no Chrome commands are running. Keep the extension installed to preserve pairing,
+permissions and settings. Automatic installation on Windows/macOS requires a
+Chrome Web Store release or managed enterprise distribution; see
+[Chrome distribution options](https://developer.chrome.com/docs/extensions/how-to/distribute).
+
+To publish a release, increment `extensions/cretli-chrome/manifest.json`'s version,
+then run `npm run package:chrome-extension` (Python 3 standard library; no frontend
+build or server restart). It writes an allowlisted ZIP, an immutable versioned ZIP
+and `/extensions/cretli-chrome-update.json` under `public/extensions/`. These are
+public static artifacts with no pairing tokens or runtime data. The directory is
+gitignored; run the command on each installation distributing the extension, or
+ship its generated files with the release. Existing versions cannot be republished
+with different bytes. New source edits require a version bump and publication.
+
+### WSL networking
+
+The extension runs in Windows Chrome and connects to Cretli in WSL, the reverse of the
+CDP direction above. With WSL2's default `localhostForwarding=true` the default
+`127.0.0.1` bind is reachable from Windows as `127.0.0.1:<port>`; no `0.0.0.0` bind or
+`netsh portproxy` is needed. With Cretli's self-signed HTTPS certificate open
+`https://127.0.0.1:3011` once in the same Chrome profile and accept it. The manual
+acceptance checklist (not run in CI) is in chrome-extension-bridge.md section 8.
 
 ## Installing Chromium
 
@@ -488,6 +603,19 @@ described above and are not duplicated here:
 
 ## Security: this is not a complete SSRF boundary
 
+Manual panel controls from a signed-in human are independent of the agent URL policy
+and chat Plan/Ask mode: HTTP(S) navigation, redirects, resources and WebSockets use
+normal browser networking, including LAN and localhost. Agent, preview and integration
+logins cannot enable manual mode by sending a flag. Authentication, workspace isolation,
+resource limits and a configured deployment proxy still apply.
+
+A manual document is not automatically readable or controllable through MCP/SDK tools.
+They return `manual-page-requires-navigation` until `browser_open`/`browser_navigate`
+opens the URL through the agent policy. That navigation replaces the old document even
+for fragment-only URLs, closes manual sockets and clears diagnostic buffers. Manual
+navigation never adds agent permissions. Automatic panel viewport resizing does not
+switch a tab to manual mode.
+
 Agent `browser_open` and `browser_navigate` ask for chat consent only when a public
 origin is absent from the workspace allowlist (`origin-not-allowed`). The tool waits
 up to 20 seconds (configurable with `CRETLI_BROWSER_CONSENT_WAIT_MS`, capped at 25
@@ -496,7 +624,14 @@ after the user answers: a retry joins the pending card or uses the session-scope
 once grant or saved workspace allowlist. Explicit refusal returns
 `navigation-denied`; too many pending cards return `consent-limit`. Without a live
 chat client, the tool immediately returns `navigation-blocked` with an allowlist
-hint. A newly created tab is closed when its prompt is denied or expires.
+hint. A newly created tab is closed when its prompt is denied or expires. The chat
+card is a `consent` widget written into the chat history while the tool waits, so it
+is visible immediately and keeps its outcome after a reload.
+
+The workspace's **Allow private/LAN addresses** option also permits an allowlisted
+domain whose initial DNS answer is RFC1918/ULA, such as an app using split DNS.
+The domain still needs origin consent. A later change from a public address to
+LAN, or to a different pinned LAN address, remains blocked as DNS rebinding.
 
 Consent changes only the origin allowlist. It does not override local address,
 port, DNS, self-origin, or redirect checks. Chromium's
@@ -509,16 +644,14 @@ Restates the invariant in [../SECURITY.md](../SECURITY.md) ("Browser module SSRF
   not claim complete DNS/SSRF isolation.
 - Chromium resolves hostnames in its own network stack, separately from Node's policy
   check; `--host-resolver-rules` is defense in depth, not a hard IP-level guarantee.
-- With `allowSelfOrigin`, validated Cretli hostnames get resolver pins and literal
-  addresses get narrow resolver exceptions so its chat WebSockets can connect.
-  WebSockets on every self host are intercepted separately and checked against
-  the current URL policy, including the scheme, port and debug opt-in. Cookies
-  stay in Chromium's connection. Other hosts retain their existing DNS rules.
+- Shared manual/agent Chromium sessions retain IPv4 resolver pins but omit the
+  process-wide `MAP * ~NOTFOUND` catch-all, so manual tabs can resolve arbitrary hosts.
+  Agent WebSockets on all hosts are intercepted separately and checked against
+  the current URL policy, including the scheme, port and self-origin debug opt-in.
+  Cookies stay in Chromium's connection. Unattributed sockets keep the agent policy.
 - A configured upstream proxy is a separate channel: `context.route()` cannot inspect
   traffic inside CONNECT/HTTPS tunnels, and the shipped egress proxy does no HTTPS MITM.
-- Outside the separately guarded self hosts, the main route-invisible hole is a resolver-pinned allowlisted hostname whose page
-  opens a WebSocket to a different, non-allowlisted port. WebRTC TCP/TURN relays remain
-  possible.
+- WebRTC TCP/TURN relays remain possible outside the route policy.
 - `CRETLI_BROWSER_NETWORK_BOUNDARY=required` narrows egress through a proxy you operate;
   it does not make the boundary complete, and `browser-unavailable` on a misconfigured
   boundary is a **fail-closed availability** result, not a security guarantee for

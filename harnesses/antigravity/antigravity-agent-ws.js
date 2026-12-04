@@ -24,8 +24,11 @@ import {
   setActiveSelection,
   readClientSkillSelection,
   selectionFromSkillIds,
+  selectionRequestsSkill,
   withSkillSelection,
 } from '../../lib/skills/skill-selection.js';
+import { buildSdkSteerAckPayload, STEER_ACK_DELIVERED, STEER_ACK_REVERT } from '../../lib/sdk/sdk-run-steer.ts';
+import { recordSteerManifest } from '../../lib/context/context-send-manifest.ts';
 import { drainOnePendingPrompt } from '../../lib/agent-harness/pending-prompt-drain.ts';
 import { handleQueueControlMessage } from '../../lib/agent-harness/queue-controls.ts';
 import { isAntigravityChat } from '../../lib/agent-transport.js';
@@ -40,6 +43,8 @@ import { buildMcpRuntimeContext, markMcpConfigApplied, prepareHarnessMcp } from 
 import { isScoutReadOnlyChatId } from '../../lib/workspace-scout-chat.js';
 import { advanceRoomContextEpoch, CONTEXT_RESTART_REASON, recordContextRestart } from '../../lib/usage/context-restarts.ts';
 import { classifyAntigravityContextReading, parseAntigravityNativeCommand } from './antigravity-context.js';
+import { watchAntigravityContextUsage } from './antigravity-context-usage.js';
+import { noteAntigravityTier } from './antigravity-plan-limits.js';
 import {
   enforceWatcherOrchestratorMcpGate,
   stampWatcherOrchestratorRoom,
@@ -186,7 +191,45 @@ export async function ensureAntigravityRoom(sessionKey, deps) {
     room.cancelled = true;
     abortRoomController(room);
   };
+  // Room state reports steering only while busy; a steer that arrives before
+  // the ACP prompt is running falls back to the queue.
+  room.steerViaInput = true;
+  room.steerPrompt = (text, mode, displayText = '', selection = null) => steerAntigravityPrompt(room, chat, text, mode, displayText, selection);
+  room.steerQueuedItem = (item) => room.steerPrompt(item.text, item.mode, item.displayText || '', item.selection ?? null);
   return { room, chat };
+}
+
+/**
+ * Inject a message into the running Antigravity turn, or queue it as a
+ * follow-up when that is not possible. The client always gets an ack, so a
+ * steer is never silently lost.
+ *
+ * @param {any} room
+ * @param {any} chat
+ * @param {string} text
+ * @param {string} [modeOverride]
+ * @param {string} [displayText]
+ * @param {unknown} [selection]
+ */
+async function steerAntigravityPrompt(room, chat, text, modeOverride, displayText = '', selection = null) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return;
+  // A turn may finish while the client's steer frame is in flight.
+  if (!room.busy) return runAntigravityPrompt(room, chat, trimmed, modeOverride, displayText, selection);
+  const uiText = resolvePromptUiText(trimmed, displayText);
+  const runId = String(room.currentRun?.id || '');
+  // Skills and native commands need the full prompt path of a new turn.
+  const raw = selectionRequestsSkill(trimmed, selection) || !!parseAntigravityNativeCommand(trimmed, room.antigravityCommands);
+  const steer = room._antigravitySteer;
+  const delivered = !raw && !room.cancelled && typeof steer === 'function' && steer(trimmed) === true;
+  recordSteerManifest({ chatId: room.chatId, transport: 'antigravity', text: trimmed, status: delivered ? 'delivered' : 'reverted_to_followup' });
+  if (delivered) {
+    persistRoomEvent(room, { kind: 'localUser', text: uiText }, true);
+    broadcastRoom(room, { type: 'sdkEvent', event: buildUserEvent(uiText) });
+  } else {
+    enqueueAntigravityPrompt(room, trimmed, modeOverride, displayText, selection);
+  }
+  broadcastRoom(room, buildSdkSteerAckPayload({ runId, text: uiText, outcome: delivered ? STEER_ACK_DELIVERED : STEER_ACK_REVERT }));
 }
 
 /**
@@ -244,9 +287,13 @@ async function runAntigravityPrompt(room, chat, text, modeOverride, displayText 
   };
   let status = 'completed';
   let detail = '';
+  /** @type {ReturnType<typeof watchAntigravityContextUsage> | null} */
+  let contextWatcher = null;
+  let transcriptContextSeenInTurn = false;
+  let command = '';
   try {
     // A native command only works as the first text of the prompt: send it bare.
-    const command = parseAntigravityNativeCommand(trimmed, room.antigravityCommands);
+    command = parseAntigravityNativeCommand(trimmed, room.antigravityCommands);
     const prompt = command ? trimmed : await decorateHarnessPrompt(room, trimmed, 'antigravity');
     const mcpContext = buildMcpRuntimeContext({ chat, room, harness: 'antigravity', mode });
     const mcpPrep = prepareHarnessMcp(mcpContext);
@@ -254,6 +301,23 @@ async function runAntigravityPrompt(room, chat, text, modeOverride, displayText 
       chat, room, mcpPrep, mcpContext, sessionStartedAt: room.currentRun.startedAt,
     });
     if (mcpBlock) throw new Error(mcpBlock.message);
+    const turnStartedAt = room.currentRun.startedAt;
+    contextWatcher = watchAntigravityContextUsage({
+      getSessionId: () => room.antigravitySessionId,
+      getModel: () => String(room.modelId && room.modelId !== 'default' ? room.modelId : room.effectiveConfiguration?.modelId || ''),
+      getContextWindowTokens: () => room._antigravityContextWindowTokens ?? null,
+      onUsage: (event) => {
+        const signature = JSON.stringify(event);
+        if (room._antigravityContextSignature === signature) return;
+        room._antigravityContextSignature = signature;
+        const observedMs = Date.parse(String(event.observedAt || ''));
+        if (Number.isFinite(observedMs) && observedMs >= turnStartedAt - 2000) {
+          transcriptContextSeenInTurn = true;
+        }
+        if (!applyAntigravityContextReading(room, event, command)) return;
+        broadcastRoom(room, { type: 'sdkEvent', event });
+      },
+    });
     await runAntigravityAcp({
       cwd: room.cwd,
       model: room.modelId,
@@ -266,17 +330,47 @@ async function runAntigravityPrompt(room, chat, text, modeOverride, displayText 
       signal: room.abortController.signal,
       turnId: runId,
       checkPermission: createHostedToolPermissionGate({ harness: 'antigravity', room, broadcastRoom, sendRoomState: kernel.sendRoomState }),
-      onConfiguration: (configuration) => { room.effectiveConfiguration = configuration; },
+      onConfiguration: (configuration) => {
+        room.effectiveConfiguration = configuration;
+        if (configuration?.planTier) noteAntigravityTier(configuration.planTier);
+      },
+      onUsageUpdate: (update) => {
+        const size = Number(update?.size);
+        if (Number.isFinite(size) && size > 0) room._antigravityContextWindowTokens = Math.round(size);
+        contextWatcher?.poll();
+        const used = Number(update?.used);
+        if (Number.isFinite(used) && used > 0 && !transcriptContextSeenInTurn) {
+          const liveEvent = {
+            type: 'context_usage',
+            source: 'antigravity-acp',
+            model: String(room.modelId && room.modelId !== 'default' ? room.modelId : room.effectiveConfiguration?.modelId || ''),
+            usage: { inputTokens: Math.round(used), outputTokens: null, totalTokens: Math.round(used), cacheReadTokens: null, cacheWriteTokens: null },
+            contextWindowTokens: room._antigravityContextWindowTokens ?? null,
+            observedAt: new Date().toISOString(),
+            turnId: runId,
+          };
+          if (applyAntigravityContextReading(room, liveEvent, command)) {
+            broadcastRoom(room, { type: 'sdkEvent', event: liveEvent });
+          }
+        }
+      },
       onCommands: (names) => { room.antigravityCommands = names; },
+      onSteerReady: (steer) => { room._antigravitySteer = steer; },
       onSessionDropped: async () => { handleAntigravitySessionDrop(room); },
       onSession: async (sessionId) => {
         room.antigravitySessionId = sessionId;
         await updateChatAsync(chat.id, { antigravitySessionId: sessionId });
         markMcpConfigApplied(mcpContext, mcpPrep.servers, mcpPrep.revision);
+        contextWatcher?.poll();
       },
       onEvent: (event) => {
         confirmReports();
-        if (event?.type === 'context_usage' && !applyAntigravityContextReading(room, event, command)) return;
+        if (event?.type === 'context_usage') {
+          contextWatcher?.poll();
+          // Transcript watcher already emitted the exact per-call reading (with cache + breakdown).
+          if (transcriptContextSeenInTurn) return;
+          if (!applyAntigravityContextReading(room, event, command)) return;
+        }
         broadcastRoom(room, { type: 'sdkEvent', event });
       },
     });
@@ -285,6 +379,8 @@ async function runAntigravityPrompt(room, chat, text, modeOverride, displayText 
     status = room.cancelled ? 'cancelled' : 'error';
     detail = error instanceof Error ? error.message : String(error);
   } finally {
+    contextWatcher?.stop();
+    room._antigravitySteer = null;
     if (room.cancelled) status = 'cancelled';
     room.busy = false;
     room.abortController = null;
@@ -374,6 +470,10 @@ export async function handleAntigravityAgentWebSocket(ws, sessionKey, deps) {
       applySdkModeIfChanged(room, msg.mode, { chatId: chat.id, updateChat: updateChatAsync });
       return;
     }
+    if (msg.type === 'steer' && typeof msg.text === 'string') {
+      void room.steerPrompt(msg.text, msg.mode, readClientDisplayText(msg), readClientSkillSelection(msg));
+      return;
+    }
     if (msg.type === 'send' && typeof msg.text === 'string') {
       void runAntigravityPrompt(room, chat, msg.text, msg.mode, readClientDisplayText(msg), readClientSkillSelection(msg));
     }
@@ -424,6 +524,11 @@ registerChatRunAdapter({
   transport: 'antigravity',
   start: startAntigravityChatRun,
   cancel: cancelAntigravityChatRun,
+  async steerLiveRun({ chat, text }) {
+    const room = antigravityRooms.get(String(chat?.cursorSessionId || ''));
+    if (!room || !room.busy || typeof room.steerPrompt !== 'function') throw new Error('no_steerable_run');
+    await room.steerPrompt(text, undefined, '', null);
+  },
   getState({ chat, runId }) {
     const room = antigravityRooms.get(String(chat?.cursorSessionId || ''));
     if (!room) return null;
@@ -449,6 +554,7 @@ export function getAntigravityRoomDiag(sessionKey) {
     clients: room.clients.size,
     eventSeq: room.eventSeq,
     sessionId: room.antigravitySessionId,
+    contextWindowTokens: room._antigravityContextWindowTokens ?? null,
     effectiveConfiguration: room.effectiveConfiguration || null,
   };
 }
@@ -465,5 +571,7 @@ export function syncAntigravityRoomModelFromChat(sessionKey, model) {
   room.modelId = nextModel;
   // Same ACP session, but the new model starts with a cold cache and another window.
   room._antigravityLastContextTotal = null;
+  room._antigravityContextWindowTokens = null;
+  room._antigravityContextSignature = '';
   recordContextRestart({ chatId: room.chatId, harness: 'antigravity', reason: CONTEXT_RESTART_REASON.MODEL_CHANGE, room });
 }

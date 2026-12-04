@@ -1,0 +1,22 @@
+{
+  "description": "v6: sshdConfigFilesHash changed → high",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "sshd.sshdConfigFilesHash",
+      "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "op": "set",
+      "path": "authorizedKeys.sshdConfigFilesHash",
+      "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "fires": [
+    "sshd-config-files-changed"
+  ],
+  "severity": {
+    "sshd-config-files-changed": "high"
+  }
+}

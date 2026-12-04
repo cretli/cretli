@@ -7,6 +7,7 @@ import { resolveHarnessDisplayLabel } from '../../sdk-transport-labels.js';
 import { escapeHtml } from '../../chatHtmlUtils.js';
 import { resolveEventStreamId } from '../../chatHistoryViewOrder.js';
 import { clearHistoryMountedParking, getHistoryParkedNewerLocal } from '../../chatHistoryMountedParking.js';
+import '../../../../components/chat/cr-sdk-retry.js';
 
 /**
  * Public view API (first half): lifecycle, OpenCode interactions and prompts.
@@ -17,6 +18,24 @@ export function installViewApiHead(rv) {
   const { chat, mountEl, hooks } = rv;
 
   const viewPublicApi = {
+    syncRetry(retry) {
+      if (retry?.reason !== 'capacity' || !Number.isFinite(retry.retryAt)) {
+        viewPublicApi.clearRetry();
+        return;
+      }
+      if (rv.retryLine?.isConnected && rv.retryAt === retry.retryAt) return;
+      viewPublicApi.clearRetry();
+      rv.retryAt = retry.retryAt;
+      rv.lineMeta('sdk-rich-line--warn', `<cr-sdk-retry retry-at="${retry.retryAt}" attempt="${Number(retry.attempt) || 1}" max-attempts="${Number(retry.maxAttempts) || 3}"></cr-sdk-retry>`);
+      rv.retryLine = rv.stream.querySelector('cr-sdk-retry')?.closest('.sdk-rich-line');
+    },
+
+    clearRetry() {
+      rv.retryLine?.remove();
+      rv.retryLine = null;
+      rv.retryAt = null;
+    },
+
     syncPendingQuestions(events) {
       if (chat._sdkHistoryHydrating || rv.suppressHistoryPersist) return;
       const activeIds = new Set(events.map((event) => event.requestId));
@@ -39,6 +58,8 @@ export function installViewApiHead(rv) {
     },
 
     destroy() {
+      viewPublicApi.clearRetry();
+      rv.unsubscribeNativeAliases?.();
       rv.viewDestroyed = true;
       rv.viewportController.dispose();
       rv.deferredBurstProtectIdentities.clear();
@@ -194,6 +215,13 @@ export function installViewApiHead(rv) {
 
     hasQueuedOrSentUserText(text) {
       return rv.hasQueuedOrSentUserText(text);
+    },
+
+    /** Whether a pending (still queued) block shows this prompt text. */
+    hasQueuedPrompt(text) {
+      const raw = rv.normalizeUserPromptText(text);
+      if (!raw) return false;
+      return rv.queuedUserBlocks.some((item) => rv.normalizeUserPromptText(item.text) === raw);
     },
 
     resolveOpenCodeQuestion(requestId, meta = {}) {

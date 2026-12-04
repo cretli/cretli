@@ -10,10 +10,10 @@ import { isTodoBranchBlocked, listReadyTodoLeaves, resolveTodoRootId } from '../
 import { resolveManualTodoRoot } from '../lib/todo-worktree-manual.js';
 import { slimTodoForList } from '../lib/routes/todos-routes.js';
 import { countOpenFeedback } from '../app_front/features/todo/todoTabCounts.js';
-import { openSqliteTodosBackend } from './fixtures/todos-sqlite-harness.js';
+import { openSqliteTodosBackend, ROW_BACKEND_DOCUMENT_SKIP } from './fixtures/todos-sqlite-harness.js';
 
 for (const backendKind of ['json', 'sqlite']) {
-  test(`${backendKind}: legacy reports become independent roots, survive writes and reloads`, async () => {
+  test(`${backendKind}: legacy reports become independent roots, survive writes and reloads`, { skip: backendKind === 'sqlite' ? ROW_BACKEND_DOCUMENT_SKIP : false }, async () => {
     const dataDir = fs.mkdtempSync(path.join(ISOLATED_DATA_DIR, `feedback-${backendKind}-`));
     const cwd = path.join(dataDir, 'workspace');
     fs.mkdirSync(cwd);

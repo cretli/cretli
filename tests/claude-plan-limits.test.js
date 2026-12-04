@@ -80,3 +80,41 @@ test('without a session an opt-in throwaway SDK query supplies live limits and i
     if (prev === undefined) delete process.env.CLAUDE_AUTH_MODE; else process.env.CLAUDE_AUTH_MODE = prev;
   }
 });
+
+test('throwaway reads are isolated, shared while in flight and a failure is not retried at once', async () => {
+  const { setClaudeSdkForTests, resetClaudeSdkForTests } = await import('../lib/claude/claude-sdk.ts');
+  const { resetClaudePlanLimitsCacheForTests } = await import('../lib/claude/claude-plan-limits.ts');
+  const spawned = [];
+  setClaudeSdkForTests({
+    query: ({ options }) => {
+      spawned.push(options);
+      return {
+        usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({ rate_limits_available: false, rate_limits: null }),
+        close: () => {},
+      };
+    },
+  });
+  const prev = process.env.CRETLI_CLAUDE_AUTH_MODE;
+  process.env.CRETLI_CLAUDE_AUTH_MODE = 'subscription';
+  const warn = console.warn;
+  console.warn = () => {};
+  resetClaudePlanLimitsCacheForTests();
+  try {
+    const [a, b] = await Promise.all([getClaudePlanLimits({ allowEphemeral: true }), getClaudePlanLimits({ allowEphemeral: true })]);
+    assert.equal(a.liveStatus, 'unavailable');
+    assert.equal(b.liveStatus, 'unavailable');
+    assert.equal(spawned.length, 1, 'concurrent callers share one throwaway query');
+    const again = await getClaudePlanLimits({ allowEphemeral: true });
+    assert.equal(again.liveStatus, 'unavailable');
+    assert.equal(spawned.length, 1, 'a recent failure is reused instead of spawning another CLI');
+    assert.deepEqual(spawned[0].settingSources, []);
+    assert.deepEqual(spawned[0].mcpServers, {});
+    assert.equal(spawned[0].strictMcpConfig, true);
+    assert.equal(spawned[0].persistSession, false);
+  } finally {
+    console.warn = warn;
+    resetClaudePlanLimitsCacheForTests();
+    resetClaudeSdkForTests();
+    if (prev === undefined) delete process.env.CRETLI_CLAUDE_AUTH_MODE; else process.env.CRETLI_CLAUDE_AUTH_MODE = prev;
+  }
+});

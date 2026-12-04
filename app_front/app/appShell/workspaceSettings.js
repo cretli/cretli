@@ -3,6 +3,13 @@ import { t } from '../../i18n/index.js';
 import '../../components/ui/index.js';
 import { openFsPicker } from '../../components/ui/cr-fs-picker.js';
 import { moveFolderOverlayEntry } from '../../../lib/workspace-folder-order.js';
+import { listDirtyDraftKeys, mergeFreshSidebarPayload, snapshotDraftEntry } from './workspaceSidebarFreshPayload.js';
+import {
+  createIconButton,
+  openWorkspaceAppearanceDialog,
+  paintAppearanceBadge,
+  readControlValue,
+} from './workspaceAppearanceDialog.js';
 import {
   CLONE_KEY_SEPARATOR,
   createCloneSidebarKey,
@@ -11,7 +18,6 @@ import {
   getWorkspaceFileFromSidebarKey,
   isSidebarCloneKey,
   normalizePath,
-  overlayDiffersFromFile,
   resolveWorkspaceItemKey,
 } from './workspaceHelpers.js';
 
@@ -29,37 +35,6 @@ function isBarInput(el) {
  */
 function isFolderSelectControl(el) {
   return el instanceof HTMLSelectElement || el?.tagName === 'CR-BAR-SELECT';
-}
-
-/**
- * @param {{ variant?: string, title: string, icon: string, disabled?: boolean, onClick: () => void }} options
- * @returns {HTMLElement}
- */
-function createIconButton(options) {
-  const btn = document.createElement('cr-icon-button');
-  if (options.variant) btn.setAttribute('variant', options.variant);
-  btn.title = options.title;
-  btn.setAttribute('aria-label', options.title);
-  if (options.disabled) btn.disabled = true;
-  btn.innerHTML = `<span class="mdi ${options.icon}" aria-hidden="true"></span>`;
-  btn.addEventListener('click', (event) => {
-    if (btn.disabled) {
-      event.preventDefault();
-      event.stopPropagation();
-      return;
-    }
-    options.onClick();
-  });
-  return btn;
-}
-
-/**
- * @param {Element | null} el
- * @returns {string}
- */
-function readControlValue(el) {
-  if (!el) return '';
-  return String(el.value || '').trim();
 }
 
 /** File stem used when exporting a workspace to a new .code-workspace file. */
@@ -93,6 +68,8 @@ export function createWorkspaceSettings(deps = {}) {
   } = deps;
 
   let settingsWorkspaceDraftConfig = {};
+  /** Serialized draft entries as last rendered/saved; see workspaceSidebarFreshPayload.js. @type {Record<string, string>} */
+  let settingsWorkspaceBaseline = {};
   let settingsWorkspaceCardsRenderer = null;
   const persistDraft = {
     save: () => Promise.resolve(),
@@ -246,6 +223,7 @@ export function createWorkspaceSettings(deps = {}) {
     if (!sidebarKey) return;
     const isClone = cardOptions.isClone === true || isSidebarCloneKey(sidebarKey);
     const kind = workspaceItem.kind === 'folders' ? 'folders' : 'file';
+    let expanded = cardOptions.expanded === true;
 
     const card = document.createElement('article');
     card.className = 'settings-workspace-card cr-card';
@@ -261,8 +239,46 @@ export function createWorkspaceSettings(deps = {}) {
     const toggle = document.createElement('cr-checkbox');
     toggle.className = 'settings-workspace-card-toggle cr-check';
     toggle.checked = entry.enabled !== false;
-    toggle.textContent = t('workspace.cardEnabled');
+    toggle.setAttribute('aria-label', t('workspace.cardEnabled'));
+    toggle.title = t('workspace.cardEnabled');
     headerRow.appendChild(toggle);
+
+    const appearanceBtn = document.createElement('button');
+    appearanceBtn.type = 'button';
+    appearanceBtn.className = 'settings-workspace-appearance-badge settings-workspace-appearance-trigger';
+    appearanceBtn.title = t('workspace.appearanceEditTitle');
+    appearanceBtn.setAttribute('aria-label', t('workspace.appearanceEditTitle'));
+    paintAppearanceBadge(appearanceBtn, entry);
+    headerRow.appendChild(appearanceBtn);
+
+    const summaryBtn = document.createElement('button');
+    summaryBtn.type = 'button';
+    summaryBtn.className = 'settings-workspace-card-summary';
+    summaryBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+
+    const titleEl = document.createElement('span');
+    titleEl.className = 'settings-workspace-card-title';
+    const resolveCardDisplayTitle = () => (
+      String(draftConfig[sidebarKey]?.label || '').trim()
+      || getWorkspaceDefaultDisplayName(workspaceItem, draftConfig[sidebarKey] || entry, isClone)
+    );
+    titleEl.textContent = resolveCardDisplayTitle();
+
+    const countBadge = document.createElement('span');
+    countBadge.className = 'cr-badge settings-workspace-card-count';
+    const syncFolderCount = () => {
+      const count = Object.keys(draftConfig[sidebarKey]?.folders || entry.folders || {}).length;
+      countBadge.textContent = t('workspace.foldersCount', { count });
+      countBadge.hidden = count === 0;
+    };
+    syncFolderCount();
+
+    const chevron = document.createElement('span');
+    chevron.className = 'mdi mdi-chevron-right settings-workspace-card-chevron';
+    chevron.setAttribute('aria-hidden', 'true');
+
+    summaryBtn.append(titleEl, countBadge, chevron);
+    headerRow.appendChild(summaryBtn);
 
     const actions = document.createElement('div');
     actions.className = 'settings-workspace-card-actions';
@@ -289,7 +305,7 @@ export function createWorkspaceSettings(deps = {}) {
             draftConfig[newKey],
             draftConfig,
             cardsWrap,
-            { sidebarKey: newKey, isClone: true, insertAfter: card }
+            { sidebarKey: newKey, isClone: true, expanded: true, insertAfter: card }
           );
         },
       }));
@@ -310,184 +326,63 @@ export function createWorkspaceSettings(deps = {}) {
     headerRow.appendChild(actions);
     card.appendChild(headerRow);
 
-    const pathHint = document.createElement('div');
-    pathHint.className = 'settings-workspace-card-path';
-    if (isClone) {
-      pathHint.textContent = t('workspace.clonePathPrefix', { path: workspaceFile });
-    } else if (kind === 'folders') {
-      pathHint.textContent = t('workspace.foldersOnlyHint');
-    } else {
-      pathHint.textContent = workspaceFile;
-    }
-    card.appendChild(pathHint);
+    const body = document.createElement('div');
+    body.className = 'settings-workspace-card-body';
+    body.hidden = !expanded;
+    card.classList.toggle('is-expanded', expanded);
+    card.appendChild(body);
 
-    const fileKind = kind === 'file';
-
-    let toolsRow = null;
-    if (!isClone && (fileKind || kind === 'folders')) {
-      toolsRow = document.createElement('div');
-      toolsRow.className = 'settings-workspace-card-tools cr-row';
-      if (workspaceItem.importedFrom) {
-        // Explicit only: the imported file is never re-read automatically.
-        const refreshBtn = /** @type {any} */ (document.createElement('cr-bar-button'));
-        refreshBtn.textContent = t('workspace.refreshFromFileLabel');
-        refreshBtn.title = t('workspace.refreshFromFileTitle', { file: workspaceItem.importedFrom });
-        refreshBtn.addEventListener('click', () => {
-          if (refreshBtn.disabled) return;
-          if (!window.confirm(t('workspace.refreshFromFileConfirm', { file: workspaceItem.importedFrom }))) return;
-          cardOptions.onStatus?.(t('common.saving'), false);
-          api.refreshWorkspaceFromFile(workspaceItem.id || workspaceFile)
-            .then((data) => {
-              if (!data?.ok) {
-                cardOptions.onStatus?.(data?.error || t('workspace.saveError'), true);
-                return null;
-              }
-              cardOptions.onStatus?.(t('workspace.refreshedFromFile', { count: data.added || 0 }), false);
-              return cardOptions.onReload?.();
-            })
-            .catch(() => cardOptions.onStatus?.(t('workspace.saveError'), true));
-        });
-        toolsRow.appendChild(refreshBtn);
-      }
-      if (fileKind) {
-        const convertBtn = document.createElement('cr-bar-button');
-        convertBtn.textContent = t('workspace.convertToSelfLabel');
-        convertBtn.title = t('workspace.convertToSelfTitle');
-        convertBtn.addEventListener('click', () => {
-          if (convertBtn.disabled) return;
-          if (!window.confirm(t('workspace.convertToSelfConfirm', { file: workspaceFile }))) return;
-          cardOptions.onStatus?.(t('common.saving'), false);
-          api.convertWorkspaceFileToSelf(workspaceFile)
-            .then((data) => {
-              if (!data?.ok) {
-                cardOptions.onStatus?.(data?.error || t('workspace.saveError'), true);
-                return null;
-              }
-              cardOptions.onStatus?.(t('workspace.convertedToSelf'), false);
-              return cardOptions.onReload?.();
-            })
-            .catch(() => cardOptions.onStatus?.(t('workspace.saveError'), true));
-        });
-        toolsRow.appendChild(convertBtn);
-      } else if (kind === 'folders') {
-        const exportBtn = document.createElement('cr-bar-button');
-        exportBtn.textContent = t('workspace.exportToFileLabel');
-        exportBtn.addEventListener('click', () => {
-          if (exportBtn.disabled) return;
-          const wsId = workspaceItem.id || workspaceFile;
-          const stem = sanitizeFileStem(workspaceItem.name || String(wsId).split('/').pop());
-          void openFsPicker({
-            mode: 'folder',
-            title: t('workspace.exportToFileTitle'),
-            startPath: workspaceItem.workspaceDir || '~',
-          }).then(async (dir) => {
-            if (!dir) return;
-            const targetFile = `${String(dir).replace(/\/+$/, '')}/${t('workspace.exportTargetName', { name: stem })}`;
-            if (!window.confirm(t('workspace.exportConfirm', { file: targetFile }))) return;
-            cardOptions.onStatus?.(t('common.saving'), false);
-            try {
-              const data = await api.exportWorkspaceToFile(wsId, targetFile);
-              if (!data?.ok) {
-                cardOptions.onStatus?.(data?.error || t('workspace.saveError'), true);
-                return;
-              }
-              cardOptions.onStatus?.(t('workspace.exportedToFile', { file: data.file || targetFile }), false);
-            } catch {
-              cardOptions.onStatus?.(t('workspace.saveError'), true);
-            }
-          });
-        });
-        toolsRow.appendChild(exportBtn);
-      }
-      if (toolsRow.childElementCount === 0) toolsRow = null;
-      else card.appendChild(toolsRow);
-    }
+    const setExpanded = (next) => {
+      expanded = Boolean(next);
+      body.hidden = !expanded;
+      card.classList.toggle('is-expanded', expanded);
+      summaryBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    };
+    summaryBtn.addEventListener('click', () => setExpanded(!expanded));
 
     const nameField = document.createElement('div');
     nameField.className = 'settings-field cr-field';
     const nameLabel = document.createElement('label');
     nameLabel.className = 'settings-field-label cr-field-label';
     nameLabel.textContent = t('workspace.sidebarNameLabel');
+    const nameRow = document.createElement('div');
+    nameRow.className = 'cr-row';
     const nameInput = document.createElement('cr-bar-input');
     nameInput.className = 'settings-workspace-card-name';
     nameInput.setAttribute('aria-label', t('workspace.sidebarNameLabel'));
     nameInput.value = entry.label || '';
     nameInput.placeholder = getWorkspaceDefaultDisplayName(workspaceItem, entry, isClone);
     nameInput.disabled = entry.enabled === false;
-    nameField.appendChild(nameLabel);
-    nameField.appendChild(nameInput);
-    card.appendChild(nameField);
+    const appearanceEditBtn = document.createElement('cr-bar-button');
+    appearanceEditBtn.textContent = t('workspace.appearanceEditLabel');
+    appearanceEditBtn.disabled = entry.enabled === false;
+    nameRow.append(nameInput, appearanceEditBtn);
+    nameField.append(nameLabel, nameRow);
+    body.appendChild(nameField);
 
-    const appearanceField = document.createElement('div');
-    appearanceField.className = 'settings-field cr-field settings-workspace-appearance';
-    const colorLabel = document.createElement('label');
-    colorLabel.className = 'settings-field-label cr-field-label';
-    colorLabel.textContent = t('workspace.colorLabel');
-    const swatches = document.createElement('div');
-    swatches.className = 'settings-workspace-swatches';
-    swatches.setAttribute('role', 'radiogroup');
-    swatches.setAttribute('aria-label', t('workspace.colorLabel'));
-    const paintSwatches = () => {
-      swatches.querySelectorAll('button').forEach((btn) => {
-        const active = (btn.dataset.color || '') === (draftConfig[sidebarKey]?.color || '');
-        btn.classList.toggle('is-active', active);
-        btn.setAttribute('aria-checked', active ? 'true' : 'false');
+    const openAppearance = () => {
+      const current = draftConfig[sidebarKey] || entry;
+      openWorkspaceAppearanceDialog({
+        name: resolveCardDisplayTitle(),
+        color: current.color || '',
+        icon: current.icon || '',
+        onChange: ({ color, icon }) => {
+          if (!draftConfig[sidebarKey]) return;
+          draftConfig[sidebarKey].color = color;
+          draftConfig[sidebarKey].icon = icon;
+          paintAppearanceBadge(appearanceBtn, { color, icon });
+          persistDraft.save();
+        },
       });
     };
-    ['', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'gray'].forEach((key) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `settings-workspace-swatch${key ? ` ws-color-${key}` : ' is-none'}`;
-      btn.dataset.color = key;
-      btn.setAttribute('role', 'radio');
-      btn.title = key ? t(`workspace.color.${key}`) : t('workspace.colorNone');
-      btn.setAttribute('aria-label', btn.title);
-      btn.addEventListener('click', () => {
-        if (!draftConfig[sidebarKey]) return;
-        draftConfig[sidebarKey].color = key;
-        paintSwatches();
-        persistDraft.save();
-      });
-      swatches.appendChild(btn);
+    appearanceBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      openAppearance();
     });
-    const iconLabel = document.createElement('label');
-    iconLabel.className = 'settings-field-label cr-field-label';
-    iconLabel.textContent = t('workspace.iconLabel');
-    const iconInput = /** @type {import('../../components/ui/cr-bar-input.js').CrBarInput} */ (document.createElement('cr-bar-input'));
-    iconInput.className = 'settings-workspace-card-icon';
-    iconInput.setAttribute('aria-label', t('workspace.iconLabel'));
-    iconInput.setAttribute('maxlength', '8');
-    iconInput.placeholder = t('workspace.iconPlaceholder');
-    iconInput.value = entry.icon || '';
-    iconInput.addEventListener('input', () => {
-      if (draftConfig[sidebarKey]) draftConfig[sidebarKey].icon = readControlValue(iconInput);
+    appearanceEditBtn.addEventListener('click', () => {
+      if (appearanceEditBtn.disabled) return;
+      openAppearance();
     });
-    iconInput.addEventListener('change', () => {
-      if (draftConfig[sidebarKey]) draftConfig[sidebarKey].icon = readControlValue(iconInput);
-      persistDraft.save();
-    });
-    const iconRow = document.createElement('div');
-    iconRow.className = 'settings-workspace-icon-row';
-    const iconToggle = document.createElement('cr-bar-button');
-    iconToggle.className = 'settings-workspace-icon-toggle';
-    iconToggle.textContent = t('workspace.iconPick');
-    const iconPicker = /** @type {HTMLElement & { value: string }} */ (document.createElement('cr-emoji-picker'));
-    iconPicker.hidden = true;
-    iconToggle.addEventListener('click', () => {
-      iconPicker.hidden = !iconPicker.hidden;
-      iconPicker.value = readControlValue(iconInput);
-    });
-    iconPicker.addEventListener('cr-change', (/** @type {CustomEvent} */ ev) => {
-      const value = String(ev.detail?.value || '');
-      iconInput.value = value;
-      if (draftConfig[sidebarKey]) draftConfig[sidebarKey].icon = value;
-      iconPicker.value = value;
-      persistDraft.save();
-    });
-    iconRow.append(iconInput, iconToggle);
-    appearanceField.append(colorLabel, swatches, iconLabel, iconRow, iconPicker);
-    card.appendChild(appearanceField);
-    queueMicrotask(paintSwatches);
 
     const folderField = document.createElement('div');
     folderField.className = 'settings-field cr-field';
@@ -515,7 +410,7 @@ export function createWorkspaceSettings(deps = {}) {
     }
     folderField.appendChild(folderLabel);
     folderField.appendChild(folderSelect);
-    card.appendChild(folderField);
+    body.appendChild(folderField);
     if (!draftConfig[sidebarKey]) {
       draftConfig[sidebarKey] = {
         enabled: entry.enabled !== false,
@@ -547,7 +442,7 @@ export function createWorkspaceSettings(deps = {}) {
     const folderList = document.createElement('div');
     folderList.className = 'settings-workspace-folder-list';
     foldersField.appendChild(folderList);
-    card.appendChild(foldersField);
+    body.appendChild(foldersField);
     renderFolderRows(folderList, sidebarKey, workspaceItem);
 
     const addFolderRow = document.createElement('div');
@@ -572,6 +467,7 @@ export function createWorkspaceSettings(deps = {}) {
       addFolderInput.value = '';
       renderFolderRows(folderList, sidebarKey, workspaceItem);
       refreshDefaultFolderSelect(sidebarKey, workspaceItem);
+      syncFolderCount();
       persistDraft.save();
     });
     addFolderRow.appendChild(addFolderInput);
@@ -595,28 +491,40 @@ export function createWorkspaceSettings(deps = {}) {
     });
     addFolderRow.appendChild(addFolderBrowseBtn);
     addFolderRow.appendChild(addFolderBtn);
-    card.appendChild(addFolderRow);
+    body.appendChild(addFolderRow);
+
+    const fileMeta = document.createElement('div');
+    fileMeta.className = 'settings-workspace-card-meta';
+    const pathHint = document.createElement('div');
+    pathHint.className = 'settings-workspace-card-path';
+    if (isClone) {
+      pathHint.textContent = t('workspace.clonePathPrefix', { path: workspaceFile });
+    } else if (kind === 'folders') {
+      pathHint.textContent = t('workspace.foldersOnlyHint');
+    } else {
+      pathHint.textContent = workspaceFile;
+    }
+    fileMeta.appendChild(pathHint);
+    body.appendChild(fileMeta);
 
     toggle.addEventListener('change', () => {
       draftConfig[sidebarKey].enabled = !!toggle.checked;
       folderSelect.disabled = !toggle.checked;
       nameInput.disabled = !toggle.checked;
+      appearanceEditBtn.disabled = !toggle.checked;
       addFolderInput.disabled = !toggle.checked;
       addFolderBtn.disabled = !toggle.checked;
       addFolderBrowseBtn.disabled = !toggle.checked;
-      if (toolsRow) {
-        toolsRow.querySelectorAll('cr-bar-button').forEach((btn) => {
-          btn.disabled = !toggle.checked;
-        });
-      }
       card.classList.toggle('is-disabled', !toggle.checked);
       persistDraft.save();
     });
     nameInput.addEventListener('input', () => {
       draftConfig[sidebarKey].label = readControlValue(nameInput);
+      titleEl.textContent = resolveCardDisplayTitle();
     });
     nameInput.addEventListener('change', () => {
       draftConfig[sidebarKey].label = readControlValue(nameInput);
+      titleEl.textContent = resolveCardDisplayTitle();
       persistDraft.save();
     });
     folderSelect.addEventListener('cr-change', () => {
@@ -693,6 +601,24 @@ export function createWorkspaceSettings(deps = {}) {
     return payload;
   }
 
+  function resetWorkspaceBaseline(keys) {
+    const list = keys || Object.keys(settingsWorkspaceDraftConfig);
+    if (!keys) settingsWorkspaceBaseline = {};
+    list.forEach((key) => {
+      settingsWorkspaceBaseline[key] = snapshotDraftEntry(settingsWorkspaceDraftConfig[key]);
+    });
+  }
+
+  /** @returns {Promise<{ payload: Record<string, any>, dirtyKeys: string[] }>} */
+  async function buildFreshWorkspaceSidebarPayload() {
+    const dirtyKeys = listDirtyDraftKeys(settingsWorkspaceDraftConfig, settingsWorkspaceBaseline);
+    const draftPayload = buildWorkspaceSidebarConfigPayload(settingsWorkspaceDraftConfig);
+    const fresh = await api.getSettings().catch(() => null);
+    const freshConfig = fresh?.ok ? fresh.workspaceSidebarConfig || {} : null;
+    const payload = mergeFreshSidebarPayload({ freshConfig, draftPayload, dirtyKeys, normalizeKey: normalizePath });
+    return { payload, dirtyKeys };
+  }
+
   function collectRemovedWorkspaceIds(draftConfig, currentItems) {
     const currentKeys = new Set(currentItems.map((item) => resolveWorkspaceItemKey(item)));
     const remaining = new Set();
@@ -718,11 +644,6 @@ export function createWorkspaceSettings(deps = {}) {
     const addFolderInput = document.getElementById('settings-workspace-add-folder-input');
     const addFolderBtn = document.getElementById('settings-workspace-add-folder');
     const addFolderBrowseBtn = document.getElementById('settings-workspace-add-folder-browse');
-    const addFileInput = document.getElementById('settings-workspace-add-file-input');
-    const addFileBtn = document.getElementById('settings-workspace-add-file');
-    const addFileBrowseBtn = document.getElementById('settings-workspace-add-file-browse');
-    const syncBtn = document.getElementById('settings-workspace-sync');
-    const scanToggle = document.getElementById('settings-workspace-scan');
     if (!cardsWrap || !applyBtn) return;
 
     function renderCardsFromSettings(settingsData) {
@@ -782,6 +703,8 @@ export function createWorkspaceSettings(deps = {}) {
           );
         });
       });
+      // After the cards ran, so render-time defaults (e.g. the default folder) are not "edits".
+      resetWorkspaceBaseline();
       if (!cardsWrap.childElementCount) {
         const empty = document.createElement('div');
         empty.className = 'settings-hint';
@@ -794,14 +717,18 @@ export function createWorkspaceSettings(deps = {}) {
     persistDraft.save = () => {
       const cards = document.getElementById('settings-workspace-cards');
       syncWorkspaceDraftFromCards(cards);
-      const payload = buildWorkspaceSidebarConfigPayload(settingsWorkspaceDraftConfig);
-      return api
-        .patchSettings({ workspaceSidebarConfig: payload })
+      let savedKeys = [];
+      return buildFreshWorkspaceSidebarPayload()
+        .then(({ payload, dirtyKeys }) => {
+          savedKeys = dirtyKeys;
+          return api.patchSettings({ workspaceSidebarConfig: payload });
+        })
         .then((ok) => {
           if (!ok?.ok) {
             setStatus(statusEl, t('workspace.saveError'), true);
             return;
           }
+          resetWorkspaceBaseline(savedKeys);
           setWorkspaceSidebarConfig(ok.workspaceSidebarConfig);
           setStatus(statusEl, t('workspace.saved'), false);
           return ensureWorkspacesListLoaded({ refresh: true }).then(() => {
@@ -820,26 +747,17 @@ export function createWorkspaceSettings(deps = {}) {
       );
     }
 
-    function addPath(inputEl, addAs, confirmDuplicate = false) {
+    function addFolderPath(inputEl) {
       const pathValue = String(inputEl?.value || '').trim();
       if (!pathValue) return;
       setStatus(statusEl, t('common.saving'), false);
       api
         .patchSettings({
           workspaceAddPath: pathValue,
-          workspaceAddAs: addAs,
-          ...(confirmDuplicate ? { workspaceAddConfirmDuplicate: true } : {}),
+          workspaceAddAs: 'folder',
         })
         .then((ok) => {
           if (!ok?.ok) {
-            if (ok?.code === 'duplicate_import') {
-              // The same file was imported before: only an explicit yes creates a second workspace.
-              setStatus(statusEl, '', false);
-              if (window.confirm(t('workspace.importDuplicateConfirm', { file: pathValue }))) {
-                addPath(inputEl, addAs, true);
-              }
-              return;
-            }
             setStatus(statusEl, ok?.error || t('workspace.saveError'), true);
             return;
           }
@@ -852,33 +770,12 @@ export function createWorkspaceSettings(deps = {}) {
         .catch(() => setStatus(statusEl, t('workspace.saveError'), true));
     }
 
-    addFolderBtn?.addEventListener('click', () => addPath(addFolderInput, 'folder'));
-    addFileBtn?.addEventListener('click', () => addPath(addFileInput, 'file'));
+    addFolderBtn?.addEventListener('click', () => addFolderPath(addFolderInput));
     addFolderBrowseBtn?.addEventListener('click', () => {
       const startPath = String(addFolderInput?.value || '').trim() || '~';
       void openFsPicker({ mode: 'folder', title: t('settings.addFolder'), startPath }).then((picked) => {
         if (picked && addFolderInput) addFolderInput.value = picked;
       });
-    });
-    addFileBrowseBtn?.addEventListener('click', () => {
-      const startPath = String(addFileInput?.value || '').trim() || '~';
-      void openFsPicker({
-        mode: 'file',
-        accept: '.code-workspace',
-        title: t('settings.importWorkspaceFile'),
-        startPath,
-      }).then((picked) => {
-        if (picked && addFileInput) addFileInput.value = picked;
-      });
-    });
-    syncBtn?.addEventListener('click', () => {
-      setStatus(statusEl, t('workspace.syncing'), false);
-      reloadAndRender({
-        sync: true,
-        scan: !!(scanToggle && scanToggle.checked),
-      })
-        .then(() => setStatus(statusEl, t('workspace.synced'), false))
-        .catch(() => setStatus(statusEl, t('workspace.saveError'), true));
     });
 
     applyBtn.addEventListener('click', () => {
@@ -888,31 +785,17 @@ export function createWorkspaceSettings(deps = {}) {
       setStatus(statusEl, t('common.saving'), false);
       const list = getWorkspacesList();
       const removedIds = collectRemovedWorkspaceIds(settingsWorkspaceDraftConfig, list);
-      const payload = buildWorkspaceSidebarConfigPayload(settingsWorkspaceDraftConfig);
-      const writebackIds = list
-        .filter((item) => item.kind === 'file')
-        .filter((item) => overlayDiffersFromFile(
-          settingsWorkspaceDraftConfig[resolveWorkspaceItemKey(item)]?.folders,
-          item
-        ))
-        .map((item) => item.workspaceFile);
-      const shouldWriteback = writebackIds.length > 0
-        && window.confirm(t('workspace.writebackConfirm', { files: writebackIds.map((file) => file.split('/').pop()).join(', ') }));
       let chain = Promise.resolve();
       removedIds.forEach((id) => {
         chain = chain.then(() => api.patchSettings({ workspaceRemoveId: id }));
       });
       chain
-        .then(() => api.patchSettings({ workspaceSidebarConfig: payload }))
+        .then(() => buildFreshWorkspaceSidebarPayload())
+        .then(({ payload }) => api.patchSettings({ workspaceSidebarConfig: payload }))
         .then(async (ok) => {
           if (!ok?.ok) {
             setStatus(statusEl, t('workspace.saveError'), true);
             return;
-          }
-          if (shouldWriteback) {
-            for (const workspaceFile of writebackIds) {
-              await api.writeWorkspaceFileFolders(workspaceFile);
-            }
           }
           setWorkspaceSidebarConfig(ok.workspaceSidebarConfig);
           await reloadAndRender();

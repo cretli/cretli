@@ -192,6 +192,16 @@ body:has(#chat-panel.active:not(.hide-send-field)) #chat-context-meter {
     display: flex;
   }
 
+  .chat-extra-bar-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cr-space-2);
+    padding-bottom: var(--cr-space-2);
+    color: var(--cr-text-muted);
+    font-size: var(--cr-font-size-sm);
+  }
+
   .send-bar-options-row {
     flex-shrink: 0;
     display: flex;

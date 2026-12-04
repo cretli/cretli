@@ -16,18 +16,18 @@ import { createCretliExtensionBridge } from '../../lib/browser/cretli-extension-
 export const EXT_ID = 'a'.repeat(32);
 export const OWNER = INSTANCE_OWNER_ID;
 
-export async function createFixture({ authTimeoutMs = 5000, now } = {}) {
+export async function createFixture({ authTimeoutMs = 5000, now, keepaliveOptions } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-chrome-ext-'));
   const store = createChromeExtStore({ dir: path.join(root, 'chrome-ext'), now });
   const downloadsDir = path.join(root, 'downloads');
   const bridge = createCretliExtensionBridge({ store, downloadsDir, authTimeoutMs });
   const server = http.createServer();
   const wss = new WebSocketServer({ server });
-  attachWebSocketHandlers(wss, { chromeExtBridge: bridge, getCurrentCwd: () => root });
+  attachWebSocketHandlers(wss, { chromeExtBridge: bridge, getCurrentCwd: () => root, keepaliveOptions });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = `ws://127.0.0.1:${server.address().port}/ws-chrome-ext`;
   return {
-    root, store, bridge, downloadsDir, url, serverSockets: () => [...wss.clients],
+    root, store, bridge, downloadsDir, url, server, serverSockets: () => [...wss.clients],
     client: (options) => new FakeExtension(url, options),
     /** Pairs a fake extension for OWNER and returns it connected. */
     async pairedClient(options = {}) {

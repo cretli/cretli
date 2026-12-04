@@ -1,0 +1,22 @@
+{
+  "description": "v6: the info rule follows auditJumpConfig, not the hash",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "sshd.auditJumpConfig",
+      "value": "present"
+    },
+    {
+      "op": "set",
+      "path": "authorizedKeys.auditJumpConfig",
+      "value": "present"
+    }
+  ],
+  "fires": [
+    "audit-jump-config-installed"
+  ],
+  "exact": [
+    "audit-jump-config-installed"
+  ]
+}

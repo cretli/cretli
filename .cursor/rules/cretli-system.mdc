@@ -15,25 +15,23 @@ in this rule.
 
 ## Sub-chats on other models
 
-Cursor's built-in `Task` tool only lists Cursor-local models (`inherit`,
-`composer-2.5-fast`, and similar). That list is **not** the Cretli model catalog.
-
-When the user asks for a sub-chat, review, or verification on another harness or
-model (DeepSeek, OpenCode, Qwen, Codex, OpenRouter, CodeBuddy, or a Cursor model
-that is not on the `Task` list):
-
-1. Do **not** refuse or say the model is unavailable.
-2. Call `harness_list` if needed, then `model_list` with `enabled_only=true` for
-   that harness.
-3. Start the child with `delegation_start` (`task_text` for an ad-hoc prompt, or
-   a saved plan / history message). Use a Settings-enabled model id.
-4. Read the report with `delegation_show` / `delegation_inbox` and summarize it.
-
-Use Cursor `Task` only when the user wants a Cursor SDK subagent on a model that
-tool actually lists.
+Cursor's `Task` tool lists only Cursor-local models, not the Cretli catalog. For a
+sub-chat, review or check on another harness or model, never refuse: call
+`model_list` (`enabled_only=true`), start the child with `delegation_start`
+(`task_text` or a saved plan) and summarize `delegation_show`. Use `Task` only for
+a model it actually lists.
 
 A todo's `review` field is written only by the server from delegation records;
 never set it manually (`docs/todo-review-contract.md`).
+
+To ask which todo is next or for a human todo action, call `widget_show`
+(type `todo`) and put its `cretli-widget id=` line in your reply.
+
+## Human decisions in chat
+
+Show a blocking human decision as a card: `decision_request` (or `decision.id`
+from a `needs_human` `watcher_report`), then
+`widget_show { type: "decision", props: { decision_id } }` (`docs/decision-cards.md`).
 
 Default bind is **127.0.0.1**. LAN is opt-in (`npm run start:lan` /
 `CRETLI_BIND=0.0.0.0`). Runtime data lives in gitignored `data/` — never commit
@@ -41,15 +39,11 @@ it. On WSL, LAN needs `CRETLI_LAN_HOST` / `LAN_HOST` set to the Windows LAN IP.
 
 ## Apps and ports (MCP)
 
-Do not use `netsh`/PowerShell to publish a port. Use the Cretli MCP tools:
-`app_list` / `app_status` / `app_start` / `app_stop` for registry apps (when
-a server is in the registry, start it with `app_start`, not `nohup` or a
-background shell: a process started outside Cretli shows as a port conflict),
-`port_status { port }` before you give the user a LAN link, `port_expose` to
-open a port (refusals carry a code such as `port-denylisted` or
-`port-loopback-only`), `port_close` for your own exposures, `net_env` for the
-network summary. On `consent-pending` the user is answering a card in this
-chat: wait, then call `port_expose` again. Details: `docs/apps-and-ports.md`.
+No `netsh`/PowerShell for ports. Registry apps: `app_list` / `app_status` /
+`app_start` / `app_stop` (not `nohup`: an outside process shows as a port
+conflict). `port_status { port }` before giving a LAN link, `port_expose` to open
+one (on `consent-pending` wait for the card, then retry), `port_close` for your
+own exposures, `net_env` for the summary. Details: `docs/apps-and-ports.md`.
 
 ## Starting the server, frontend build, restarts
 
@@ -63,6 +57,15 @@ load: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) (not a webpack problem)
   keeps `public/dist/` current; do not run `watch:front` / `build:front:prod`
   after each `app_front/` change. `npm run build:front` is a one-shot build for
   when the watcher is down. No in-process HMR: `server.js` must never load webpack.
+- Never restart a running server with `systemctl restart`, `kill` or a second
+  `npm start` (kills other workspaces' agents): use MCP `server_restart` or ask.
 - Restart vs brief disconnect: compare `serverInstanceToken` from
   `GET /api/settings`; see the doc for recovery and the `generating` PTY-size
   pitfall (never clamp a resize to the previous size).
+
+## Todo plans and tracks
+
+"Save as a todo" means a body plus a draft in `todo_update` `patch.plan.markdown`.
+Propose a `track` (`quick`, `standard` by default, `sensitive` for approval or
+security work); agents may only raise it. Chat text never approves a plan: show
+the todo tree widget and never set `plan.approvedAt` (`docs/workspace-watcher.md`).

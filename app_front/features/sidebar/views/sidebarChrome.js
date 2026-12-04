@@ -73,7 +73,7 @@ export function createSidebarChrome(ctx) {
 
   function applyDockLayout() {
     const docked = isSidebarDocked({
-      pinned: state.pinned || document.body?.dataset.sidebarMode === 'settings',
+      pinned: state.pinned || document.body?.dataset.sidebarMode === 'settings' || ['docs', 'todo', 'files'].includes(document.body?.dataset.sidebarContent),
       open: state.open,
       isMobile: isMobileViewport(),
     });

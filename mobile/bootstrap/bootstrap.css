@@ -1,0 +1,15 @@
+html { color-scheme: dark; background: var(--cr-bg); color: var(--cr-text); font-family: var(--cr-font-ui); }
+body { margin: 0; padding: var(--cr-space-4); }
+main { max-width: 32rem; margin: auto; }
+h1 { font-size: var(--cr-font-size-xl); }
+p { line-height: 1.5; }
+form { display: flex; flex-direction: column; gap: var(--cr-space-3); }
+input, button { box-sizing: border-box; font: inherit; min-height: 2.75rem; padding: var(--cr-space-2); border-radius: var(--cr-radius-sm); }
+input { background: var(--cr-field-bg); color: var(--cr-text); border: 1px solid var(--cr-field-border); }
+button { background: var(--cr-primary); color: var(--cr-text); border: 1px solid var(--cr-border-strong); }
+button:disabled { opacity: 0.6; }
+:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: 2px; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--cr-space-2); }
+.hint { color: var(--cr-text-muted); font-size: var(--cr-font-size-sm); }
+#status[data-error='true'] { color: var(--cr-error); }
+[hidden] { display: none; }

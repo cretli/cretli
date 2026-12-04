@@ -204,6 +204,35 @@ describe('todos persist with external material', () => {
     assert.equal(collectLiveHashes(dataDir).size, 1);
   });
 
+  test('flag on: referenced material is read on first access only and an unread leaf keeps its reference on write', () => {
+    const id = makeDoneTodo();
+    const other = makeDoneTodo({ ...MATERIAL, baseCapturedAt: '2026-02-02T00:00:00.000Z' });
+    process.env.CRETLI_TODO_MATERIAL_EXTERNAL = '1';
+    updateTodo(dataDir, cwd, id, { title: 'externalize' });
+    const touch = () => { const t = fs.readFileSync(docFile(), 'utf8'); fs.writeFileSync(docFile(), `${t}\n`); };
+    touch();
+    const store = getTodoMaterialStore(dataDir);
+    const idHash = refHash(JSON.parse(fs.readFileSync(docFile(), 'utf8')).items.find((i) => i.id === id).leafMaterial);
+    /** @type {string[]} */
+    const reads = [];
+    const read = store.read.bind(store);
+    store.read = (ref) => { reads.push(refHash(ref)); return read(ref); };
+    try {
+      const doc = loadTodosData(dataDir, cwd);
+      assert.equal(reads.length, 0, 'loading the document reads no material');
+      // A write of another leaf keeps the untouched leaf as a reference without reading it.
+      updateTodo(dataDir, cwd, other, { title: 'renamed' });
+      assert.equal(reads.includes(idHash), false);
+      const raw = JSON.parse(fs.readFileSync(docFile(), 'utf8'));
+      assert.equal(refHash(raw.items.find((i) => i.id === id).leafMaterial), idHash);
+      // First access reads once; the cached document and its copies share the result.
+      assert.deepEqual(doc.items.find((i) => i.id === id).leafMaterial, MATERIAL);
+      assert.deepEqual(loadTodosData(dataDir, cwd).items.find((i) => i.id === id).leafMaterial, MATERIAL);
+    } finally {
+      store.read = read;
+    }
+  });
+
   test('flag on: only done items are externalized', () => {
     process.env.CRETLI_TODO_MATERIAL_EXTERNAL = '1';
     const created = addTodo(dataDir, cwd, { title: 'open', idempotencyKey: 'open-1' });
@@ -221,12 +250,14 @@ describe('todos persist with external material', () => {
     const file = getTodoMaterialStore(dataDir).contentPath(refHash(stored));
     // Force a fresh parse by touching the document.
     const touch = () => { const t = fs.readFileSync(docFile(), 'utf8'); fs.writeFileSync(docFile(), `${t}\n`); };
+    // Material is read lazily: the document still loads, and reading this leaf's material surfaces the error.
+    const readMaterial = () => loadTodosData(dataDir, cwd).items.find((i) => i.id === id).leafMaterial;
     fs.writeFileSync(file, '{}');
     touch();
-    assert.throws(() => loadTodosData(dataDir, cwd), { code: 'TODO_MATERIAL_CORRUPT' });
+    assert.throws(readMaterial, { code: 'TODO_MATERIAL_CORRUPT' });
     fs.unlinkSync(file);
     touch();
-    assert.throws(() => loadTodosData(dataDir, cwd), { code: 'TODO_MATERIAL_MISSING' });
+    assert.throws(readMaterial, { code: 'TODO_MATERIAL_MISSING' });
   });
 
   test('a crash inside the commit before the document write leaves the old document intact and the pin held', () => {

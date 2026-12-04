@@ -20,7 +20,12 @@ await useChatsBackendFromEnv();
 const wsA = '/work/project-a';
 const wsB = '/work/project-b';
 
+const folderA = '/work/folder-a';
+const folderB = '/work/folder-b';
 const rows = [
+  { id: 'folder-a-arch', title: 'Folder A archive', workspaceFolder: folderA, agentTransport: 'opencode', archivedAt: '2026-01-01' },
+  { id: 'folder-b-arch', title: 'Folder B archive', workspaceFolder: folderB, agentTransport: 'opencode', archivedAt: '2026-01-01' },
+  { id: 'other-file-arch', title: 'Other file in same folder', workspaceFile: wsB, workspaceFolder: folderA, agentTransport: 'opencode', archivedAt: '2026-01-01' },
   { id: 'a-live-1', title: 'A live 1', workspaceFile: wsA, agentTransport: 'opencode' },
   { id: 'a-live-2', title: 'A live 2', workspaceFile: wsA, agentTransport: 'opencode' },
   { id: 'a-arch-1', title: 'A arch 1', workspaceFile: wsA, agentTransport: 'opencode', archivedAt: '2026-01-01T00:00:00.000Z' },
@@ -91,7 +96,7 @@ const countsFor = (prefix) => Object.entries(scoped.body.archivedCounts || {})
   .filter(([key]) => key.startsWith(`${prefix}\n`))
   .reduce((sum, [, value]) => sum + (Number(value) || 0), 0);
 assert.equal(countsFor(wsA), 2, 'scoped response still reports the full archived count for workspace A');
-assert.equal(countsFor(wsB), 3, 'scoped response still reports the full archived count for workspace B');
+assert.equal(countsFor(wsB), 4, 'scoped response still reports the full archived count for workspace B');
 
 // 4) Normalization tolerance: trailing slash and backslashes still match the scope.
 const scopedTrailing = await getJson(`/api/chats?includeArchived=1&archiveWorkspace=${encodeURIComponent(`${wsA}/`)}`);
@@ -106,6 +111,14 @@ const liveOnlyScoped = await getJson(`/api/chats?archiveWorkspace=${encodeURICom
 assert.equal(liveOnlyScoped.body.fullIndex, false);
 assert.deepEqual(idsOf(liveOnlyScoped.body.chats), ['a-live-1', 'a-live-2', 'b-live-1'],
   'archiveWorkspace is ignored unless includeArchived is set');
+
+// Folder-only chats count in the sidebar and must be returned when its archive opens.
+const withFolder = await getJson(`/api/chats?includeArchived=1&archiveWorkspace=${encodeURIComponent(wsA)}&archiveWorkspaceFolder=${encodeURIComponent(folderA + '/')}`);
+assert.equal(withFolder.body.fullIndex, false);
+assert.deepEqual(idsOf(withFolder.body.chats), ['a-arch-1', 'a-arch-2', 'a-live-1', 'a-live-2', 'b-live-1', 'folder-a-arch']);
+const folderOnly = await getJson(`/api/chats?includeArchived=1&archiveWorkspaceFolder=${encodeURIComponent(folderA)}`);
+assert.equal(folderOnly.body.fullIndex, false);
+assert.deepEqual(idsOf(folderOnly.body.chats), ['a-live-1', 'a-live-2', 'b-live-1', 'folder-a-arch']);
 
 await new Promise((resolve) => server.close(resolve));
 removeIsolatedDataDir();

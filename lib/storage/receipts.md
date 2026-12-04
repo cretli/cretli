@@ -221,10 +221,23 @@ todos/chats receipts are untouched; attaching retention to them is a follow-up n
   then renamed into place. No verified copy means no prune; the storage worker
   refuses the batch (`receipts_backup_missing`). Copies are never deleted
   automatically.
-- **Disk space:** freed pages are reused by later receipts, so the file stays large.
+- **Disk space:** freed pages are reused by later receipts, so without more the file
+  keeps its peak size (decisions.sqlite reached 7.3 GB with 98.8% free pages, which
+  every O(size) open check after an unclean exit had to read).
   With `auto_vacuum = INCREMENTAL` each batch also runs a bounded
-  `PRAGMA incremental_vacuum(1000)`; otherwise shrink offline when needed
-  (`VACUUM` with the server stopped), never on the live worker.
+  `PRAGMA incremental_vacuum(1000)`. After every run (also one with nothing
+  expired) the scheduler sends the control op `receipts.compact`
+  (`compactReceiptsStore`), one storage-worker request per step:
+  - file under 256 MB or under 50% free pages: nothing;
+  - `auto_vacuum = INCREMENTAL`: `PRAGMA incremental_vacuum(25000)` per step,
+    repeated (at most 40 steps per run, yielding between them) while it frees pages;
+  - `auto_vacuum = NONE`: a one-time `VACUUM` that also sets
+    `auto_vacuum = INCREMENTAL`, only when the live data is at most 256 MB (cost is
+    O(live data): 84 MB live in the 7.3 GB file took ~1.6 s, far below the 30 s
+    execution watchdog) and the file system has 3x the live size free. A larger
+    store is left to an offline `VACUUM` with the server stopped.
+  `VACUUM` is one transaction and changes no rows; it runs after the same fence
+  check as a write. A compact failure is logged and never fails the prune run.
 - **Durability evidence:** `cutover-history.js` is unchanged: it checks the history store, which
   has no receipt retention, so a missing receipt anchor there is always `earlier_receipt_missing`.
 

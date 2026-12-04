@@ -1,8 +1,8 @@
-import { checkChatCompletion } from '../services/chatCompletionCheck.js';
 /**
  * Chat toolbar action buttons and settings copy-id buttons.
  */
 import { isForkSubtreeBusy } from '../../../../lib/chat-tree.js';
+import { checkChatCompletion } from '../services/chatCompletionCheck.js';
 import { t } from '../../../i18n/index.js';
 import { writeTextToClipboard } from '../../../lib/clipboard.js';
 import { hasLiveHarnessWork } from '../chatStatusMeta.js';
@@ -26,6 +26,7 @@ import { syncWidgetPinUrlUi, toggleWidgetUrlPin } from '../services/chatWidgetPi
 import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 import { openChatSettingsModal } from './chatSettingsModal.js';
 import { openNewChatModal } from './newChatModal.js';
+import { crAlert } from '../../../lib/crDialogs.js';
 
 /** Bind toolbar buttons. */
 export function bindChatPanelToolbar({ toggleChatFullscreen }) {
@@ -87,7 +88,7 @@ export function bindChatPanelToolbar({ toggleChatFullscreen }) {
       closeChatActionsModal();
       const chat = chatRuntime.activeChatId ? chats.find((entry) => entry.id === chatRuntime.activeChatId) : null;
       if (!chat?.id) {
-        alert(t('chat.noActiveChat'));
+        void crAlert(t('chat.noActiveChat'));
         return;
       }
       openNewChatModal({
@@ -129,7 +130,7 @@ export function bindChatPanelToolbar({ toggleChatFullscreen }) {
       closeChatActionsModal();
       const chat = chatRuntime.activeChatId ? chats.find((c) => c.id === chatRuntime.activeChatId) : null;
       if (!chat?.id) {
-        alert(t('chat.noActiveChat'));
+        void crAlert(t('chat.noActiveChat'));
         return;
       }
       openNewChatModal({
@@ -164,7 +165,7 @@ export function bindChatPanelToolbar({ toggleChatFullscreen }) {
   const checkArchiveBtn = document.getElementById('chat-check-archive-menu-btn');
   if (checkArchiveBtn) bindChatToolbarActionItem(checkArchiveBtn, () => {
     const chat = chats.find((entry) => entry.id === chatRuntime.activeChatId);
-    if (!chat || chat.archivedAt || checkArchiveBtn.hidden || isForkSubtreeBusy(chats, chat.id, hasLiveHarnessWork)) return;
+    if (!chat || chat.archivedAt || checkArchiveBtn.hidden) return;
     closeChatActionsModal();
     void checkChatCompletion(chat.id, finishArchivedChat);
   });

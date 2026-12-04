@@ -24,22 +24,40 @@ class CrDialog extends LitElement {
     :host(:not([open])) .dialog {
       display: none;
     }
+    @keyframes cr-dialog-in {
+      from {
+        opacity: 0;
+        transform: translateY(8px) scale(0.98);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
     .backdrop {
       position: fixed;
       inset: 0;
       background: var(--cr-overlay);
+      backdrop-filter: blur(4px);
       z-index: 20100;
       display: flex;
       align-items: center;
       justify-content: center;
       padding: var(--cr-space-3);
       padding-top: max(var(--cr-space-3), env(safe-area-inset-top));
-      padding-bottom: max(var(--cr-space-3), env(safe-area-inset-bottom));
+      padding-bottom: calc(
+        max(var(--cr-space-3), env(safe-area-inset-bottom)) + var(--cr-keyboard-offset, 0px)
+      );
     }
     .dialog {
       box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
       width: 100%;
       max-width: var(--cr-dialog-max-width, 22rem);
+      max-height: calc(
+        100dvh - 2 * var(--cr-space-3) - var(--cr-keyboard-offset, 0px)
+      );
       background: var(--cr-overlay-panel-bg);
       color: var(--cr-text);
       border: 1px solid var(--cr-overlay-panel-border);
@@ -47,12 +65,25 @@ class CrDialog extends LitElement {
       box-shadow: var(--cr-overlay-panel-shadow);
       font-family: var(--cr-font-ui);
       padding: var(--cr-overlay-panel-padding);
+      animation: cr-dialog-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+    @media (max-width: 768px) {
+      .dialog {
+        --cr-control-height: 2.25rem;
+        --cr-toolbar-control-height: 2.25rem;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .dialog {
+        animation: none;
+      }
     }
     .heading {
+      flex: 0 0 auto;
       display: flex;
       align-items: center;
       gap: var(--cr-space-2);
-      margin: 0 0 var(--cr-space-2);
+      margin: 0 0 var(--cr-space-3);
       font-size: 1rem;
       font-weight: 600;
     }
@@ -78,7 +109,7 @@ class CrDialog extends LitElement {
       cursor: pointer;
     }
     .close:hover {
-      background: var(--cr-surface-raised, transparent);
+      background: var(--cr-surface-raised, var(--cr-hover, transparent));
       color: var(--cr-text);
     }
     .heading ::slotted(.mdi) {
@@ -91,7 +122,11 @@ class CrDialog extends LitElement {
       font-size: 0.85rem;
     }
     .body {
-      margin: 0 0 var(--cr-space-2);
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      margin: 0 0 var(--cr-space-3);
     }
     .actions {
       display: flex;

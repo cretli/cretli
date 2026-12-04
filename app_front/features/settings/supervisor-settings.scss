@@ -1,5 +1,7 @@
 cr-supervisor-settings {
   display: block;
+  // The Network section hides this card outside its Status tab; `display` above would win over `hidden`.
+  &[hidden] { display: none; }
   margin-top: var(--cr-space-4);
   font-size: var(--cr-font-size-sm);
 

@@ -30,9 +30,38 @@ import { currentBatchSelection, paintBatchActionBar } from './todoBatchView.js';
 import { onRowMenuClick } from './todoRowMenu.js';
 import { paintTodoRowIfChanged } from './todoRowRender.js';
 import { createEmptyState, createSpan } from './todoDomBuild.js';
+import { paintTodoDaySeparators, resetTodoDecorCache } from '../todoListDecor.js';
 
 export function renderList(data) {
   return probeSync('todo.renderList', () => renderListImpl(data));
+}
+
+/** True when a `[hidden]` ancestor keeps the list off screen (read without a style recalc). */
+function isTodoListOffscreen() {
+  return Boolean(S.listEl?.isConnected && S.listEl.closest('[hidden]'));
+}
+
+/** @type {MutationObserver | null} */
+let shownObserver = null;
+
+/** Repaints the latest list once every `[hidden]` ancestor of the list is gone. */
+function deferTodoListPaintUntilShown() {
+  if (typeof MutationObserver === 'undefined' || !S.listEl) return;
+  shownObserver?.disconnect();
+  shownObserver = new MutationObserver(() => {
+    if (!S.listEl || isTodoListOffscreen()) return;
+    shownObserver?.disconnect();
+    shownObserver = null;
+    renderList({
+      items: S.latestItems,
+      rev: S.latestListRev,
+      cwd: S.latestWorkspaceFolder,
+      requestedFolder: S.latestWorkspaceFolder,
+    });
+  });
+  for (let el = S.listEl.parentElement; el; el = el.parentElement) {
+    shownObserver.observe(el, { attributes: true, attributeFilter: ['hidden'] });
+  }
 }
 
 /**
@@ -70,6 +99,7 @@ export function computePaintSkipKey(rev, rows) {
 }
 
 export function renderListImpl(data) {
+  resetTodoDecorCache();
   const folder = getTodoWorkspaceFolder();
   if (data?.cwd && folder && !todoWorkspaceMatches(data.requestedFolder || data.cwd, folder)) return;
   S.latestWorkspaceFolder = folder;
@@ -101,6 +131,14 @@ export function renderListImpl(data) {
     S.listEl.replaceChildren(createEmptyState('mdi-filter-outline', t('todo.noneFiltered')));
     syncEditorItem();
     afterTodoRowsPainted();
+    return;
+  }
+  // The list lives in the sidebar drawer: while it is not on screen (closed drawer,
+  // another sidebar tab) keep the state above current but skip the row paint. A big
+  // workspace tree is thousands of nodes; painting it on every chat switch or
+  // workspace change was a long task for a list nobody saw. It paints on show.
+  if (isTodoListOffscreen()) {
+    deferTodoListPaintUntilShown();
     return;
   }
   applyCollapseDefaults(S.latestItems);
@@ -182,6 +220,7 @@ export function renderListImpl(data) {
   const paintPending = paintCap < rows.length;
   if (!paintPending) {
     S.lastPaintSkipKey = paintKey;
+    paintTodoDaySeparators(wrapEl, rows, S.latestItems, S.todoSort);
   }
   if (paintPending) {
     S.todoPaintContinuation = requestAnimationFrame(() => {
@@ -205,6 +244,7 @@ export function renderListImpl(data) {
  * bar computes its count so the request can never include a hidden id.
  */
 export function afterTodoRowsPainted() {
+  document.dispatchEvent(new CustomEvent('cr-todo-state-changed'));
   if (S.batchSelectionMode) {
     const { eligibleIds } = currentBatchSelection();
     todoList.setBatchSelected(pruneBatchSelection(todoList.batchSelected.get(), eligibleIds));

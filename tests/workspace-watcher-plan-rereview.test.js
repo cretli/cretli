@@ -1,3 +1,4 @@
+import './helpers/isolated-data-dir.js';
 /**
  * Plan re-review: a stale plan review (`plan_edited_after_review`) behind a
  * closed plan gate gets exactly one Watcher-started review round per plan
@@ -24,7 +25,7 @@ const STALE = () => ({ state: 'stale', stateReason: 'plan_edited_after_review' }
 function fixture({ approvedAt = '', plan = '# plan v2', updatedAt = '2026-10-23T10:00:00Z' } = {}) {
   const leaf = { id: 'leaf', parentId: 'root', status: 'ready', title: 'leaf', updatedAt: 'x' };
   const rootTodo = {
-    id: 'root', parentId: '', status: 'doing', title: 'root',
+    id: 'root', parentId: '', status: 'doing', title: 'root', track: 'sensitive',
     plan: { markdown: plan, updatedAt, ...(approvedAt ? { approvedAt } : {}) },
   };
   return { leaf, rootTodo, items: [rootTodo, leaf] };
@@ -165,5 +166,45 @@ test('default resolver reads the real plan-review snapshot (not null from a swal
     assert.equal(decision.reason, 'review_not_stale');
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+for (const track of ['quick', 'standard', 'sensitive', 'feedback']) test(`plan re-review respects ${track}`, () => {
+  const f = fixture();
+  f.rootTodo.track = track === 'feedback' ? 'quick' : track;
+  if (track === 'feedback') f.leaf.feedbackOrigin = { kind: 'extracted', reportId: 'report' };
+  const result = evaluateWorkspaceWatcherGuardrails({
+    watcher: { policy: { requirePlanApproval: true }, planRequests: { leaf: 'requested' } },
+    pickedTodo: f.leaf, items: f.items, planReviewResolver: STALE,
+  });
+  assert.equal(Boolean(result.planRereview), ['sensitive', 'feedback'].includes(track));
+});
+
+test('plan-only prompt shows the todo instead of a needs_human approval card', () => {
+  const result = buildWorkspaceWatcherCyclePromptPlan({ workspaceFolder: '/w', watcher: {},
+    todo: { id: 'leaf' }, decision: { planOnly: true, planTargetId: 'root' },
+  });
+  assert.match(result.prompt, /Waiting for plan approval is NOT needs_human/);
+  assert.match(result.prompt, /never call decision_request or report reason_code needs_human/);
+  assert.match(result.prompt, /widget_show \{ type: "todo", props: \{ todo_ids: \["root"\]/);
+  assert.match(result.prompt, /outside the plan_approval: namespace/);
+});
+
+for (const track of ['quick', 'standard', 'sensitive']) test(`${track} execution review prompt`, () => {
+  const rootTodo = { id: 'root', track };
+  const leaf = { id: 'leaf', parentId: 'root' };
+  const decision = evaluateWorkspaceWatcherGuardrails({ items: [rootTodo, leaf], pickedTodo: leaf,
+    watcher: { policy: { requirePlanApproval: false } },
+  });
+  // The actual cycle gets the effective track from the guardrail decision, without fetching a tree.
+  const result = buildWorkspaceWatcherCyclePromptPlan({ workspaceFolder: '/w', watcher: {}, todo: leaf, decision });
+  const steps = [...result.prompt.split('Required loop (cretli-multi-harness skill):')[1].matchAll(/^(\d+)\) /gm)]
+    .map((match) => Number(match[1]));
+  assert.deepEqual(steps, track === 'sensitive' ? [1, 2, 3, 4, 5] : [1, 2, 3, 4]);
+  if (track === 'sensitive') {
+    assert.match(result.prompt, /two independent code reviews from different models, both PASS/);
+    assert.match(result.prompt, /all leaves of the subtree are done, run a final root code review/);
+  } else {
+    assert.doesNotMatch(result.prompt, /two independent code reviews|final root code review/);
   }
 });

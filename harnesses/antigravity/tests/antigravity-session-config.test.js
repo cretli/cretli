@@ -1,3 +1,4 @@
+import '../../../tests/helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { configureAntigravitySession } from '../antigravity-session-config.js';

@@ -1,0 +1,22 @@
+{
+  "description": "3 unreachable results in a row → high",
+  "previous": [],
+  "current": [],
+  "collectorHistory": [
+    {
+      "result": "ok"
+    },
+    {
+      "result": "timeout"
+    },
+    {
+      "result": "error"
+    },
+    {
+      "result": "timeout"
+    }
+  ],
+  "fires": [
+    "host-unreachable"
+  ]
+}

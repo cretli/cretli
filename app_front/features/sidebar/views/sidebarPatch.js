@@ -4,10 +4,10 @@ import { probeSync } from '../../../lib/perfProbe.js';
 import { getCurrentLang, t } from '../../../i18n/index.js';
 import { setRenderedSidebarChatIds, getRenderedSidebarChatIds } from '../sidebarVisibleChats.js';
 import { formatSubchatParentBadge, formatSubchatSummary, formatSubchatSummaryText } from '../sidebarSubchatGroups.js';
-import { dropWorkspacesWithoutLiveChats, filterWorkspacesByActiveWorkspace, readSidebarOnlyActiveWorkspaceFlag } from '../sidebarOnlyActiveFilter.js';
+import { dropWorkspacesWithoutLiveChats, filterHiddenWorkspaces, filterWorkspacesByActiveWorkspace, readSidebarOnlyActiveWorkspaceFlag } from '../sidebarOnlyActiveFilter.js';
 import { readWorkspaceOrder } from '../sidebarWorkspaceOrder.js';
 import { sortSidebarWorkspaces } from '../sidebarWorkspaceSort.js';
-import { readPinActiveWorkspaceFlag } from '../state/sidebarPersistence.js';
+import { readHiddenWorkspacesSet, readPinActiveWorkspaceFlag, readViewMode } from '../state/sidebarPersistence.js';
 import { setSidebarChatRowsActiveChatId } from '../sidebarChatRowPass.js';
 import { setSingleBindingText } from './sidebarLitText.js';
 
@@ -67,10 +67,14 @@ export function createSidebarPatch(ctx) {
       && (chatsByKey.get(workspace.sidebarKey || workspace.workspaceFile || '') || [])
         .some((chat) => chain.has(chat?.id)))
       || (liveFilterOn && workspaceModel(workspace).live.length > 0);
-    const activeFilterEarly = filterWorkspacesByActiveWorkspace(ordered, {
+    const hiddenFilterEarly = filterHiddenWorkspaces(ordered, {
+      hiddenKeys: readHiddenWorkspacesSet(),
+      enabled: !searching && readViewMode() !== 'all',
+    });
+    const activeFilterEarly = filterWorkspacesByActiveWorkspace(hiddenFilterEarly.workspaces, {
       activeWorkspaceFolder,
       searching,
-      enabled: readSidebarOnlyActiveWorkspaceFlag(),
+      enabled: readSidebarOnlyActiveWorkspaceFlag() && readViewMode() !== 'all',
       getPreferredWorkspaceFolder,
       keepWorkspace: (workspace) => holdsActiveChain(workspace),
     });

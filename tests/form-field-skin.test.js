@@ -93,15 +93,19 @@ test('MCP and delegation checkboxes use cr-checkbox, not native inputs', () => {
   }
 });
 
-test('fields use one size rule: 0.8rem desktop, 16px under 768px', () => {
+test('fields use one size rule: 0.8rem desktop, 16px text inputs / 0.875rem button selects under 768px', () => {
+  // A size may be the literal or the --cr-font-size-legacy-* token of exactly that value.
   for (const [name, { file }] of Object.entries(COMPONENTS)) {
     if (name === 'cr-searchable-select') continue;
     const src = read(file);
-    assert.match(src, /font-size:\s*0\.8rem/, `${name} desktop size`);
-    assert.match(src, /@media \(max-width: 768px\)[\s\S]*?font-size:\s*16px/, `${name} mobile size`);
+    assert.match(src, /font-size:\s*(?:0\.8rem|var\(--cr-font-size-(?:sm|legacy-08)\))/, `${name} desktop size`);
+    const mobilePattern = name === 'cr-bar-select'
+      ? /@media \(max-width: 768px\)[\s\S]*?font-size:\s*(?:0\.875rem|var\(--cr-font-size-legacy-0875\))/
+      : /@media \(max-width: 768px\)[\s\S]*?font-size:\s*(?:16px|var\(--cr-font-size-legacy-16px\))/;
+    assert.match(src, mobilePattern, `${name} mobile size`);
   }
   const recipes = read('app_front/css/cr-recipes.scss');
   const mobile = recipes.slice(recipes.indexOf('@media (max-width: 768px) {\n  .cr-form'));
   assert.match(mobile.slice(0, 200), /input,\s*select,\s*textarea/, '.cr-form mobile covers input/select/textarea');
-  assert.match(mobile.slice(0, 200), /font-size:\s*16px/);
+  assert.match(mobile.slice(0, 200), /font-size:\s*(?:16px|var\(--cr-font-size-legacy-16px\))/);
 });

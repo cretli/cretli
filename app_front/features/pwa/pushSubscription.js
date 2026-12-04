@@ -1,3 +1,5 @@
+import { getMobileBridge } from '../../core/mobileBridge.js';
+import { readMobilePushState, setMobilePushEnabled } from '../../core/mobilePushSettings.js';
 /**
  * Push notifications subscription (Web Push + VAPID) and the Notifications
  * section of Settings → App.
@@ -165,6 +167,7 @@ export async function getPushSubscription() {
  * @returns {Promise<{ state: string, permission: string, endpoint: string, supported: boolean }>}
  */
 export async function readPushState() {
+  if (getMobileBridge()) return readMobilePushState(getMobileBridge());
   const support = getPushSupport();
   const permission = typeof Notification !== 'undefined' && typeof Notification.permission === 'string'
     ? Notification.permission
@@ -374,6 +377,7 @@ async function disablePush() {
  * @param {boolean} enabled
  */
 export async function setPushEnabled(enabled) {
+  if (getMobileBridge()) return setMobilePushEnabled(getMobileBridge(), enabled);
   const support = getPushSupport();
   if (!support.supported) {
     return { ok: false, state: PUSH_STATES.UNSUPPORTED, message: t('pwa.pushUnsupported') };
@@ -471,19 +475,41 @@ function bindChange(element, handler) {
   element.addEventListener('change', handler);
 }
 
-function setStatus(element, message, isError) {
+function dispatchToast(message, tone, durationMs) {
+  if (!message || typeof window === 'undefined' || typeof CustomEvent === 'undefined') return;
+  window.dispatchEvent(new CustomEvent('cretli:toast', {
+    detail: { message, tone, durationMs },
+  }));
+}
+
+function notifySaving() {
+  dispatchToast(t('common.saving'), 'loading', 0);
+}
+
+function setStatus(element, message, isError, { toastOnlySuccess = false } = {}) {
   if (!element) return;
-  element.textContent = message || '';
-  element.style.color = isError ? DANGER_COLOR : '';
+  const text = message || '';
+  if (toastOnlySuccess && !isError) {
+    element.textContent = '';
+    element.style.color = '';
+  } else {
+    element.textContent = text;
+    element.style.color = isError ? DANGER_COLOR : '';
+  }
+  if (text) {
+    dispatchToast(text, isError ? 'error' : 'success', isError ? 4500 : 2200);
+  }
 }
 
 function renderPushState(main, status, stateEl, info) {
   if (!main) return;
+  if (getMobileBridge() && status) status.textContent = t('mobile.notificationsHint');
   const unsupported = info.state === PUSH_STATES.UNSUPPORTED;
   main.disabled = unsupported;
   main.checked = info.state === PUSH_STATES.ACTIVE;
   if (stateEl) {
     stateEl.textContent = t(PUSH_STATE_LABEL_KEYS[info.state] || 'pwa.pushStateInactive');
+    stateEl.dataset.state = info.state || '';
   }
   if (unsupported && status) {
     status.textContent = t('pwa.pushUnsupported');
@@ -554,6 +580,7 @@ let pendingPreferenceWrite = Promise.resolve();
  * @param {HTMLElement | null} status
  */
 function applyPreferencePatch(patch, status) {
+  notifySaving();
   // Serialize local saves, server writes and controller updates as one operation.
   const result = pendingPreferenceWrite.catch(() => {}).then(() => savePreferencePatch(patch, status));
   pendingPreferenceWrite = result;
@@ -563,14 +590,14 @@ function applyPreferencePatch(patch, status) {
 async function savePreferencePatch(patch, status) {
   try {
     const subscription = await getPushSubscription();
-    const effective = subscription ? { ...patch, enabled: true } : patch;
+    const effective = subscription && !getMobileBridge() ? { ...patch, enabled: true } : patch;
     const store = getPushPreferencesStore();
     const saved = await store.save(subscription?.endpoint || '', effective);
-    if (subscription) {
+    if (subscription && !getMobileBridge()) {
       await postSubscription(subscription, saved);
       setStored(true);
     }
-    setStatus(status, t('pwa.pushPrefsSaved'), false);
+    setStatus(status, t('pwa.pushPrefsSaved'), false, { toastOnlySuccess: true });
     // Keep the live in-app signal controller in sync with the saved record so a
     // toggle takes effect immediately (not only after the next app start).
     const controller = getInAppSignalController();
@@ -692,11 +719,12 @@ async function initPushSettingsToggleInner() {
   getInAppSignalController()?.setQuietHours(quietHours);
 
   async function saveQuietHoursFromUi() {
+    notifySaving();
     try {
       const saved = await store.saveQuietHours(readQuietHoursPatch(quietEls));
       renderQuietHours(quietEls, saved);
       getInAppSignalController()?.setQuietHours(saved);
-      setStatus(quietStatus, t('pwa.pushPrefsSaved'), false);
+      setStatus(quietStatus, t('pwa.pushPrefsSaved'), false, { toastOnlySuccess: true });
     } catch (err) {
       setStatus(quietStatus, t('pwa.pushSaveFailed', { detail: err?.message || String(err) }), true);
     }
@@ -704,10 +732,11 @@ async function initPushSettingsToggleInner() {
 
   main.addEventListener('change', async () => {
     main.disabled = true;
+    notifySaving();
     const result = await setPushEnabled(!!main.checked);
     const next = await readPushState();
     renderPushState(main, status, stateEl, next);
-    setStatus(status, result.message, !result.ok);
+    setStatus(status, result.message, !result.ok, { toastOnlySuccess: true });
     main.disabled = next.state === PUSH_STATES.UNSUPPORTED;
     if (result.ok) {
       const saved = await store.load(next.endpoint || '');
@@ -784,6 +813,7 @@ async function initPushSettingsToggleInner() {
     });
   }
 
+  if (getMobileBridge() && pushTestBtn) pushTestBtn.hidden = true;
   if (pushTestBtn) {
     pushTestBtn.addEventListener('click', async () => {
       pushTestBtn.disabled = true;

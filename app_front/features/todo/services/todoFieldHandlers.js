@@ -146,7 +146,11 @@ export function getReviewRefresher() {
   if (S.reviewRefresher) return S.reviewRefresher;
   S.reviewRefresher = createTodoReviewRefresher({
     debounceMs: REVIEW_REFRESH_DEBOUNCE_MS,
-    isActive: () => !!document.getElementById('todo-panel')?.classList.contains('active'),
+    isActive: () => {
+      const sidebarTree = document.getElementById('sidebar-todo-body');
+      return !!document.getElementById('todo-panel')?.classList.contains('active')
+        || (!!sidebarTree && !sidebarTree.hidden && !document.getElementById('app-sidebar')?.hidden);
+    },
     load: async () => {
       const folder = getTodoWorkspaceFolder();
       const generation = S.refreshGeneration;

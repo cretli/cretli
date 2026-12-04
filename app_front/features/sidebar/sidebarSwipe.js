@@ -471,7 +471,8 @@ function isResizerTarget(target) {
 function isOwnSwipeTarget(target) {
   const el = /** @type {any} */ (target);
   if (!el || typeof el !== 'object' || typeof el.closest !== 'function') return false;
-  return !!el.closest('#sidebar-view-modes');
+  return !!el.closest('cr-segmented-control') || !!el.closest('cr-swipe-picker')
+    || !!el.closest('cr-tabs') || !!el.closest('.todo-row-grip');
 }
 
 /**

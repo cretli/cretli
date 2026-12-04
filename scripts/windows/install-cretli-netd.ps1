@@ -6,6 +6,7 @@
 #   .\install-cretli-netd.ps1 -User DOMAIN\name  trust another account (asks for confirmation)
 #   .\install-cretli-netd.ps1 -Reinstall         replace scripts, task and configuration
 #   .\install-cretli-netd.ps1 -Uninstall         remove the helper and the rules it created
+#   .\install-cretli-netd.ps1 -Pause             keep the window open at the end (used by the Cretli UI)
 #
 # What it does: copies the scripts and config.json to %ProgramData%\Cretli\netd
 # (writable only by Administrators and SYSTEM) and registers a Scheduled Task that
@@ -20,17 +21,49 @@ param(
     [int[]]$ExtraDeny = @(),
     [switch]$Reinstall,
     [switch]$Uninstall,
-    [switch]$Yes
+    [switch]$Yes,
+    [switch]$Pause
 )
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
 
+# Progress: every step is printed with a time stamp and also appended to
+# install-progress.log next to the script, so the Cretli UI (which cannot read this
+# window) can show the latest step while the installer runs.
+$script:StepStart = Get-Date
+$script:StepLog = Join-Path $PSScriptRoot 'install-progress.log'
+function Write-Step {
+    param([string]$Message, [string]$Color = 'Cyan')
+    $elapsed = [int]((Get-Date) - $script:StepStart).TotalSeconds
+    $line = '[{0}] (+{1}s) {2}' -f (Get-Date -Format 'HH:mm:ss'), $elapsed, $Message
+    Write-Host $line -ForegroundColor $Color
+    try { Add-Content -LiteralPath $script:StepLog -Value $line -Encoding UTF8 } catch { }
+}
+
+# With -Pause the elevated window stays open so the result can be read; a key press closes it earlier.
+function Wait-BeforeClose {
+    param([int]$Seconds)
+    if (-not $Pause) { return }
+    Write-Host "This window closes in $Seconds s (press any key to close now)." -ForegroundColor DarkGray
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    while ((Get-Date) -lt $deadline) {
+        try { if ([Console]::KeyAvailable) { return } } catch { Start-Sleep -Seconds $Seconds; return }
+        Start-Sleep -Milliseconds 200
+    }
+}
+
+try { $Host.UI.RawUI.WindowTitle = 'Cretli: Windows helper installer' } catch { }
+Write-Step 'Cretli Windows helper installer started.'
+
 # The UI runs this script in an elevated window whose output it cannot read, so the
 # reason of a failure is left next to the script for Cretli to report.
 trap {
     try { Set-Content -LiteralPath (Join-Path $PSScriptRoot 'install-error.log') -Value $_.Exception.Message -Encoding UTF8 } catch { }
-    Write-Host $_.Exception.Message -ForegroundColor Red
+    Write-Host ''
+    Write-Host "FAILED: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Step 'Failed.' 'Red'
+    Wait-BeforeClose 120
     exit 1
 }
 
@@ -97,6 +130,7 @@ function Remove-Task {
 }
 
 function Invoke-Uninstall {
+    Write-Step 'Reading the helper state and the objects it created...'
     $statePath = Join-Path $InstallDir 'state.json'
     $state = if (Test-Path $statePath) { Get-Content -Raw $statePath | ConvertFrom-Json } else { [pscustomobject]@{ rules = @() } }
     if ($null -eq $state.rules) { $state | Add-Member -NotePropertyName rules -NotePropertyValue @() -Force }
@@ -112,12 +146,16 @@ function Invoke-Uninstall {
             $observed += @{ listenAddress = $Matches[1]; listenPort = [int]$Matches[2]; connectAddress = $Matches[3]; connectPort = [int]$Matches[4] }
         }
     }
+    Write-Step 'Planning which rules and port proxies belong to the helper...'
     $plan = Get-NetdUninstallPlan -State $state -ObservedProxies $observed -ExistingRules $existing -ExistingHyperVRules $existingHyperV
+    Write-Step 'Removing the scheduled task...'
     Remove-Task
+    Write-Step 'Removing port proxies and firewall rules created by the helper...'
     # Only objects recorded in state.json that still match their record are removed.
     foreach ($port in $plan.proxyPorts) { & netsh.exe interface portproxy delete v4tov4 listenport=$port listenaddress=0.0.0.0 | Out-Null }
     foreach ($name in $plan.hyperV) { Remove-NetFirewallHyperVRule -Name $name -ErrorAction SilentlyContinue }
     foreach ($name in $plan.remove) { Remove-NetFirewallRule -Name $name }
+    Write-Step 'Deleting the install directory...'
     if (Test-Path $InstallDir) { Remove-Item -Recurse -Force $InstallDir }
     Write-Host "Removed the helper and $(@($plan.proxyPorts).Count + @($plan.remove).Count + @($plan.hyperV).Count) object(s) it created." -ForegroundColor Green
     if (@($plan.keep).Count) {
@@ -126,15 +164,18 @@ function Invoke-Uninstall {
     }
 }
 
+Write-Step 'Checking administrator rights...'
 Assert-Admin
 
-if ($Uninstall) { Invoke-Uninstall; return }
+if ($Uninstall) { Invoke-Uninstall; Write-Step 'Done.' 'Green'; Wait-BeforeClose 15; return }
 
+Write-Step 'Checking for an existing installation...'
 if ((Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) -and -not $Reinstall) {
     throw "The helper is already installed. Use -Reinstall to replace it or -Uninstall to remove it."
 }
 if ($MinPort -lt 1 -or $MaxPort -gt 65535 -or $MinPort -gt $MaxPort) { throw 'Invalid port range.' }
 
+Write-Step 'Resolving the user to trust...'
 if ($User) {
     $userSid = Resolve-UserSid $User
     $label = $User
@@ -145,17 +186,22 @@ if ($User) {
     Confirm-Action "Cretli will trust the signed-in user $label ($userSid) to open ports on this PC. Detected from the desktop session, not from the elevated account."
 }
 
+Write-Step 'Detecting the WSL distribution (wsl.exe --list; can take a few seconds if WSL is starting)...'
 if (-not $Distro) {
     $Distro = ((& wsl.exe --list --quiet) -join "`n" -replace "`0", '') -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 1
     if ($Distro) { $Distro = $Distro.Trim() }
 }
 if ($Distro -notmatch '^[A-Za-z0-9._-]{1,64}$') { throw 'Could not determine a valid WSL distribution name. Use -Distro.' }
 
-if ($Reinstall) { Remove-Task }
+Write-Step "Using distro '$Distro'."
+if ($Reinstall) { Write-Step 'Removing the previous scheduled task...'; Remove-Task }
+Write-Step "Creating $InstallDir with a restricted ACL..."
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Set-InstallDirAcl
 
+Write-Step 'Copying helper scripts...'
 foreach ($file in $Files) { Copy-Item -Force (Join-Path $PSScriptRoot $file) (Join-Path $InstallDir $file) }
+Write-Step 'Detecting the WSL networking mode and writing config.json...'
 $config = [ordered]@{
     v       = 1
     userSid = $userSid
@@ -168,6 +214,7 @@ $config | ConvertTo-Json -Depth 4 | Set-Content -Path (Join-Path $InstallDir 'co
 # Re-apply the ACL so files created above inherit the protected entries.
 Set-InstallDirAcl
 
+Write-Step 'Registering the scheduled task (runs as SYSTEM at startup and logon)...'
 $script = Join-Path $InstallDir 'cretli-netd.ps1'
 $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
     -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$script`""
@@ -176,8 +223,11 @@ $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccou
 $settings = New-ScheduledTaskSettingsSet -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) `
     -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -StartWhenAvailable
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $triggers -Principal $principal -Settings $settings | Out-Null
+Write-Step 'Starting the helper...'
 Start-ScheduledTask -TaskName $TaskName
 
 Write-Host "Installed to $InstallDir for $label ($($config.mode) mode, distro $Distro)." -ForegroundColor Green
 Write-Host 'Check it from a normal (non-elevated) PowerShell:'
 Write-Host "  powershell.exe -NoProfile -File `"$InstallDir\cretli-netctl.ps1`" -Op status"
+Write-Step 'Done. The helper is installed and started.' 'Green'
+Wait-BeforeClose 15

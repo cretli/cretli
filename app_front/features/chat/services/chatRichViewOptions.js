@@ -25,7 +25,13 @@ import {
   sendOpenCodeQuestionReply,
   sendQueueControl,
 } from './sdkHistoryQueue.js';
-import { canSteerSdkChat, consumePendingSdkSteer, rememberPendingSdkSteer } from './sdkPendingSteer.js';
+import {
+  canSteerSdkChat,
+  consumePendingSdkSteer,
+  hasPendingQueueSdkSteer,
+  rememberPendingSdkSteer,
+} from './sdkPendingSteer.js';
+import { crAlert } from '../../../lib/crDialogs.js';
 
 const QUEUE_STEER_ACK_TIMEOUT_MS = 8000;
 
@@ -67,6 +73,12 @@ export function buildChatRichViewOptions(chat) {
     onMoveQueueItem: (text, direction) => sendQueueControl(chat, 'queueMove', text, { direction }),
     onSteerQueueItem: (text) => {
       if (!canSteerSdkChat(chat) || !chat?.ws || chat.ws.readyState !== WebSocket.OPEN) return;
+      // A double tap (or a doubly bound listener) must not send a second steer: the server
+      // already took the prompt out of the queue and would answer "queued message was not found".
+      if (hasPendingQueueSdkSteer(chat, text)) {
+        console.debug('[sdk-steer] duplicate queue steer ignored (still awaiting ack)', { chatId: chat.id });
+        return;
+      }
       rememberPendingSdkSteer(chat, text, 'queue');
       sendQueueControl(chat, 'queueSteer', text);
       // A server without `queueSteer` (not restarted yet) ignores the frame: say so instead of staying silent.
@@ -123,14 +135,14 @@ export function buildChatRichViewOptions(chat) {
             clearDelegationIdempotencyKey(`${chat.id}:reply:${point.historySeq || point.createdAt || point.text.slice(0, 24)}`);
           }
           if (!res?.ok) {
-            alert(res?.error || t('chat.mailboxReplyFailed'));
+            void crAlert(res?.error || t('chat.mailboxReplyFailed'));
             return;
           }
           chat._sdkRichView?.appendMetaNotice?.(t('chat.mailboxReplySent', {
             parent: parent?.title || parentId || '—',
           }));
         } catch {
-          alert(t('chat.serverConnectionError'));
+          void crAlert(t('chat.serverConnectionError'));
         } finally {
           chat._mailboxReplyBusy = false;
         }
@@ -192,18 +204,18 @@ export function buildChatRichViewOptions(chat) {
           void syncSdkHistoryOnResume(chat, { reason: 'delegation_retry' }).catch(() => {});
           return;
         }
-        alert(res?.error || t('chat.delegationRetryFailed'));
+        void crAlert(res?.error || t('chat.delegationRetryFailed'));
       }).catch(() => {
-        alert(t('chat.serverConnectionError'));
+        void crAlert(t('chat.serverConnectionError'));
       });
     },
     onRetryMailbox: (messageId) => {
       if (!chat?.id || !messageId) return;
       void api.postChatMailboxRetry(chat.id, messageId).then((res) => {
         if (res?.ok) return;
-        alert(res?.error || t('chat.mailboxRetryFailed'));
+        void crAlert(res?.error || t('chat.mailboxRetryFailed'));
       }).catch(() => {
-        alert(t('chat.serverConnectionError'));
+        void crAlert(t('chat.serverConnectionError'));
       });
     },
   };

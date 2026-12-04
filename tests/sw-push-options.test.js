@@ -318,6 +318,7 @@ function createFakeIndexedDb(options = {}) {
     indexedDB: { open },
     transactionLog,
     failures,
+    setPreference(key, value) { databases.get('cretli-preferences').stores.get('kv').set(key, value); },
     readSeenEntries() {
       const database = databases.get(SEEN_DB_NAME);
       const store = database && database.stores.get(SEEN_STORE_NAME);
@@ -438,12 +439,12 @@ const crossingPayload = (eventId) => ({
     'the occurrence id is stored exactly once',
   );
   assert.equal(
-    fakeDb.transactionLog.length,
+    fakeDb.transactionLog.filter((entry) => entry.database === SEEN_DB_NAME).length,
     2,
     'each overlapping delivery opens exactly one transaction',
   );
   assert.deepEqual(
-    [...new Set(fakeDb.transactionLog.map((entry) => entry.mode))],
+    [...new Set(fakeDb.transactionLog.filter((entry) => entry.database === SEEN_DB_NAME).map((entry) => entry.mode))],
     ['readwrite'],
     'the claim is a readwrite transaction, never a separate read then write',
   );
@@ -508,3 +509,17 @@ const crossingPayload = (eventId) => ({
 }
 
 console.log('sw-push-options.test.js: ok');
+
+// Native ownership suppresses only events represented by the durable list.
+{
+  const fakeDb = createFakeIndexedDb();
+  const { dispatchPush, shown } = createPushHarness({ indexedDB: fakeDb.indexedDB });
+  await dispatchPush(crossingPayload('before-native'));
+  assert.equal(shown.length, 1);
+  fakeDb.setPreference('mobile-native-notifications', true);
+  await dispatchPush(crossingPayload('owned-native'));
+  await dispatchPush({ title: 'Finished', data: { type: 'agent-finished', eventId: 'native-finished' } });
+  assert.equal(shown.length, 1, 'native-owned occurrences never show a PWA duplicate');
+  await dispatchPush({ title: 'Decision', data: { type: 'decision-card', eventId: 'decision-only' } });
+  assert.equal(shown.length, 2, 'events without a durable native producer keep their existing transport');
+}

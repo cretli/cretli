@@ -156,6 +156,15 @@ export const CACHE_TTL_TABLE = Object.freeze({
     refreshOnHit: false,
     source: 'Mistral automatic caching; no documented idle TTL.',
   }),
+  antigravity: Object.freeze({
+    harness: 'antigravity',
+    provider: 'google',
+    ttlKnown: false,
+    defaultTtlMs: null,
+    extendedTtlMs: null,
+    refreshOnHit: true,
+    source: 'Antigravity reports cache hits per call, not entry expiry; implicit prompt cache retention has no documented fixed idle TTL.',
+  }),
   voice: Object.freeze({
     harness: 'voice',
     provider: 'openai',

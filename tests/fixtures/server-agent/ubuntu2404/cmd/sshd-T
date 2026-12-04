@@ -1,0 +1,11 @@
+port 22
+port 2222
+permitrootlogin without-password
+pubkeyauthentication yes
+passwordauthentication yes
+kbdinteractiveauthentication no
+authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2
+authorizedkeyscommand /usr/local/bin/fetch-keys %u
+authorizedkeyscommanduser nobody
+allowusers ubuntu alice
+trustedusercakeys none

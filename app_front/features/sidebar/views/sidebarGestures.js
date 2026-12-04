@@ -32,6 +32,7 @@ export function createSidebarGestures(ctx) {
     const el = getSearchInput();
     if (!el) return;
     el.addEventListener('input', () => {
+      if (document.body?.dataset.sidebarContent && document.body.dataset.sidebarContent !== 'chats') return;
       setSearchQuery(typeof el.value === 'string' ? el.value : '');
       forceRerender();
     });
@@ -52,6 +53,7 @@ export function createSidebarGestures(ctx) {
     if (!body) return;
     state.chatSwipeArchive = initSidebarChatSwipeArchive({
       body,
+      onSettled: () => afterSidebarGestureSettled(),
       isEnabled: () => !isSearchActive() && !state.workspaceDrag.isDragging() && !state.chatDrag?.isDragging?.(),
       isBlocked: (chatId) => ctx.isChatForkArchiveBlocked(chatId),
       onDelete: (chatId) => {
@@ -144,7 +146,8 @@ export function createSidebarGestures(ctx) {
 
   function initArchiveVirtualGestureGuard() {
     registerSidebarArchiveGestureGuard(() => {
-      const active = state.chatDrag.isDragging() || state.workspaceDrag.isDragging() || state.swipe.isSwiping();
+      const active = state.chatDrag.isDragging() || state.workspaceDrag.isDragging() || state.swipe.isSwiping()
+        || state.chatSwipeArchive?.isInteracting?.() === true;
       tickSidebarArchiveGestureFocusSnapshot(active);
       return active;
     });

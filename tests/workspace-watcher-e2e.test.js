@@ -43,6 +43,9 @@ import {
 } from '../lib/chat-run/mock-adapter.ts';
 import { probeChatRunLiveness } from '../lib/chat-run-service.js';
 import { removeIsolatedDataDir } from './helpers/isolated-data-dir.js';
+import { setWorkspaceWatcherStartsEnabled } from '../lib/workspace-watcher-runtime-control.js';
+import { blockNewStarts, unblockNewStarts } from '../lib/workspace-watcher-runtime.js';
+import { getWorkspaceWatcherView } from '../lib/workspace-watcher-control.js';
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-watcher-e2e-'));
 const T0 = Date.parse('2026-03-01T10:00:00.000Z');
@@ -535,6 +538,50 @@ runCase('E2E: an orphaned doing leaf is recovered and started exactly once', asy
   assert.equal(getTodoById(dataDir, cwd, orphan.id).execution.attemptId, claimed.execution.attemptId);
   assert.equal(getTodoById(dataDir, cwd, legacy.id).status, 'doing');
   assert.notEqual(getTodoById(dataDir, cwd, orphan.id).status, 'done', 'recovery never completes a todo');
+});
+
+runCase('E2E: a closed global start gate still ticks, records the owner and starts nothing', async () => {
+  startMockAdapters();
+  const dataDir = freshDataDir('e2e-gate-closed');
+  const cwd = makeWorkspace('e2e-gate-closed');
+  setAutopilot(cwd, dataDir);
+  addReadyTodo(dataDir, cwd, 'held by the gate');
+  assert.deepEqual(blockNewStarts({ dataDir }), { owned: true });
+  try {
+    const pass = await autopilot(dataDir, T0, 'e2e-gate');
+    assert.equal(pass.started, 0, 'no cycle starts while the gate is closed');
+    assert.equal((pass.errors || []).length, 0, JSON.stringify(pass.errors || []));
+    let row = getWorkspaceWatcher(cwd, { dataDir });
+    assert.equal(row.lastTickAt, new Date(T0).toISOString(), 'the tick still refreshes lastTickAt');
+    const last = row.decisions.at(-1);
+    assert.equal(last.kind, 'wait_active');
+    assert.equal(last.reason, 'global_starts_disabled:post_integrate_restart');
+    const count = row.decisions.length;
+    // A second pass refreshes the heartbeat and dedupes the identical decision.
+    await autopilot(dataDir, T0 + 1000, 'e2e-gate');
+    row = getWorkspaceWatcher(cwd, { dataDir });
+    assert.equal(row.decisions.length, count, 'the gate decision is deduped');
+    assert.equal(getMockChatRunStartCount(), 0);
+    const view = await getWorkspaceWatcherView({ dataDir, workspaceFolder: cwd, now: T0 + 2000 });
+    assert.equal(view.schedule.allowed, false);
+    assert.equal(view.schedule.due, false);
+    assert.equal(view.schedule.blockedKind, 'global_starts_disabled');
+    assert.equal(view.schedule.blockedReason, 'global_starts_disabled:post_integrate_restart');
+    assert.equal(view.schedule.globalStartGate.owner, 'post_integrate_restart');
+    assert.ok(view.schedule.globalStartGate.drainAgeMs >= 0);
+  } finally {
+    unblockNewStarts({ dataDir });
+  }
+  // An operator block names the operator.
+  setWorkspaceWatcherStartsEnabled({ dataDir, startsEnabled: false });
+  await autopilot(dataDir, T0 + 60_000, 'e2e-gate');
+  assert.equal(getWorkspaceWatcher(cwd, { dataDir }).decisions.at(-1).reason, 'global_starts_disabled:operator');
+  setWorkspaceWatcherStartsEnabled({ dataDir, startsEnabled: true });
+  const reopened = await autopilot(dataDir, T0 + 120_000, 'e2e-gate');
+  assert.equal(reopened.started, 1, `reopened gate starts the held todo: ${JSON.stringify(reopened.errors || [])}`);
+  const view = await getWorkspaceWatcherView({ dataDir, workspaceFolder: cwd, now: T0 + 121_000 });
+  assert.equal(view.schedule.globalStartGate.allowed, true);
+  assert.notEqual(view.schedule.blockedKind, 'global_starts_disabled');
 });
 
 for (const run of cases) {

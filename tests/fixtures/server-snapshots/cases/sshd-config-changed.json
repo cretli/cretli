@@ -1,0 +1,17 @@
+{
+  "description": "sshdConfigHash changed without openssh upgrade → high",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "sshd.sshdConfigHash",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "fires": [
+    "sshd-config-changed"
+  ],
+  "severity": {
+    "sshd-config-changed": "high"
+  }
+}

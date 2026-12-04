@@ -48,8 +48,8 @@ class CrInitiativesPanel extends LitElement {
     .chip[data-kind='hypothesis'] { border-color:var(--cr-accent); color:var(--cr-accent); border-style:dashed; }
     .chip[data-kind='unknown'] { color:var(--cr-text-muted); border-style:dotted; }
     .chip[data-warn] { border-color:var(--cr-error); color:var(--cr-error); }
-    button, select, input, textarea { font:inherit; color:var(--cr-text); box-sizing:border-box; max-width:100%; }
-    button { min-height:var(--cr-control-height); min-width:2.5rem; border:1px solid var(--cr-border-strong); border-radius:var(--cr-radius-sm); background:var(--cr-bg); padding:var(--cr-space-1) var(--cr-space-3); cursor:pointer; }
+    button:not([data-segment-option]), select, input, textarea { font:inherit; color:var(--cr-text); box-sizing:border-box; max-width:100%; }
+    button:not([data-segment-option]) { min-height:var(--cr-control-height); min-width:2.5rem; border:1px solid var(--cr-border-strong); border-radius:var(--cr-radius-sm); background:var(--cr-bg); padding:var(--cr-space-1) var(--cr-space-3); cursor:pointer; }
     button.primary { background:var(--cr-primary); border-color:var(--cr-primary); }
     button.link { border:0; background:none; padding:0; text-align:left; color:var(--cr-accent); }
     button:disabled { opacity:.55; cursor:default; }
@@ -58,10 +58,11 @@ class CrInitiativesPanel extends LitElement {
     input[type='text'], input[type='date'], input:not([type]) { width:100%; }
     select:hover, input:hover, textarea:hover { border-color:var(--cr-field-border-hover); }
     select:focus, input:focus, textarea:focus { border-color:var(--cr-field-focus-border); }
-    button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline:2px solid var(--cr-accent); outline-offset:2px; }
+    button:not([data-segment-option]):focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:not([data-segment-option]):focus-visible { outline:2px solid var(--cr-accent); outline-offset:2px; }
     label { display:block; margin-bottom:var(--cr-space-2); font-size:var(--cr-font-size-sm); }
     label > span { display:block; color:var(--cr-text-muted); margin-bottom:var(--cr-space-1); }
     .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(9rem, 1fr)); gap:var(--cr-space-2); }
+    .view-switch { margin-bottom:var(--cr-space-3); }
     .tabs { display:flex; gap:var(--cr-space-1); overflow-x:auto; border-bottom:1px solid var(--cr-border-strong); margin-bottom:var(--cr-space-3); }
     .tabs button { border:0; border-bottom:2px solid transparent; border-radius:0; background:none; }
     .tabs button[aria-selected='true'] { border-bottom-color:var(--cr-accent); }
@@ -490,8 +491,8 @@ class CrInitiativesPanel extends LitElement {
           <button class="primary" @click=${() => this.open('new')}>${t('plans.new')}</button></div></div>
       ${this.renderBanner()}
       ${this.truncated ? html`<p class="hint">${t('plans.truncated')}</p>` : nothing}
-      <div class="tabs" role="group" aria-label=${t('plans.map.viewLabel')}>
-        ${['list', 'map'].map((m) => html`<button aria-pressed=${this.mode === m} @click=${() => { this.mode = m; }}>${t(`plans.map.view.${m}`)}</button>`)}</div>
+      <cr-segmented-control class="view-switch" .value=${this.mode} aria-label=${t('plans.map.viewLabel')} @cr-segmented-change=${(event) => { this.mode = event.detail.value; }}>
+        ${['list', 'map'].map((m) => html`<button type="button" data-segment-option value=${m}>${t(`plans.map.view.${m}`)}</button>`)}</cr-segmented-control>
       ${this.mode === 'map' ? this.renderMap() : this.renderGroups(groups)}`;
   }
 

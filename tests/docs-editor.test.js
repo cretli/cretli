@@ -16,6 +16,7 @@ globalThis.__docsControllerDeps = { conflictKind, reviewedSave, directoryTree, c
 const prelude = `const { conflictKind, reviewedSave, directoryTree, completedRenameSteps, linkKindKey, skippedReasonKey, translate: t } = globalThis.__docsControllerDeps;
 const LitElement = class { disconnectedCallback() {} };
 const html = (strings, ...values) => ({ strings, values }); const nothing = undefined;
+const repeat = (items, _key, render) => [...items].map(render);
 const renderDocMarkdown = () => [];
 const customElements = { get: () => true }; const createDocsApi = () => ({});`;
 const { CrDocsPanel } = await import(`data:text/javascript;base64,${Buffer.from(prelude + source).toString('base64')}`);
@@ -180,7 +181,7 @@ test('R1A1-F7: status live region persists when empty and the selected tree note
   panel.note = base;
   assert.equal(panel.noteButton(base, true).values[0], 'page');
   assert.equal(panel.noteButton({ path: 'b.md' }, true).values[0], undefined);
-  assert.equal(panel.noteButton(base).values[0], undefined);
+  assert.doesNotMatch(panel.noteButton(base).strings.join(''), /aria-current/);
 });
 
 test('N1: workspace switches and reopening restore each dirty draft and detect disk conflicts', async () => {

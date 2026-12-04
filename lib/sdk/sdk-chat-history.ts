@@ -96,6 +96,26 @@ export function formatSdkAgentMessagesToBuffer(rows: Array<{ type?: string; mess
   return parts.join('');
 }
 
+const ATTACHMENT_MARKER_LINE_RE = /^\[(?:Screenshot|Video|File):\s*[^\]\n]+\]$/i;
+
+/**
+ * Absorbs standalone attachment marker lines (`[Screenshot: ...]`, `[Video: ...]`,
+ * `[File: ...]`) that immediately follow a user prompt line in a plain buffer so they
+ * stay attached to the user turn instead of becoming a phantom assistant reply.
+ */
+function consumeFollowingAttachmentMarkers(s: string, start: number, userText: string): { text: string; nextIndex: number } {
+  let text = userText;
+  let idx = start;
+  while (idx < s.length) {
+    const nextNl = s.indexOf('\n', idx);
+    const line = (nextNl === -1 ? s.slice(idx) : s.slice(idx, nextNl)).trim();
+    if (!ATTACHMENT_MARKER_LINE_RE.test(line)) break;
+    text = text ? `${text}\n${line}` : line;
+    idx = nextNl === -1 ? s.length : nextNl + 1;
+  }
+  return { text, nextIndex: idx };
+}
+
 /**
  * Recovers the user/assistant turn order from the buffer produced by
  * {@link formatSdkAgentMessagesToBuffer} (without the collapsible "history" frame).
@@ -114,19 +134,22 @@ export function splitSdkFormattedConversation(plain: string): Array<{ role: 'use
 
     if (s.slice(i, i + 2) === '> ') {
       const nl = s.indexOf('\n', i + 2);
-      const userText =
-        nl === -1 ? s.slice(i + 2) : s.slice(i + 2, nl);
-      segments.push({ role: 'user', text: userText.trimEnd() });
-      i = nl === -1 ? s.length : nl + 1;
+      const head = (nl === -1 ? s.slice(i + 2) : s.slice(i + 2, nl)).trimEnd();
+      const afterHead = nl === -1 ? s.length : nl + 1;
+      const merged = consumeFollowingAttachmentMarkers(s, afterHead, head);
+      segments.push({ role: 'user', text: merged.text });
+      i = merged.nextIndex;
       continue;
     }
 
     if (s.slice(i, i + 7) === '[user] ') {
       const restStart = i + 7;
       const nl = s.indexOf('\n', restStart);
-      const userText = nl === -1 ? s.slice(restStart) : s.slice(restStart, nl);
-      segments.push({ role: 'user', text: userText.trimEnd() });
-      i = nl === -1 ? s.length : nl + 1;
+      const head = (nl === -1 ? s.slice(restStart) : s.slice(restStart, nl)).trimEnd();
+      const afterHead = nl === -1 ? s.length : nl + 1;
+      const merged = consumeFollowingAttachmentMarkers(s, afterHead, head);
+      segments.push({ role: 'user', text: merged.text });
+      i = merged.nextIndex;
       continue;
     }
 

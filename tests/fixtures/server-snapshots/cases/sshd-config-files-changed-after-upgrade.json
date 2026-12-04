@@ -1,0 +1,22 @@
+{
+  "description": "v6: sshdConfigFilesHash changed after openssh upgrade → medium",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "sshd.sshdConfigFilesHash",
+      "value": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "op": "set",
+      "path": "opensshServerVersion",
+      "value": "1:9.2p1-2+deb12u4"
+    }
+  ],
+  "fires": [
+    "sshd-config-files-changed"
+  ],
+  "severity": {
+    "sshd-config-files-changed": "medium"
+  }
+}

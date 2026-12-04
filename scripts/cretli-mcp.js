@@ -10,6 +10,7 @@
  *   CRETLI_MCP_MODE         plan | ask (writes blocked) or agent
  *   CRETLI_INSECURE_TLS     Set to 0 to enforce TLS verification
  *   CRETLI_MCP_DEFER_TOOLS  Set to 1 to mark non-core tools as deferred
+ *   CRETLI_MCP_TOOL_BUDGET_BYTES  Cap total tools/list schema bytes and expose cretli_mcp_search/cretli_mcp_call for overflow
  */
 
 import process from 'node:process';
@@ -18,6 +19,13 @@ import { CretliApiClient } from '../lib/remote-api-client.js';
 import { mcpTextResult } from '../lib/mcp/builtin/result.js';
 import { listenMcpStdio, writeMcpStdioMessage } from '../lib/mcp/mcp-stdio-framing.js';
 import { markDeferredMcpTools } from '../lib/mcp/mcp-deferred-tools.js';
+import {
+  applyMcpToolBudget,
+  MCP_CALL_TOOL_NAME,
+  MCP_SEARCH_TOOL_NAME,
+  resolveMcpCatalogToolName,
+  searchMcpCatalog,
+} from '../lib/mcp/mcp-budget-tools.js';
 import { createBridgeCatalogLoader } from '../lib/mcp/mcp-bridge-catalog.js';
 
 const SERVER_INFO = { name: 'cretli', version: '0.1.0' };
@@ -39,6 +47,17 @@ export function mapBridgeToolResult(res) {
   return mcpTextResult(res?.output || res?.error || '', res?.ok === false);
 }
 
+/**
+ * API client used by the MCP handler. In `--bridge` mode `main()` attaches
+ * `listBridgeTools`/`callBridgeTool` to proxy the server catalog; without them
+ * the handler falls back to the local builtin tool catalog.
+ *
+ * @typedef {CretliApiClient & {
+ *   listBridgeTools?: () => Promise<Record<string, any>[]>,
+ *   callBridgeTool?: (name: string, args: Record<string, any>) => Promise<Record<string, any>>,
+ * }} CretliMcpClient
+ */
+
 function sessionFromEnv() {
   return {
     chatId: String(process.env.CRETLI_MCP_CHAT_ID || '').trim(),
@@ -53,8 +72,8 @@ function sessionFromEnv() {
  * Handle a single JSON-RPC message. Returns a response object, or null for
  * notifications (which must not produce output).
  *
- * @param {CretliApiClient} client
- * @param {object & { deferTools?: boolean }} [session]
+ * @param {CretliMcpClient} client
+ * @param {object & { deferTools?: boolean, toolBudgetBytes?: number | string }} [session]
  */
 export function createMcpHandler(client, session = {}) {
   // The local tool catalog (hundreds of modules) is only needed in standalone
@@ -82,6 +101,24 @@ export function createMcpHandler(client, session = {}) {
 
   /** @type {Promise<object[]> | null} */
   let prefetchedTools = null;
+  /** @type {Record<string, any>[] | null} */
+  let lastFullCatalog = null;
+
+  const readToolBudgetBytes = () => {
+    const raw = session.toolBudgetBytes ?? process.env.CRETLI_MCP_TOOL_BUDGET_BYTES;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 0;
+  };
+
+  const loadFullCatalog = async () => {
+    const prefetched = prefetchedTools;
+    prefetchedTools = null;
+    const tools = typeof client.listBridgeTools === 'function'
+      ? await (prefetched ? prefetched.catch(() => client.listBridgeTools()) : client.listBridgeTools())
+      : (await loadBuiltin()).listCretliMcpToolDefs();
+    lastFullCatalog = Array.isArray(tools) ? tools : [];
+    return lastFullCatalog;
+  };
 
   return async function handleMessage(message) {
     if (!message || typeof message !== 'object') return null;
@@ -112,26 +149,53 @@ export function createMcpHandler(client, session = {}) {
         return { jsonrpc: '2.0', id, result: {} };
       }
       if (message.method === 'tools/list') {
-        const prefetched = prefetchedTools;
-        prefetchedTools = null;
-        const tools = typeof client.listBridgeTools === 'function'
-          ? await (prefetched ? prefetched.catch(() => client.listBridgeTools()) : client.listBridgeTools())
-          : (await loadBuiltin()).listCretliMcpToolDefs();
+        const tools = await loadFullCatalog();
+        const budgetBytes = readToolBudgetBytes();
         const deferTools = session.deferTools === true
           || String(process.env.CRETLI_MCP_DEFER_TOOLS || '').trim() === '1';
-        return { jsonrpc: '2.0', id, result: { tools: deferTools ? markDeferredMcpTools(tools) : tools } };
+        let exposed = deferTools ? markDeferredMcpTools(tools) : tools;
+        if (budgetBytes > 0) {
+          exposed = applyMcpToolBudget(exposed, budgetBytes).tools;
+        }
+        return { jsonrpc: '2.0', id, result: { tools: exposed } };
       }
       if (message.method === 'tools/call') {
         const name = String(message.params?.name || '');
+        const toolArgs = message.params?.arguments || {};
+        if (name === MCP_SEARCH_TOOL_NAME) {
+          const catalog = lastFullCatalog || await loadFullCatalog();
+          const result = searchMcpCatalog(catalog, toolArgs);
+          return { jsonrpc: '2.0', id, result: mcpTextResult(JSON.stringify(result, null, 2), false) };
+        }
+        if (name === MCP_CALL_TOOL_NAME) {
+          const catalog = lastFullCatalog || await loadFullCatalog();
+          const resolved = resolveMcpCatalogToolName(catalog, toolArgs?.name);
+          if (resolved.ok === false) {
+            return { jsonrpc: '2.0', id, result: mcpTextResult(resolved.error, true) };
+          }
+          const targetArgs = toolArgs?.arguments && typeof toolArgs.arguments === 'object' && !Array.isArray(toolArgs.arguments)
+            ? toolArgs.arguments
+            : {};
+          if (typeof client.callBridgeTool === 'function') {
+            const result = await client.callBridgeTool(resolved.name, targetArgs);
+            return { jsonrpc: '2.0', id, result };
+          }
+          const handler = (await getHandlers())[resolved.name];
+          if (!handler) {
+            return errorResponse(id, -32602, `Unknown tool: ${resolved.name}`);
+          }
+          const result = await handler(targetArgs);
+          return { jsonrpc: '2.0', id, result };
+        }
         if (typeof client.callBridgeTool === 'function') {
-          const result = await client.callBridgeTool(name, message.params?.arguments || {});
+          const result = await client.callBridgeTool(name, toolArgs);
           return { jsonrpc: '2.0', id, result };
         }
         const handler = (await getHandlers())[name];
         if (!handler) {
           return errorResponse(id, -32602, `Unknown tool: ${name}`);
         }
-        const result = await handler(message.params?.arguments || {});
+        const result = await handler(toolArgs);
         return { jsonrpc: '2.0', id, result };
       }
       return errorResponse(id, -32601, `Method not found: ${message.method}`);
@@ -152,6 +216,7 @@ export function createMcpHandler(client, session = {}) {
 async function main() {
   const token = String(process.env.CRETLI_MCP_TOKEN || '').trim();
   const isBridge = process.argv.includes('--bridge') || Boolean(token);
+  /** @type {CretliMcpClient} */
   const client = new CretliApiClient({
     baseUrl: process.env.CRETLI_URL,
     password: process.env.CRETLI_CLI_PASSWORD || process.env.CRETLI_PASSWORD || '',
@@ -183,7 +248,7 @@ async function main() {
     if (newline) process.stdout.write(`${JSON.stringify(response)}\n`);
     else writeMcpStdioMessage(process.stdout, response);
   };
-  listenMcpStdio(process.stdin, (message) => {
+  listenMcpStdio(process.stdin, (/** @type {Record<string, any>} */ message) => {
     const inFlight = handleMessage(message)
       .then((response) => writeResponse(response))
       .catch((err) => {

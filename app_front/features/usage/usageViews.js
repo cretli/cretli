@@ -85,7 +85,11 @@ export function wireUsageViewTabs(onSelect) {
   if (!root) return;
   const tabs = /** @type {HTMLElement[]} */ ([...root.querySelectorAll('[data-usage-view-tab]')]);
   for (const tab of tabs) {
-    tab.addEventListener('click', () => onSelect(normalizeUsageView(tab.getAttribute('data-usage-view-tab'))));
+    tab.addEventListener('click', () => {
+      // On a phone the last tabs sit past the edge of the scrolling tab bar.
+      tab.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      onSelect(normalizeUsageView(tab.getAttribute('data-usage-view-tab')));
+    });
     tab.addEventListener('keydown', (/** @type {KeyboardEvent} */ event) => {
       const index = tabs.indexOf(tab);
       let next = -1;

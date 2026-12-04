@@ -1,8 +1,9 @@
-/** Lit templates for the file preview: numbered code, unified diff, markdown. */
+/** Lit templates for the file preview: code, diff, markdown, structured data and media. */
 import { html } from 'lit';
 import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { t } from '../../../i18n/index.js';
 import { renderMarkdownHtml } from '../../../lib/render-markdown.js';
+import '../../../lib/filePreview/cr-file-preview.js';
 import { highlightToLines, markdownRenderer } from '../services/highlight.js';
 
 const NBSP = ' ';
@@ -10,6 +11,29 @@ const NBSP = ' ';
 /** Plain message (loading / error) shown in the preview pane. */
 export function previewMessageView(text) {
   return html`${text}`;
+}
+
+export function mediaView(media, filePath, onError) {
+  return html`<div class="files-preview-media">
+    <div class="files-preview-media-stage ${media.type === 'pdf' ? 'files-preview-media-stage--pdf' : ''}">
+      ${media.failed ? html`<p role="status">${t('files.mediaPreviewError')}</p>`
+        : media.type === 'pdf'
+          ? html`<iframe class="files-preview-pdf-frame" src=${media.url} title=${filePath} @error=${onError}></iframe>`
+          : media.type === 'image'
+            ? html`<img src=${media.url} alt=${filePath} @error=${onError}>`
+            : media.type === 'video'
+              ? html`<video src=${media.url} controls playsinline preload="metadata" aria-label=${filePath} @error=${onError}></video>`
+              : html`<audio src=${media.url} controls preload="metadata" aria-label=${filePath} @error=${onError}></audio>`}
+    </div>
+    <div class="files-preview-media-actions">
+      <a href=${media.url} target="_blank" rel="noopener noreferrer">${t('files.openMedia')}</a>
+      <a href=${media.downloadUrl} download>${t('files.downloadMedia')}</a>
+    </div>
+  </div>`;
+}
+
+export function structuredView(content, filePath) {
+  return html`<cr-file-preview .filePath=${filePath} .content=${content || ''} .compact=${true}></cr-file-preview>`;
 }
 
 export function codeView(content, filePath) {
@@ -70,4 +94,3 @@ export function diffView(diff) {
   });
   return html`<code class="files-diff-code">${rows}</code>`;
 }
-

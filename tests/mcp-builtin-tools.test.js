@@ -239,6 +239,12 @@ assert.match(prepareNoWorktree.content[0].text, /no_worktree/);
     assert.equal(hinted.isError, true);
     assert.match(hinted.content[0].text, hint);
   }
+  // A prepare refused under a running Watcher cycle explains that the server integrates after PASS.
+  client.recordTodoIntegration = async () => ({ ok: false, reason: 'busy', detail: 'watcher_cycle_active: cycle 12345678 is still working on abcdef12 in this worktree' });
+  const cycleActive = await handlersA.todo_integration({ todo_id: todoId, action: 'confirm', expected_updated_at: updatedAt });
+  assert.equal(cycleActive.isError, true);
+  assert.match(cycleActive.content[0].text, /watcher_cycle_active/);
+  assert.match(cycleActive.content[0].text, /the server records and integrates the worktree result itself/);
   client.recordTodoIntegration = async () => ({ ok: false, reason: 'busy' });
   const unknown = await handlersA.todo_integration({ todo_id: todoId, action: 'confirm', expected_updated_at: updatedAt });
   client.recordTodoIntegration = originalRecordTodoIntegration;
@@ -299,6 +305,19 @@ assert.equal(watchUpdate.structuredContent.watcher.mode, 'observe');
 const setByOrchestrator = await handlersA.watcher_set({ mode: 'observe', policy: { maxParallel: 1 } });
 assert.equal(setByOrchestrator.isError, false);
 assert.equal(setByOrchestrator.structuredContent.watcher.mode, 'observe');
+
+// Operator-only integration keys: an agent orchestrator may still set the commit format.
+const commandByAgent = await handlersA.watcher_update({ policy: { integration: { postIntegrateCommand: ['npm', 'run', 'x'] } } });
+assert.equal(commandByAgent.isError, true);
+assert.match(commandByAgent.content[0].text, /OUT_OF_SCOPE/);
+for (const integration of [{ generatedPaths: ['types'] }, { changelog: { target: 'README.md' } }, { changelog: { fragmentsDir: 'lib' } }]) {
+  const operatorOnly = await handlersA.watcher_update({ policy: { integration } });
+  assert.equal(operatorOnly.isError, true);
+  assert.match(operatorOnly.content[0].text, /OUT_OF_SCOPE/);
+}
+const formatByAgent = await handlersA.watcher_update({ policy: { integration: { commitMessage: { template: '{type}: {title}' } } } });
+assert.equal(formatByAgent.isError, false);
+assert.equal(formatByAgent.structuredContent.watcher.policy.integration.commitMessage.template, '{type}: {title}');
 
 const foreignWatcherHandlers = createCretliMcpToolHandlers(client, {
   chatId: chatB.id,

@@ -129,14 +129,21 @@ export function onRowMainPointerDown(event) {
   const row = event.currentTarget instanceof Element ? event.currentTarget.closest('.todo-row') : null;
   const id = String(row?.dataset.id || '');
   const item = findItem(id);
-  if (!id || !item || !isBatchSelectableItem(item)) return;
+  if (!id || !item) return;
   cancelBatchLongPress();
   S.batchLongPressPointerId = event.pointerId;
   S.batchLongPressStart = { x: event.clientX, y: event.clientY };
   S.batchLongPressTimer = setTimeout(() => {
     S.batchLongPressTimer = 0;
     const still = findItem(id);
-    if (!still || !isBatchSelectableItem(still)) return;
+    if (!still) return;
+    if (!isBatchSelectableItem(still)) {
+      // Holding a row that cannot be selected explains why instead of doing nothing;
+      // the row then stays closed like after a successful long-press.
+      setStatus(batchReasonText(still?.batchEligibility?.reason || 'not_eligible', 'skip'), true);
+      S.suppressRowOpenAfterLongPress = true;
+      return;
+    }
     enterBatchSelectionMode();
     if (!todoList.batchSelected.get().has(id)) {
       todoList.setBatchChecked(id, true);

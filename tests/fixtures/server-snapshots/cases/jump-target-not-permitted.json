@@ -1,0 +1,25 @@
+{
+  "description": "v5: jump-target-not-permitted breaks an unreachable streak",
+  "previous": [],
+  "current": [],
+  "collectorHistory": [
+    {
+      "result": "timeout"
+    },
+    {
+      "result": "jump-target-not-permitted"
+    },
+    {
+      "result": "timeout"
+    },
+    {
+      "result": "timeout"
+    }
+  ],
+  "fires": [],
+  "notFires": [
+    "host-unreachable",
+    "audit-package-outdated"
+  ],
+  "exact": []
+}

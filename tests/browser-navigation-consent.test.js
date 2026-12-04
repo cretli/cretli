@@ -304,3 +304,119 @@ test('always allow persists under the Browser session workspace key', async () =
     configureBrowserAgentRuntime(null);
   }
 });
+
+const SELF = 'https://127.0.0.1:4001';
+
+test('self-origin prompt: once grants the chat, allow turns on allowSelfOrigin, nothing else widens', async () => {
+  const selfPersisted = [];
+  const { reg, persisted } = registry({ persistSelfOrigin: (key) => selfPersisted.push(key) });
+  // Loopback is never eligible for a plain allowlist prompt.
+  assert.equal(await reg.request({ chatId: 'c1', workspaceKey: '/ws', origin: SELF }), 'deny');
+  const once = reg.request({ chatId: 'c1', workspaceKey: '/ws', origin: SELF, scope: 'self' });
+  const [prompt] = reg.list('c1');
+  assert.equal(prompt.scope, 'self');
+  reg.resolve(prompt.id, 'once');
+  assert.equal(await once, 'once');
+  assert.equal(reg.hasSelfGrant('c1'), true);
+  assert.equal(reg.hasSelfGrant('c2'), false);
+  assert.equal(reg.hasOnceGrant('c1', SELF), false);
+  assert.deepEqual(reg.onceOrigins('c1'), []);
+  // Another self origin (localhost alias) reuses the chat grant.
+  assert.equal(await reg.request({ chatId: 'c1', workspaceKey: '/ws', origin: 'http://localhost:4001', scope: 'self' }), 'once');
+  reg.clearChat('c1');
+  assert.equal(reg.hasSelfGrant('c1'), false);
+
+  const always = reg.request({ chatId: 'c2', workspaceKey: '/ws2', origin: SELF, scope: 'self' });
+  reg.resolve(reg.list('c2')[0].id, 'allow');
+  assert.equal(await always, 'allow');
+  assert.deepEqual(selfPersisted, ['/ws2']);
+  assert.deepEqual(persisted, []);
+});
+
+test('self-origin prompt is refused when the server cannot persist the opt-in', async () => {
+  const { reg } = registry();
+  assert.equal(await reg.request({ chatId: 'c1', workspaceKey: '/ws', origin: SELF, scope: 'self' }), 'deny');
+  assert.deepEqual(reg.list('c1'), []);
+});
+
+test('manager honours a self grant only for its chat and only with WebSocket routing', async () => {
+  const { reg } = registry({ persistSelfOrigin: () => {} });
+  const manager = new BrowserSessionManager({
+    consent: reg,
+    selfOrigins: [SELF],
+    resolvePolicy: () => ({ allowedOrigins: [], blockedPorts: [], unblockedPorts: [] }),
+    lookup: async () => [{ address: '93.184.216.34' }],
+  });
+  const routed = { chatId: 'c1', workspaceKey: '/ws', dnsPins: new Map(), webSocketRouted: true };
+  assert.equal((await manager.evaluateRequestPolicy(routed, `${SELF}/`)).code, 'self-origin');
+  const answer = reg.request({ chatId: 'c1', workspaceKey: '/ws', origin: SELF, scope: 'self' });
+  reg.resolve(reg.list('c1')[0].id, 'once');
+  await answer;
+  assert.equal((await manager.evaluateRequestPolicy(routed, `${SELF}/`)).allowed, true);
+  assert.equal((await manager.evaluateRequestPolicy({ ...routed, chatId: 'c2', dnsPins: new Map() }, `${SELF}/`)).allowed, false);
+  assert.equal((await manager.evaluateRequestPolicy({ ...routed, webSocketRouted: false, dnsPins: new Map() }, `${SELF}/`)).allowed, false);
+  // The grant does not open other loopback ports.
+  assert.equal((await manager.evaluateRequestPolicy(routed, 'http://127.0.0.1:5999/')).allowed, false);
+});
+
+test('browser_navigate to Cretli itself raises a self prompt and retries after once', async () => {
+  const ws = new EventEmitter();
+  ws.readyState = 1;
+  ws.send = () => {};
+  subscribeChatHistoryUpdates('c1', ws);
+  const { reg } = registry({ persistSelfOrigin: () => {} });
+  const calls = [];
+  const session = { id: 's1', ownerSessionId: 'o', chatId: 'c1', workspaceKey: '/ws', activeTabId: 't1', tabs: new Map([['t1', { id: 't1' }]]) };
+  const manager = {
+    requireSession: () => session,
+    requireTab: () => ({ session, tab: session.tabs.get('t1') }),
+    async navigate(_s, _t, url) {
+      calls.push(url);
+      if (!reg.hasSelfGrant('c1')) {
+        const err = new BrowserError('navigation-blocked', 'Navigation blocked: own origin', 403);
+        err.policyCode = 'self-origin';
+        err.origin = new URL(url).origin;
+        throw err;
+      }
+      return { url };
+    },
+  };
+  configureBrowserAgentRuntime({ manager, consent: reg });
+  try {
+    const call = navigateTool(manager).execute({ browserSessionId: 's1', browserTabId: 't1', url: `${SELF}/`, confirm: true });
+    await new Promise((resolve) => setImmediate(resolve));
+    const [prompt] = reg.list('c1');
+    assert.equal(prompt.scope, 'self');
+    reg.resolve(prompt.id, 'once');
+    assert.deepEqual((await call).state, { url: `${SELF}/` });
+    assert.equal(calls.length, 2);
+  } finally {
+    configureBrowserAgentRuntime(null);
+    unsubscribeChatHistoryUpdates('c1', ws);
+  }
+});
+
+test('self-origin block without a chat client explains how to unlock it', async () => {
+  const { reg } = registry({ persistSelfOrigin: () => {} });
+  const session = { id: 's1', ownerSessionId: 'o', chatId: 'c1', activeTabId: 't1', tabs: new Map([['t1', { id: 't1' }]]) };
+  const manager = {
+    requireSession: () => session,
+    requireTab: () => ({ session, tab: session.tabs.get('t1') }),
+    async navigate() {
+      const err = new BrowserError('navigation-blocked', 'Navigation blocked', 403);
+      err.policyCode = 'self-origin';
+      err.origin = SELF;
+      throw err;
+    },
+  };
+  configureBrowserAgentRuntime({ manager, consent: reg });
+  try {
+    await assert.rejects(
+      navigateTool(manager).execute({ browserSessionId: 's1', browserTabId: 't1', url: `${SELF}/` }),
+      (err) => err.code === 'navigation-blocked' && /Cretli's own UI/.test(err.message) && /allow card/.test(err.message),
+    );
+    assert.deepEqual(reg.list('c1'), []);
+  } finally {
+    configureBrowserAgentRuntime(null);
+  }
+});

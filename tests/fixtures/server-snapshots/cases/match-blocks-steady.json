@@ -1,0 +1,23 @@
+{
+  "description": "matchBlocks true in both snapshots: only the medium state rule",
+  "previous": [
+    {
+      "op": "set",
+      "path": "sshd.matchBlocks",
+      "value": true
+    }
+  ],
+  "current": [
+    {
+      "op": "set",
+      "path": "sshd.matchBlocks",
+      "value": true
+    }
+  ],
+  "fires": [
+    "match-blocks"
+  ],
+  "notFires": [
+    "match-blocks-appeared"
+  ]
+}

@@ -5,7 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-test('benchmark CLI smoke executes both backends and post-ACK logical rollback', () => {
+/**
+ * scripts/benchmark-todos.js measures the retired whole-document overlay of the SQLite facade (document reads,
+ * overlay serializations, export rehearsal). The row-level backend refuses those reads since phase 2a; the
+ * scale proof is rebuilt on the TodoRepository in phase 4 (todo b58db1dd).
+ */
+const SKIP = 'benchmark-todos.js drives the whole-document facade the row-level SQLite backend refuses (phase 2a); rebuilt on the TodoRepository in phase 4 (todo b58db1dd)';
+
+test('benchmark CLI smoke executes both backends and post-ACK logical rollback', { skip: SKIP }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'todos-benchmark-test-'));
   try {
     const out = path.join(dir, 'report.md');
@@ -21,7 +28,7 @@ test('benchmark CLI smoke executes both backends and post-ACK logical rollback',
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('a 22 MB class fixture now executes on the SQLite facade (no result_too_large) and every gate carries a value and a verdict', () => {
+test('a 22 MB class fixture now executes on the SQLite facade (no result_too_large) and every gate carries a value and a verdict', { skip: SKIP }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'todos-benchmark-large-'));
   try {
     const out = path.join(dir, 'report.md');

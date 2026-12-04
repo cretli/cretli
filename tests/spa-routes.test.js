@@ -55,6 +55,12 @@ test('parseSpaPath aliases /widget to settings widgets', () => {
   );
 });
 
+test('the backups settings category has a reloadable route', () => {
+  assert.equal(buildSpaPath({ panel: 'settings', settingsTab: 'backups' }), '/settings/backups');
+  assert.deepEqual(parseSpaPath('/settings/backups'), { panel: 'settings', settingsTab: 'backups' });
+  assert.equal(isSpaShellPath('/settings/backups'), true);
+});
+
 test('parseSpaPath rejects login, embed, api and unknown tabs', () => {
   assert.equal(parseSpaPath('/login'), null);
   assert.equal(parseSpaPath('/embed/abc'), null);

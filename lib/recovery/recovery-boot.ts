@@ -75,6 +75,12 @@ export const BOOT_UNKNOWN_REPROBE_BASE_MS = 15000;
 export const BOOT_UNKNOWN_REPROBE_CAP_MS = 240000;
 /** After this many re-probes the run is escalated, never guessed. */
 export const BOOT_UNKNOWN_MAX_REPROBES = 4;
+/**
+ * An escalated `starting`/`running` run older than this leaves the active states for lifecycle `unknown`. Otherwise
+ * every restart re-checkpoints and re-classifies it forever (thousands of rows had piled up). `unknown` never
+ * auto-resumes (unlike `interrupted`, which the scheduler may continue) and can still reach `completed`.
+ */
+export const BOOT_STALE_UNKNOWN_RUN_AGE_MS = 24 * 60 * 60_000;
 
 /**
  * @param {unknown} value
@@ -479,7 +485,7 @@ export function listAllOpenRuns(store?: Record<string, any>, options: { includeR
  *   errors: object[],
  * }}
  */
-export function classifyAndRecordOpenRuns(input: { listRuns?: () => Record<string, any>[], probeLiveness?: (run: Record<string, any>) => { known?: boolean, busy?: boolean } | null | undefined, terminalProof?: (run: Record<string, any>) => boolean, waiting?: (run: Record<string, any>) => boolean, cancelRequested?: (run: Record<string, any>) => boolean, claimHolderAlive?: (run: Record<string, any>) => boolean, restartIntent?: Record<string, any> | null, now?: number, maxAttempts?: number, baseMs?: number, capMs?: number, store?: Record<string, any>, } = {}): { ok: boolean, reason: string, scanned: number, recorded: number, classifications: Record<string, any>[], errors: Record<string, any>[], } {
+export function classifyAndRecordOpenRuns(input: { listRuns?: () => Record<string, any>[], probeLiveness?: (run: Record<string, any>) => { known?: boolean, busy?: boolean } | null | undefined, terminalProof?: (run: Record<string, any>) => boolean, waiting?: (run: Record<string, any>) => boolean, cancelRequested?: (run: Record<string, any>) => boolean, claimHolderAlive?: (run: Record<string, any>) => boolean, restartIntent?: Record<string, any> | null, now?: number, maxAttempts?: number, staleUnknownAgeMs?: number, baseMs?: number, capMs?: number, store?: Record<string, any>, } = {}): { ok: boolean, reason: string, scanned: number, recorded: number, classifications: Record<string, any>[], errors: Record<string, any>[], } {
   let runs: Record<string, any>[];
   try {
     runs = typeof input.listRuns === 'function' ? input.listRuns() : listAllOpenRuns(input.store, { includeRecovering: true });
@@ -578,7 +584,8 @@ export function classifyAndRecordOpenRuns(input: { listRuns?: () => Record<strin
     // G5: a `recovering` run found at boot lost its claim holder (the previous
     // process). Without dead-executor proof it becomes lifecycle `unknown`
     // (resumable with confirmUnknown); a live executor keeps its state.
-    const moveToUnknown = run.state === 'recovering' && classification.state === 'unknown';
+    const moveToUnknown = classification.state === 'unknown'
+      && (run.state === 'recovering' || (entry.escalated && isStaleActiveRun(run, now, input.staleUnknownAgeMs)));
     try {
       const result = recordBootEvidence({
         run,
@@ -613,6 +620,20 @@ export function classifyAndRecordOpenRuns(input: { listRuns?: () => Record<strin
     }
     classifications.push(entry);
   }
+}
+
+/**
+ * A `starting`/`running` run created longer ago than the stale age (`waiting` legitimately lasts long).
+ *
+ * @param {object} run
+ * @param {number} now
+ * @param {unknown} ageMs
+ * @returns {boolean}
+ */
+function isStaleActiveRun(run: Record<string, any>, now: number, ageMs: unknown): boolean {
+  if (run.state !== 'starting' && run.state !== 'running') return false;
+  const createdAt = Date.parse(text(run.createdAt));
+  return Number.isFinite(createdAt) && now - createdAt > positiveMs(ageMs, BOOT_STALE_UNKNOWN_RUN_AGE_MS);
 }
 
 /**

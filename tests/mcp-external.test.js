@@ -406,8 +406,20 @@ test('operator_watcher_policy validates a whitelist, requires reason for sensiti
     assert.equal(read.autoRestart, false);
     assert.equal((await raw({ patch: { autoRestart: true }, reason: 'x' })).isError, true, 'confirm missing');
     assert.equal((await raw({ patch: { autoRestart: true }, confirm: true })).isError, true, 'sensitive needs reason');
-    assert.equal((await raw({ patch: { mode: 'autopilot' }, confirm: true, reason: 'x' })).isError, true, 'not whitelisted');
-    assert.equal((await raw({ patch: { worktree: { root: '/tmp/x' } }, confirm: true, reason: 'x' })).isError, true, 'worktree.root not allowed');
+    assert.equal((await raw({ patch: { mode: 'autopilot' }, confirm: true, reason: 'x' })).isError, true, 'mode goes through operator_watcher_mode');
+    assert.equal((await raw({ patch: { worktree: { bogus: 'x' } }, confirm: true, reason: 'x' })).isError, true, 'unknown worktree field');
+    assert.equal((await raw({ patch: { quietHours: { start: '25:00' } }, confirm: true })).isError, true, 'bad clock');
+    assert.equal((await raw({ patch: { scoutEnabled: 'yes' } }, )).isError, true, 'wrong type (and no confirm)');
+    assert.equal((await raw({ patch: { scoutEnabled: 'yes' }, confirm: true })).isError, true, 'wrong type');
+    assert.equal((await raw({ patch: { maxParallel: 9 }, confirm: true })).isError, true, 'maxParallel above the ceiling');
+    assert.equal((await raw({ patch: { scoutTestCommand: ['npm', 'test'] }, confirm: true })).isError, true, 'sensitive scout command needs reason');
+    const tuned = await raw({ patch: { quietHours: { start: '23:00', end: '06:00' }, orchestrator: { harness: 'claude', model: '' }, maxParallelCeiling: 8, maxParallel: 6, scoutEnabled: true, duplicateReview: true }, confirm: true });
+    assert.notEqual(tuned.isError, true, JSON.stringify(tuned.content));
+    const tunedBody = JSON.parse(tuned.content[0].text);
+    assert.equal(tunedBody.after.maxParallel, 6);
+    assert.deepEqual(tunedBody.after.quietHours, { start: '23:00', end: '06:00' });
+    assert.equal(tunedBody.after.orchestrator.harness, 'claude');
+    assert.equal(tunedBody.after.scoutEnabled, true);
     assert.equal((await raw({ patch: { worktree: { dirtyPolicy: 'bogus' } }, confirm: true, reason: 'x' })).isError, true);
     const ok = await raw({ patch: { autoRestart: true, feedbackTriage: 'propose', worktree: { dirtyPolicy: 'head' } }, confirm: true, reason: 'test' });
     assert.notEqual(ok.isError, true, JSON.stringify(ok.content));
@@ -415,6 +427,19 @@ test('operator_watcher_policy validates a whitelist, requires reason for sensiti
     assert.deepEqual(body.changed.sort(), ['autoRestart', 'feedbackTriage', 'worktree']);
     assert.equal(body.before.autoRestart, false);
     assert.equal(body.after.worktree.dirtyPolicy, 'head');
+    // Worktree janitor (Settings → Execution) through the same tool.
+    assert.deepEqual(body.after.worktreeCleanup, { mode: 'apply', intervalMinutes: 30, maxRemovals: 20 });
+    assert.equal((await raw({ patch: { worktreeCleanup: { mode: 'dry-run' } }, confirm: true })).isError, true, 'janitor fields need a reason');
+    assert.equal((await raw({ patch: { worktreeCleanup: { bogus: 1 } }, confirm: true, reason: 'x' })).isError, true, 'unknown janitor field');
+    assert.equal((await raw({ patch: { worktreeCleanup: { intervalMinutes: 2 } }, confirm: true, reason: 'x' })).isError, true, 'interval below the bound');
+    const mixed = await raw({ patch: { autoRestart: false, worktreeCleanup: { mode: 'sometimes' } }, confirm: true, reason: 'x' });
+    assert.equal(mixed.isError, true, 'invalid janitor block refuses the whole patch');
+    assert.equal(JSON.parse((await raw({})).content[0].text).autoRestart, true, 'the Watcher part was not applied either');
+    const janitor = await raw({ patch: { worktreeCleanup: { mode: 'dry-run', maxRemovals: 5 } }, confirm: true, reason: 'preview first' });
+    assert.notEqual(janitor.isError, true, JSON.stringify(janitor.content));
+    const janitorBody = JSON.parse(janitor.content[0].text);
+    assert.deepEqual(janitorBody.changed, ['worktreeCleanup']);
+    assert.deepEqual(janitorBody.after.worktreeCleanup, { mode: 'dry-run', intervalMinutes: 30, maxRemovals: 5 });
   } finally { await op.close(); }
 });
 
@@ -556,6 +581,99 @@ test('operator_plan_approve with a stale expected_updated_at on a draft plan is 
     assert.match(JSON.stringify(res.content), /does not match the current todo revision/);
     assert.equal(readTodo(todo.id).plan?.approvedAt, undefined, 'a stale approval writes nothing');
     assert.equal(readTodo(todo.id).updatedAt, todo.updatedAt);
+  } finally {
+    await client.close();
+  }
+});
+
+test('operator_worktree_refresh archives a dirty leaf worktree, removes it and lets the next start begin fresh from HEAD', async () => {
+  saveSettings({ externalMcpEnabled: true });
+  const { createTempRepo, commitFile, git, tempDir, worktreeConfig } = await import('./helpers/temp-git-repo.js');
+  const { ensureWorktree } = await import('../lib/worktree-manager.js');
+  const { getWorktreeRecord } = await import('../lib/persist/worktree-registry-persist.js');
+  const repo = createTempRepo().dir;
+  const base = tempDir('cretli-ext-wt-base-');
+  const dataDir = resolveDataPath();
+  try {
+    const todo = addTodo(dataDir, repo, { title: 'stale worktree leaf', status: 'idea' }).item;
+    const config = worktreeConfig(base);
+    const { record } = ensureWorktree({ todoId: todo.id, workspaceFolder: repo, mode: 'worktree', config, registryOptions: { dataDir } });
+    fs.writeFileSync(path.join(record.worktreePath, 'rejected.txt'), 'rejected\n');
+    const head = commitFile(repo, 'dep.txt');
+    const { token } = createExternalMcpClient({ name: 'night-watch', workspaceFolder: repo, mode: 'operator' });
+    const client = await connect(token);
+    const call = (args) => client.callTool({ name: 'operator_worktree_refresh', arguments: args });
+    try {
+      await client.callTool({ name: 'operator_handoff', arguments: {} });
+      assert.match(JSON.stringify((await call({ todo_id: todo.id, confirm: false, reason: 'x' })).content), /confirm must be true/);
+      assert.match(JSON.stringify((await call({ todo_id: todo.id, confirm: true, reason: '' })).content), /reason is required/);
+      assert.ok(fs.existsSync(record.worktreePath), 'refused calls remove nothing');
+
+      const res = await call({ todo_id: todo.id.slice(0, 8), confirm: true, reason: 'rejected patch, base behind' });
+      assert.notEqual(res.isError, true, JSON.stringify(res.content));
+      const body = JSON.parse(res.content[0].text);
+      assert.match(body.archive_ref, new RegExp(`^refs/tags/archive/${todo.id}-stale-\\d{8}$`));
+      assert.ok(fs.readFileSync(body.patch_path, 'utf8').includes('rejected'));
+      assert.equal(body.removed_directory, true);
+      assert.equal(body.deleted_branch, true);
+      assert.match(body.next_step, /ready/);
+      assert.equal(fs.existsSync(record.worktreePath), false);
+      assert.ok(getWorktreeRecord(todo.id, { dataDir }).releasedAt);
+      const saved = loadTodosData(dataDir, repo).items.find((row) => row.id === todo.id);
+      assert.ok(saved.changelog.some((entry) => entry.kind === 'mcp-operator' && entry.text.includes(body.archive_ref)));
+
+      const fresh = ensureWorktree({ todoId: todo.id, workspaceFolder: repo, mode: 'worktree', config, registryOptions: { dataDir } });
+      assert.equal(fresh.created, true);
+      assert.equal(fresh.record.baseCommit, head);
+      assert.equal(git(repo, ['rev-parse', body.archive_ref]).trim(), record.baseCommit);
+    } finally {
+      await client.close();
+    }
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('operator_plan_approve lists idea descendants and ready_children moves idea leaves to ready', async () => {
+  saveSettings({ externalMcpEnabled: true });
+  const dataDir = resolveDataPath();
+  const parent = seedTodo('approve container with idea children', '# Split plan');
+  const leafA = addTodo(dataDir, workspace, { title: 'approve child A', status: 'idea', parentId: parent.id }).item;
+  const leafB = addTodo(dataDir, workspace, { title: 'approve child B', status: 'idea', parentId: parent.id }).item;
+  const parked = addTodo(dataDir, workspace, { title: 'approve child parked', status: 'deferred', parentId: parent.id }).item;
+  const current = readTodo(parent.id);
+  const { token } = createExternalMcpClient({ name: 'night-watch', workspaceFolder: workspace, mode: 'operator' });
+  const client = await connect(token);
+  try {
+    const approved = await client.callTool({
+      name: 'operator_plan_approve',
+      arguments: { todo_id: parent.id, expected_updated_at: current.updatedAt },
+    });
+    assert.notEqual(approved.isError, true, JSON.stringify(approved.content));
+    const body = JSON.parse(approved.content[0].text);
+    assert.deepEqual(body.idea_descendants.map((row) => row.todo_id).sort(), [leafA.id, leafB.id].sort());
+    assert.match(body.warning, /ready_children/);
+    assert.equal(readTodo(leafA.id).status, 'idea', 'approval alone leaves the children idle');
+
+    const again = readTodo(parent.id);
+    const opened = await client.callTool({
+      name: 'operator_plan_approve',
+      arguments: { todo_id: parent.id, expected_updated_at: again.updatedAt, ready_children: true },
+    });
+    assert.notEqual(opened.isError, true, JSON.stringify(opened.content));
+    const openedBody = JSON.parse(opened.content[0].text);
+    assert.equal(openedBody.already_approved, true);
+    assert.deepEqual(openedBody.readied_children.sort(), [leafA.id, leafB.id].sort());
+    assert.equal(readTodo(leafA.id).status, 'ready');
+    assert.equal(readTodo(leafB.id).status, 'ready');
+    assert.equal(readTodo(parked.id).status, 'deferred', 'deferred children are untouched');
+
+    const invalid = await client.callTool({
+      name: 'operator_plan_approve',
+      arguments: { todo_id: parent.id, expected_updated_at: readTodo(parent.id).updatedAt, ready_children: 'yes' },
+    });
+    assert.equal(invalid.isError, true);
   } finally {
     await client.close();
   }
@@ -978,6 +1096,26 @@ test('operator watcher tools show and reset failures and backoff', async () => {
     assert.equal(clearedView.cleared_stop_reason, 'integration_materialization_mismatch');
     assert.equal(clearedView.after.stop_reason, '');
     assert.equal(clearedView.after.failures['todo-c'], 2, 'a non-loop stop keeps failure counts');
+
+    const mode = (/** @type {Record<string, any>} */ args) => client.callTool({ name: 'operator_watcher_mode', arguments: args });
+    assert.equal((await mode({ mode: 'off', confirm: true })).isError, true, 'mode needs a reason');
+    assert.equal((await mode({ mode: 'off', reason: 'x' })).isError, true, 'mode needs confirm: true');
+    assert.equal((await mode({ mode: 'turbo', confirm: true, reason: 'x' })).isError, true, 'unknown mode');
+    assert.equal((await mode({ confirm: true, reason: 'x' })).isError, true, 'nothing to change');
+    const modeDenied = await agentClient.callTool({ name: 'operator_watcher_mode', arguments: { mode: 'off', confirm: true, reason: 'x' } });
+    assert.equal(modeDenied.isError, true, 'agent-mode clients cannot switch the mode');
+    const switched = await mode({ mode: 'observe', confirm: true, reason: 'test' });
+    assert.notEqual(switched.isError, true, JSON.stringify(switched.content));
+    const switchedView = JSON.parse(/** @type {any} */ (switched.content)[0].text);
+    assert.equal(switchedView.before.mode, 'autopilot');
+    assert.equal(switchedView.after.mode, 'observe');
+    assert.deepEqual(switchedView.changed, ['mode']);
+    const stopped = JSON.parse(/** @type {any} */ ((await mode({ stop_reason: 'operator_hold', confirm: true, reason: 'test' })).content)[0].text);
+    assert.equal(stopped.after.stop_reason, 'operator_hold');
+    const restarted = JSON.parse(/** @type {any} */ ((await mode({ mode: 'autopilot', stop_reason: '', confirm: true, reason: 'test' })).content)[0].text);
+    assert.equal(restarted.after.mode, 'autopilot');
+    assert.equal(restarted.after.stop_reason, '');
+    assert.equal(restarted.cleared_stop_reason, 'operator_hold');
   } finally {
     await client.close();
     await agentClient.close();
@@ -1030,6 +1168,57 @@ test('operator settings set enforces operator, confirmation and section fields, 
     assert.match(events.content[0].text, /settings_patch/);
     assert.match(events.content[0].text, /before.*after/);
   } finally { await client.close(); await agentClient.close(); }
+});
+
+test('operator settings set writes the delegation section through the delegation-settings store', async () => {
+  saveSettings({ externalMcpEnabled: true });
+  const { getDelegationSettings } = await import('../lib/persist/delegation-settings-persist.js');
+  const operator = createExternalMcpClient({ name: 'delegation-writer', workspaceFolder: workspace, mode: 'operator' });
+  const client = await connect(operator.token);
+  /** @param {Record<string, any>} args */
+  const set = (args) => client.callTool({ name: 'operator_settings_set', arguments: { section: 'delegation', ...args } });
+  try {
+    assert.notEqual((await client.callTool({ name: 'operator_handoff', arguments: {} })).isError, true);
+    assert.equal((await set({ patch: { review_fanout: 1 }, reason: 'x' })).isError, true, 'needs confirm');
+    assert.equal((await set({ patch: { review_fanout: 1 }, confirm: true })).isError, true, 'needs a reason');
+    const bad = await set({ patch: { review_fanout: 7 }, confirm: true, reason: 'x' });
+    assert.equal(bad.isError, true, 'schema validator refuses an out-of-range fanout');
+    assert.match(bad.content[0].text, /VALIDATION_ERROR/);
+    assert.equal((await set({ patch: { global_limit: 3 }, confirm: true, reason: 'x' })).isError, true, 'server-scoped field is not writable');
+    assert.equal((await set({ patch: { bogus: 1 }, confirm: true, reason: 'x' })).isError, true, 'unknown field');
+    const badPair = await set({ patch: { reviewer_pair_members: [{ harness: 'codex', model: 'a' }] }, confirm: true, reason: 'x' });
+    assert.equal(badPair.isError, true, 'pair needs two members');
+
+    const ok = await set({
+      patch: {
+        review_fanout: 1,
+        reviewer_pair_enabled: false,
+        reviewer_policy: { code: { selection: 'auto' } },
+        continue_cross_role_sessions: true,
+      },
+      confirm: true,
+      reason: 'single harness: automatic reviewer selection',
+    });
+    assert.notEqual(ok.isError, true, JSON.stringify(ok.content));
+    const body = JSON.parse(ok.content[0].text);
+    assert.equal(body.section, 'delegation');
+    assert.equal(body.after.effective.review_fanout, 1);
+    assert.equal(body.after.source.review_fanout, 'workspace');
+    assert.equal(body.after.effective.reviewer_policy.code.selection, 'auto');
+    const saved = getDelegationSettings(workspace);
+    assert.equal(saved.review_fanout, 1);
+    assert.equal(saved.continue_cross_role_sessions, true);
+
+    const cleared = await set({ patch: { review_fanout: null }, confirm: true, reason: 'back to default' });
+    assert.notEqual(cleared.isError, true, JSON.stringify(cleared.content));
+    assert.equal(JSON.parse(cleared.content[0].text).after.source.review_fanout === 'workspace', false);
+    const events = await client.callTool({ name: 'operator_handoff', arguments: {} });
+    assert.match(events.content[0].text, /Settings delegation changed/);
+  } finally {
+    await client.close();
+    const { saveDelegationSettings } = await import('../lib/persist/delegation-settings-persist.js');
+    saveDelegationSettings(workspace, { reviewer_pair_enabled: null, reviewer_policy: null, continue_cross_role_sessions: null });
+  }
 });
 
 test('operator_watcher_limits accepts resource-gated parallel ceilings through twelve', async () => {
@@ -1684,6 +1873,96 @@ test('operator watcher status exposes a safe supervisor summary', async () => {
     assert.equal(summary.stale, true);
     assert.doesNotMatch(JSON.stringify(summary), /logTail|SECRET|private-value/);
   } finally { await client.close(); fs.rmSync(stateFile, { force: true }); }
+});
+
+test('operator watcher status returns a compact host summary and the harness allow-list', async () => {
+  saveSettings({ externalMcpEnabled: true });
+  const { setWorkspaceWatcherStabilitySource } = await import('../lib/workspace-watcher-scheduler.js');
+  const { upsertWorkspaceWatcher } = await import('../lib/persist/workspace-watchers-persist.js');
+  const gib = 1024 ** 3;
+  const hostResources = {
+    loadAvg: [1, 1, 1],
+    loadPerCpu: [0.25, 0.25, 0.25],
+    cpus: 4,
+    memory: { totalBytes: 32 * gib, availableBytes: 16 * gib },
+    swap: { totalBytes: null, freeBytes: null },
+    worktreeDisk: { path: '/wt', freeMb: 50_000, configuredPath: '/wt' },
+    dataDisk: { path: '/data', freeMb: 40_000 },
+    worktreeCount: 2,
+    sampledAt: Date.parse('2026-11-27T10:00:00.000Z'),
+    serverMetrics: { heapUsedMb: 123 },
+    history: [{ loadAvg: [1, 1, 1] }, { loadAvg: [2, 2, 2] }],
+  };
+  setWorkspaceWatcherStabilitySource(() => ({ hostResources }));
+  upsertWorkspaceWatcher(workspace, { mode: 'observe', policy: { allowedHarnesses: ['mock'] } });
+  const operator = createExternalMcpClient({ name: 'host-operator', workspaceFolder: workspace, mode: 'operator' });
+  const client = await connect(operator.token);
+  try {
+    const compact = JSON.parse(/** @type {any} */ ((await client.callTool({ name: 'operator_watcher_status', arguments: {} })).content)[0].text);
+    assert.equal(compact.host_resources.history, undefined, 'history[] is opt-in');
+    assert.equal(compact.host_resources.serverMetrics, undefined, 'serverMetrics is opt-in');
+    assert.deepEqual(compact.host_resources.load_per_cpu, [0.25, 0.25, 0.25]);
+    assert.deepEqual(compact.host_resources.memory_mb, { total: 32 * 1024, available: 16 * 1024 });
+    assert.deepEqual(compact.host_resources.worktree_disk, { path: '/wt', free_mb: 50_000 });
+    assert.deepEqual(compact.host_resources.data_disk, { path: '/data', free_mb: 40_000 });
+    assert.equal(compact.host_resources.verdict.next_start_allowed, true);
+    assert.equal(typeof compact.host_resources.verdict.max_parallel, 'number');
+    assert.deepEqual(compact.harness_allowlist.allowed_harnesses, ['mock']);
+    assert.ok(Array.isArray(compact.harness_allowlist.excluded_harnesses));
+    for (const row of compact.harness_allowlist.excluded_harnesses) {
+      assert.equal(row.reason, 'not_in_allowed_harnesses');
+      assert.notEqual(row.harness, 'mock');
+    }
+
+    const full = JSON.parse(/** @type {any} */ ((await client.callTool({ name: 'operator_watcher_status', arguments: { include_host_history: true } })).content)[0].text);
+    assert.equal(full.host_resources.history.length, 2);
+    assert.deepEqual(full.host_resources.serverMetrics, { heapUsedMb: 123 });
+  } finally {
+    await client.close();
+    setWorkspaceWatcherStabilitySource(null);
+    upsertWorkspaceWatcher(workspace, { policy: { allowedHarnesses: [] } });
+  }
+});
+
+test('summarizeOperatorHostResources reports the host gate verdict above five parallel', async () => {
+  const { summarizeOperatorHostResources } = await import('../lib/mcp/mcp-external-operator-tools.js');
+  const { listHarnessesOutsideAllowlist } = await import('../lib/workspace-watcher-orchestrator.js');
+  const host = {
+    loadPerCpu: [0.95], memory: { availableBytes: 64 * 1024 ** 3 }, worktreeDisk: { freeMb: 90_000, configuredPath: '/wt' },
+  };
+  const busy = summarizeOperatorHostResources(host, { maxParallel: 8, activeCount: 2 });
+  assert.deepEqual(busy.verdict, { next_start_allowed: false, reason: 'host_cpu_high', max_parallel: 8, active_count: 2, gated: true });
+  assert.equal(summarizeOperatorHostResources(host, { maxParallel: 3, activeCount: 2 }).verdict.next_start_allowed, true);
+  assert.equal(summarizeOperatorHostResources(null, { maxParallel: 3, activeCount: 0 }), null);
+  assert.deepEqual(listHarnessesOutsideAllowlist([
+    { id: 'claude', enabled: true, ready: true },
+    { id: 'antigravity', enabled: true, ready: true },
+    { id: 'codex', enabled: true, ready: false },
+  ], ['claude']), ['antigravity']);
+  assert.deepEqual(listHarnessesOutsideAllowlist([{ id: 'antigravity', enabled: true, ready: true }], []), []);
+});
+
+test('describeWatcherTodoAttention lists integration-ready leaves without a code review as review_missing', async () => {
+  const { describeWatcherTodoAttention } = await import('../lib/mcp/mcp-external-operator-tools.js');
+  const ready = { state: 'ready' };
+  const items = [
+    { id: 'unreviewed', title: 'No reviewer', status: 'doing', integration: ready },
+    { id: 'done-unreviewed', title: 'Done, awaiting integration', status: 'done', integration: ready, review: { code: { state: 'none' } } },
+    { id: 'malformed', title: 'Broken review', status: 'doing', integration: ready, review: { code: { state: 'bogus' } } },
+    { id: 'reviewed', title: 'Passed', status: 'doing', integration: ready, review: { code: { state: 'passed' } } },
+    { id: 'failed', title: 'Failed', status: 'doing', integration: ready, review: { code: { state: 'failed' } } },
+    { id: 'not-ready', title: 'Still working', status: 'doing' },
+    { id: 'integrated', title: 'Integrated', status: 'done', integration: { state: 'integrated' } },
+    { id: 'container', title: 'Container', status: 'doing', integration: ready },
+    { id: 'child', title: 'Child', status: 'doing', parentId: 'container', review: { code: { state: 'passed' } } },
+  ];
+  const result = describeWatcherTodoAttention({ snapshot: { doingStates: [] }, watcher: {} }, items, Date.now());
+  assert.deepEqual(result.review_missing.map((row) => [row.todo_id, row.status, row.review_state]), [
+    ['unreviewed', 'doing', 'none'],
+    ['done-unreviewed', 'done', 'none'],
+    ['malformed', 'doing', 'unknown'],
+  ]);
+  assert.ok(result.review_missing.every((row) => row.suggested_action));
 });
 
 test('operator watcher tools accept a registered workspace and keep the per-workspace lease', async () => {

@@ -1,0 +1,25 @@
+{
+  "description": "New nologin account in sudo → high",
+  "previous": [],
+  "current": [
+    {
+      "op": "push",
+      "path": "users",
+      "value": {
+        "name": "ops",
+        "uid": 1002,
+        "gid": 1002,
+        "shell": "/usr/sbin/nologin",
+        "interactiveShell": false,
+        "uid0": false,
+        "privilegedGroups": [
+          "sudo"
+        ],
+        "passwordState": "locked"
+      }
+    }
+  ],
+  "fires": [
+    "account-new-privileged"
+  ]
+}

@@ -11,7 +11,7 @@
  *   the client drops the queued echo and gives the text back to the user.
  */
 
-const STEER_TRANSPORTS = new Set(['sdk', 'claude', 'codex']);
+export const STEER_TRANSPORTS = new Set(['sdk', 'claude', 'codex', 'antigravity']);
 
 /**
  * Whether this chat's transport can steer at all (independent of a turn running).
@@ -43,6 +43,22 @@ export function rememberPendingSdkSteer(chat, text, source = 'direct') {
   if (!chat || !raw) return;
   if (!Array.isArray(chat._sdkPendingSteers)) chat._sdkPendingSteers = [];
   chat._sdkPendingSteers.push({ text: raw, source: source === 'queue' ? 'queue' : 'direct' });
+}
+
+/**
+ * Whether a queue steer for this text is still waiting for its ack or error.
+ * A second `queueSteer` for the same text would find the queue already empty
+ * and come back as a spurious "queued message was not found" error.
+ *
+ * @param {any} chat
+ * @param {unknown} text
+ * @returns {boolean}
+ */
+export function hasPendingQueueSdkSteer(chat, text) {
+  const raw = text == null ? '' : String(text).trim();
+  const list = chat?._sdkPendingSteers;
+  if (!raw || !Array.isArray(list)) return false;
+  return list.some((entry) => entry?.text === raw && entry?.source === 'queue');
 }
 
 /**
@@ -84,6 +100,24 @@ export function settleDeliveredSdkSteer(chat, text) {
   if (!entry) return false;
   dropOptimisticQueued(chat, entry.text);
   chat._sdkRichView?.promoteQueuedPrompt?.(entry.text);
+  return true;
+}
+
+/**
+ * A steer delivered from another device (or tab): this client never remembered
+ * it as pending, but still shows the prompt as a queued block. Promote that
+ * block so it leaves the queue instead of lingering next to the injected copy.
+ *
+ * @param {any} chat
+ * @param {unknown} text
+ * @returns {boolean} true when a queued block was promoted
+ */
+export function settleRemoteDeliveredSdkSteer(chat, text) {
+  const raw = text == null ? '' : String(text).trim();
+  const view = chat?._sdkRichView;
+  if (!raw || !view || typeof view.hasQueuedPrompt !== 'function' || !view.hasQueuedPrompt(raw)) return false;
+  dropOptimisticQueued(chat, raw);
+  view.promoteQueuedPrompt?.(raw);
   return true;
 }
 

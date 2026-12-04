@@ -8,9 +8,13 @@ import { createPostIntegrator, decidePostIntegration } from '../lib/integration/
 import { getWorkspaceWatcherRuntimeControl } from '../lib/workspace-watcher-runtime-control.js';
 import {
   blockNewStarts,
+  describeWorkspaceWatcherStartGate,
   releasePostIntegrateBlockIfOwned,
+  setPostIntegrateRestartPending,
   unblockNewStarts,
 } from '../lib/workspace-watcher-runtime.js';
+import { decideWorkspaceWatcherAction } from '../lib/workspace-watcher.js';
+import { withGlobalStartGateSchedule } from '../lib/workspace-watcher-control.js';
 import { setWorkspaceWatcherStartsEnabled } from '../lib/workspace-watcher-runtime-control.js';
 import { normalizeWorkspaceWatcherPolicy } from '../lib/persist/workspace-watchers-persist.js';
 
@@ -79,13 +83,13 @@ test('batching: several integrations restart before the front build', async () =
   assert.equal(r.rebuilt, true);
 });
 
-test('timeout: no restart, unblocked, reason reported', async () => {
+test('timeout without fast restart: gate never closed, no restart, reason reported', async () => {
   const { integ, calls } = harness(on, new Array(50).fill(1));
   integ.record(['lib/a.js']);
   const r = await integ.flush();
   assert.equal(r.restarted, false);
   assert.equal(r.reason, 'restart_wait_timeout');
-  assert.deepEqual(calls, ['block', 'unblock']);
+  assert.deepEqual(calls, []);
 });
 
 test('policy off is side-effect free', async () => {
@@ -127,7 +131,151 @@ test('unavailable count is treated as active: waits then times out', async () =>
   const r = await integ.flush();
   assert.equal(r.reason, 'restart_wait_timeout');
   assert.equal(r.restarted, false);
-  assert.deepEqual(calls, ['block', 'unblock']);
+  assert.deepEqual(calls, []);
+});
+
+/**
+ * Integrator with a recorded timeline: calls, decisions, pending states and a
+ * fast restart that replaces the supervisor child when `fastOk` is true.
+ */
+function pendingHarness(counts, { fastOk, fast = true } = {}) {
+  const calls = [];
+  const decisions = [];
+  const pendingStates = [];
+  let t = 0;
+  let pid = 100;
+  const integ = createPostIntegrator({
+    getPolicy: () => on,
+    exec: async (cmd, args) => {
+      calls.push([cmd, ...args].join(' '));
+      if (cmd === 'bash') pid = 101;
+      return { ok: true };
+    },
+    supervisorChildPid: () => pid,
+    ...(fast ? {
+      fastRestart: async () => {
+        calls.push('fast');
+        if (fastOk) pid = 102;
+        return fastOk ? { ok: true } : { ok: false, error: 'restart_refused' };
+      },
+    } : {}),
+    runtime: {
+      block: () => calls.push('block'),
+      unblock: () => calls.push('unblock'),
+      activeCycles: () => {
+        calls.push('count');
+        return { count: counts.length ? counts.shift() : 0 };
+      },
+      recordDecision: (d) => decisions.push(d),
+      setPending: (p) => pendingStates.push(p && p.phase),
+    },
+    now: () => t,
+    sleep: async (ms) => { t += ms; },
+    limitMs: 20000,
+    pollMs: 5000,
+    restartConfirmMs: 10000,
+    fastRestartConfirmMs: 10000,
+  });
+  return { integ, calls, decisions, pendingStates };
+}
+
+test('restart pending keeps the gate open until a natural idle', async () => {
+  const { integ, calls, decisions, pendingStates } = pendingHarness([3, 2, 0, 0]);
+  integ.record(['lib/a.js']);
+  const r = await integ.flush();
+  assert.equal(r.restarted, true);
+  assert.equal(r.reason, 'lib_changed_idle');
+  // No block while cycles are active; block only at idle, then the re-check.
+  assert.deepEqual(calls, ['count', 'count', 'count', 'block', 'count', 'bash scripts/task-restart-server.sh']);
+  assert.deepEqual(decisions, [{ kind: 'restart_pending', reason: 'lib_changed' }]);
+  assert.deepEqual(pendingStates, ['wait_idle', 'restarting']);
+});
+
+test('a cycle reserved between the idle count and the block reopens the gate and keeps waiting', async () => {
+  const { integ, calls } = pendingHarness([0, 1, 0, 0]);
+  integ.record(['lib/a.js']);
+  const r = await integ.flush();
+  assert.equal(r.restarted, true);
+  assert.deepEqual(calls, ['count', 'block', 'count', 'unblock', 'count', 'block', 'count', 'bash scripts/task-restart-server.sh']);
+});
+
+test('bounded drain falls back to the fast restart and records restart_wait_timeout', async () => {
+  const { integ, calls, decisions, pendingStates } = pendingHarness(new Array(50).fill(2), { fastOk: true });
+  integ.record(['lib/a.js', 'app_front/b.js']);
+  const r = await integ.flush();
+  assert.equal(r.restarted, true);
+  assert.equal(r.mode, 'fast');
+  assert.equal(r.reason, 'restart_wait_timeout');
+  assert.deepEqual(calls.filter((c) => c !== 'count'), ['block', 'npm run build:front', 'fast']);
+  assert.deepEqual(decisions, [
+    { kind: 'restart_pending', reason: 'lib_changed' },
+    { kind: 'restart_wait_timeout', reason: 'fast_restart' },
+  ]);
+  assert.deepEqual(pendingStates, ['wait_idle', 'fast_restart', 'restarting']);
+});
+
+test('refused fast restart reopens the gate and records the failure', async () => {
+  const { integ, calls, decisions, pendingStates } = pendingHarness(new Array(50).fill(2), { fastOk: false });
+  integ.record(['lib/a.js']);
+  const r = await integ.flush();
+  assert.equal(r.restarted, false);
+  assert.equal(r.reason, 'restart_fast_failed');
+  assert.equal(r.restartError, 'restart_refused');
+  assert.deepEqual(calls.filter((c) => c !== 'count'), ['block', 'fast', 'unblock']);
+  assert.equal(decisions.at(-1).kind, 'restart_fast_failed');
+  assert.equal(pendingStates.at(-1), null, 'pending state cleared');
+});
+
+test('timeout without fast machinery records restart_wait_timeout and never blocks', async () => {
+  const { integ, calls, decisions } = pendingHarness(new Array(50).fill(2), { fast: false });
+  integ.record(['lib/a.js']);
+  const r = await integ.flush();
+  assert.equal(r.reason, 'restart_wait_timeout');
+  assert.equal(calls.includes('block'), false);
+  assert.deepEqual(decisions.at(-1), { kind: 'restart_wait_timeout', reason: 'fast_restart_unavailable' });
+});
+
+test('start gate description names the owner, drain age and pending restart', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-gate-desc-'));
+  try {
+    assert.deepEqual(describeWorkspaceWatcherStartGate({ dataDir: dir }), {
+      allowed: true, owner: '', reason: '', since: '', drainAgeMs: 0, restartPending: null,
+    });
+    setPostIntegrateRestartPending({ dataDir: dir, pending: { since: '2026-01-01T00:00:00.000Z', paths: 2, phase: 'wait_idle' } });
+    assert.equal(describeWorkspaceWatcherStartGate({ dataDir: dir }).restartPending.phase, 'wait_idle');
+    blockNewStarts({ dataDir: dir });
+    const since = Date.parse(getWorkspaceWatcherRuntimeControl({ dataDir: dir }).updatedAt);
+    const owned = describeWorkspaceWatcherStartGate({ dataDir: dir, now: since + 5000 });
+    assert.equal(owned.allowed, false);
+    assert.equal(owned.owner, 'post_integrate_restart');
+    assert.equal(owned.reason, 'global_starts_disabled:post_integrate_restart');
+    assert.equal(owned.drainAgeMs, 5000);
+    // An operator write replaces our record: the owner becomes the operator.
+    setWorkspaceWatcherStartsEnabled({ dataDir: dir, startsEnabled: false });
+    assert.equal(describeWorkspaceWatcherStartGate({ dataDir: dir }).owner, 'operator');
+    setPostIntegrateRestartPending({ dataDir: dir, pending: null });
+    assert.equal(describeWorkspaceWatcherStartGate({ dataDir: dir }).restartPending, null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('decision and schedule report a closed gate as global_starts_disabled', () => {
+  const gate = { allowed: false, owner: 'post_integrate_restart', reason: 'global_starts_disabled:post_integrate_restart', since: '', drainAgeMs: 0, restartPending: null };
+  const d = decideWorkspaceWatcherAction({
+    watcher: { mode: 'autopilot', policy: {} },
+    snapshot: { readyTodoCount: 1, readyLeaves: [{ id: 't1' }], items: [{ id: 't1', status: 'ready' }] },
+    globalStartGate: gate,
+  });
+  assert.equal(d.kind, 'wait_active');
+  assert.equal(d.reason, 'global_starts_disabled:post_integrate_restart');
+  const schedule = withGlobalStartGateSchedule({ allowed: true, due: true, blockedKind: '', blockedReason: '' }, gate);
+  assert.equal(schedule.allowed, false);
+  assert.equal(schedule.due, false);
+  assert.equal(schedule.blockedKind, 'global_starts_disabled');
+  assert.equal(schedule.globalStartGate.owner, 'post_integrate_restart');
+  // A deliberate pause still wins over the gate.
+  assert.equal(withGlobalStartGateSchedule({ allowed: false, blockedKind: 'paused' }, gate).blockedKind, 'paused');
 });
 
 test('operator block is preserved; release only when owned', () => {

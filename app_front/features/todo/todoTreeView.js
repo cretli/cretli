@@ -15,6 +15,7 @@ import {
   todoSubtreeHeight,
   wouldCreateTodoParentCycle,
 } from '../../../lib/todo-tree.js';
+import { todoIntegrationSummaryMatchesFilter } from '../../../lib/todo-integration-state.js';
 
 /** Top and bottom bands of a row are reorder; the middle nests. */
 export const TODO_DROP_EDGE_RATIO = 0.28;
@@ -79,7 +80,8 @@ export const TODO_INTEGRATION_PENDING_FILTERS = ['unconfirmed', 'awaiting', 'par
 /**
  * Matches a todo against one integration filter. A no-code result is settled
  * even when its current proof state remains unconfirmed, so it must not leak
- * into the pending integration preset.
+ * into the pending integration preset; a container is not `unconfirmed` on its
+ * own (its children are). Same rule as the server (`todo_list integration=`).
  *
  * @param {object | null | undefined} item
  * @param {string} filter
@@ -89,10 +91,7 @@ export function matchesTodoIntegrationFilter(item, filter) {
   const summary = item?.integrationSummary && typeof item.integrationSummary === 'object'
     ? item.integrationSummary
     : {};
-  const state = String(summary.state || 'unconfirmed');
-  const detail = String(summary.detail || '');
-  if (detail === 'no_code_changes') return filter === detail;
-  return state === filter || detail === filter;
+  return todoIntegrationSummaryMatchesFilter(summary, filter);
 }
 
 /**
@@ -283,7 +282,7 @@ function sortTodoRoots(roots, groups, mode, liveRank) {
  * @param {object[] | null | undefined} items
  * @param {Iterable<string> | null | undefined} collapsedIds
  * @param {{ sort?: string, liveRank?: (root: object) => number }} [options]
- * @returns {{ item: object, level: number, parentId: string, hasChildren: boolean, collapsed: boolean }[]}
+ * @returns {{ item: object, level: number, parentId: string, hasChildren: boolean, collapsed: boolean, isLastChild: boolean, continuationLevels: number[] }[]}
  */
 export function flattenTodoTree(items, collapsedIds, options = {}) {
   const collapsed = new Set();
@@ -298,26 +297,32 @@ export function flattenTodoTree(items, collapsedIds, options = {}) {
   if (sortMode !== 'manual') {
     groups.set('', sortTodoRoots(groups.get('') || [], groups, sortMode, options?.liveRank));
   }
-  /** @type {{ item: object, level: number, parentId: string, hasChildren: boolean, collapsed: boolean }[]} */
+  /** @type {{ item: object, level: number, parentId: string, hasChildren: boolean, collapsed: boolean, isLastChild: boolean, continuationLevels: number[] }[]} */
   const rows = [];
-  const walk = (parentKey, level) => {
-    for (const item of groups.get(parentKey) || []) {
+  // `continuationLevels`: ancestor levels whose tree line still runs past this row
+  // (that ancestor has a later sibling), drawn like the chat list's tree guides.
+  const walk = (parentKey, level, continuationLevels) => {
+    const siblings = groups.get(parentKey) || [];
+    siblings.forEach((item, index) => {
       const id = String(item.id);
       const children = groups.get(id) || [];
       const hasChildren = children.length > 0;
       const isCollapsed = hasChildren && collapsed.has(id);
+      const isLastChild = index === siblings.length - 1;
       rows.push({
         item,
         level,
         parentId: parentKey,
         hasChildren,
         collapsed: isCollapsed,
+        isLastChild,
+        continuationLevels,
       });
-      if (isCollapsed) continue;
-      walk(id, level + 1);
-    }
+      if (isCollapsed) return;
+      walk(id, level + 1, level > 0 && !isLastChild ? [...continuationLevels, level] : continuationLevels);
+    });
   };
-  walk('', 0);
+  walk('', 0, []);
   return rows;
 }
 

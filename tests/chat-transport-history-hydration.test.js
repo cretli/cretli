@@ -872,3 +872,11 @@ assert.ok(
 }
 
 console.log('All chat-transport-history-hydration tests passed.');
+
+{
+  const nativeParent = { id: 'native-preview-parent', cursorSessionId: 'native-preview-session', _nativePreviewOnly: true };
+  const transport = createTransport(nativeParent);
+  const before = FakeWebSocket.instances.length;
+  transport.ensureChatConnection(nativeParent);
+  assert.equal(FakeWebSocket.instances.length, before, 'A native preview cannot create a parent harness socket');
+}

@@ -59,6 +59,7 @@ export class CodexAppServer {
   apiKey?: string;
   // `declare` keeps these absent until first assigned, as in the JS original.
   declare threadId?: string;
+  declare sessionId?: string;
   declare turnId?: string;
   declare rejectTurn?: (error: Error) => void;
 
@@ -117,6 +118,11 @@ export class CodexAppServer {
     this.pending.clear();
     this.rejectTurn?.(error);
   }
+  /** Connection handshake without any thread: enough for read-only `thread/read`. */
+  async handshake(): Promise<void> {
+    await this.request('initialize', { clientInfo: { name: 'cretli', version: '1.0.0' } });
+    this.send({ method: 'initialized', params: {} });
+  }
   async initialize(
     options: CodexAppServerThreadOptions,
     threadId: string | undefined | null,
@@ -148,15 +154,22 @@ export class CodexAppServer {
     }
     const id: string = result.thread.id;
     this.threadId = id;
+    this.sessionId = typeof result.thread.sessionId === 'string' ? result.thread.sessionId : id;
     return id;
   }
   input(text: string): Array<{ type: 'text'; text: string; text_elements: never[] }> { return [{ type: 'text', text, text_elements: [] }]; }
-  async run(text: string, onNotification: (event: CodexRpcMessage) => void): Promise<any> {
+  /**
+   * `observeAll` sees every notification of the connection BEFORE the parent threadId
+   * filter (native subagent threads report on the same connection); it never feeds
+   * `onNotification`, so child text cannot reach the parent turn.
+   */
+  async run(text: string, onNotification: (event: CodexRpcMessage) => void, observeAll?: (event: CodexRpcMessage) => void): Promise<any> {
     let finished = false;
     this.turnId = undefined;
     const completed = new Promise<any>((resolve, reject) => {
       this.rejectTurn = reject;
       this.onEvent = (event) => {
+        try { observeAll?.(event); } catch { /* Observation must never break the parent turn. */ }
         if (event.params?.threadId && event.params.threadId !== this.threadId) return;
         if (event.method === 'turn/started') this.turnId = event.params.turn.id;
         if (event.method === 'turn/completed') {
@@ -275,6 +288,8 @@ export function runCodexAppServerTurn(
     observe?: (notification: CodexRpcMessage) => void;
     onCompaction?: () => void;
     onEvent: (event: CodexRpcMessage | { type: 'turn.completed'; thread_id?: string; usage: CodexTurnUsage }) => void;
+    /** Every connection notification, including other threads (native subagents). */
+    observeAll?: (notification: CodexRpcMessage) => void;
   },
 ): Promise<any> {
   const usageTracker = createCodexAppServerUsageTracker();
@@ -282,5 +297,5 @@ export function runCodexAppServerTurn(
     hooks.observe?.(notification);
     if (isCodexAppServerCompaction(notification)) hooks.onCompaction?.();
     hooks.onEvent(usageTracker.observe(notification) || notification);
-  });
+  }, hooks.observeAll);
 }

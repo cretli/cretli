@@ -24,7 +24,7 @@ test('features/settings creates no native textarea', () => {
 test('public/index.html keeps only the documented native textareas', () => {
   const html = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
   const ids = [...html.matchAll(/<textarea[^>]*\bid="([^"]+)"/g)].map((m) => m[1]).sort();
-  assert.deepEqual(ids, ['browser-policy-allowed-origins', 'chat-settings-sdk-system-prompt', 'status-tests-input']);
+  assert.deepEqual(ids, ['browser-policy-allowed-origins', 'chat-new-message-input', 'chat-settings-sdk-system-prompt', 'status-tests-input']);
 });
 
 test('migrated textareas pass an aria-label and the lessons limit is enforced', () => {

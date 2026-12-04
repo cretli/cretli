@@ -2,7 +2,7 @@
 
 ## Implementation status
 
-The server side and MV3 extension are implemented. The settings UI is pending.
+The server side, the MV3 extension and the Settings UI (Settings -> Interface -> Browser, panel "Cretli Chrome extension" plus the workspace toggle `allowCretliChromeExtension`) are implemented. The real-Chrome checklist in section 8 has not been executed; it remains a pending human step.
 
 ## Implementation decisions
 
@@ -174,9 +174,14 @@ user's Chrome setting, and it needs the `downloads` permission.
 All control messages are JSON text frames. Server -> extension:
 
 ```json
-{ "type": "cmd", "id": "<uuid>", "name": "chrome_ext_docs|chrome_ext_fetch|chrome_ext_open|cancel",
+{ "type": "cmd", "id": "<uuid>", "name": "open_url|list_documents|download|cancel",
   "timeoutMs": 30000, "args": { } }
 ```
+
+The wire protocol names are `open_url`, `list_documents` and `download`. The
+agent-facing MCP tool names map to them as follows: `chrome_ext_open` →
+`open_url`, `chrome_ext_docs` → `list_documents`, and `chrome_ext_fetch` →
+`download`. `cancel` is a wire-only command sent by the MCP abort handler.
 
 Extension -> server: `{ "type": "result", "id", "ok": true, "data": { } }` or
 `{ "type": "result", "id", "ok": false, "error": { "code", "message" } }`.
@@ -186,9 +191,9 @@ server (default 30 s, `download` 120 s, max 300 s) and end with `E_TIMEOUT`.
 
 | Command | args | data |
 |---|---|---|
-| `chrome_ext_open` | `{ url, reuseTab?: boolean }` (`https:` only, host must be on the opt-in list) | `{ tabId, url, title }` |
-| `chrome_ext_docs` | `{ tabId, selector?: string, match?: { hrefPattern?, textPattern? }, limit?: 1..200 }` | `{ items: [{ selector, href, text, mimeHint }] }` (text trimmed to 200 chars) |
-| `chrome_ext_fetch` | `{ tabId, items: [{ selector? , href? }] }` (1..10, `href` must be same-site as the tab or on the opt-in list) | `{ files: [{ path, name, size, sha256, mime, sourceHost }] }` |
+| `open_url` (`chrome_ext_open`) | `{ url, reuseTab?: boolean }` (`https:` only, host must be on the opt-in list) | `{ tabId, url, title }` |
+| `list_documents` (`chrome_ext_docs`) | `{ tabId, selector?: string, match?: { hrefPattern?, textPattern? }, limit?: 1..200 }` | `{ items: [{ selector, href, text, mimeHint }] }` (text trimmed to 200 chars) |
+| `download` (`chrome_ext_fetch`) | `{ tabId, items: [{ selector? , href? }] }` (1..10, `href` must be same-site as the tab or on the opt-in list) | `{ files: [{ path, name, size, sha256, mime, sourceHost }] }` |
 
 Error codes: `E_NOT_PAIRED`, `E_DISCONNECTED`, `E_KILLED`, `E_DOMAIN_NOT_ALLOWED`,
 `E_PERMISSION_DENIED` (host permission not granted in Chrome), `E_NO_TAB`,
@@ -199,6 +204,23 @@ Error codes: `E_NOT_PAIRED`, `E_DISCONNECTED`, `E_KILLED`, `E_DOMAIN_NOT_ALLOWED
 Responses never contain cookies, request/response headers, authorization
 values, form field values or credentials; `E_HTTP` carries only the status
 code. The server schema-validates every result and drops unknown fields.
+
+Malformed input is contained, never thrown out of the socket handler:
+
+- The first frame (`pair` / `auth`) must be a JSON object with string fields
+  (`code`, `extensionId`, optional `label`; `installId`, `token`). Anything else,
+  including arrays and object-valued fields, closes the socket with `4403`.
+- After authentication, array messages and results whose `id` is not the
+  active command's string id are ignored. A result that cannot be validated
+  (for example an object where a string is expected) fails the active command
+  with `E_INTERNAL` ("Invalid extension result.") and keeps the connection.
+- `execute` rechecks the kill switch, pairing and the live connection after the
+  final `authorize` step (which may wait on a consent card). A socket that closed
+  or was replaced meanwhile gets nothing; the call ends with `E_KILLED`,
+  `E_NOT_PAIRED` or `E_DISCONNECTED`.
+- `/ws-chrome-ext` uses the same server ping/pong keepalive as the other
+  WebSocket paths, so a half-open MV3 service worker socket is terminated after
+  missed pongs and the extension shows as disconnected.
 
 Agent-facing MCP tools (new module `lib/mcp/builtin/chrome-ext-tools.js`,
 registered in `lib/mcp/builtin/catalog.js`): **`chrome_ext_open`**,
@@ -286,3 +308,52 @@ decide; this leaf does not execute it): **2a** extension + `/ws-chrome-ext` +
 pairing + bridge + MCP tools + tests; **2b** Settings UI (pairing button, domain
 list, audit view, kill switch) + i18n + docs. 2b depends on the REST endpoints
 from 2a.
+
+## Consent scopes, grants and audit
+
+`lib/browser/chrome-access.js` owns the grants. The host (never the agent's text or arguments) supplies the actor, workspace and
+orchestrator lineage.
+
+- Scopes: run, chat, workspace, orchestrator tree (explicit; delegated children are denied unless an ancestor chat in the same
+  workspace holds a tree grant) and operator (external MCP clients in operator mode, host flag `operatorBrowser`, no chat identity).
+- Durations: one call, 15 min, 1 h, end of day, until the approving login ends. "Until revoked" is persisted in
+  `data/chrome-access.json` only when `humanIdentity` returns a stable human id; Cretli's password login has none, so it fails closed
+  (`persistent-identity-unavailable`). A session id is not a durable identity.
+- Revocation, expiry and the kill switch are checked on every call and again after the bridge starts, before the page action.
+  The kill switch is independent of the workspace `allowClaudeChrome` setting (which only means "no standing permission").
+- REST (human login + CSRF only): `GET /api/browser/access/grants`, `DELETE /api/browser/access/grants/:id`,
+  `POST /api/browser/access/revoke-all`, `POST /api/browser/access/kill`, `POST /api/browser/access/:id` with `scope`/`duration`.
+- Audit rows hold ids, scope, duration and decision only, with numeric bounded retention (10–5000 rows).
+
+**Boundary:** upstream Chrome tools take arbitrary arguments, so Cretli cannot enforce per-origin or per-domain isolation. Grants
+cover the whole `chrome_tools`/`chrome_call` surface; the extension's own site approvals apply independently. Per-origin grants need a
+restricted tool contract or upstream enforcement and are not implemented.
+
+## 8. Manual acceptance checklist (human step, real Chrome)
+
+**Status: NOT executed.** This checklist is a pending human step; it cannot run
+in CI and no result is recorded here. Use a real Chrome with the unpacked
+extension from `extensions/cretli-chrome` and example hosts only.
+
+1. **Pairing.** Settings -> Interface -> Browser: enable "Let chats use my Chrome
+   through the Cretli extension" and save. Click "Pair extension", enter the
+   one-time code in the extension options before it expires. Status shows "Paired
+   and connected". A wrong or expired code is rejected; "Unpair" disconnects it.
+2. **WSL localhost forwarding.** With Cretli in WSL and Chrome on Windows, leave
+   Cretli on its default `127.0.0.1` bind (no `CRETLI_BIND=0.0.0.0`). Confirm the
+   extension connects to `127.0.0.1:3011`. Repeat with `localhostForwarding=false`
+   in `.wslconfig` and confirm the failure is visible (status "extension offline").
+3. **Self-signed certificate.** Open `https://127.0.0.1:3011` once in the same
+   Chrome profile and accept the certificate, then confirm the extension's
+   WebSocket connects. Without that step, record whether the `http://` loopback
+   alternative works.
+4. **Domain consent.** Ask a chat to open `https://invoices.example.com/`. The
+   host appears under "Waiting for your approval"; approve it. A redirect to
+   another host must fail with `E_DOMAIN_NOT_ALLOWED`.
+5. **Documents without dialogs.** Sign in yourself on a mock document list page
+   served from an approved host. A chat runs `chrome_ext_docs`, then
+   `chrome_ext_fetch` with `confirm: true` for three PDFs. Expect the files in
+   `data/chrome-ext-downloads/<chatId>/`, no Save-as or download dialogs, no
+   coordinate clicks, and matching rows in the download audit table.
+6. **Kill switch.** Tick "Disable the extension": commands fail at once and the
+   extension must be paired again.

@@ -33,11 +33,11 @@ export function isTodoReviewedButOpen(item, items = []) {
 /** Resolve activity from live chat state, including collapsed descendants. */
 export function resolveTodoStatusIcon(item, items = [], chats = [], getState = () => null) {
   const status = String(item?.status || 'idea');
-  const base = { icon: STATUS_ICONS[status] || STATUS_ICONS.idea, spinning: false, labelKey: `todo.status${status[0]?.toUpperCase()}${status.slice(1)}`, title: '' };
+  const base = { icon: STATUS_ICONS[status] || STATUS_ICONS.idea, tone: STATUS_ICONS[status] ? status : 'idea', spinning: false, labelKey: `todo.status${status[0]?.toUpperCase()}${status.slice(1)}`, title: '' };
   // A worktree PASS waits for a human, not for an agent: show the integration
   // marker instead of the generic `doing` spinner.
   if (isTodoAwaitingIntegration(item)) {
-    return { icon: 'mdi-source-branch-check', spinning: false, labelKey: 'todo.statusIntegrationReady', title: String(item?.title || '') };
+    return { icon: 'mdi-source-branch-check', tone: 'integration', spinning: false, labelKey: 'todo.statusIntegrationReady', title: String(item?.title || '') };
   }
   if (status === 'done' || status === 'deferred') return base;
   const ids = new Set(collectTodoSubtreeIds(items, item?.id));
@@ -51,13 +51,13 @@ export function resolveTodoStatusIcon(item, items = [], chats = [], getState = (
     for (const chat of chats) {
       if (chat.todoId ? chat.todoId !== row?.id : !linked.has(chat.id)) continue;
       const state = getState(chat);
-      if (state?.tone === 'active') return { icon: 'mdi-cog-outline', spinning: true, labelKey: 'todo.agentWorking', title: String(row?.title || '') };
-      if (WAITING_TONES.has(state?.tone)) waiting = { icon: 'mdi-pause-circle-outline', spinning: false, labelKey: 'todo.agentWaiting', title: String(row?.title || '') };
+      if (state?.tone === 'active') return { icon: 'mdi-cog-outline', tone: 'active', spinning: true, labelKey: 'todo.agentWorking', title: String(row?.title || '') };
+      if (WAITING_TONES.has(state?.tone)) waiting = { icon: 'mdi-pause-circle-outline', tone: 'waiting', spinning: false, labelKey: 'todo.agentWaiting', title: String(row?.title || '') };
     }
   }
   if (waiting) return waiting;
   if (isTodoReviewedButOpen(item, items)) {
-    return { icon: 'mdi-check-decagram-outline', spinning: false, labelKey: 'todo.statusReviewedOpen', title: String(item?.title || '') };
+    return { icon: 'mdi-check-decagram-outline', tone: 'reviewed', spinning: false, labelKey: 'todo.statusReviewedOpen', title: String(item?.title || '') };
   }
   return base;
 }

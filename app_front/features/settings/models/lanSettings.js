@@ -5,6 +5,7 @@ import {
 } from '../sdkCustomSystemPromptSettings.js';
 import { initLanHostSettings } from './lanHostSettings.js';
 import { initHarnessSettingsScreens } from '../harnessSettingsRenderer.js';
+import { mountHarnessBillingLinks } from '../harnessBillingLinks.js';
 import {
   applyAzureSpeechHint,
   applyClaudeApiKeyHint,
@@ -20,7 +21,8 @@ import {
 import { initCursorClaudeSettings } from './lanCursorClaudeSettings.js';
 import { initCodexSettings } from './lanCodexSettings.js';
 import { initProviderKeySettings } from './lanProviderKeySettings.js';
-import { applyAdditionalCursorDirs, applySdkRunSettings, initSdkRunSettings } from './lanSdkRunSettings.js';
+import { initDictationEngineSettings } from './dictationEngineSettings.js';
+import { applySdkRunSettings, initSdkRunSettings } from './lanSdkRunSettings.js';
 
 /**
  * Settings-screen bootstrap (not LAN-only): wires every settings section, loads GET /api/settings
@@ -29,6 +31,8 @@ import { applyAdditionalCursorDirs, applySdkRunSettings, initSdkRunSettings } fr
 export function initLanSettings() {
   initSdkCustomSystemPromptSettings();
   const harnessScreens = initHarnessSettingsScreens();
+  mountHarnessBillingLinks();
+  window.addEventListener('cr-lang-changed', () => mountHarnessBillingLinks());
   const applyLanHost = initLanHostSettings();
 
   // Order matters: appliers run in this sequence for every snapshot.
@@ -47,7 +51,6 @@ export function initLanSettings() {
     applyGeminiApiKeyHint,
     applySdkRunSettings,
     applySdkCustomSystemPromptSettings,
-    applyAdditionalCursorDirs,
   ];
 
   function applySettingsSnapshot(data) {
@@ -65,5 +68,6 @@ export function initLanSettings() {
   initCursorClaudeSettings();
   initCodexSettings();
   initProviderKeySettings();
+  initDictationEngineSettings();
   initSdkRunSettings(applySettingsSnapshot);
 }

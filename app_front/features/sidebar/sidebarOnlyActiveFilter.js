@@ -52,6 +52,55 @@ export function workspaceGroupFolder(workspace, getPreferredWorkspaceFolder) {
 }
 
 /**
+ * Drop workspace groups that the user explicitly hid in the workspace menu.
+ * Suspended while searching or when `enabled` is false (e.g. flat "all chats"
+ * view). Virtual `isAllChats` groups are never hidden.
+ *
+ * @param {any[]} workspaces ordered workspace rows
+ * @param {{
+ *   hiddenKeys?: Set<string> | Iterable<string>,
+ *   enabled?: boolean,
+ * }} [params]
+ * @returns {{ workspaces: any[], hiddenCount: number }}
+ */
+export function filterHiddenWorkspaces(workspaces, params = {}) {
+  const rows = Array.isArray(workspaces) ? workspaces : [];
+  if (params.enabled === false) {
+    return { workspaces: rows, hiddenCount: 0 };
+  }
+  const rawKeys = params.hiddenKeys;
+  const hidden = rawKeys instanceof Set
+    ? rawKeys
+    : new Set(Array.isArray(rawKeys) || rawKeys ? [...rawKeys] : []);
+  if (!hidden.size) {
+    return { workspaces: rows, hiddenCount: 0 };
+  }
+  const normalizedHidden = new Set();
+  for (const key of hidden) {
+    const norm = normalizeWorkspacePath(key);
+    if (norm) normalizedHidden.add(norm);
+  }
+  if (!normalizedHidden.size) {
+    return { workspaces: rows, hiddenCount: 0 };
+  }
+  const kept = [];
+  let hiddenCount = 0;
+  for (const workspace of rows) {
+    if (workspace?.isAllChats) {
+      kept.push(workspace);
+      continue;
+    }
+    const key = normalizeWorkspacePath(workspace?.sidebarKey || workspace?.workspaceFile || '');
+    if (key && normalizedHidden.has(key)) {
+      hiddenCount += 1;
+      continue;
+    }
+    kept.push(workspace);
+  }
+  return { workspaces: kept, hiddenCount };
+}
+
+/**
  * Keep only workspace groups whose resolved folder is the active one.
  *
  * @param {object[]} workspaces ordered workspace rows
@@ -214,22 +263,65 @@ export function dropWorkspacesWithoutLiveChats(workspaces, params) {
   return kept.length ? kept : rows;
 }
 
-/** How long after the last open/send/output a chat still counts as "in use". */
+/** Default for how long after the last open/send/output a chat still counts as "in use". */
 export const SIDEBAR_RECENT_USE_WINDOW_MS = 30 * 60 * 1000;
 
+export const SIDEBAR_RECENT_USE_WINDOW_KEY = 'cretli-sidebar-recent-use-window-min';
+
+/** Recent-use window choices offered in the filter menu, in minutes. */
+export const SIDEBAR_RECENT_USE_WINDOW_CHOICES = [15, 30, 60, 120];
+
 /**
- * Chat the user is working with right now: live harness work, or opened / written
- * to / producing output within the recent-use window.
+ * @returns {number} recent-use window in minutes (one of the choices; default 30)
+ */
+export function readSidebarRecentUseWindowMinutes() {
+  const fallback = SIDEBAR_RECENT_USE_WINDOW_MS / 60_000;
+  if (typeof localStorage === 'undefined') return fallback;
+  try {
+    const value = Number(readStorageValueWithAlias(localStorage, SIDEBAR_RECENT_USE_WINDOW_KEY, ''));
+    return SIDEBAR_RECENT_USE_WINDOW_CHOICES.includes(value) ? value : fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+/**
+ * @param {number} minutes
+ * @returns {void}
+ */
+export function writeSidebarRecentUseWindowMinutes(minutes) {
+  if (typeof localStorage === 'undefined') return;
+  if (!SIDEBAR_RECENT_USE_WINDOW_CHOICES.includes(Number(minutes))) return;
+  try {
+    writeStorageValueWithAlias(localStorage, SIDEBAR_RECENT_USE_WINDOW_KEY, String(Number(minutes)));
+  } catch (_) {}
+}
+
+/**
+ * Chat the user is working with right now: live harness work, a finished result
+ * not opened yet (kept with no time limit, so a chat that finished while the user
+ * was away never drops off before they read it), or opened / written to /
+ * producing output within the recent-use window.
  *
  * @param {any} chat
- * @param {{ isLive: (chat: any) => boolean, getActivityAt: (chat: any) => number, now?: number }} deps
+ * @param {{
+ *   isLive: (chat: any) => boolean,
+ *   getActivityAt: (chat: any) => number,
+ *   isUnread?: (chat: any) => boolean,
+ *   windowMs?: number,
+ *   now?: number,
+ * }} deps
  * @returns {boolean}
  */
 export function isChatInActiveUse(chat, deps) {
   if (deps.isLive(chat)) return true;
+  if (typeof deps.isUnread === 'function' && deps.isUnread(chat)) return true;
   const at = deps.getActivityAt(chat);
   const now = Number.isFinite(deps.now) ? /** @type {number} */ (deps.now) : Date.now();
-  return at > 0 && now - at <= SIDEBAR_RECENT_USE_WINDOW_MS;
+  const windowMs = Number.isFinite(deps.windowMs) && /** @type {number} */ (deps.windowMs) > 0
+    ? /** @type {number} */ (deps.windowMs)
+    : SIDEBAR_RECENT_USE_WINDOW_MS;
+  return at > 0 && now - at <= windowMs;
 }
 
 /**
@@ -249,4 +341,44 @@ export function collectActiveChatChain(chats, activeChatId) {
     cursor = cursor.forkParentChatId ? byId.get(cursor.forkParentChatId) : null;
   }
   return chain;
+}
+
+export const SIDEBAR_HIDE_ARCHIVE_KEY = 'cretli-sidebar-hide-archive';
+
+/**
+ * @returns {boolean}
+ */
+export function readSidebarHideArchiveFlag() {
+  if (typeof localStorage === 'undefined') return false;
+  try {
+    return readStorageValueWithAlias(localStorage, SIDEBAR_HIDE_ARCHIVE_KEY, '') === '1';
+  } catch (_) {
+    return false;
+  }
+}
+
+/**
+ * @param {boolean} value
+ * @returns {void}
+ */
+export function writeSidebarHideArchiveFlag(value) {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    writeStorageValueWithAlias(localStorage, SIDEBAR_HIDE_ARCHIVE_KEY, value ? '1' : '0');
+  } catch (_) {}
+}
+
+/**
+ * Whether a workspace's archive section is rendered. The "hide archive" filter
+ * is suspended while searching (search must still reach archived chats) and
+ * when the open chat lives in the archive, so the chat in use never vanishes.
+ *
+ * @param {{ hidden: boolean, searching: boolean, archivedChats?: any[], activeChatId?: string }} params
+ * @returns {boolean}
+ */
+export function shouldShowArchiveSection(params) {
+  if (!params.hidden || params.searching) return true;
+  const activeId = params.activeChatId || '';
+  if (!activeId) return false;
+  return (Array.isArray(params.archivedChats) ? params.archivedChats : []).some((chat) => chat?.id === activeId);
 }

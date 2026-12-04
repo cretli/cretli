@@ -9,6 +9,9 @@ export const SIDEBAR_WIDTH_KEY = 'cretli-sidebar-width';
 export const SIDEBAR_PIN_ACTIVE_WORKSPACE_KEY = 'cretli-sidebar-pin-active-workspace';
 export const SIDEBAR_WATCHER_SHOW_ALL_KEY = 'cretli-sidebar-watcher-show-all';
 export const SIDEBAR_VIEW_MODE_KEY = 'cretli-sidebar-view-mode';
+export const SIDEBAR_HIDDEN_WORKSPACES_KEY = 'cretli-sidebar-hidden-workspaces';
+/** "Group by workspace" of the chats view; kept while the Agents tab is open. */
+export const SIDEBAR_GROUP_BY_WORKSPACE_KEY = 'cretli-sidebar-group-by-workspace';
 /** Pre-modes flag of the recent-chats flat view; read once to migrate. */
 const LEGACY_RECENT_FLAT_KEY = 'cretli-sidebar-recent-flat';
 const LEGACY_RECENT_COLLAPSED_KEY = 'cretli-sidebar-recent-collapsed';
@@ -68,13 +71,49 @@ export function readViewMode() {
   }
 }
 
-/** @param {string} mode */
+/**
+ * Store the view mode. `chats` is the tab of the UI: it resolves to the grouped
+ * (`workspaces`) or flat (`all`) list by the "group by workspace" preference, so
+ * every reader keeps seeing one of the three concrete modes.
+ *
+ * @param {string} mode `workspaces` | `all` | `agents` | `chats`
+ */
 export function writeViewMode(mode) {
-  if (typeof localStorage === 'undefined' || !SIDEBAR_VIEW_MODES.includes(mode)) return;
+  const concrete = mode === 'chats' ? (readGroupByWorkspaceFlag() ? 'workspaces' : 'all') : mode;
+  if (typeof localStorage === 'undefined' || !SIDEBAR_VIEW_MODES.includes(concrete)) return;
   try {
-    writeStorageValueWithAlias(localStorage, SIDEBAR_VIEW_MODE_KEY, mode);
-    cachedViewMode = /** @type {any} */ (mode);
+    writeStorageValueWithAlias(localStorage, SIDEBAR_VIEW_MODE_KEY, concrete);
+    if (concrete !== 'agents') writeFlag(SIDEBAR_GROUP_BY_WORKSPACE_KEY, concrete === 'workspaces');
+    cachedViewMode = /** @type {any} */ (concrete);
   } catch (_) {}
+}
+
+/**
+ * Whether the chats tab groups chats by workspace. Without a stored preference it
+ * follows the last chats mode (the former "All" tab meant ungrouped).
+ *
+ * @returns {boolean}
+ */
+export function readGroupByWorkspaceFlag() {
+  if (typeof localStorage === 'undefined') return true;
+  try {
+    const stored = readStorageValueWithAlias(localStorage, SIDEBAR_GROUP_BY_WORKSPACE_KEY, '');
+    if (stored === '1' || stored === '0') return stored === '1';
+  } catch (_) {
+    return true;
+  }
+  return readViewMode() !== 'all';
+}
+
+/** @param {boolean} value */
+export function writeGroupByWorkspaceFlag(value) {
+  writeFlag(SIDEBAR_GROUP_BY_WORKSPACE_KEY, value);
+  if (readViewMode() !== 'agents') writeViewMode(value ? 'workspaces' : 'all');
+}
+
+/** Tab of the view switch: `agents`, or `chats` for both chat layouts. */
+export function readViewTab() {
+  return readViewMode() === 'agents' ? 'agents' : 'chats';
 }
 
 function readSet(key, normalize = (value) => String(value || '').trim()) {
@@ -106,6 +145,8 @@ export const readArchiveOpenSet = () => readSet(SIDEBAR_ARCHIVE_OPEN_KEY);
 export const writeArchiveOpenSet = (values) => writeSet(SIDEBAR_ARCHIVE_OPEN_KEY, values);
 export const readSubchatExpandedSet = () => readSet(SIDEBAR_SUBCHAT_EXPANDED_KEY);
 export const writeSubchatExpandedSet = (values) => writeSet(SIDEBAR_SUBCHAT_EXPANDED_KEY, values);
+export const readHiddenWorkspacesSet = () => readSet(SIDEBAR_HIDDEN_WORKSPACES_KEY, normalizePath);
+export const writeHiddenWorkspacesSet = (values) => writeSet(SIDEBAR_HIDDEN_WORKSPACES_KEY, values, normalizePath);
 
 export function readSidebarWidth() {
   if (typeof localStorage === 'undefined') return 0;

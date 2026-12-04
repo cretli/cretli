@@ -57,6 +57,7 @@ history updates only after the new command commits.
 | store.browser-policy | `lib/browser/routes.js` | RMW `browser-policy.json` via `setWorkspacePolicy` | S | stays-file: small per-workspace policy JSON, registry migration none |
 | store.deviceRuns | `lib/routes/devices-routes.js` via `lib/devices/runs.js` and `lib/devices/run-history.js` | atomic rewrite of `device-runs.json`; screenshot writes and paired oldest eviction in `device-run-screenshots/` (200 runs / 200 MiB) | S | stays-file: bounded measurement history JSON and owned screenshots, registry migration none |
 | store.docs-state | `lib/routes/docs-routes.js` | RMW `docs-state.json` via the docs state store | S | stays-file: small per-workspace JSON, registry migration none |
+| store.esp32-ota | `lib/routes/esp32-ota-routes.js` (`POST /api/esp32-ota/devices`, `DELETE /api/esp32-ota/devices/:id`, `POST /api/esp32-ota/devices/:id/deploy`) via `lib/esp32-ota/service.js` | in-process RMW of `esp32-ota/state.json` through `lib/esp32-ota/store.js` (fsync + atomic rename); per-device upload exclusion during deploy | S | stays-file: device tokens kept in an operator-only JSON document, registry migration none |
 
 ## WebSocket / harness runtime
 
@@ -108,6 +109,7 @@ history updates only after the new command commits.
 | --- | --- | --- | --- |
 | store.delegations | child harness via server APIs only | no direct file write from child | A4 |
 | store.worktree-registry | `lib/worktree-manager.js` git worktree | registry mutate | A5 |
+| store.esp32-project-history-archive | legacy ESP32 printer MCP (no runtime writer in Cretli) | **retained** `esp32-printer-mcp/*.json` attempt archive; new attempts live in the owning workspace `var/esp32-printer/attempts`; only offline backup/restore touches it | stays-file: retained migration archive with no runtime writers |
 | — | harness homes (`claude-home`, …) | **retained**, not app-state stores | stays-file: harness homes are not app-state stores |
 
 ## Read-modify-write critical sections (DATA-02)

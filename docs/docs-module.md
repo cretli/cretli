@@ -12,7 +12,21 @@ the module is unconfigured. No directory is created automatically.
 2. For a folder outside the workspace (for example a notes vault kept by another
    app), confirm the consent dialog. Consent permits the panel to read and write
    that folder; the separate **agent read** switch lets agents read it too.
-3. Open **Docs** in the tab bar. Agents use `doc_*` tools and can only propose
+3. Choose **Documentation** in the sidebar's **Chats / Todo / Files / Documentation** switcher,
+   or open **Docs** in the tab bar and use **Notes** to open the tree.
+   The switcher sits in the top toolbar. The magnifier expands a shared search
+   field for the current view; each view keeps its own query. Todo uses the
+   shared task list and editor. Files shares the main file tree cache and folder
+   expansion; its filter searches files in directories already loaded. Escape clears
+   the current query and hides the field. In Documentation, the refresh icon
+   replaces the chat filter, and the plus beside the workspace creates a note.
+   Selecting a note opens it in
+   the main panel and closes the drawer on mobile. On desktop the documentation
+   drawer reserves space beside the main panel. Switching back to chats keeps
+   both trees and their expanded folders; documentation folders are remembered
+   per workspace for the current page session. The chosen sidebar content is
+   saved in the browser under `cretli-sidebar-content`.
+   Agents use `doc_*` tools and can only propose
    changes, which you apply or reject in the panel.
 
 ## Note format

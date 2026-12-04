@@ -46,13 +46,38 @@ test('N dropdowns share one document keydown/click listener; Escape and outside 
 
   apis[1].open();
   apis[1].isOpen();
-  doc.fire('keydown', { key: 'Escape' });
+  let escapeConsumed = false;
+  doc.fire('keydown', { key: 'Escape', preventDefault: () => { escapeConsumed = true; } });
   assert.equal(apis[1].isOpen(), false);
+  assert.equal(escapeConsumed, true, 'Escape closes the menu before an enclosing sidebar');
 
   apis[2].open();
   const outside = new globalThis.Node();
   doc.fire('click', { target: outside });
   assert.equal(apis[2].isOpen(), false);
+
+  // Opening a sibling dropdown closes any other open dropdown even when the
+  // trigger called stopPropagation() and prevented a document click.
+  apis[0].open();
+  assert.equal(apis[0].isOpen(), true);
+  apis[3].open();
+  assert.equal(apis[0].isOpen(), false, 'opening sibling closes previously open dropdown');
+  assert.equal(apis[3].isOpen(), true);
+
+  // A nested dropdown whose trigger lives inside an open floating panel keeps
+  // its ancestor open.
+  const nestedTrigger = mkEl();
+  const parentFloating = mkEl();
+  parentFloating.contains = (node) => node === nestedTrigger;
+  const parentApi = initDropdown({ triggerEl: mkEl(), floatingEl: parentFloating });
+  const nestedApi = initDropdown({ triggerEl: nestedTrigger, floatingEl: mkEl() });
+  parentApi.open();
+  assert.equal(apis[3].isOpen(), false);
+  nestedApi.open();
+  assert.equal(parentApi.isOpen(), true, 'ancestor panel stays open for nested dropdown');
+  assert.equal(nestedApi.isOpen(), true);
+  parentApi.destroy();
+  nestedApi.destroy();
 
   for (const a of apis) a.destroy();
   assert.equal(doc.count('keydown'), 0);

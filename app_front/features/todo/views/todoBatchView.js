@@ -69,6 +69,7 @@ export function currentBatchSelection() {
 
 /** Keep the toolbar toggle in sync with the current selection mode and language. */
 export function syncBatchSelectTrigger() {
+  S.onTodoViewOptionsChanged?.();
   const btn = document.getElementById('todo-batch-select-btn');
   if (!(btn instanceof HTMLElement)) return;
   const label = S.batchSelectionMode ? t('todo.batchSelectModeExit') : t('todo.batchSelectMode');

@@ -1,0 +1,13 @@
+{
+  "name": "cretli-mobile",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sync": "node scripts/prepare-bootstrap.mjs && cap sync android",
+    "open": "cap open android",
+    "apk": "cd android && ./gradlew assembleDebug"
+  },
+  "dependencies": { "@capacitor/android": "8.6.3", "@capacitor/core": "8.6.3" },
+  "devDependencies": { "@capacitor/cli": "8.6.3" }
+}

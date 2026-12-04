@@ -1136,7 +1136,7 @@ async function measureV8(P, work) {
   registerFilesRoutes({ get: (route, handler) => handlers.set(route, handler) }, { getCurrentCwd: () => tree });
   const call = (route, query) => {
     let payload;
-    const res = { status: () => res, json: (body) => { payload = body; return res; } };
+    const res = { status: () => res, setHeader: () => res, json: (body) => { payload = body; return res; } };
     handlers.get(route)({ query, headers: {} }, res);
     return payload;
   };

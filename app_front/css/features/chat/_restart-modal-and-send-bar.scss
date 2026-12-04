@@ -568,8 +568,20 @@
   .send-keys-attachment-thumb.is-previewable {
     cursor: zoom-in;
   }
+  .send-keys-attachment-item.is-previewable {
+    cursor: pointer;
+    transition: border-color var(--cr-transition);
+  }
+  .send-keys-attachment-item.is-previewable:hover {
+    border-color: var(--cr-accent);
+  }
+  .send-keys-attachment-item.is-file .send-keys-attachment-thumb.is-previewable,
+  .send-keys-attachment-item.is-video .send-keys-attachment-thumb.is-previewable {
+    cursor: pointer;
+  }
   .send-keys-attachment-item.is-page-selection,
-  .send-keys-attachment-item.is-video {
+  .send-keys-attachment-item.is-video,
+  .send-keys-attachment-item.is-file {
     width: auto;
     max-width: min(16rem, 70vw);
     height: auto;
@@ -578,13 +590,15 @@
     gap: 0.35rem;
   }
   .send-keys-attachment-item.is-page-selection .send-keys-attachment-thumb,
-  .send-keys-attachment-item.is-video .send-keys-attachment-thumb {
+  .send-keys-attachment-item.is-video .send-keys-attachment-thumb,
+  .send-keys-attachment-item.is-file .send-keys-attachment-thumb {
     width: 2rem;
     height: 2rem;
     background: var(--cr-surface-inset);
   }
   .send-keys-attachment-item.is-page-selection .send-keys-attachment-thumb .mdi,
-  .send-keys-attachment-item.is-video .send-keys-attachment-thumb .mdi {
+  .send-keys-attachment-item.is-video .send-keys-attachment-thumb .mdi,
+  .send-keys-attachment-item.is-file .send-keys-attachment-thumb .mdi {
     font-size: var(--cr-font-size-legacy-1);
     color: var(--cr-accent, var(--cr-color-0f8dcb));
   }

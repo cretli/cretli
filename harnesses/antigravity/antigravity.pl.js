@@ -26,7 +26,11 @@ export const antigravityPl = {
   "chat": {
     "harnessErrorAntigravity": "Antigravity jest niedostępne. Zainstaluj agy i zaloguj się w Ustawienia → Harness → Antigravity.",
     "contextDetailsTransportAntigravity": "Antigravity",
-    "contextDetailsSourceAntigravityMeasured": "Antigravity CLI (ostatnia tura, zmierzony kontekst)"
+    "contextDetailsSourceAntigravityMeasured": "Antigravity CLI (ostatnia tura, zmierzony kontekst)",
+    "contextPlanLimitsTitleAntigravity": "Limity planu Antigravity",
+    "contextPlanTier": "Plan: {plan}",
+    "contextPlanWindowQuota": "Limit konta",
+    "contextPlanAntigravityCliHint": "Protokół ACP w Antigravity nie udostępnia bieżącego procentu okna 5-godzinnego ani tygodniowego. Sprawdź /usage w CLI agy; po wyczerpaniu limitu czas resetu pojawi się tutaj."
   },
   "firstRun": {
     "hintAntigravity": "Zainstaluj Antigravity CLI i użyj przycisku Zaloguj przez Google poniżej. Cretli uruchomi oficjalne logowanie CLI i przekaże mu kod autoryzacyjny. ANTIGRAVITY_BIN ma pierwszeństwo przed zapisaną ścieżką."

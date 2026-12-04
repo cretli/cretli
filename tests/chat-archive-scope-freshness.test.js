@@ -4,6 +4,7 @@
  * Run: node tests/chat-archive-scope-freshness.test.js
  */
 import assert from 'node:assert/strict';
+import { buildChatsListApiQuery, mergeChatListLoadQuery } from '../lib/chat-list-payload.js';
 import { createChatController } from '../app_front/features/chat/chatController.js';
 import { __resetChatBootListHydrationControllerForTest } from '../app_front/features/chat/chatLocalBootAsyncHydrate.js';
 import {
@@ -186,6 +187,32 @@ __resetChatBootListHydrationControllerForTest();
   } finally {
     Date.now = originalDateNow;
   }
+}
+
+
+{
+  const fileOnly = normalizeChatListLoadQuery({ includeArchived: true, archiveWorkspace: WS_A });
+  const folderA = normalizeChatListLoadQuery({ includeArchived: true, archiveWorkspace: WS_A, archiveWorkspaceFolder: '/work/a/' });
+  const folderB = normalizeChatListLoadQuery({ includeArchived: true, archiveWorkspace: WS_A, archiveWorkspaceFolder: '/work/b' });
+  assert.equal(folderA.archiveWorkspaceFolder, '/work/a');
+  assert.notEqual(buildChatListLoadScopeKey(folderA), buildChatListLoadScopeKey(fileOnly));
+  assert.notEqual(buildChatListLoadScopeKey(folderA), buildChatListLoadScopeKey(folderB));
+  assert.ok(trimPendingChatListLoadQuery(buildChatListLoadScopeKey(fileOnly), folderA));
+  assert.ok(trimPendingChatListLoadQuery(buildChatListLoadScopeKey(folderA), folderB));
+  assert.equal(trimPendingChatListLoadQuery('full', folderA), null);
+}
+
+{
+  const scope = { includeArchived: true, archiveWorkspace: WS_A, archiveWorkspaceFolder: '/work/a' };
+  assert.deepEqual(buildChatsListApiQuery(scope), scope);
+  const queued = mergeChatListLoadQuery(scope, { includeArchived: true, archiveWorkspace: WS_B, archiveWorkspaceFolder: '/work/b' });
+  assert.equal(queued.archiveWorkspace, WS_B);
+  assert.equal(queued.archiveWorkspaceFolder, '/work/b');
+  const fileOnly = mergeChatListLoadQuery(scope, { archiveWorkspace: WS_B });
+  assert.equal(fileOnly.archiveWorkspaceFolder, undefined);
+  const folderOnly = mergeChatListLoadQuery(scope, { archiveWorkspaceFolder: '/work/b' });
+  assert.equal(folderOnly.archiveWorkspace, '');
+  assert.equal(folderOnly.archiveWorkspaceFolder, '/work/b');
 }
 
 console.log('chat-archive-scope-freshness.test.js OK');

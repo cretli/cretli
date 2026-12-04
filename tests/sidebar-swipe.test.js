@@ -52,6 +52,23 @@ test('canStartSwipe rejects an active workspace drag', () => {
   assert.equal(actual, false);
 });
 
+test('canStartSwipe leaves every shared segmented control in charge of its own drag', () => {
+  const target = { closest: (selector) => selector === 'cr-segmented-control' ? {} : null };
+  assert.equal(canStartSwipe({ ...inputMobile, target }), false);
+});
+
+test('canStartSwipe leaves the workspace picker in charge of its own drag', () => {
+  const target = { closest: (selector) => selector === 'cr-swipe-picker' ? {} : null };
+  assert.equal(canStartSwipe({ ...inputMobile, target }), false);
+});
+
+test('Todo tabs and row grips keep their own gestures inside the sidebar', () => {
+  for (const selector of ['cr-tabs', '.todo-row-grip']) {
+    const target = { closest: (candidate) => candidate === selector ? {} : null };
+    assert.equal(canStartSwipe({ ...inputMobile, target }), false);
+  }
+});
+
 test('canStartSwipe allows a mobile overlay away from the resizer', () => {
   const inputTarget = { closest: () => null };
   const actual = canStartSwipe({ ...inputMobile, target: inputTarget });

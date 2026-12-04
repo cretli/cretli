@@ -14,6 +14,7 @@ const worktree = path.join(root, 'worktree');
 for (const folder of [project, worktree]) {
   mkdirSync(path.join(folder, 'docs'), { recursive: true });
   writeFileSync(path.join(folder, 'docs/report.md'), folder === project ? 'project report' : 'worktree report');
+  writeFileSync(path.join(folder, 'docs/manual.pdf'), `%PDF-1.7 ${folder === project ? 'project' : 'worktree'}`);
 }
 saveChats([
   { id: 'project', workspaceFolder: project },
@@ -57,7 +58,19 @@ try {
   for (const header of ['x-test-widget', 'x-test-mcp']) {
     assert.equal((await fetch(`${url}/project/files/read?path=docs/report.md`, { headers: { [header]: '1' } })).status, 403);
     assert.equal((await fetch(`${url}/project/files/read?${outside}`, { headers: { [header]: '1' } })).status, 403);
+    assert.equal((await fetch(`${url}/project/files/media?path=docs/manual.pdf`, { headers: { [header]: '1' } })).status, 403);
   }
+  const pdfMeta = await (await fetch(`${url}/worktree/files/read?path=docs/manual.pdf`)).json();
+  assert.deepEqual(pdfMeta, { ok: true, path: 'docs/manual.pdf', mediaType: 'pdf', mimeType: 'application/pdf' });
+  const pdfStream = await fetch(`${url}/worktree/files/media?path=docs/manual.pdf`);
+  assert.equal(pdfStream.status, 200);
+  assert.equal(pdfStream.headers.get('content-type'), 'application/pdf');
+  assert.equal(await pdfStream.text(), '%PDF-1.7 worktree');
+  assert.equal((await fetch(`${url}/project/files/media?path=${encodeURIComponent(path.join(worktree, 'docs/manual.pdf'))}`)).status, 400);
+  const externalPdf = await fetch(`${url}/project/files/media?path=${encodeURIComponent(path.join(worktree, 'docs/manual.pdf'))}&allowOutsideWorkspace=1`);
+  assert.equal(externalPdf.status, 200);
+  assert.equal(await externalPdf.text(), '%PDF-1.7 worktree');
+  assert.equal((await fetch(`${url}/project/files/media?path=docs/report.md`)).status, 415);
   console.log('chat-file-preview-route.test.js: ok');
 } finally {
   await new Promise((resolve) => server.close(resolve));

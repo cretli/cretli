@@ -17,7 +17,7 @@ const LIVE_SYNC_MAX_WAIT_MS = 600;
  *   shouldIncludeArchived?: () => boolean,
  *   onTitleChanged?: (chatId: string | null) => unknown,
  *   onTitlePatched?: (chatId: string, title: string, titleSource: string) => boolean,
- *   onReadPatched?: (chatId: string, lastFinishedAt: string, lastSeenAt: string, autoArchivePostponedAt?: string) => boolean,
+ *   onReadPatched?: (chatId: string, lastFinishedAt: string, lastSeenAt: string, autoArchivePostponedAt?: string, lastPromptAt?: string) => boolean,
  *   onWatcherChanged?: () => unknown,
  *   onChatsChangedFrame?: (info: { reason?: string, chatId?: string | null, title?: string, titleSource?: string, lastFinishedAt?: string, lastSeenAt?: string, autoArchivePostponedAt?: string }) => unknown,
  *   shouldSuppressChatsChanged?: (frame: { reason?: string, chatId?: string | null, title?: string, titleSource?: string, lastFinishedAt?: string, lastSeenAt?: string, autoArchivePostponedAt?: string }) => boolean,
@@ -151,9 +151,10 @@ export function createChatListLiveSync({
         const seenAt = typeof frame.lastSeenAt === 'string' ? frame.lastSeenAt : '';
         // Absent on an older server: `undefined` leaves the local value alone.
         const postponedAt = typeof frame.autoArchivePostponedAt === 'string' ? frame.autoArchivePostponedAt : undefined;
+        const promptAt = typeof frame.lastPromptAt === 'string' ? frame.lastPromptAt : undefined;
         let patched = false;
         try {
-          patched = chatId && onReadPatched(chatId, finishedAt, seenAt, postponedAt) === true;
+          patched = chatId && onReadPatched(chatId, finishedAt, seenAt, postponedAt, promptAt) === true;
         } catch (_) {
           patched = false;
         }

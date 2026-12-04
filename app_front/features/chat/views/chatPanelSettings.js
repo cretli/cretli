@@ -5,6 +5,7 @@ import { chatHost } from '../services/chatHost.js';
 import { t } from '../../../i18n/index.js';
 import { initModal } from '../../../lib/modal.js';
 import { setStoredDictationResumeAfterSend } from '../../sendBar/sendBarMedia.js';
+import { setStoredCrejtVoiceDictation } from '../../voice/crejtVoiceTrigger.js';
 import { scheduleChatSendBarReserveSync } from '../chatSendBarLayout.js';
 import {
   getShowSendFieldEnabled,
@@ -20,7 +21,7 @@ import {
   runIntentionalSummary,
 } from '../services/chatContextCompression.js';
 import { syncChatTitlesFromServer } from '../services/chatLifecycle.js';
-import { updateChatBarSelect } from '../services/chatSidebarState.js';
+import { renderChatTerminalState, updateChatBarSelect } from '../services/chatSidebarState.js';
 import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 import { chatShell } from '../state/chatShellState.js';
 import {
@@ -55,6 +56,8 @@ export function applySendFieldPreference() {
   if (!panel) return;
   healLegacyShowSendFieldPreference();
   panel.classList.toggle('hide-send-field', !getShowSendFieldEnabled());
+  const chat = chats.find((entry) => entry.id === chatRuntime.activeChatId);
+  if (chat) renderChatTerminalState(chat);
   scheduleChatSendBarReserveSync();
 }
 /** Wire settings modal, preferences and diagnostics buttons. */
@@ -183,8 +186,7 @@ export function bindChatPanelSettings() {
 
   const showSendFieldCheckbox = document.getElementById('chat-settings-show-send-field');
   if (showSendFieldCheckbox) {
-    showSendFieldCheckbox.addEventListener('change', (event) => {
-      if (event.isTrusted === false) return;
+    showSendFieldCheckbox.addEventListener('change', () => {
       if (!isChatSettingsControlOnVisibleTab(showSendFieldCheckbox)) return;
       setShowSendFieldEnabled(showSendFieldCheckbox.checked);
       applySendFieldPreference();
@@ -202,6 +204,12 @@ export function bindChatPanelSettings() {
   if (resumeDictationCheckbox) {
     resumeDictationCheckbox.addEventListener('change', () => {
       setStoredDictationResumeAfterSend(!!resumeDictationCheckbox.checked);
+    });
+  }
+  const crejtVoiceCheckbox = /** @type {HTMLInputElement | null} */ (document.getElementById('chat-settings-crejtvoice-dictation'));
+  if (crejtVoiceCheckbox) {
+    crejtVoiceCheckbox.addEventListener('change', () => {
+      setStoredCrejtVoiceDictation(!!crejtVoiceCheckbox.checked);
     });
   }
 

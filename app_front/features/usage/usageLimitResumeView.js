@@ -70,29 +70,45 @@ export function buildLimitResumeRowModel(item, t, locale) {
     subjectModel: String(item?.subjectModel || '—'),
     resetAt: formatResetAt(item?.resetAt, locale),
     state: known ? t(`usageLimitResume.state_${state}`) : state || '—',
+    stateTone: STATE_TONE[state] || 'muted',
     reason: String(item?.reason || '—'),
     canCancel: state === 'armed',
   };
 }
 
+/** Badge tone per pause state. */
+const STATE_TONE = Object.freeze({
+  armed: 'warn',
+  resuming: 'warn',
+  resumed: 'ok',
+  blocked: 'error',
+});
+
 /**
  * @param {object[]} items
  * @param {(key: string, vars?: object) => string} t
  * @param {string} [locale]
- * @returns {import('lit').TemplateResult} table of rows, or an empty-state hint
+ * @returns {import('lit').TemplateResult} one card per paused run, or an empty-state hint
  */
 export function renderLimitResumeRowsView(items, t, locale) {
   const list = Array.isArray(items) ? items : [];
   if (!list.length) return html`<p class="settings-hint">${t('usageLimitResume.empty')}</p>`;
   const rows = list.map((item) => {
     const row = buildLimitResumeRowModel(item, t, locale);
-    return html`<tr><td>${row.target}</td><td>${row.subjectModel}</td>
-      <td>${row.resetAt}</td><td>${row.state}</td>
-      <td>${row.reason}</td><td>${row.canCancel
-    ? html`<button type="button" class="settings-usage-btn" data-limit-resume-cancel=${row.id}>${t('usageLimitResume.cancel')}</button>`
-    : ''}</td></tr>`;
+    return html`<li class="usage-resume-item">
+      <div class="usage-resume-item-head">
+        <span class="usage-resume-item-target">${row.target}</span>
+        <span class="usage-badge" data-tone=${row.stateTone}>${row.state}</span>
+      </div>
+      <dl class="settings-usage-card-stats">
+        <div><dt>${t('usageLimitResume.colSubject')}</dt><dd>${row.subjectModel}</dd></div>
+        <div><dt>${t('usageLimitResume.colReset')}</dt><dd>${row.resetAt}</dd></div>
+      </dl>
+      <p class="usage-resume-item-reason"><span class="usage-resume-item-reason-label">${t('usageLimitResume.colReason')}:</span> ${row.reason}</p>
+      ${row.canCancel
+    ? html`<div><cr-bar-button data-limit-resume-cancel=${row.id}>${t('usageLimitResume.cancel')}</cr-bar-button></div>`
+    : ''}
+    </li>`;
   });
-  const head = ['colTarget', 'colSubject', 'colReset', 'colState', 'colReason']
-    .map((key) => html`<th scope="col">${t(`usageLimitResume.${key}`)}</th>`);
-  return html`<div class="settings-usage-table-scroll"><table class="settings-usage-table"><thead><tr>${head}<th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return html`<ul class="usage-resume-list">${rows}</ul>`;
 }

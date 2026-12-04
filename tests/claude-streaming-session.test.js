@@ -1723,6 +1723,40 @@ try {
     assert.equal(hasClaudeBackgroundWork(room, 300_000), false, 'a dead process holds nothing');
   }
 
+  // Native capture survives the active-turn gate and invokes the production result importer.
+  {
+    const { addChatAsync, getChatByIdAsync } = await import('../lib/persist/chats-persist.js');
+    const { getNativeSubagentService } = await import('../lib/native-subagents/index.js');
+    const { defineNativeSubagentAdapter } = await import('../lib/native-subagents/contract.js');
+    const chat = await addChatAsync('', 'Native integration', '', tempDir, '', { agentTransport: 'claude' });
+    const sessionId = 'd7191754-b8c5-4431-97ec-154bf251096d';
+    const service = getNativeSubagentService({ dataDir: tempDir });
+    let imported = 0;
+    service.registerAdapter(defineNativeSubagentAdapter({ harness: 'claude', capabilities: { history: true }, readHistory: async (parent) => {
+      imported += 1;
+      assert.equal(parent.claudeSessionId, sessionId);
+      assert.equal(parent.claudeSessionAuthMode, 'api-key');
+      return [];
+    } }));
+    const fake = createFakeClaudeSdk({ sessionId });
+    const room = createRoom({ chatId: chat.id });
+    const { runner, events } = createRunner({ room, sdk: fake.sdk });
+    await runner.startPrompt('parent');
+    fake.calls[0].emit({ type: 'system', subtype: 'task_started', session_id: sessionId, task_id: 'native-late', run_id: 'r1', tool_use_id: 'native-call', task_type: 'local_agent' });
+    fake.calls[0].emit({ type: 'assistant', uuid: 'native-message', session_id: sessionId, agent_id: 'native-late', parent_tool_use_id: 'native-call', message: { content: [{ type: 'text', text: 'PRIVATE_CHILD_MARKER' }] } });
+    await waitFor(() => room._nativeSubagentSink?.capture.known().length === 1);
+    await room._nativeSubagentSink.flush();
+    const agents = (await service.list(chat.id)).subagents;
+    assert.equal(agents.length, 1);
+    const page = await service.readPage(chat.id, agents[0].id);
+    assert.equal(page.entries[0].text, 'PRIVATE_CHILD_MARKER');
+    assert.ok(!JSON.stringify(events).includes('PRIVATE_CHILD_MARKER'));
+    assert.equal(room._activeTurn, null);
+    await waitFor(() => imported > 0, { timeoutMs: 3500 });
+    assert.equal((await getChatByIdAsync(chat.id)).claudeSessionAuthMode, 'api-key');
+    room._claudeSession.query.close();
+  }
+
   console.log('claude-streaming-session.test.js OK');
 } finally {
   resetClaudeSdkForTests();

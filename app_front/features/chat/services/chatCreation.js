@@ -10,6 +10,7 @@ import * as api from '../../../core/api/index.js';
 import { sendTextWithEnterToTerminalState } from '../../terminal/services/inputDispatch.js';
 import { appLogger } from '../../../core/logging/logger.js';
 import { t } from '../../../i18n/index.js';
+import { crAlert } from '../../../lib/crDialogs.js';
 import { recoverChatAfterCompressionFailure } from '../chatContextCompressionRecovery.js';
 import { releaseViewContextRouteTarget } from '../../../app/appShell/viewContextBridge.js';
 import { performSelectChat, selectChat } from './chatSelection.js';
@@ -173,11 +174,27 @@ export function getWorkspaceDefaultFolder(workspace) {
 /**
  * Open the chat linked to a Todo (new or existing) and optionally send a start prompt.
  * @param {object} chat
- * @param {{ initialPrompt?: string, continuationPrompt?: string, reused?: boolean }} [options]
+ * @param {{ initialPrompt?: string, initialDisplayText?: string, continuationPrompt?: string, reused?: boolean, background?: boolean, initialRun?: { started?: boolean, error?: string } }} [options]
+ *   `background` only registers the chat in the sidebar (the server already started the run, see
+ *   `initialRun`); it is neither opened nor selected.
+ *   `initialDisplayText` is the short transcript line for the server-built start
+ *   prompt; the agent still receives the full `initialPrompt`.
  */
 export function openTodoAgentChat(chat, options = {}) {
   if (!chat?.id) return;
   const existing = chats.find((c) => c.id === chat.id);
+  if (options.background) {
+    if (!existing) {
+      const row = /** @type {Record<string, any>} */ (chat);
+      row.agentTransport = normalizeNewChatHarness(row.agentTransport || 'sdk');
+      chats.push(chat);
+    }
+    renderChatList();
+    if (options.initialRun && options.initialRun.started === false) {
+      void crAlert(t('chat.newBackgroundStartFailed', { detail: options.initialRun.error || t('chat.unknownError') }));
+    }
+    return;
+  }
   if (existing) {
     const next = { ...chat };
     if (!next.agentTransport) delete next.agentTransport;
@@ -202,6 +219,9 @@ export function openTodoAgentChat(chat, options = {}) {
   const initialPrompt = continuationPrompt
     || (typeof options.initialPrompt === 'string' ? options.initialPrompt.trim() : '');
   if (!initialPrompt || (options.reused && !continuationPrompt)) return;
+  const initialDisplayText = !continuationPrompt && typeof options.initialDisplayText === 'string'
+    ? options.initialDisplayText.trim()
+    : '';
 
   const maxAttempts = 80;
   let attempts = 0;
@@ -210,6 +230,7 @@ export function openTodoAgentChat(chat, options = {}) {
     if (active.ws?.readyState === WebSocket.OPEN) {
       setTimeout(() => {
         sendTextWithEnterToTerminalState(active, initialPrompt, {
+          ...(initialDisplayText ? { displayText: initialDisplayText } : {}),
           // Unknown mode: omit it so the server runs the chat's stored mode.
           sdkMode: active.sdkMode,
           focusDelayMs: 600,

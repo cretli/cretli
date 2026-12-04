@@ -213,7 +213,8 @@ test('a plugin loads after its dependency, and without it the load is refused in
 test('a light entry may not import room-kernel or the providers module (transitively)', () => {
   assert.deepEqual(lightImportViolations(path.join(FIXTURE_ROOT, 'fixtureopt', 'light.js')), []);
   // The scanner itself: a helper reached through the light entry is caught.
-  assert.equal(lightImportViolations(path.join(FIXTURE_ROOT, 'leakylight', 'light.js')).length, 1);
+  // room-kernel may pull in more forbidden modules itself; the leak through the helper is what counts.
+  assert.ok(lightImportViolations(path.join(FIXTURE_ROOT, 'leakylight', 'light.js')).some((file) => /room-kernel/.test(file)));
   // The same ban already applies to the light composition roots.
   for (const file of ['lib/agent-harness/builtin-harness-backends.ts', 'lib/mcp/adapters/index.js']) {
     assert.doesNotMatch(read(file), /from\s+['"][^'"]*(builtin-harness-providers|optional-harness-plugins)/, file);

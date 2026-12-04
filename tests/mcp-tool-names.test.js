@@ -413,10 +413,12 @@ assert.equal(
 // cretli_feedback: registered, canonical, not marked read-only, open by name in every mode.
 assert.ok(catalogNames.has('cretli_feedback'), 'cretli_feedback is in the catalog');
 assert.equal(defsByName.get('cretli_feedback').annotations.readOnlyHint, false, 'opened by name, not by a read-only mark');
-assert.deepEqual([...MCP_PLAN_MODE_OPEN_TOOLS], ['cretli_feedback', 'decision_request', 'voice_reply']);
+assert.deepEqual([...MCP_PLAN_MODE_OPEN_TOOLS], ['cretli_feedback', 'decision_request', 'voice_reply', 'widget_show']);
 assert.equal(resolveCretliBuiltinToolName('cretli_feedback', builtinServer), 'cretli_feedback');
 assert.equal(isMcpToolAllowedInPlan(builtinServer, 'cretli_feedback'), true);
 assert.equal(isMcpToolAllowedInPlan(builtinServer, mcpBuiltinToolBridgeEncodedName('cretli_feedback')), true);
+assert.equal(isMcpToolAllowedInPlan(builtinServer, 'widget_show'), true);
+assert.equal(isMcpToolAllowedInPlan(builtinServer, mcpBuiltinToolBridgeEncodedName('widget_show')), true);
 assert.equal(isMcpToolAllowedInPlan(builtinServer, 'todo_create'), false, 'other mutating tools stay blocked in Plan');
 assert.equal(isScoutProtocolToolCall('cretli_feedback', {}, builtinServer), true);
 assert.equal(isScoutProtocolToolCall('todo_create', {}, builtinServer), false);

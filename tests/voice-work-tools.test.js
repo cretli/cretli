@@ -385,7 +385,7 @@ test('voice todo start hands the initial prompt to the opened chat', async () =>
   assert.equal(calls.start[0].body.model, 'auto');
   assert.equal(calls.start[0].body.agentTransport, 'codex');
   assert.equal(calls.start[0].body.workspaceFolder, '/w/a');
-  assert.deepEqual(calls.opened[0].options, { initialPrompt: 'Do it', reused: false });
+  assert.deepEqual(calls.opened[0].options, { initialPrompt: 'Do it', initialDisplayText: undefined, reused: false });
   assert.equal(calls.shown, 1);
 });
 

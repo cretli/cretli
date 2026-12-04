@@ -22,3 +22,5 @@ export type {
 export type {
   ExpressRequest, ExpressResponse, ExpressNext, ExpressHandler, McpToolContext, McpToolSession,
 } from './http-mcp.ts';
+
+export type { NativeSubagent, NativeSubagentIdentity, NativeSubagentExecution, NativeSubagentEvent, NativeSubagentAdapter, NativeSubagentStatus, NativeSubagentCompleteness } from './native-subagent.ts';

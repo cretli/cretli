@@ -1069,6 +1069,9 @@ export function buildBalanceForecasts(input: Partial<{ accounts: LedgerAccount[]
       if (!row || row.accountId !== account.id) continue;
       const currency = text(row.currency).toUpperCase();
       if (!currency) continue;
+      // `grant:<txId>` readings describe one grant inside the wallet, not a wallet balance
+      // (billing-summary.ts); forecasting them would add phantom balances and alerts.
+      if (text(row.series).startsWith('grant:')) continue;
       const key = `${currency}\u0000${text(row.series) || 'default'}`;
       if (!groups.has(key)) groups.set(key, { currency, series: text(row.series) || 'default' });
     }

@@ -28,7 +28,11 @@ export const newChatModalState = {
   newChatHarnessExplicitChoice: false,
   /** True once the user changed the model in an open new-chat modal — async workspace loads must not override it. */
   newChatModelUserTouched: false,
+  /** True once the user picked a workspace in an open new-chat modal — async loads must not revert it. */
+  newChatWorkspaceUserTouched: false,
   todoAgentModalSubmit: null,
+  /** The todo-agent start modal offers the open / create-in-background switch. */
+  todoAgentModalBackground: false,
   /** When true, the new-chat modal shows plan-reviewer cooperation mode (refine loop). */
   todoAgentModalPlanReviewerMode: false,
   newChatUsageCheckPending: false,

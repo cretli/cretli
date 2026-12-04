@@ -6,14 +6,14 @@
 import { cancelWakeup, getWakeupKinds, getWakeupStatus, getWakeups, runWakeupNow, saveWakeupKindSettings } from '../../core/api/index.js';
 import { t, getCurrentLang } from '../../i18n/index.js';
 import {
+  buildKindFilterOptions,
   buildKindSettingsPatch,
+  buildStateFilterOptions,
   CONDITION_CHECK_KIND,
   buildWakeupQuery,
   describeRunNowResult,
   renderChecksHtml,
-  renderKindFilterOptions,
   renderKindsHtml,
-  renderStateFilterOptions,
   renderStatusHtml,
   renderWakeupRowsHtml,
 } from './wakeupsView.js';
@@ -88,14 +88,18 @@ async function refreshKinds() {
     console.warn('[wakeups] kinds failed:', error);
     el.textContent = t('wakeups.loadFailed');
   }
-  const kindFilter = byId('wakeups-filter-kind');
+  const kindFilter = /** @type {any} */ (byId('wakeups-filter-kind'));
   if (kindFilter) {
-    const previous = kindFilter.value;
-    kindFilter.innerHTML = renderKindFilterOptions(loadedKinds, t);
-    kindFilter.value = previous;
+    const previous = kindFilter.value || '';
+    const options = buildKindFilterOptions(loadedKinds, t);
+    kindFilter.options = options;
+    kindFilter.value = options.some((o) => o.value === previous) ? previous : '';
   }
-  const stateFilter = byId('wakeups-filter-state');
-  if (stateFilter && !stateFilter.options.length) stateFilter.innerHTML = renderStateFilterOptions(t);
+  const stateFilter = /** @type {any} */ (byId('wakeups-filter-state'));
+  if (stateFilter && !(Array.isArray(stateFilter.options) && stateFilter.options.length)) {
+    stateFilter.options = buildStateFilterOptions(t);
+    stateFilter.value = stateFilter.value || '';
+  }
 }
 
 /** Loads the whole section; called whenever the tab opens. */

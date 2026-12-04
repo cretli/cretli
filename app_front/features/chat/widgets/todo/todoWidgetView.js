@@ -1,0 +1,401 @@
+/**
+ * Lit templates of the `todo` chat widget. Stateless: every value comes from the view model
+ * (todoWidgetModel.js) and the host component's UI state, so the states render the same way in
+ * node tests and in the browser.
+ */
+import { html, nothing } from 'lit';
+import { t } from '../../../../i18n/index.js';
+import { unsafeHTML } from 'lit/directives/unsafe-html.js';
+import { renderMarkdownHtml } from '../../../../lib/render-markdown.js';
+import { renderWidgetExplainPanel } from '../widgetExplainView.js';
+import {
+  buildTodoWidgetCard,
+  buildTodoWidgetCardFromEntry,
+  buildTodoWidgetTree,
+  buildTodoWidgetTreeFromEntry,
+  normalizeTodoWidgetMode,
+  resolveApproveAndRunRequest,
+  resolvePlanApproveRequest,
+  resolveTodoTrackSwitch,
+  resolveTodoWidgetFlow,
+  shouldShowWorkspaceBadge,
+} from './todoWidgetModel.js';
+
+/**
+ * @typedef {'acceptScope' | 'rejectScope' | 'open' | 'plan' | 'planFormat' | 'approve' | 'approveAndRun' | 'approveAnyway' | 'run' | 'continue' | 'moreRound' | 'ready' | 'defer' | 'reveal' | 'explain' | 'buildPlan' | 'reviewPlan' | 'startHere' | 'openChat'} TodoWidgetAction
+ * @typedef {{
+ *   kind: 'approved' | 'started' | 'track' | 'roundResumed',
+ *   action?: 'buildPlan' | 'reviewPlan' | 'moreRound' | 'run' | 'startHere',
+ *   chatId?: string,
+ *   chatTitle?: string,
+ *   track?: string,
+ *   started?: import('./todoWidgetModel.js').TodoWidgetStarted,
+ * }} TodoWidgetFeedback
+ * @typedef {{
+ *   compact?: boolean,
+ *   child?: boolean,
+ *   workflowById?: Record<string, import('./todoWidgetModel.js').TodoWidgetWorkflow>,
+ *   feedbackById?: Record<string, TodoWidgetFeedback>,
+ *   onTrack?: (id: string, track: string) => void,
+ *   busyId?: string,
+ *   busyAction?: TodoWidgetAction | '',
+ *   errorById?: Record<string, string>,
+ *   planById?: Record<string, import('./todoWidgetModel.js').TodoWidgetPlanEntry>,
+ *   planSource?: Set<string>,
+ *   explainById?: Record<string, import('../widgetExplainView.js').WidgetExplainEntry>,
+ *   activeWorkspaceFolder?: string,
+ *   onAction?: (action: TodoWidgetAction, id: string) => void,
+ *   formatTime?: (iso: string) => string,
+ * }} TodoWidgetViewContext
+ */
+
+/** @type {Record<string, string>} */
+const ACTION_LABELS = {
+  acceptScope: 'chatWidgets.todo.scopeAccept',
+  rejectScope: 'todo.scopeRequestReject',
+  buildPlan: 'chatWidgets.todo.buildPlan',
+  reviewPlan: 'chatWidgets.todo.reviewPlan',
+  approve: 'chatWidgets.todo.approvePlan',
+  approveAndRun: 'chatWidgets.todo.approveAndRun',
+  approveAnyway: 'chatWidgets.todo.approveAnyway',
+  run: 'chatWidgets.todo.run',
+  continue: 'chatWidgets.todo.continue',
+  moreRound: 'chatWidgets.todo.moreRound',
+  open: 'chatWidgets.todo.open',
+  startHere: 'chatWidgets.todo.startHere',
+  ready: 'chatWidgets.todo.setReady',
+  defer: 'chatWidgets.todo.defer',
+  explain: 'chatWidgets.explain.button',
+  openChat: 'chatWidgets.todo.openStartedChat',
+};
+/** Actions that write (and show a spinner while the request runs). */
+const WRITE_ACTIONS = new Set(['acceptScope', 'rejectScope', 'approve', 'approveAndRun', 'approveAnyway', 'ready', 'defer']);
+
+/** @param {string} iso */
+function defaultFormatTime(iso) {
+  const date = new Date(iso);
+  if (!iso || Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+}
+
+/**
+ * @param {{ ref: string }} card
+ */
+export function renderTodoNotFound(card) {
+  return html`<section class="todo-card missing" data-todo-state="missing" data-todo-ref=${card.ref}>
+    <strong class="title">${t('chatWidgets.todo.notFound')}</strong>
+    <div class="meta muted">${t('chatWidgets.todo.notFoundHint', { id: card.ref })}</div>
+  </section>`;
+}
+
+/**
+ * @param {import('./todoWidgetModel.js').TodoWidgetLocked} card
+ * @param {TodoWidgetViewContext} [ctx]
+ */
+export function renderTodoCrossWorkspaceLocked(card, ctx = {}) {
+  return html`<section class="todo-card locked" data-todo-state="cross-workspace-locked" data-todo-ref=${card.ref} data-workspace-name=${card.workspaceName}>
+    <div class="head">
+      <strong class="title">${t('chatWidgets.crossWorkspace.lockedTitle', { workspace: card.workspaceName })}</strong>
+      <span class="chip workspace" data-workspace-badge=${card.workspaceName}>${t('chatWidgets.workspaceBadge', { workspace: card.workspaceName })}</span>
+    </div>
+    <div class="meta muted">${t('chatWidgets.crossWorkspace.todoLockedHint', { id: card.ref, workspace: card.workspaceName })}</div>
+    <div class="actions">
+      <cr-bar-button data-action="reveal" variant="primary" @click=${() => ctx.onAction?.('reveal', card.ref)}>${t('chatWidgets.crossWorkspace.showFromWorkspace', { workspace: card.workspaceName })}</cr-bar-button>
+    </div>
+  </section>`;
+}
+
+/**
+ * Whether an action button is disabled, and the hint that explains why.
+ *
+ * @param {import('./todoWidgetModel.js').TodoWidgetCard} card
+ * @param {string} action
+ * @param {TodoWidgetViewContext} ctx
+ * @returns {{ disabled: boolean, hint: string }}
+ */
+function actionState(card, action, ctx) {
+  const busy = ctx.busyId === card.id;
+  const entry = ctx.planById?.[card.id];
+  if (action === 'approve' || action === 'approveAnyway') {
+    return { disabled: busy || !resolvePlanApproveRequest(card, entry).allowed, hint: '' };
+  }
+  if (action === 'approveAndRun') {
+    const request = resolveApproveAndRunRequest(card, entry);
+    const hint = 'reason' in request && request.reason === 'closed' ? t('chatWidgets.todo.approveAndRunHint') : '';
+    return { disabled: busy || !request.allowed, hint };
+  }
+  if (action === 'open' || action === 'explain' || action === 'continue' || action === 'openChat') return { disabled: false, hint: '' };
+  return { disabled: busy, hint: '' };
+}
+
+/**
+ * @param {import('./todoWidgetModel.js').TodoWidgetCard} card
+ * @param {string} action
+ * @param {TodoWidgetViewContext} ctx
+ * @param {'primary' | 'secondary'} variant
+ */
+function renderActionButton(card, action, ctx, variant) {
+  const loading = ctx.busyId === card.id && ctx.busyAction === action;
+  const { disabled, hint } = actionState(card, action, ctx);
+  const spinner = loading ? html`<span class="btn-spinner" aria-hidden="true"></span>` : nothing;
+  const label = action === 'explain' && ctx.explainById?.[card.id]?.open ? t('chatWidgets.explain.hide') : t(ACTION_LABELS[action] || action);
+  return html`<cr-bar-button data-action=${action} ?data-primary=${variant === 'primary'} variant=${variant === 'primary' ? 'primary' : nothing} ?disabled=${disabled}
+    ?data-loading=${loading} aria-busy=${WRITE_ACTIONS.has(action) && loading ? 'true' : 'false'} title=${hint}
+    @click=${() => ctx.onAction?.(/** @type {TodoWidgetAction} */ (action), card.id)}>${spinner}${label}</cr-bar-button>`;
+}
+
+/**
+ * One row: the next step (primary), the round-cap alternative, the plan toggle and "More".
+ *
+ * @param {import('./todoWidgetModel.js').TodoWidgetCard} card
+ * @param {TodoWidgetViewContext} ctx
+ * @param {ReturnType<typeof resolveTodoWidgetFlow>} flow
+ */
+function renderActions(card, ctx, flow) {
+  const planOpen = Boolean(ctx.planById?.[card.id]);
+  const act = (/** @type {TodoWidgetAction} */ action) => () => ctx.onAction?.(action, card.id);
+  const menu = [...flow.menu.filter((action) => action !== 'open'), ...(flow.primary === 'open' ? [] : ['open'])];
+  return html`<div class="actions" data-actions-row>
+    ${renderActionButton(card, flow.primary, ctx, 'primary')}
+    ${flow.secondary.map((action) => renderActionButton(card, action, ctx, 'secondary'))}
+    ${card.hasOwnPlan ? html`<cr-bar-button data-action="plan" aria-expanded=${planOpen ? 'true' : 'false'} @click=${act('plan')}>${t(planOpen ? 'chatWidgets.todo.hidePlan' : 'chatWidgets.todo.showPlan')}</cr-bar-button>` : nothing}
+    ${menu.length ? html`<details class="more" data-more-menu>
+      <summary class="more-toggle" data-action="more">${t('chatWidgets.todo.more')}</summary>
+      <div class="menu" role="menu">
+        ${menu.map((action) => {
+          const { disabled, hint } = actionState(card, action, ctx);
+          return html`<button type="button" class="menu-item" role="menuitem" data-action=${action} ?disabled=${disabled} title=${hint}
+            @click=${act(/** @type {TodoWidgetAction} */ (action))}>${action === 'explain' && ctx.explainById?.[card.id]?.open ? t('chatWidgets.explain.hide') : t(ACTION_LABELS[action] || action)}</button>`;
+        })}
+      </div>
+    </details>` : nothing}
+  </div>`;
+}
+
+/**
+ * @param {ReturnType<typeof resolveTodoWidgetFlow>['stages']} stages
+ */
+function renderStages(stages) {
+  return html`<ol class="stages" data-stage-bar>
+    ${stages.map((stage) => html`<li class="stage" data-stage=${stage.id} data-stage-status=${stage.status} aria-current=${stage.status === 'current' ? 'step' : 'false'}>${stage.id === 'execution' && stage.progress
+      ? t('chatWidgets.todo.stage.executionProgress', { done: String(stage.progress.done), total: String(stage.progress.total) })
+      : t(`chatWidgets.todo.stage.${stage.id}`)}</li>`)}
+  </ol>`;
+}
+
+/**
+ * @param {import('./todoWidgetModel.js').TodoWidgetCard} card
+ * @param {TodoWidgetViewContext} ctx
+ */
+function renderTrackSwitch(card, ctx) {
+  const model = resolveTodoTrackSwitch(card);
+  if (!model) return nothing;
+  const busy = ctx.busyId === card.id;
+  return html`<div class="track" data-track-switch>
+    <label class="track-label">${t('chatWidgets.todo.trackLabel')}
+      <select class="track-select" data-action="track" ?disabled=${busy} .value=${model.value}
+        @change=${(/** @type {Event} */ e) => ctx.onTrack?.(card.id, /** @type {HTMLSelectElement} */ (e.target).value)}>
+        ${model.options.map((option) => html`<option value=${option.id} ?selected=${option.id === model.value} ?disabled=${option.disabled}>${t(`chatWidgets.todo.track.${option.id}`)}${option.reason ? ` (${t(`chatWidgets.todo.trackLocked.${option.reason}`)})` : ''}</option>`)}
+      </select>
+    </label>
+    <span class="muted track-cost" data-track-cost=${model.value}>${t(`chatWidgets.todo.trackCost.${model.value}`)}</span>
+  </div>`;
+}
+
+/**
+ * Result of the last action on the card. A start renders as a status box: what was started, the
+ * chat it runs in (a link) and, while the start lock holds, a live dot and why the start buttons
+ * are gone.
+ *
+ * @param {import('./todoWidgetModel.js').TodoWidgetCard} card
+ * @param {TodoWidgetViewContext} ctx
+ * @param {boolean} locked
+ */
+function renderFeedback(card, ctx, locked) {
+  const feedback = ctx.feedbackById?.[card.id];
+  const active = card.activeStart;
+  if (!feedback && active?.chatId) {
+    return html`<div class="feedback-box" role="status" data-feedback="started" data-locked="true">
+      <span class="feedback-dot" aria-hidden="true"></span><div class="feedback-body">
+        <strong class="feedback-title">${t(`chatWidgets.todo.feedback.activeMode.${active.mode}`)}</strong>
+        <div class="feedback-chat"><span class="muted">${t('chatWidgets.todo.feedback.inChat')}</span> <button type="button" class="chat-link" data-action="openChat" data-chat-id=${active.chatId} @click=${() => ctx.onAction?.('openChat', card.id)}>${active.chatId.slice(0, 8)}</button></div>
+        <div class="muted feedback-hint">${t('chatWidgets.todo.feedback.lockedHint')}</div>
+      </div></div>`;
+  }
+  if (!feedback) return nothing;
+  if (feedback.kind === 'started' || feedback.kind === 'roundResumed') {
+    const title = feedback.action ? t(`chatWidgets.todo.feedback.startedAction.${feedback.action}`) : t(`chatWidgets.todo.feedback.${feedback.kind}`);
+    // "Work on it here" runs in this very chat: no link to itself.
+    const chat = feedback.chatId && feedback.action !== 'startHere'
+      ? html`<div class="feedback-chat"><span class="muted">${t('chatWidgets.todo.feedback.inChat')}</span> <button type="button" class="chat-link" data-action="openChat" data-chat-id=${feedback.chatId} title=${feedback.chatTitle || ''}
+            @click=${() => ctx.onAction?.('openChat', card.id)}>${feedback.chatTitle || feedback.chatId.slice(0, 8)}</button></div>`
+      : nothing;
+    return html`<div class="feedback-box" role="status" data-feedback=${feedback.kind} ?data-locked=${locked}>
+      <span class="feedback-dot" aria-hidden="true"></span>
+      <div class="feedback-body">
+        <strong class="feedback-title">${title}</strong>
+        ${chat}
+        ${locked ? html`<div class="muted feedback-hint">${t('chatWidgets.todo.feedback.lockedHint')}</div>` : nothing}
+      </div>
+    </div>`;
+  }
+  const text = feedback.kind === 'track'
+    ? t('chatWidgets.todo.feedback.track', { track: t(`chatWidgets.todo.track.${feedback.track || 'standard'}`) })
+    : t(`chatWidgets.todo.feedback.${feedback.kind}`);
+  return html`<div class="notice feedback" role="status" data-feedback=${feedback.kind}>${text}</div>`;
+}
+
+/**
+ * @param {string} id
+ * @param {TodoWidgetViewContext} ctx
+ */
+function renderPlan(id, ctx) {
+  const plan = ctx.planById?.[id];
+  if (!plan) return nothing;
+  if (plan.loading) return html`<div class="plan muted">${t('chatWidgets.loading')}</div>`;
+  if (plan.error) return html`<div class="plan error" role="alert">${t('chatWidgets.todo.planLoadError')}</div>`;
+  // The plan changed while it was open: the text was reloaded and must be read again before approving.
+  const changed = plan.changed ? html`<div class="notice" role="status" data-plan-changed>${t('chatWidgets.todo.planChanged')}</div>` : nothing;
+  const source = Boolean(ctx.planSource?.has(id));
+  const toggle = plan.markdown
+    ? html`<div class="plan-toolbar"><button type="button" class="toggle" data-action="planFormat" aria-pressed=${source ? 'true' : 'false'} @click=${() => ctx.onAction?.('planFormat', id)}>${t(source ? 'chatWidgets.todo.planFormatted' : 'chatWidgets.todo.planSource')}</button></div>`
+    : nothing;
+  // markdown-it runs with `html: false`, so raw HTML in the plan is escaped before it reaches unsafeHTML.
+  const body = plan.markdown && !source
+    ? html`<div class="plan plan-md" data-plan-for=${id} data-plan-revision=${plan.updatedAt || ''}>${unsafeHTML(renderMarkdownHtml(plan.markdown))}</div>`
+    : html`<pre class="plan" data-plan-for=${id} data-plan-revision=${plan.updatedAt || ''}>${plan.markdown || t('todo.noPlan')}</pre>`;
+  return html`${changed}${toggle}${body}`;
+}
+
+/**
+ * Card (full) or compact row (list / tree) of one todo.
+ *
+ * @param {import('./todoWidgetModel.js').TodoWidgetMissing | import('./todoWidgetModel.js').TodoWidgetLocked | import('./todoWidgetModel.js').TodoWidgetCard} card
+ * @param {TodoWidgetViewContext} [ctx]
+ */
+export function renderTodoCard(card, ctx = {}) {
+  if ('locked' in card && card.locked) return renderTodoCrossWorkspaceLocked(card, ctx);
+  if (!card.found) return renderTodoNotFound({ ref: 'ref' in card ? card.ref : '' });
+  const formatTime = ctx.formatTime || defaultFormatTime;
+  const updated = formatTime(card.updatedAt);
+  const planLabel = card.planInherited ? t('chatWidgets.todo.planInherited') : t(card.planKey);
+  const error = ctx.errorById?.[card.id];
+  const showWorkspace = shouldShowWorkspaceBadge(card, ctx.activeWorkspaceFolder);
+  const planChip = html`<span class="chip plan-state" data-plan=${card.plan} title=${card.canBuildPlan ? t('chatWidgets.todo.buildPlanHint') : ''}>${t('chatWidgets.todo.planLabel', { state: planLabel })}</span>`;
+  const review = html`<cr-todo-review-badge compact .item=${card.item} ?hasChildren=${card.progress.total > 0}></cr-todo-review-badge>`;
+  if (ctx.child) {
+    // A subtask in the tree: title, status, plan/review badges and "Open"; its actions live on its own card.
+    return html`<section class="todo-card compact child" data-todo-id=${card.id} data-todo-status=${card.status} data-todo-plan=${card.plan}>
+      <div class="head">
+        <strong class="title">${card.title || t('chatWidgets.todo.untitled')}</strong>
+        <span class="chip status" data-status=${card.status}>${card.statusKey ? t(card.statusKey) : card.status}</span>
+        ${planChip}
+        ${review}
+        <button type="button" class="toggle open-link" data-open-link @click=${() => ctx.onAction?.('open', card.id)}>${t('chatWidgets.todo.openShort')}</button>
+      </div>
+    </section>`;
+  }
+  const flow = resolveTodoWidgetFlow(card, {
+    workflow: ctx.workflowById?.[card.id],
+    activeWorkspaceFolder: ctx.activeWorkspaceFolder,
+    started: ctx.feedbackById?.[card.id]?.started,
+  });
+  return html`<section class="todo-card ${ctx.compact ? 'compact' : ''}" data-todo-id=${card.id} data-todo-status=${card.status} data-todo-plan=${card.plan} data-todo-track=${card.track} data-flow-state=${flow.state} ?data-cross-workspace=${card.crossWorkspace}>
+    <div class="head">
+      <strong class="title">${card.title || t('chatWidgets.todo.untitled')}</strong>
+      <span class="chip status" data-status=${card.status}>${card.statusKey ? t(card.statusKey) : card.status}</span>
+    </div>
+    <div class="meta">
+      ${showWorkspace ? html`<span class="chip workspace" data-workspace-badge=${card.workspaceName}>${t('chatWidgets.workspaceBadge', { workspace: card.workspaceName })}</span>` : nothing}
+      ${card.priorityKey ? html`<span class="chip">${t('chatWidgets.todo.priority', { priority: t(card.priorityKey) })}</span>` : nothing}
+      ${planChip}
+      ${card.ancestorApproved ? html`<span class="chip ancestor-approved" data-ancestor-approved>${t('chatWidgets.todo.ancestorApproved')}</span>` : nothing}
+      ${card.progress.total ? html`<span class="chip progress">${t('chatWidgets.todo.progress', { done: String(card.progress.done), total: String(card.progress.total) })}</span>` : nothing}
+      ${review}
+      ${updated && !ctx.compact ? html`<span class="muted updated">${t('chatWidgets.todo.updated', { time: updated })}</span>` : nothing}
+    </div>
+    ${ctx.compact ? nothing : renderStages(flow.stages)}
+    ${ctx.compact ? nothing : renderTrackSwitch(card, ctx)}
+    ${flow.roundCap ? html`<div class="notice" role="status" data-round-cap>${t('chatWidgets.todo.roundCapNotice')}</div>` : nothing}
+    ${card.scopeRequest ? html`<section class="scope-request" data-scope-request>
+      <strong>${t('todo.scopeRequestHeading')}</strong>
+      <ul>${card.scopeRequest.files.map((file) => html`<li><code>${file}</code></li>`)}</ul>
+      ${card.scopeRequest.reason ? html`<div class="muted">${card.scopeRequest.reason}</div>` : nothing}
+      <div class="actions">${card.scopeActions.map((action) => renderActionButton(card, action, ctx, 'secondary'))}</div>
+    </section>` : nothing}
+    ${renderActions(card, ctx, flow)}
+    ${renderFeedback(card, ctx, flow.startLocked)}
+    ${error ? html`<div class="error" role="alert">${error}</div>` : nothing}
+    ${renderWidgetExplainPanel(ctx.explainById?.[card.id], () => ctx.onAction?.('explain', card.id))}
+    ${renderPlan(card.id, ctx)}
+  </section>`;
+}
+
+/**
+ * @param {Array<import('./todoWidgetModel.js').TodoWidgetMissing | import('./todoWidgetModel.js').TodoWidgetLocked | import('./todoWidgetModel.js').TodoWidgetCard>} cards
+ * @param {TodoWidgetViewContext} [ctx]
+ */
+export function renderTodoList(cards, ctx = {}) {
+  return html`<div class="todo-list">${cards.map((card) => renderTodoCard(card, { ...ctx, compact: true }))}</div>`;
+}
+
+/**
+ * Expandable tree: the root is open by default, every other node with children starts closed.
+ *
+ * @param {import('./todoWidgetModel.js').TodoWidgetTreeNode} node
+ * @param {TodoWidgetViewContext & { expanded?: Set<string>, onToggle?: (id: string) => void }} [ctx]
+ * @param {number} [depth]
+ */
+export function renderTodoTree(node, ctx = {}, depth = 0) {
+  const card = node.card;
+  if ('locked' in card && card.locked) return renderTodoCrossWorkspaceLocked(card, ctx);
+  if (!card.found) return renderTodoNotFound({ ref: 'ref' in card ? card.ref : '' });
+  const open = depth === 0 ? !ctx.expanded?.has(`-${card.id}`) : Boolean(ctx.expanded?.has(card.id));
+  const toggle = node.children.length
+    ? html`<button type="button" class="toggle" data-action="toggle" aria-expanded=${open ? 'true' : 'false'}
+        @click=${() => ctx.onToggle?.(depth === 0 ? `-${card.id}` : card.id)}>${t(open ? 'chatWidgets.todo.collapse' : 'chatWidgets.todo.expand', { count: String(node.children.length) })}</button>`
+    : nothing;
+  return html`<div class="tree-node" data-depth=${String(depth)}>
+    ${renderTodoCard(card, { ...ctx, compact: depth > 0, child: depth > 0 })}
+    ${toggle}
+    ${open && node.children.length ? html`<div class="tree-children" role="group">${node.children.map((child) => renderTodoTree(child, ctx, depth + 1))}</div>` : nothing}
+  </div>`;
+}
+
+/**
+ * Whole widget body. A failed refresh after a successful load keeps the last data and adds a small
+ * non-blocking note; only a failure before any data replaces the content.
+ *
+ * @param {{
+ *   items?: Record<string, any>[] | null,
+ *   entries?: Record<string, any>[] | null,
+ *   loadError: boolean,
+ *   todoIds: string[],
+ *   mode: unknown,
+ *   ctx: TodoWidgetViewContext & { expanded?: Set<string>, onToggle?: (id: string) => void },
+ * }} state
+ */
+export function renderTodoWidgetBody(state) {
+  const hasEntries = Array.isArray(state.entries);
+  const hasItems = Array.isArray(state.items);
+  if (state.loadError && !hasEntries && !hasItems) return html`<div class="error" role="alert">${t('chatWidgets.todo.loadError')}</div>`;
+  if (!hasEntries && !hasItems) return html`<div class="muted">${t('chatWidgets.loading')}</div>`;
+  const stale = state.loadError ? html`<div class="stale-note muted" role="status" data-stale>${t('chatWidgets.todo.refreshError')}</div>` : nothing;
+  const mode = normalizeTodoWidgetMode(state.mode);
+  if (hasEntries) {
+    const entries = /** @type {Record<string, any>[]} */ (state.entries);
+    if (mode === 'tree') {
+      return html`${stale}${entries.map((entry) => renderTodoTree(buildTodoWidgetTreeFromEntry(entry), state.ctx))}`;
+    }
+    const cards = entries.map((entry) => buildTodoWidgetCardFromEntry(entry));
+    if (mode === 'list' || cards.length > 1) return html`${stale}${renderTodoList(cards, state.ctx)}`;
+    return html`${stale}${renderTodoCard(cards[0] || { found: false, ref: '' }, state.ctx)}`;
+  }
+  const items = /** @type {Record<string, any>[]} */ (state.items);
+  if (mode === 'tree') {
+    return html`${stale}${state.todoIds.map((id) => renderTodoTree(buildTodoWidgetTree(items, id), state.ctx))}`;
+  }
+  const cards = state.todoIds.map((id) => buildTodoWidgetCard(items, id));
+  if (mode === 'list' || cards.length > 1) return html`${stale}${renderTodoList(cards, state.ctx)}`;
+  return html`${stale}${renderTodoCard(cards[0] || { found: false, ref: '' }, state.ctx)}`;
+}

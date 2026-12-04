@@ -120,6 +120,12 @@ test('runtime-config saves a reachable endpoint, switches to external CDP and ba
   assert.equal(saved.runtime.version, 'Chrome/999.0.0.0');
   assert.equal(loadSettings().browserCdpUrl, chrome.url);
 
+  api.manager.setExternalDriver({ mode: 'external-cdp', available: false, reason: 'offline at startup' });
+  const retried = await (await api.put({ cdpUrl: chrome.url })).json();
+  assert.equal(retried.ok, true);
+  assert.equal(retried.runtime.modes.external.available, true);
+  assert.equal(api.manager.externalConfigured, true);
+
   const cleared = await (await api.put({ cdpUrl: '' })).json();
   assert.equal(cleared.ok, true);
   assert.equal(cleared.config.source, 'none');

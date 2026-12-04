@@ -11,6 +11,9 @@ export const filesState = {
   generation: 0,
   previewPath: '',
   previewContent: '',
+  /** Media URLs are captured with the folder scope used for the read. */
+  previewMedia: null,
+  previewMessage: '',
   /** null = not loaded yet; string = diff text. */
   diffContent: null,
   diffLoading: false,

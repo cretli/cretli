@@ -1,3 +1,6 @@
+import { registerMobileComposer, createMobileDraftReceiver } from '../../../core/mobileShare.js';
+import { uploadFile } from '../../../core/api/uploadFile.js';
+import { uploadAttachment } from '../../../core/mobileFileUpload.js';
 /**
  * Shared send bar: text field, dictation (Speech Recognition), arrows, stop and send.
  * Used by both the Chat and Terminal panels.
@@ -12,10 +15,12 @@ import { createVoiceReplyHint } from '../../voice/voiceReplyHint.js';
 import { getReadMode } from '../../voice/voicePrefs.js';
 import { t } from '../../../i18n/index.js';
 import { escapeHtml } from '../../chat/chatHtmlUtils.js';
+import { crAlert } from '../../../lib/crDialogs.js';
 
 /**
  * Builds the send bar DOM and wires up its behaviour.
  * @param {{
+ *   getChatId?: () => string,
  *   placeholder?: string,
  *   showToggleExtra?: boolean,
  *   getExtraBarWrap?: () => HTMLElement | null,
@@ -41,7 +46,7 @@ import { escapeHtml } from '../../chat/chatHtmlUtils.js';
  *   keepInputFocus?: boolean,
  *   onContextLayoutChange?: () => void,
  * }} options
- * @returns {{ root: HTMLElement, input: HTMLInputElement|HTMLTextAreaElement, focusInput: () => void, submit: (options?: { actionId?: string }) => void | Promise<boolean>, setPlaceholder: (s: string) => void, setReadOnly: (bool: boolean) => void, stopDictation: () => void, startDictation: () => void, setMultiline: (bool: boolean) => void, isMultiline: () => boolean, addExtraBar: (element: HTMLElement) => void, todoChipHost: HTMLElement, promptSuggestionHost: HTMLElement, syncContextStack: () => void, addContextItem: (element: HTMLElement) => void }}
+ * @returns {{ closeSendMenu: () => void, destroy: () => void, attachTextareaToWrap: () => void, root: HTMLElement, input: HTMLInputElement|HTMLTextAreaElement, focusInput: () => void, submit: (options?: { actionId?: string }) => void | Promise<boolean>, setPlaceholder: (s: string) => void, setReadOnly: (bool: boolean) => void, stopDictation: () => void, startDictation: () => void, setMultiline: (bool: boolean) => void, isMultiline: () => boolean, addExtraBar: (element: HTMLElement) => void, setExtraBarVisible: (visible: boolean) => void, todoChipHost: HTMLElement, promptSuggestionHost: HTMLElement, syncContextStack: () => void, addContextItem: (element: HTMLElement) => void }}
  */
 export function createSendBar(options) {
   const {
@@ -92,7 +97,7 @@ export function createSendBar(options) {
   parts.push('<span class="send-keys-input-slot">', inputHtml, '</span>');
   if (showScreenshotButton) {
     parts.push(
-      '<input type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime,video/webm,video/x-matroska,video/x-m4v,video/3gpp" multiple class="send-keys-screenshot-input" aria-hidden="true" tabindex="-1" style="position:absolute;width:0;height:0;opacity:0;">',
+      '<input type="file" accept="*/*" multiple class="send-keys-screenshot-input" aria-hidden="true" tabindex="-1" style="position:absolute;width:0;height:0;opacity:0;">',
       '<input type="file" accept="image/*" capture="environment" class="send-keys-camera-input" aria-hidden="true" tabindex="-1" style="position:absolute;width:0;height:0;opacity:0;">'
     );
   }
@@ -103,7 +108,7 @@ export function createSendBar(options) {
     );
   }
   parts.push(
-    '<button type="button" class="send-keys-mic-btn" title="' + escapeAttr(t('sendBar.dictateTitle')) + '" aria-label="' + escapeAttr(t('sendBar.dictate')) + '"><span class="mic-icon mdi mdi-microphone" aria-hidden="true"></span><span class="mic-recording-dot" aria-hidden="true"></span></button>'
+    '<button type="button" class="send-keys-mic-btn" aria-pressed="false" title="' + escapeAttr(t('sendBar.dictateTitle')) + '" aria-label="' + escapeAttr(t('sendBar.dictate')) + '"><span class="mic-icon mdi mdi-microphone" aria-hidden="true"></span><span class="mic-recording-dot" aria-hidden="true"></span></button>'
   );
   if (showVoiceReadButton) {
     parts.push(
@@ -130,12 +135,12 @@ export function createSendBar(options) {
   );
   root.innerHTML = parts.join('');
 
-  const sendBtn = root.querySelector('.send-keys-btn');
-  const toggleExtraBtn = root.querySelector('.send-keys-toggle-extra-btn');
-  const micBtn = root.querySelector('.send-keys-mic-btn');
-  const voiceBtn = root.querySelector('.send-keys-voice-btn');
-  const downBtn = root.querySelector('.send-keys-down-btn');
-  const stopBtn = root.querySelector('.send-keys-stop-btn');
+  const sendBtn = /** @type {HTMLButtonElement} */ (root.querySelector('.send-keys-btn'));
+  const toggleExtraBtn = /** @type {HTMLButtonElement} */ (root.querySelector('.send-keys-toggle-extra-btn'));
+  const micBtn = /** @type {HTMLButtonElement} */ (root.querySelector('.send-keys-mic-btn'));
+  const voiceBtn = /** @type {HTMLButtonElement} */ (root.querySelector('.send-keys-voice-btn'));
+  const downBtn = /** @type {HTMLButtonElement} */ (root.querySelector('.send-keys-down-btn'));
+  const stopBtn = /** @type {HTMLButtonElement} */ (root.querySelector('.send-keys-stop-btn'));
   const inputSlot = root.querySelector('.send-keys-input-slot');
   const contextStack = document.createElement('div');
   contextStack.className = 'send-keys-context-stack';
@@ -146,22 +151,25 @@ export function createSendBar(options) {
   const promptSuggestionHost = document.createElement('div');
   promptSuggestionHost.className = 'send-keys-todo-chip';
   promptSuggestionHost.hidden = true;
+  const clipboardSuggestionHost = document.createElement('div');
+  clipboardSuggestionHost.className = 'send-keys-todo-chip';
+  clipboardSuggestionHost.hidden = true;
   const attachmentsBar = document.createElement('div');
   attachmentsBar.className = 'send-keys-attachments-bar';
   attachmentsBar.hidden = true;
-  contextStack.append(promptSuggestionHost, todoChipHost, attachmentsBar);
+  contextStack.append(promptSuggestionHost, todoChipHost, clipboardSuggestionHost, attachmentsBar);
   root.prepend(contextStack);
 
   const contextStackState = createSendBarContextStack({
-    stack: contextStack,
-    members: [promptSuggestionHost, todoChipHost, attachmentsBar],
+    stack: /** @type {any} */ (contextStack),
+    members: /** @type {any} */ ([promptSuggestionHost, todoChipHost, clipboardSuggestionHost, attachmentsBar]),
     onChange: () => {
       if (typeof options.onContextLayoutChange === 'function') options.onContextLayoutChange();
     },
   });
   const syncContextStack = contextStackState.sync;
   /** Extra items (e.g. an advisory banner) stacked above the chip and attachments. */
-  const addContextItem = contextStackState.addItem;
+  const addContextItem = /** @type {(element: HTMLElement) => void} */ (contextStackState.addItem);
 
   function getTextareaBarWrap() {
     return typeof document !== 'undefined' ? document.getElementById('send-bar-textarea-wrap') : null;
@@ -210,7 +218,25 @@ export function createSendBar(options) {
     finishUploadingAttachment: (...args) => attachmentsController.finishUploadingAttachment(...args),
     removePendingAttachment: (...args) => attachmentsController.removePendingAttachment(...args),
     setPageSelectionAttachment: (...args) => attachmentsController.setPageSelectionAttachment(...args),
+    clipboardSuggestionHost,
+    onContextLayoutChange: syncContextStack,
   });
+
+  const unregisterMobile = registerMobileComposer(getChatId(), root, createMobileDraftReceiver({
+    isAvailable: () => root.isConnected && !isReadOnly,
+    upload: (file) => uploadAttachment(file, { image: uploadScreenshot, video: uploadVideo, generic: uploadFile }),
+    attach: ({ file, path }) => {
+      const kind = file.type.startsWith('video/') ? 'video' : file.type.startsWith('image/') ? 'image' : 'file';
+      const id = attachmentsController.addUploadingAttachment('', file.name, kind, file);
+      attachmentsController.finishUploadingAttachment(id, path, file);
+    },
+    appendText: (text) => {
+      const input = inputController.getInputElement();
+      input.value += (input.value && text ? '\n' : '') + text;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    },
+    focus: () => inputController.focusInput(),
+  }));
 
   function resumeDictationAfterSendIfNeeded() {
     if (isReadOnly) return;
@@ -256,7 +282,7 @@ export function createSendBar(options) {
     const input = inputController.getInputElement();
     if (input) input.readOnly = isReadOnly;
     root.querySelectorAll('.send-keys-attach-btn, .send-keys-toggle-extra-btn, input[type="file"]').forEach(control => {
-      control.disabled = isReadOnly || control.classList.contains('is-loading');
+      /** @type {HTMLButtonElement|HTMLInputElement} */ (control).disabled = isReadOnly || control.classList.contains('is-loading');
     });
     mediaController.syncMicDisabledState();
     attachmentsController.updateSendButtonState();
@@ -291,7 +317,7 @@ export function createSendBar(options) {
     if (!action || typeof action.onSelect !== 'function') return false;
     const payload = getSendPayload();
     if (!payload.meta.hasTrimmedText) {
-      alert(t('sendBar.messageRequired'));
+      void crAlert(t('sendBar.messageRequired'));
       return false;
     }
     sendActionRunning = true;
@@ -353,7 +379,7 @@ export function createSendBar(options) {
       window.addEventListener('cr-voice-read-mode-changed', syncVoiceButton);
       // Speech failures are otherwise invisible: nothing plays and nothing says why.
       window.addEventListener('cr-voice-error', (event) => {
-        const message = String(event.detail?.message || '').trim();
+        const message = String(/** @type {CustomEvent} */ (event).detail?.message || '').trim();
         voiceBtn.classList.add('is-error');
         voiceBtn.title = message
           ? `${t('voice.speakFailed')}: ${message}`
@@ -367,7 +393,7 @@ export function createSendBar(options) {
     if (!showStop || !showExtraBarStop) return null;
     const wrap = getExtraWrapElement();
     if (!wrap) return null;
-    let row = wrap.querySelector('.send-bar-stop-action-row');
+    let row = /** @type {HTMLElement} */ (wrap.querySelector('.send-bar-stop-action-row'));
     if (!row) {
       row = document.createElement('div');
       row.className = 'send-bar-options-row send-bar-stop-action-row';
@@ -379,7 +405,7 @@ export function createSendBar(options) {
         '</button>';
       wrap.insertBefore(row, wrap.firstChild);
     }
-    const btn = row.querySelector('.send-bar-extra-stop-btn');
+    const btn = /** @type {HTMLButtonElement} */ (row.querySelector('.send-bar-extra-stop-btn'));
     if (btn) {
       btn.onclick = () => {
         if (typeof onStop !== 'function') return;
@@ -402,11 +428,11 @@ export function createSendBar(options) {
       // This bar keeps Stop out of the ^ popover — also hide a Stop row left
       // behind by the other (terminal) send bar sharing the same extra wrap.
       wrap.querySelectorAll('.send-bar-stop-action-row').forEach((stopRow) => {
-        stopRow.hidden = true;
+        /** @type {HTMLElement} */ (stopRow).hidden = true;
       });
     }
     wrap.classList.toggle('is-visible', visible);
-    wrap.setAttribute('aria-hidden', !visible);
+    wrap.setAttribute('aria-hidden', String(!visible));
     if (toggleExtraBtn) {
       toggleExtraBtn.classList.toggle('is-open', visible);
       toggleExtraBtn.setAttribute('aria-expanded', visible ? 'true' : 'false');
@@ -447,8 +473,9 @@ export function createSendBar(options) {
     setMultiline: (enable) => { inputController.setMultiline(enable); applyReadOnlyState(); },
     isMultiline: () => inputController.isMultiline(),
     closeSendMenu: () => sendMenu?.close(),
-    destroy: () => sendMenu?.destroy(),
+    destroy: () => { unregisterMobile(); sendMenu?.destroy(); mediaController.destroy(); },
     addExtraBar,
+    setExtraBarVisible: setExtraWrapVisible,
     attachTextareaToWrap: () => inputController.attachTextareaToWrap(),
     todoChipHost,
     promptSuggestionHost,

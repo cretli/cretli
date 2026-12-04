@@ -35,12 +35,14 @@ export function reviewedSave(note, draft, remote) {
 }
 
 export function directoryTree(items) {
-  const root = { folders: new Map(), notes: [] };
+  const root = { folders: new Map(), notes: [], noteCount: 0 };
   for (const item of items) {
     let node = root;
+    node.noteCount += 1;
     for (const name of item.path.split('/').slice(0, -1)) {
-      if (!node.folders.has(name)) node.folders.set(name, { folders: new Map(), notes: [] });
+      if (!node.folders.has(name)) node.folders.set(name, { folders: new Map(), notes: [], noteCount: 0 });
       node = node.folders.get(name);
+      node.noteCount += 1;
     }
     node.notes.push(item);
   }

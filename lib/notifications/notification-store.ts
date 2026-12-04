@@ -158,25 +158,64 @@ function normalizeDocument(parsed: unknown): NotificationStoreDocument {
   };
 }
 
+/**
+ * Parsed document of the last file read or written, keyed by its file signature
+ * (inode, size, mtime). The store is a few MB (mostly retained tombstones) and was
+ * re-read and re-parsed on every list, publish (also a deduped no-op publish),
+ * read and dismiss. Any change of the file on disk (another process, a deletion,
+ * a test fixture) changes the signature and forces a fresh read, so the cache never
+ * hides an external write. Writes stay synchronous: no durability change.
+ */
+let storeCache: { filePath: string; signature: string; doc: NotificationStoreDocument } | null = null;
+
+function storeFileSignature(filePath: string): string {
+  try {
+    const st = fs.statSync(filePath);
+    return `${st.ino}:${st.size}:${st.mtimeMs}`;
+  } catch {
+    return '';
+  }
+}
+
+/** Fresh top-level arrays so a caller can never reorder or extend the cached ones. */
+function copyDocument(doc: NotificationStoreDocument): NotificationStoreDocument {
+  return { ...doc, items: doc.items.slice(), tombstones: doc.tombstones.slice() };
+}
+
 export function readNotificationStoreSync(options: { storePath?: string } = {}): NotificationStoreDocument {
   const filePath = resolveNotificationStorePath(options);
+  const signature = storeFileSignature(filePath);
+  if (!signature) return emptyDocument();
+  if (storeCache && storeCache.filePath === filePath && storeCache.signature === signature) {
+    return copyDocument(storeCache.doc);
+  }
+  let doc: NotificationStoreDocument;
   try {
     const raw = fs.readFileSync(filePath, 'utf8');
-    return normalizeDocument(JSON.parse(raw));
+    doc = normalizeDocument(JSON.parse(raw));
   } catch {
     return emptyDocument();
   }
+  // Cache only when the file did not change while it was being read.
+  if (storeFileSignature(filePath) === signature) storeCache = { filePath, signature, doc };
+  return copyDocument(doc);
 }
 
 /**
  * Persist the whole document atomically. Callers hold `withNotificationStoreLock`,
- * so the synchronous `writeJsonAtomic` (temp file + rename) is enough.
+ * so the synchronous `writeJsonAtomic` (temp file + rename) is enough. Compact
+ * JSON: the store is only ever read back through `JSON.parse`, and the 2-space
+ * indent of ~26k tombstone objects was a fifth of the bytes rewritten per change.
  *
  */
 function writeNotificationStoreSync(doc: NotificationStoreDocument, options: { storePath?: string; nowMs?: number } = {}): string {
   const filePath = resolveNotificationStorePath(options);
   ensureWritableDir(path.dirname(filePath));
-  writeJsonAtomic(filePath, doc);
+  storeCache = null;
+  writeJsonAtomic(filePath, doc, 'utf8', { compact: true });
+  const signature = storeFileSignature(filePath);
+  // Same view a re-read would produce (normalization drops non-persisted fields).
+  if (signature) storeCache = { filePath, signature, doc: normalizeDocument(doc) };
   return filePath;
 }
 
@@ -542,4 +581,5 @@ export async function dismissNotifications(
  */
 export function __resetNotificationStoreQueueForTest(): void {
   writeQueue = Promise.resolve();
+  storeCache = null;
 }

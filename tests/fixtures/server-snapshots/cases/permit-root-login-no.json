@@ -1,0 +1,15 @@
+{
+  "description": "PermitRootLogin no / prohibit-password → nothing",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "sshd.fields.permitrootlogin",
+      "value": "no"
+    }
+  ],
+  "notFires": [
+    "permit-root-login"
+  ],
+  "exact": []
+}

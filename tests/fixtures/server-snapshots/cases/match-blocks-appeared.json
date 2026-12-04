@@ -1,0 +1,19 @@
+{
+  "description": "v6: matchBlocks false → true → high (plus medium state rule)",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "sshd.matchBlocks",
+      "value": true
+    }
+  ],
+  "fires": [
+    "match-blocks-appeared",
+    "match-blocks"
+  ],
+  "severity": {
+    "match-blocks-appeared": "high",
+    "match-blocks": "medium"
+  }
+}

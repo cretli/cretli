@@ -2,9 +2,14 @@
  * Shared Markdown renderer for Files preview and Todo plan cards.
  */
 
-/** @type {typeof import('markdown-it') | null} */
+/**
+ * markdown-it instance with the idempotency flags set by the decorators below.
+ * @typedef {import('markdown-it').MarkdownIt & { __cretliTableDecorated?: boolean, __cretliFileLinksAllowed?: boolean, __cretliLinksDecorated?: boolean, __cretliCodeLinkify?: import('linkify-it').LinkifyIt }} CretliMarkdownIt
+ */
+
+/** @type {typeof import('markdown-it').default | null} */
 let MarkdownItCtor = null;
-/** @type {Promise<typeof import('markdown-it')> | null} */
+/** @type {Promise<typeof import('markdown-it').default> | null} */
 let markdownItLoadPromise = null;
 
 /**
@@ -19,7 +24,7 @@ function escapePlain(source) {
 }
 
 /**
- * @returns {Promise<typeof import('markdown-it')>}
+ * @returns {Promise<typeof import('markdown-it').default>}
  */
 function loadMarkdownItCtor() {
   if (MarkdownItCtor) return Promise.resolve(MarkdownItCtor);
@@ -140,8 +145,8 @@ export function repairLooseTableRows(source) {
  * Wrap GFM tables and copy header text onto body cells (`data-label`) so a
  * narrow chat column can stack each row without losing the column name.
  *
- * @param {import('markdown-it').default} md
- * @returns {import('markdown-it').default}
+ * @param {CretliMarkdownIt} md
+ * @returns {CretliMarkdownIt}
  */
 export function decorateMarkdownTables(md) {
   if (!md || md.__cretliTableDecorated) return md;
@@ -187,23 +192,101 @@ export function decorateMarkdownTables(md) {
 }
 
 /**
+ * Allow local `file:///` and `file://localhost/` links in markdown-it so
+ * harness file references (such as Antigravity's `file://` links) render as
+ * anchors for the workspace preview handler while remote `file://host/` and
+ * `javascript:`/`vbscript:`/`data:` links remain blocked.
+ *
+ * @param {CretliMarkdownIt} md
+ * @returns {CretliMarkdownIt}
+ */
+export function allowLocalFileLinks(md) {
+  if (!md || md.__cretliFileLinksAllowed) return md;
+  md.__cretliFileLinksAllowed = true;
+  const defaultValidate = md.validateLink.bind(md);
+  md.validateLink = (url) => (
+    /^file:\/\/(?:localhost)?\//i.test(String(url || '').trim()) || defaultValidate(url)
+  );
+  return md;
+}
+
+/**
+ * Resolve an inline code span that holds exactly one web address to its href.
+ * A schemeless address needs a path or a `www.` prefix, so file names whose
+ * extension is also a country TLD (`README.md`, `run.sh`) stay plain code.
+ *
+ * @param {CretliMarkdownIt} md
+ * @param {string} content
+ * @returns {string | null}
+ */
+function inlineCodeHref(md, content) {
+  const text = String(content || '').trim();
+  if (!text || /\s/.test(text) || !md.linkify) return null;
+  // markdown-it turns fuzzy (schemeless) links off for prose; a code span is
+  // judged as a whole below, so a private fuzzy matcher is safe here.
+  if (!md.__cretliCodeLinkify) {
+    md.__cretliCodeLinkify = new (/** @type {new () => import('linkify-it').LinkifyIt} */ (md.linkify.constructor))().set({ fuzzyLink: true, fuzzyEmail: false });
+  }
+  const matches = md.__cretliCodeLinkify.match(text);
+  if (!matches || matches.length !== 1) return null;
+  const [match] = matches;
+  if (match.index !== 0 || match.lastIndex !== text.length) return null;
+  const schema = String(match.schema || '').toLowerCase();
+  if (schema && schema !== 'http:' && schema !== 'https:') return null;
+  if (!schema && !/^www\./i.test(text) && !/^[^/]+\.[a-z]{2,}(?::\d+)?\//i.test(text)) return null;
+  const href = md.normalizeLink(match.url);
+  return md.validateLink(href) ? href : null;
+}
+
+/**
+ * Make web links usable from chat and previews: an inline code span holding a
+ * single URL (`example.com/path?x=1`) becomes a link, and http(s) links open
+ * in a new tab instead of navigating the app away.
+ *
+ * @param {CretliMarkdownIt & { __cretliLinksDecorated?: boolean }} md
+ * @returns {CretliMarkdownIt}
+ */
+export function decorateMarkdownLinks(md) {
+  if (!md || md.__cretliLinksDecorated) return md;
+  md.__cretliLinksDecorated = true;
+  const defaultCodeInline = md.renderer.rules.code_inline;
+  md.renderer.rules.code_inline = (tokens, idx, options, env, self) => {
+    const code = defaultCodeInline(tokens, idx, options, env, self);
+    const href = inlineCodeHref(md, tokens[idx].content);
+    if (!href) return code;
+    return `<a href="${md.utils.escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${code}</a>`;
+  };
+  const defaultLinkOpen = md.renderer.rules.link_open
+    || ((tokens, idx, options, env, self) => self.renderToken(tokens, idx, options));
+  md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+    const token = tokens[idx];
+    if (/^https?:\/\//i.test(String(token.attrGet('href') || ''))) {
+      token.attrSet('target', '_blank');
+      token.attrSet('rel', 'noopener noreferrer');
+    }
+    return defaultLinkOpen(tokens, idx, options, env, self);
+  };
+  return md;
+}
+
+/**
  * @param {{ highlight?: (code: string, lang: string) => string }} [options]
  * @returns {{ render: (source: string) => string, ready: () => Promise<object> }}
  */
 export function createMarkdownRenderer(options = {}) {
   const highlight = typeof options.highlight === 'function' ? options.highlight : undefined;
-  /** @type {InstanceType<typeof import('markdown-it').default> | null} */
+  /** @type {import('markdown-it').MarkdownIt | null} */
   let instance = null;
   /** @returns {Promise<object>} */
   function ensureInstance() {
     return loadMarkdownItCtor().then((Ctor) => {
       if (!instance) {
-        instance = decorateMarkdownTables(new Ctor({
+        instance = decorateMarkdownLinks(allowLocalFileLinks(decorateMarkdownTables(new Ctor({
           html: false,
           linkify: true,
           breaks: true,
           highlight,
-        }));
+        }))));
       }
       return instance;
     });

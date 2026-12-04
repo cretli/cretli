@@ -2,17 +2,29 @@ import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ensureAuthenticatedPage } from './chat-e2e-helpers.js';
+import { ensureAuthenticatedPage, ensureSidebarOpen } from './chat-e2e-helpers.js';
 import { ensureScopedRouteContext, buildScopedPanelPath, cretliCsrfHeaders } from './spa-route-helpers.js';
 
 test.describe.configure({ mode: 'serial' });
 
+async function showDocsTree(page) {
+  if (!await page.locator('#app-sidebar').isVisible()) await page.locator('#header-menu-btn').click();
+  await page.locator('button[data-sidebar-content="docs"]').click();
+  const sidebar = page.locator('cr-docs-sidebar');
+  await expect(sidebar.locator('.docs-tree')).toBeVisible();
+  return sidebar;
+}
+
 for (const width of [1440, 375]) {
-  test(`Docs tab, reload, wiki, search, save and disk conflict at ${width}px`, async ({ page }) => {
+  test(`Docs tab, reload, wiki, search, save and disk conflict at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript(() => localStorage.setItem('cretli-lang', 'pl'));
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cretli-docs-e2e-'));
     await fs.writeFile(path.join(root, 'start.md'), '# Start note\n\n[[next|Follow next]]');
     await fs.writeFile(path.join(root, 'next.md'), '# Next note\n\nSearchable text\n\n[Jump](#section)');
+    await fs.mkdir(path.join(root, 'guide', 'nested'), { recursive: true });
+    const nestedTitle = 'A long nested documentation title that must fit within the sidebar on a narrow screen';
+    await fs.writeFile(path.join(root, 'guide', 'nested', 'topic.md'), `# ${nestedTitle}\n\nNested content`);
     let configUrl;
     let previousRoot;
     let previousConsent;
@@ -35,24 +47,88 @@ for (const width of [1440, 375]) {
       await page.reload();
       await expect(page).toHaveURL(/\/docs\?/);
       const panel = page.locator('cr-docs-panel');
-      await expect(panel.locator('.docs-note-button').filter({ hasText: 'Start note' })).toBeVisible();
-      await panel.locator('.docs-note-button').filter({ hasText: 'Start note' }).click();
+      await panel.locator('[data-docs-browse]').click();
+      const sidebar = await showDocsTree(page);
+      await expect(page.locator('.sidebar-head > #sidebar-content-modes')).toBeVisible();
+      await expect(page.locator('#sidebar-search')).toBeHidden();
+      await expect(page.locator('#sidebar-docs-refresh')).toBeVisible();
+      await expect(page.locator('#sidebar-filter-btn')).toBeHidden();
+      const headSize = await page.locator('.sidebar-head').evaluate((el) => ({ width: el.clientWidth, scroll: el.scrollWidth }));
+      expect(headSize.scroll).toBeLessThanOrEqual(headSize.width + 1);
+      const tabSize = await page.locator('button[data-sidebar-content="docs"]').evaluate((el) => ({ width: el.clientWidth, scroll: el.scrollWidth }));
+      expect(tabSize.scroll).toBeLessThanOrEqual(tabSize.width + 1);
+      await page.locator('.sidebar-head').screenshot({ path: testInfo.outputPath('sidebar-header.png') });
+      await expect(panel.locator('.docs-tree')).toHaveCount(0);
+      await expect(sidebar.locator('.docs-note-button').filter({ hasText: 'Start note' })).toBeVisible();
+      const folder = sidebar.locator('.docs-tree-folder').filter({ has: page.locator(':scope > summary[title="guide"]') });
+      const nestedNote = sidebar.locator('.docs-tree .docs-note-button').filter({ hasText: nestedTitle });
+      await expect(folder.locator(':scope > summary .docs-tree-count')).toHaveText('1');
+      const labelSize = await nestedNote.locator('.docs-tree-label').evaluate((el) => ({ width: el.clientWidth, scroll: el.scrollWidth }));
+      expect(labelSize.scroll).toBeGreaterThan(labelSize.width);
+      if (width === 375) await page.locator('#sidebar-close-btn').click();
+      await page.locator('.tab[data-panel="chat"]').click();
+      await showDocsTree(page);
+      await nestedNote.click();
+      await expect(page).toHaveURL(/\/docs\?/);
+      await expect(nestedNote).toHaveAttribute('aria-current', 'page');
+      if (width === 375) await expect(page.locator('#app-sidebar')).toBeHidden();
+      else await expect(page.locator('body')).toHaveClass(/sidebar-docked/);
+      await showDocsTree(page);
+      await folder.locator(':scope > summary').click();
+      await expect(nestedNote).not.toBeVisible();
+      await page.locator('#sidebar-docs-refresh').click();
+      await expect(page.locator('#sidebar-docs-refresh')).not.toHaveAttribute('disabled');
+      const chatBody = await page.locator('#sidebar-chat-body').elementHandle();
+      await page.locator('button[data-sidebar-content="chats"]').click();
+      await expect(page.locator('#sidebar-view-modes')).toBeVisible();
+      await expect(page.locator('#sidebar-filter-btn')).toBeVisible();
+      await expect(page.locator('#sidebar-docs-refresh')).toBeHidden();
+      await expect(page.locator('#sidebar-docs-body')).toBeHidden();
+      await page.locator('button[data-sidebar-content="docs"]').click();
+      await expect(page.locator('#sidebar-view-modes')).toBeHidden();
+      expect(await chatBody.evaluate((el) => el === document.getElementById('sidebar-chat-body'))).toBe(true);
+      await expect(folder).not.toHaveAttribute('open');
+      await folder.locator(':scope > summary').focus();
+      await page.keyboard.press('Enter');
+      await expect(nestedNote).toBeVisible();
+      await sidebar.locator('.docs-note-button').filter({ hasText: 'Start note' }).click();
       await panel.locator('.docs-wikilink').filter({ hasText: 'Follow next' }).click();
       await expect(panel.locator('.docs-note h2')).toHaveText('Next note');
-      await expect(panel.locator('.docs-tree [aria-current="page"]')).toHaveText('Next note');
+      await expect(sidebar.locator('.docs-tree [aria-current="page"]')).toHaveText('Next note');
       await expect(panel.locator('[role="status"][aria-live="polite"]')).toHaveCount(1);
       await expect(panel.locator('.docs-markdown')).toContainText('Jump');
       await expect(panel.locator('.docs-markdown a[href^="#"]')).toHaveCount(0);
-      await panel.locator('[data-docs-search] input').fill('Searchable');
-      await panel.locator('[data-docs-search] input').press('Enter');
-      await expect(panel.locator('.docs-tree .docs-note-button')).toHaveCount(1);
-      await panel.locator('[data-docs-search] input').fill('');
+      await showDocsTree(page);
+      await page.locator('#sidebar-search-btn').click();
+      const search = page.locator('#sidebar-search input');
+      await expect(search).toBeFocused();
+      await search.fill('Searchable');
+      await search.press('Enter');
+      await expect(sidebar.locator('.docs-tree .docs-note-button')).toHaveCount(1);
+      await page.locator('button[data-sidebar-content="chats"]').click();
+      await expect(search).toBeHidden();
+      await page.locator('#sidebar-search-btn').click();
+      await expect(search).toHaveValue('');
+      await search.fill('Unmatched sidebar query');
+      await page.locator('button[data-sidebar-content="docs"]').click();
+      await expect(search).toHaveValue('Searchable');
+      await search.press('Escape');
+      await expect(search).toBeHidden();
+      await expect(page.locator('#sidebar-search-btn')).toHaveAttribute('aria-expanded', 'false');
+      await expect(sidebar.locator('.docs-tree .docs-note-button')).toHaveCount(3);
+      await page.locator('button[data-sidebar-content="chats"]').click();
+      await expect(search).toHaveValue('Unmatched sidebar query');
+      await search.press('Escape');
+      await expect(search).toBeHidden();
+      await page.locator('button[data-sidebar-content="docs"]').click();
+      if (width === 375) await page.locator('#sidebar-close-btn').click();
       // These selectors use stable i18n text only for domain-independent toolbar actions.
       await panel.locator('.docs-note cr-bar-button').first().click();
       const editor = panel.locator('[data-docs-editor] textarea');
       await editor.fill('# Next note\n\nSaved in panel');
       await expect(panel.locator('header cr-bar-button').last()).toHaveAttribute('disabled');
-      await panel.locator('.docs-tree .docs-note-button').filter({ hasText: 'Start note' }).click();
+      await showDocsTree(page);
+      await sidebar.locator('.docs-tree .docs-note-button').filter({ hasText: 'Start note' }).click();
       await expect(panel.locator('cr-dialog[open]')).toBeVisible();
       await panel.locator('cr-dialog cr-bar-button').first().click();
       await expect(editor).toHaveValue('# Next note\n\nSaved in panel');
@@ -73,10 +149,24 @@ for (const width of [1440, 375]) {
       const dimensions = await panel.evaluate((el) => ({ width: el.clientWidth, scroll: el.scrollWidth }));
       expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.width + 1);
       if (width === 375) {
-        const tree = panel.locator('.docs-tree > details');
+        await showDocsTree(page);
+        const tree = sidebar.locator('.docs-tree > details');
         await tree.locator(':scope > summary').click();
         await expect(tree).not.toHaveAttribute('open');
       }
+      await showDocsTree(page);
+      await page.locator('#header-settings-btn').click();
+      await expect(page.locator('#sidebar-docs-body')).toBeHidden();
+      await expect(page.locator('#sidebar-content-modes')).toBeVisible();
+      await expect(page.locator('#sidebar-content-modes')).toHaveAttribute('value', 'settings');
+      await expect(page.locator('#sidebar-settings-body')).toBeVisible();
+      await expect(page.locator('#sidebar-settings-search')).toBeVisible();
+      if (width === 375) await page.locator('#sidebar-close-btn').click();
+      await page.locator('.header-settings-exit-btn').click();
+      await showDocsTree(page);
+      await expect(page.locator('#sidebar-settings-body')).toBeHidden();
+      if (width === 375) await expect(sidebar.locator('.docs-tree > details')).not.toHaveAttribute('open');
+      else await expect(sidebar.locator('.docs-tree > details')).toHaveAttribute('open');
     } finally {
       if (configUrl) {
         const headers = await cretliCsrfHeaders(page.request);
@@ -122,7 +212,8 @@ test('Workspace Docs settings separate panel consent and agent read; note dialog
     expect(config.agentRead).toBe(true);
     await page.goto(buildScopedPanelPath(scope.workspaceKey, scope.folderKey, 'docs'));
     const panel = page.locator('cr-docs-panel');
-    const create = panel.locator('header cr-bar-button').last();
+    const docsSidebar = await showDocsTree(page);
+    const create = docsSidebar.locator('[data-docs-create]');
     await expect(create).not.toHaveAttribute('disabled');
     await create.click();
     await panel.locator('[data-docs-name] input').fill('  created.md  ');
@@ -187,7 +278,8 @@ test('Docs links from Todo and Initiative views and @doc composer pointer', asyn
       const links = await (await page.request.get(`/api/docs/links${query}&target=${await section.getAttribute('kind')}:${await section.evaluate((el) => el.targetId)}`)).json();
       expect(links.items.some((link) => link.note === 'design.md')).toBe(true);
     };
-    await page.locator('.tab[data-panel="todo"]').click();
+    await ensureSidebarOpen(page);
+    await page.locator('#sidebar-content-modes button[data-sidebar-content="todo"]').click();
     await page.locator(`.todo-row[data-id="${todoId}"] .todo-row-title`).click();
     const card = page.locator('cr-todo-card').filter({ has: page.locator('cr-doc-links') }).first();
     await card.locator('[role="tab"][data-tab="notes"]').click();

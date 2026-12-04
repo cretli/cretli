@@ -1,0 +1,12 @@
+{
+  "description": "Failed logins below the spike threshold → nothing",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "logins.failed24h.networks[0].failed",
+      "value": 20
+    }
+  ],
+  "exact": []
+}

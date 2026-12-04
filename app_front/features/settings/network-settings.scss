@@ -9,6 +9,8 @@
   .cr-card { margin-bottom: var(--cr-space-3); }
   .network-head { display: flex; align-items: center; justify-content: space-between; gap: var(--cr-space-2); }
   .network-group { padding: var(--cr-space-2) 0; border-top: 1px solid var(--cr-border-strong); }
+  // The card already draws the top edge.
+  .cr-card > .network-group:first-child { border-top: 0; padding-top: 0; }
   .network-group > summary { cursor: pointer; }
   .network-tabs { background: transparent; padding: 0; }
   .network-tab-body { padding-top: var(--cr-space-3); }

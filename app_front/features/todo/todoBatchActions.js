@@ -23,7 +23,7 @@ const LIVENESS_ERRORS = Object.freeze(['liveness_unknown', 'agent_busy']);
  * @param {object} deps.api integrateTodosBatch / resumeIntegrateBatch / abandonIntegrateBatch / cancelIntegrateBatch / clearIntegrationLock
  * @param {(key: string, params?: Record<string, string>) => string} deps.t
  * @param {(msg: string, isErr?: boolean) => void} deps.setStatus
- * @param {(message: string) => boolean} deps.confirmAction
+ * @param {(message: string) => boolean | Promise<boolean>} deps.confirmAction
  * @param {() => BatchScope} deps.captureScope
  * @param {(scope: BatchScope) => boolean} deps.isCurrentScope
  * @param {() => object | null} deps.getActiveBatch
@@ -98,7 +98,7 @@ export function createBatchActions(deps) {
       deps.applyActiveBatch(data.batch);
       const skipped = Array.isArray(data.skipped) ? data.skipped.length : 0;
       if (data.chat) {
-        deps.openChat(data.chat, { initialPrompt: data.initialPrompt });
+        deps.openChat(data.chat, { initialPrompt: data.initialPrompt, initialDisplayText: data.initialDisplayText });
         deps.showChatPanel();
       }
       await deps.refreshList();
@@ -152,7 +152,9 @@ export function createBatchActions(deps) {
   async function executeResume(batch, entryAction, agent, scope) {
     if (!deps.isCurrentScope(scope)) return;
     const needsForce = resolveBatchControls(batch).needsForce;
-    if (needsForce && !deps.confirmAction(t('todo.batchForceLivenessConfirm'))) return;
+    if (needsForce && !(await deps.confirmAction(t('todo.batchForceLivenessConfirm')))) return;
+    // The confirmation is an async modal: the user may have switched views meanwhile.
+    if (!deps.isCurrentScope(scope)) return;
     const send = (forceLiveness) => api.resumeIntegrateBatch(batch.id, scope.folder, {
       entryAction,
       forceLiveness,
@@ -164,7 +166,8 @@ export function createBatchActions(deps) {
       let result = await send(needsForce);
       if (!deps.isCurrentScope(scope)) return;
       if (!result?.ok && LIVENESS_ERRORS.includes(String(result?.error || ''))) {
-        if (!deps.confirmAction(t('todo.batchForceLivenessConfirm'))) return;
+        if (!(await deps.confirmAction(t('todo.batchForceLivenessConfirm')))) return;
+        if (!deps.isCurrentScope(scope)) return;
         result = await send(true);
         if (!deps.isCurrentScope(scope)) return;
       }
@@ -175,7 +178,7 @@ export function createBatchActions(deps) {
       }
       deps.applyActiveBatch(result.batch);
       if (result.chat) {
-        deps.openChat(result.chat, { initialPrompt: result.initialPrompt });
+        deps.openChat(result.chat, { initialPrompt: result.initialPrompt, initialDisplayText: result.initialDisplayText });
         deps.showChatPanel();
       }
       await deps.refreshList();
@@ -189,16 +192,20 @@ export function createBatchActions(deps) {
   async function abandon() {
     const batch = deps.getActiveBatch();
     if (!batch) return;
-    if (!deps.confirmAction(t('todo.batchAbandonConfirm'))) return;
+    // Capture the scope before the async confirmation so an answer given after
+    // a view switch does not act on the new view.
     const scope = deps.captureScope();
+    if (!(await deps.confirmAction(t('todo.batchAbandonConfirm')))) return;
     const needsForce = resolveBatchControls(batch).needsForce;
-    if (needsForce && !deps.confirmAction(t('todo.batchForceLivenessConfirm'))) return;
+    if (needsForce && !(await deps.confirmAction(t('todo.batchForceLivenessConfirm')))) return;
+    if (!deps.isCurrentScope(scope)) return;
     setStatus(t('todo.batchAbandoning'));
     try {
       let result = await api.abandonIntegrateBatch(batch.id, scope.folder, { forceLiveness: needsForce });
       if (!deps.isCurrentScope(scope)) return;
       if (!result?.ok && LIVENESS_ERRORS.includes(String(result?.error || ''))) {
-        if (!deps.confirmAction(t('todo.batchForceLivenessConfirm'))) return;
+        if (!(await deps.confirmAction(t('todo.batchForceLivenessConfirm')))) return;
+        if (!deps.isCurrentScope(scope)) return;
         result = await api.abandonIntegrateBatch(batch.id, scope.folder, { forceLiveness: true });
         if (!deps.isCurrentScope(scope)) return;
       }
@@ -219,8 +226,9 @@ export function createBatchActions(deps) {
   async function cancel() {
     const batch = deps.getActiveBatch();
     if (!batch) return;
-    if (!deps.confirmAction(t('todo.batchCancelConfirm'))) return;
     const scope = deps.captureScope();
+    if (!(await deps.confirmAction(t('todo.batchCancelConfirm')))) return;
+    if (!deps.isCurrentScope(scope)) return;
     setStatus(t('todo.batchCancelling'));
     try {
       const result = await api.cancelIntegrateBatch(batch.id, scope.folder);
@@ -243,7 +251,8 @@ export function createBatchActions(deps) {
       setStatus(t('todo.selectWorkspace'), true);
       return;
     }
-    if (!deps.confirmAction(t('todo.lockClearConfirm'))) return;
+    if (!(await deps.confirmAction(t('todo.lockClearConfirm')))) return;
+    if (!deps.isCurrentScope(scope)) return;
     setStatus(t('todo.lockClearing'));
     try {
       const result = await api.clearIntegrationLock(scope.folder);

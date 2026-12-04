@@ -134,6 +134,8 @@ test('batch create opens one chat, gates the mutating routes and the callback fe
   assert.match(created.body.initialPrompt, /api\/integrate-batch\/next/);
   const batchId = created.body.batch.id;
   const secret = /"token":"([^"]+)"/.exec(created.body.initialPrompt)[1];
+  assert.match(created.body.initialDisplayText, /^Batch integration/);
+  assert.doesNotMatch(created.body.initialDisplayText, new RegExp(secret), 'transcript label never carries the batch token');
 
   // locked: every listed mutating route is refused
   const id = world.todos[0].id;

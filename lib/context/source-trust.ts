@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { realpathSync } from 'node:fs';
-import { isPathInsideBase } from '../git-context.js';
+import { isPathInsideBase } from '../path-inside-base.js';
 
 export type ContextEntryKind = 'rule' | 'skill' | 'command' | 'agent' | 'config';
 

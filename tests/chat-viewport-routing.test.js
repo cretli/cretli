@@ -28,6 +28,7 @@ test('A to B to A saves the outgoing viewport before hiding and rejects a stale 
   const deps = {
     chats, chatRuntime: runtime,
     reportViewContextResourceConflict: () => ({ ok: true }),
+    chatOwnershipRow: (chat) => chat,
     retainMountedChatPanes: () => { positions[runtime.activeChatId] = 0; },
     chatHost: { recordChatLastUsed: noop, recordChatActivity: noop, openTerminal: noop,
       chatController: { selectChat: (id) => { runtime.activeChatId = id; } } },

@@ -130,7 +130,7 @@ A parent agent that needs a **sub-chat on another harness** (for example Cursor 
 **Delegation options UI.** Settings → Delegations has `.cr-tabs` subtabs **Center** (runtime health and repair), **Limits** (`max_depth`, `tree_slot_limit`, `parallel_implement_fanout`, run deadlines, cancelling timeout; `global_limit` / `queue_max` are `scope=server` and read-only), **Review** (fanout, `review_allow_uncertified`, code review phase and closures, then per review kind — plan / code — the reviewer policy: automatic or fixed pair (learned or two members picked from Settings favorites) and session continuation fresh / within one subtask / across the orchestration, with an effective summary, a migration notice and the fallback note; see `docs/delegation-workflow-per-leaf.md`) and **Models** (`empty_favorites`, link to Model × role stats). Every field shows its env default and a `source` badge (`workspace` / `env` / `default`); Save sends `PATCH /api/delegation-settings` with only the changed fields and "Use env default" sends `null`. The Usage and Workspace Watcher tabs only link to these subtabs (`data-delegation-subtab-link`) — there is no second write path. Code: `app_front/features/settings/delegationSettings.js`.
 
 
-**Delegation depth and trees (default: one level).** `CRETLI_DELEGATION_MAX_DEPTH` defaults to **1** (hard cap 8): a delegation child chat cannot call `delegation_start` unless the parent passed `allow_child_delegations` (stored as `delegationGrant` on the child chat). The grant only narrows downward — a child may grant further only while it holds the grant itself. Without a grant, starts from depth ≥ 1 return **409** `nested_delegation_denied`; exceeding the configured max returns `depth_exceeded`. Optional `CRETLI_DELEGATION_TREE_SLOT_LIMIT` (default **0** = off) caps occupied slots **per tree** (`rootDelegationId`); when full, starts return **409** `tree_slot_limit`. Mutating implement/fix jobs still respect the workspace write lock (`workspace_busy`); blockers in the same tree use a tree-specific message. A delegating chat's own occupied parent row is exempt from that chat's width, workspace-write and tree-slot checks so an orchestrator can start its children; sibling and foreign parent rows continue to block. A delegated orchestrator may update workflow state for its own chat/tree, while unrelated delegated chats remain denied. Shared tree budgets live on the **root chat** workflow row: `workflow_update` / `POST /api/chats/:id/delegation-workflow` accepts `tree_budget_tokens` / `tree_budget_usd` only from the root chat (`workflow_parent_required` for children). When measured usage from the ledger meets or exceeds a configured cap, further starts in that tree return **409** `tree_budget_exceeded`; absent measurement does not block (`measured: false`). Visibility: MCP `delegation_tree` (read-only; optional `chat_id` must equal the caller), `delegation_list` with `scope=tree`, Settings → Delegations tree panel (`GET /api/chats/:id/delegation-tree`). Cancel: MCP `delegation_cancel` with `tree:true` (or HTTP cancel with tree flag) walks descendants before ancestors; authorized for the job's `parentChatId` or the tree `rootChatId`. While an ancestor is `cancelling`, child starts are rejected with **409** `parent_cancelling`. `todo_start` on a tree root (a TODO with children) runs its orchestrator as a depth-1 delegation child, so it needs `CRETLI_DELEGATION_MAX_DEPTH` ≥ 2; with the default 1 it starts no delegation and returns `orchestrator: true`, the prepared `chat_id`, `initial_prompt`, depth info and a `warning`/`next_step` to run the orchestrator in that depth-0 chat. Gates run on start, retry, and queue drain. Gates, error codes, flag defaults and known gaps are also summarised in [delegation-tree-controls.md](delegation-tree-controls.md).
+**Delegation depth and trees (default: one level).** `CRETLI_DELEGATION_MAX_DEPTH` defaults to **1** (hard cap 8): a delegation child chat cannot call `delegation_start` unless the parent passed `allow_child_delegations` (stored as `delegationGrant` on the child chat). The grant only narrows downward — a child may grant further only while it holds the grant itself. Without a grant, starts from depth ≥ 1 return **409** `nested_delegation_denied`; exceeding the configured max returns `depth_exceeded`. Optional `CRETLI_DELEGATION_TREE_SLOT_LIMIT` (default **0** = off) caps occupied slots **per tree** (`rootDelegationId`); when full, starts return **409** `tree_slot_limit`. Mutating implement/fix jobs still respect the workspace write lock (`workspace_busy`); blockers in the same tree use a tree-specific message. A delegating chat's own occupied parent row is exempt from that chat's width, workspace-write and tree-slot checks so an orchestrator can start its children; sibling and foreign parent rows continue to block. A delegated orchestrator may update workflow state for its own chat/tree, while unrelated delegated chats remain denied. Shared tree budgets live on the **root chat** workflow row: `workflow_update` / `POST /api/chats/:id/delegation-workflow` accepts `tree_budget_tokens` / `tree_budget_usd` only from the root chat (`workflow_parent_required` for children). When measured usage from the ledger meets or exceeds a configured cap, further starts in that tree return **409** `tree_budget_exceeded`; absent measurement does not block (`measured: false`). Visibility: MCP `delegation_tree` (read-only; optional `chat_id` must equal the caller), `delegation_list` with `scope=tree`, Settings → Delegations tree panel (`GET /api/chats/:id/delegation-tree`). Cancel: MCP `delegation_cancel` with `tree:true` (or HTTP cancel with tree flag) walks descendants before ancestors; authorized for the job's `parentChatId` or the tree `rootChatId`. While an ancestor is `cancelling`, child starts are rejected with **409** `parent_cancelling`. `todo_start` on a tree root (a TODO with children) runs its orchestrator as a depth-1 delegation child, so it needs `CRETLI_DELEGATION_MAX_DEPTH` ≥ 2; with the default 1 it starts no delegation and instead sends the `initial_prompt` as the first user message of the prepared depth-0 `chat_id` (like the Todo panel start), returning `orchestrator: true`, `delegation: null` and `run`; only if that chat run cannot start does it return `initial_prompt`, depth info and a `warning`/`next_step` to run the orchestrator in that chat manually. Gates run on start, retry, and queue drain. Gates, error codes, flag defaults and known gaps are also summarised in [delegation-tree-controls.md](delegation-tree-controls.md).
 
 **Orchestration takeover.**
 `delegation-service` transfers the recorded controller without changing historical
@@ -852,7 +852,9 @@ a hidden session is never invisible.
   `--cr-control-height`), layout recipes in `app_front/css/cr-recipes.scss`
   (`.cr-page`, `.cr-field`, `.cr-card`, `.cr-row`, `.cr-page-footer`), and
   shared Lit controls in `app_front/components/ui/` (`cr-bar-*`, `cr-checkbox`,
-  `cr-icon-button`, `cr-dialog`). Settings Workspace is the visual reference.
+  `cr-icon-button`, `cr-dialog`, `cr-segmented-control`). Compact single-choice
+  switches share [segmented control interactions](ui-segmented-control.md).
+  Settings Workspace is the visual reference.
   Do not override control height on a scrolling container; keep save footers
   as siblings of the scroll body. Agent skill: `.agents/skills/cretli-ui/SKILL.md`.
 - Frontend dev build: the default path is the **external CLI watcher**
@@ -1287,3 +1289,32 @@ Details: [delegation-workflow-per-leaf.md](delegation-workflow-per-leaf.md).
 # Fleet
 
 Fleet registration, polling and hub controls are described in [FLEET.md](FLEET.md).
+
+## Claude native subagents
+
+`lib/claude/claude-native-subagents.ts` is the first adapter of the common
+native-subagent model (`lib/native-subagents`, see `docs/native-subagents.md`).
+`claude-agent-ws.handleSessionMessage` hands every raw SDK message to a per-chat
+capture before the active-turn gate; the capture normalizes each subagent
+separately and ingests through the common service. Import of preserved
+transcripts goes through the same service (`importHistory`) and never starts a
+Claude query. Details: `docs/claude/SETUP.md`.
+
+Claude history reads execute in an isolated Node helper with explicit environment;
+the server never mutates global Claude configuration for transcript reads.
+Authenticated metadata reads can reconcile retained history even without a live
+parent room. Native message/block and tool IDs reconcile live/final/history
+across invocations; alias-to-run mappings and the current sequence are durable.
+Unmatched historical messages retain unknown invocation and partial completeness.
+No read path starts an SDK query or updates the usage ledger.
+
+## Codex native subagents
+
+`lib/codex/codex-native-subagents.ts` is the second adapter of the common
+native-subagent model. Live: `CodexAppServer.run(..., observeAll)` hands every
+connection notification (including child threads) to a capture that accepts a child only
+after the parent announced it (`subAgentActivity` / `collabAgentToolCall`). History:
+a short-lived read-only app-server walks `thread/read` + `thread/turns/list` from the
+chat's stored thread id; the service hydrates it once per boot and again after each
+turn. The SDK fallback path is history-only. Verified protocol facts and limits:
+`docs/codex/SETUP.md` (Native subagents).

@@ -1,0 +1,22 @@
+{
+  "description": "AuthorizedKeysCommand present → high",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "sshd.altAuthSources",
+      "value": [
+        {
+          "name": "authorizedkeyscommand",
+          "value": "/usr/bin/sss_ssh_authorizedkeys %u"
+        }
+      ]
+    }
+  ],
+  "fires": [
+    "alt-auth-sources"
+  ],
+  "severity": {
+    "alt-auth-sources": "high"
+  }
+}

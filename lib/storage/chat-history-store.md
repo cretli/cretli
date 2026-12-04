@@ -338,3 +338,17 @@ event is always returned), `copyChat` keeps its 64 MiB ceiling and `readUsage` p
   `host.getChannelStats()`; 5 cycles, 8 concurrent readers, 200 seeded events, one cycle per 5 s assumed).
   Synthetic result on the development box: before 1.62 MB/cycle (19 MB/min), after 0.24 MB/cycle
   (3 MB/min), 100 reads coalesced; the target is < 200 MB/min. The numbers are deterministic byte counts.
+
+
+## Native subagent projection
+
+`history.mutateNativeSubagents` is receipt-wrapped and writes only the parent's
+`chat_history_meta.doc_extra_json.nativeSubagents` projection, in the existing
+worker transaction. It checks parent epoch and deletion tombstones. Reads use
+`history.readNativeSubagents`: metadata only or byte-bounded sequence pages;
+internal input deduplication never leaves the worker. Native changes increment
+the parent revision without appending parent events or changing parent usage.
+The existing fragment staging/finalization is reused for large normalized inputs.
+Document extras already travel through legacy import, snapshot and rollback;
+parent deletion removes the projection in the same lifecycle operation.
+See [native-subagents.md](../../docs/native-subagents.md) for limits and adapters.

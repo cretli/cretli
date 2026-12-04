@@ -1,3 +1,4 @@
+import { todoSubtreeProgress } from '../todoListDecor.js';
 import { getChatsList, getTerminalStateMetaPublic } from '../../chat/index.js';
 import { resolveTodoStatusIcon, isTodoReviewedButOpen } from '../todoStatusIcon.js';
 import { hasApprovedAncestorPlan } from '../state/todoStage.js';
@@ -124,13 +125,14 @@ export function computeTodoRowSignature(row) {
   const selected = S.batchSelectionMode && isBatchSelectableItem(item) && todoList.batchSelected.get().has(String(item.id || ''));
   return JSON.stringify([
     item,
-    row.level, !!row.hasChildren, !!row.collapsed,
+    row.level, !!row.hasChildren, !!row.collapsed, !!row.isLastChild, (row.continuationLevels || []).join(','),
     icon.icon, icon.spinning, icon.labelKey, icon.title,
     reviewedOpen, markKind, blockKind,
     status === 'deferred' && isTodoDeferredOverdue(item),
     canAddTodoChild(S.latestItems, String(item.id || '')),
     hasApprovedAncestorPlan(S.latestItems, item),
     formatTodoMetaText(item),
+    row.hasChildren ? JSON.stringify(todoSubtreeProgress(S.latestItems, String(item.id || ''))) : '',
     isWatcherAutopilot(),
     S.batchSelectionMode, isBatchSelectableItem(item), selected,
     batchEntry ? [batchEntry.state, batchEntry.reason] : null,
@@ -159,6 +161,15 @@ export function paintTodoRow(el, row) {
   const levelText = String(row.level);
   if (el.style.getPropertyValue('--todo-level') !== levelText) el.style.setProperty('--todo-level', levelText);
   setIfChanged(el, 'level', levelText);
+  setIfChanged(el, 'lastChild', row.isLastChild ? '1' : '0');
+  // Ancestor tree lines that pass this row, as background stripes (see _sidebar.scss).
+  const treeLines = (row.continuationLevels || [])
+    .map((lvl) => `linear-gradient(var(--cr-border), var(--cr-border)) calc(0.72rem + ${lvl - 1} * 1.05rem) 0 / 1px 100% no-repeat`)
+    .join(', ');
+  if (el.style.getPropertyValue('--todo-tree-lines') !== treeLines) {
+    if (treeLines) el.style.setProperty('--todo-tree-lines', treeLines);
+    else el.style.removeProperty('--todo-tree-lines');
+  }
   if (el.getAttribute('aria-level') !== String(row.level + 1)) el.setAttribute('aria-level', String(row.level + 1));
   const toggle = el.querySelector('.todo-row-toggle');
   const title = el.querySelector('.todo-row-title');
@@ -189,9 +200,24 @@ export function paintTodoRow(el, row) {
   }
   paintTodoStageStepper(el, row.item, S.latestItems);
   const metaText = formatTodoMetaText(row.item);
+  const progress = row.hasChildren ? todoSubtreeProgress(S.latestItems, id) : null;
   if (meta instanceof HTMLElement) {
-    meta.hidden = !metaText;
-    setTextIfChanged(meta, metaText);
+    meta.hidden = !metaText && !progress;
+    // A parent leads its meta line with "done/total" leaves, like the chat list counters.
+    const progressText = progress ? `${progress.done}/${progress.total}` : '';
+    const metaKey = progressText + '\u0001' + metaText;
+    if (meta.dataset.paintKey !== metaKey) {
+      meta.dataset.paintKey = metaKey;
+      if (progress) {
+        const chip = document.createElement('span');
+        chip.className = 'todo-row-progress';
+        chip.textContent = progressText;
+        chip.title = t('todo.subtreeProgress', { done: progress.done, total: progress.total });
+        meta.replaceChildren(chip, document.createTextNode(metaText));
+      } else {
+        meta.textContent = metaText;
+      }
+    }
   }
   if (toggle instanceof HTMLButtonElement) {
     toggle.hidden = !row.hasChildren;

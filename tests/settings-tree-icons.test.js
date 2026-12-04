@@ -11,6 +11,8 @@ test('harness providers get their logo', () => {
 test('sub-panels resolve an icon by their last id segment', () => {
   assert.equal(resolveSettingsNodeIcon({ id: 'harness-claude-keys' }).cls, 'mdi-key-outline');
   assert.equal(resolveSettingsNodeIcon({ id: 'interface-voice' }).cls, 'mdi-microphone-outline');
+  assert.equal(resolveSettingsNodeIcon({ id: 'chat-aux-ai' }).cls, 'mdi-creation-outline');
+  assert.equal(resolveSettingsNodeIcon({ id: 'chat-quick-replies' }).cls, 'mdi-comment-flash-outline');
   assert.equal(resolveSettingsNodeIcon({ id: 'unknown-thing' }).cls, 'mdi-circle-small');
 });
 

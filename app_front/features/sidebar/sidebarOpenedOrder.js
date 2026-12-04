@@ -29,7 +29,20 @@ function changedMs(chat) {
 }
 
 /**
- * Newest-opened first; chats never opened fall back to the server change time.
+ * Creation counts as the first open: a chat started in the background is never
+ * opened, and without this it sorted below every opened chat and fell past the
+ * flat view's visible-row cap until the user opened it from another view.
+ *
+ * @param {any} chat
+ * @returns {number}
+ */
+function openedOrCreatedMs(chat) {
+  const created = typeof chat?.createdAt === 'string' && chat.createdAt ? Date.parse(chat.createdAt) : 0;
+  return Math.max(chatOpenedMs(chat), Number.isFinite(created) ? created : 0);
+}
+
+/**
+ * Newest-opened (or newest-created) first; ties fall back to the server change time.
  * Favorites go first when `isFavorite` says so.
  *
  * @param {any[]} chats
@@ -38,7 +51,7 @@ function changedMs(chat) {
  */
 export function sortChatsByOpened(chats, isFavorite = () => false) {
   return chats
-    .map((chat, idx) => ({ chat, idx, fav: isFavorite(chat) ? 1 : 0, opened: chatOpenedMs(chat), changed: changedMs(chat) }))
+    .map((chat, idx) => ({ chat, idx, fav: isFavorite(chat) ? 1 : 0, opened: openedOrCreatedMs(chat), changed: changedMs(chat) }))
     .sort((a, b) => (b.fav - a.fav) || (b.opened - a.opened) || (b.changed - a.changed) || (a.idx - b.idx))
     .map((entry) => entry.chat);
 }

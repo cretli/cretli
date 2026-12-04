@@ -12,6 +12,8 @@ export function paintTodoStatusIcon(el, item, allItems) {
   if (iconEl) {
     const iconClass = `todo-item-status-icon mdi ${statusIcon.icon}${statusIcon.spinning ? ' mdi-spin' : ''}`;
     if (iconEl.className !== iconClass) iconEl.className = iconClass;
+    // Colour key of the flat list (idea, ready, doing, done, active, waiting, ...).
+    if (iconEl.dataset.tone !== statusIcon.tone) iconEl.dataset.tone = statusIcon.tone;
     iconEl.title = t(statusIcon.labelKey, { title: statusIcon.title });
   }
 }

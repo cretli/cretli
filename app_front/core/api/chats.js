@@ -1,7 +1,7 @@
 // @ts-nocheck
 // This module preserves the existing API implementation during the structural split.
 import { crHeaders, isApiDebugEnabled, getDebugSinceAppStartMs, formatDebugOffset, debugApiLog, rememberRestoreGeneration, isRestoreGenerationRejection, retryAfterRestoreGenerationRefresh, dedupeGetJson, withResolvedViewContextRuntimeQuery, cloneCached, json, redirectLogin, apiFetchJson, API_DEBUG_FLAG_LS_KEY, STARTUP_GET_TTL_MS, GIT_INFO_TTL_MS, startupGetCache, startupGetInFlight, startupGetEpoch, inFlightGetRequests, restoreGeneration, appLogger, getCurrentLang, readStorageValueWithAlias, applyChatAuthSessionBoundary, clearPushInboxCache, scopeTodoPayload, todoWorkspaceQuery, VIEW_CONTEXT_STATUS, hasExplicitWorkspace, viewContextRuntimeParams, getViewContextState, isViewContextScopedAccessAllowed, withViewContextQuery, sharedState, isWorkspaceWatcherRetryableBlockedTodo, applyCsrfFromAuthPayload, buildCretliApiHeaders, cretliApiFetch, getCsrfToken, getWidgetAccessToken, onCretliApiWrite, setCsrfToken, setWidgetAccessToken, buildChatIdsQuery, chunkExplicitChatIds, fitsChatIdsQuery, MAX_CHAT_REVISIONS_FETCH_PARTS, normalizeExplicitChatIds } from './runtime.js';
-import { invalidateStartupGetCache, sharedStartupGet, getWorkspace, getWorkspaceContext, getSettings, getApprovalAuditSummary, getSidebarLayout, patchSidebarLayout, patchSettings, patchSettingsLanHost, getBrowserPolicy, patchBrowserPolicy, buildApprovalSettingsPatch, patchApprovalBrokerSettings, getLanUrl, logout, getAuthStatus, getTerminalSession, getTaskRuns, getTasks, deleteTaskRun, getWorkspaces, writeWorkspaceFileFolders, convertWorkspaceFileToSelf, exportWorkspaceToFile, getFsEntries, createFsFolder, getStatusFlowScenariosFixture, getFilesEntries, getFileContent, invalidateTodoListCache, getTodos, getTodo, getTodoHistory, postTodo, patchTodo, deferTodo, restoreDeferredTodo, restoreTodoToTree, recoverWorkspaceWatcherTodo, releaseDoingWorkspaceWatcherTodo, retryWorkspaceWatcherTodo, integrateTodo, smartMergeTodo, verifyIntegrationTodo, integrateTodosBatch, getIntegrateBatch, cancelIntegrateBatch, resumeIntegrateBatch, abandonIntegrateBatch, clearIntegrationLock, listWorktrees, getWorktreeDiff, getWorktreeMergePreview, startWorktreeMerge, rejectWorktree, cleanupWorktree, deleteTodo, postTodoStartAgent, getTodoStartAgentStatus, getCursorContext, getGitInfo, getGitBranches, getGitFileDiff, postGitAction, getGithubInfo, getGithubWorkflowRuns, getGithubWorkflowRunJobs, getGithubWorkflowJobLogs, getUpdateStatus, postUpdateApply, postDevAction, getServerHealth, getServerDiagnosticsSummary, listWidgetInstallations, createWidgetInstallation, updateWidgetInstallation, deleteWidgetInstallation, uploadScreenshot, requestSpeech, requestTranscription, postUsageEvent, getCreditLedger, getCreditLedgerForecast, getCreditLedgerHarnessLinks, mutateCreditLedger, getCreditSubscriptions, mutateCreditSubscriptions, getDeepSeekBalanceStatus, refreshDeepSeekBalanceReading, getUsagePlanLimits, getUsageSettings, saveUsageSettings, getUsageLimitResumeSettings, saveUsageLimitResumeSettings, getUsageLimitResumeItems, cancelUsageLimitResume, getUsageSummary, getUsageTimeseries, getUsageModels, getUsageInsights, getUsageCacheFreshness, getUsageResumeAdvice, getUsageKeepAlive, stopUsageKeepAlive, getUsageTop, getUsageLimitBurn, getUsageWorkflowBreakdown, getReviewFindings, postRejectReviewFinding, getDelegationStats, getHarnessHealth, getHarnessDiagnostics, getHarnessModelRoleConfig, previewHarnessModelRoleConfig, putHarnessModelRoleConfig, resetHarnessModelRoleConfig, getModelPickOverrides, putModelPickOverride, revokeModelPickOverride, resetModelPickOverrides, getHarnessBenchmarkSources, putHarnessBenchmarkImport, getWorkspaceModelPickOverrides, putWorkspaceModelPickOverride, revokeWorkspaceModelPickOverride, clearHarnessUsageLimit, ackUnclassifiedError, getHarnessVersions, updateHarnessPackages, installMistralSdk, installZaiSdk, refreshHarnessModelsCatalog, requestRealtimeToken, probeGeminiApiKey, requestGeminiLiveToken, appendVoiceSessionEvents, fetchVoiceSessionLog, listVoiceSessionLogs, updateHarnessBenchmarkSource, getPermissionGrants, revokePermissionGrants, getWakeups, getWakeupKinds, getWakeupStatus, saveWakeupKindSettings, cancelWakeup, runWakeupNow } from './index.js';
+import { invalidateStartupGetCache, sharedStartupGet, getWorkspace, getWorkspaceContext, getSettings, getApprovalAuditSummary, getSidebarLayout, patchSidebarLayout, patchSettings, patchSettingsLanHost, getBrowserPolicy, patchBrowserPolicy, buildApprovalSettingsPatch, patchApprovalBrokerSettings, getLanUrl, logout, getAuthStatus, getTerminalSession, getTaskRuns, getTasks, deleteTaskRun, getWorkspaces, getFsEntries, createFsFolder, getStatusFlowScenariosFixture, getFilesEntries, getFileContent, invalidateTodoListCache, getTodos, getTodo, getTodoHistory, postTodo, patchTodo, deferTodo, restoreDeferredTodo, restoreTodoToTree, recoverWorkspaceWatcherTodo, releaseDoingWorkspaceWatcherTodo, retryWorkspaceWatcherTodo, integrateTodo, smartMergeTodo, verifyIntegrationTodo, integrateTodosBatch, getIntegrateBatch, cancelIntegrateBatch, resumeIntegrateBatch, abandonIntegrateBatch, clearIntegrationLock, listWorktrees, getWorktreeDiff, getWorktreeMergePreview, startWorktreeMerge, rejectWorktree, cleanupWorktree, deleteTodo, postTodoStartAgent, getTodoStartAgentStatus, getCursorContext, getGitInfo, getGitBranches, getGitFileDiff, postGitAction, getGithubInfo, getGithubWorkflowRuns, getGithubWorkflowRunJobs, getGithubWorkflowJobLogs, getUpdateStatus, postUpdateApply, postDevAction, getServerHealth, getServerDiagnosticsSummary, listWidgetInstallations, createWidgetInstallation, updateWidgetInstallation, deleteWidgetInstallation, uploadScreenshot, requestSpeech, requestTranscription, postUsageEvent, getCreditLedger, getCreditLedgerForecast, getCreditLedgerHarnessLinks, mutateCreditLedger, getCreditSubscriptions, mutateCreditSubscriptions, getDeepSeekBalanceStatus, refreshDeepSeekBalanceReading, getUsagePlanLimits, getUsageSettings, saveUsageSettings, getUsageLimitResumeSettings, saveUsageLimitResumeSettings, getUsageLimitResumeItems, cancelUsageLimitResume, getUsageSummary, getUsageTimeseries, getUsageModels, getUsageInsights, getUsageCacheFreshness, getUsageResumeAdvice, getUsageKeepAlive, stopUsageKeepAlive, getUsageTop, getUsageLimitBurn, getUsageWorkflowBreakdown, getReviewFindings, postRejectReviewFinding, getDelegationStats, getHarnessHealth, getHarnessDiagnostics, getHarnessModelRoleConfig, previewHarnessModelRoleConfig, putHarnessModelRoleConfig, resetHarnessModelRoleConfig, getModelPickOverrides, putModelPickOverride, revokeModelPickOverride, resetModelPickOverrides, getHarnessBenchmarkSources, putHarnessBenchmarkImport, getWorkspaceModelPickOverrides, putWorkspaceModelPickOverride, revokeWorkspaceModelPickOverride, clearHarnessUsageLimit, ackUnclassifiedError, getHarnessVersions, updateHarnessPackages, installMistralSdk, installZaiSdk, refreshHarnessModelsCatalog, requestRealtimeToken, probeGeminiApiKey, requestGeminiLiveToken, appendVoiceSessionEvents, fetchVoiceSessionLog, listVoiceSessionLogs, updateHarnessBenchmarkSource, getPermissionGrants, revokePermissionGrants, getWakeups, getWakeupKinds, getWakeupStatus, saveWakeupKindSettings, cancelWakeup, runWakeupNow } from './index.js';
 export async function getChats(query = {}) {
   const params = new URLSearchParams();
   if (typeof query.pinnedTo === 'string' && query.pinnedTo.trim()) {
@@ -12,6 +12,9 @@ export async function getChats(query = {}) {
   }
   if (typeof query.archiveWorkspace === 'string' && query.archiveWorkspace.trim()) {
     params.set('archiveWorkspace', query.archiveWorkspace.trim());
+  }
+  if (typeof query.archiveWorkspaceFolder === 'string' && query.archiveWorkspaceFolder.trim()) {
+    params.set('archiveWorkspaceFolder', query.archiveWorkspaceFolder.trim());
   }
   if (query.includeSummaries === true) {
     params.set('includeSummaries', '1');
@@ -74,6 +77,30 @@ export async function getChatContentSearch(query) {
   const params = new URLSearchParams({ q: query.q, workspaceFile: query.workspaceFile });
   if (query.archived) params.set('archived', 'include');
   return apiFetchJson(`/api/chats/content-search?${params.toString()}`, undefined, 'getChatContentSearch');
+}
+
+/**
+ * Contextual AI quick-reply suggestions for one chat.
+ *
+ * @param {string} id
+ * @param {{ generate?: boolean }} [options]
+ */
+export async function getChatQuickReplySuggestions(id, options = {}) {
+  const qs = options.generate === false ? '?generate=0' : '';
+  return apiFetchJson(`/api/chats/${encodeURIComponent(id)}/quick-replies${qs}`, undefined, 'getChatQuickReplySuggestions');
+}
+
+/**
+ * Force-regenerate contextual AI quick-reply suggestions for one chat.
+ *
+ * @param {string} id
+ */
+export async function refreshChatQuickReplySuggestions(id) {
+  return apiFetchJson(`/api/chats/${encodeURIComponent(id)}/quick-replies/refresh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  }, 'refreshChatQuickReplySuggestions');
 }
 
 /**
@@ -177,13 +204,34 @@ export async function getChatHistoryRevisions(chatIds = []) {
  * Omits `ids` when the list is empty or too long (server returns all allowed chats).
  * @param {string[]} [chatIds]
  */
+/** @type {Map<string, Promise<any>>} */
+const agentStatesInFlight = new Map();
+
+/**
+ * The full map is large and several paths ask for it at once (boot presence gap,
+ * revision poll), so overlapping reads of one path share a request. The answer
+ * carries `requestedAt` (epoch ms when the shared request left): callers that
+ * guard against older-than-WS responses must compare with that time, not with
+ * the moment they asked.
+ */
 export async function getChatAgentStates(chatIds = []) {
   const normalized = normalizeExplicitChatIds(chatIds);
   const qs = normalized.length === 0 ? '' : buildChatIdsQuery(normalized);
   const path = qs === null
     ? '/api/chats/agent-states'
     : `/api/chats/agent-states${qs ? `?${qs}` : ''}`;
-  return apiFetchJson(path, undefined, 'getChatAgentStates');
+  let shared = agentStatesInFlight.get(path);
+  if (!shared) {
+    const requestedAt = Date.now();
+    shared = apiFetchJson(path, undefined, 'getChatAgentStates')
+      .then((data) => (data && typeof data === 'object' ? { ...data, requestedAt } : data))
+      .finally(() => {
+        if (agentStatesInFlight.get(path) === shared) agentStatesInFlight.delete(path);
+      });
+    agentStatesInFlight.set(path, shared);
+  }
+  // Consumers only read the map, so they share one parsed answer.
+  return shared;
 }
 
 /**
@@ -805,6 +853,10 @@ import { blockedGitScopeResult } from './runtime.js';
 
 export function getAntigravityStatus() {
   return dedupeGetJson('/api/antigravity/status', 'getAntigravityStatus');
+}
+
+export function getAntigravityPlanLimits() {
+  return apiFetchJson('/api/antigravity/plan-limits', {}, 'getAntigravityPlanLimits');
 }
 
 export function getAntigravityModels() {

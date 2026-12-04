@@ -51,3 +51,6 @@ Thumbs.db
 
 # Qwen Code auto-learned skills: generated from local sessions, never public
 .qwen/
+
+# Generated Chrome extension releases (npm run package:chrome-extension)
+public/extensions/

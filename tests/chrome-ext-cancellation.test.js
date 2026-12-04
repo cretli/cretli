@@ -4,6 +4,8 @@ import vm from 'node:vm';
 import test from 'node:test';
 import * as domains from '../extensions/cretli-chrome/domains.js';
 import * as lifecycle from '../extensions/cretli-chrome/lifecycle.js';
+import * as messaging from '../extensions/cretli-chrome/messaging.js';
+import * as updates from '../extensions/cretli-chrome/updates.js';
 import { fetchDocument } from '../extensions/cretli-chrome/fetch-document.js';
 
 const source = fs.readFileSync(new URL('../extensions/cretli-chrome/service-worker.js', import.meta.url), 'utf8')
@@ -49,13 +51,14 @@ async function worker(gate) {
       return pause('injection', [{ result: { items: [] } }]);
     } },
     runtime: {
+      getManifest: () => ({ version: '0.2.0' }),
       onMessage: { addListener(fn) { runtimeMessage = fn; } },
       sendMessage: async () => {}, onStartup: { addListener() {} }, onInstalled: { addListener() {} },
     },
     alarms: { create() {}, onAlarm: { addListener() {} } },
   };
   vm.runInNewContext(source, {
-    ...domains, ...lifecycle, fetchDocument, chrome, WebSocket: Socket,
+    ...domains, ...lifecycle, ...updates, ...messaging, fetchDocument, chrome, WebSocket: Socket,
     AbortController, DOMException, URL, setTimeout: () => 0, clearTimeout() {},
   });
   await tick();
@@ -66,7 +69,7 @@ async function worker(gate) {
       args: { url: 'https://shop.example.com/', reuseTab: true, tabId: 1 } }) }),
     cancel: () => socket.onmessage({ data: JSON.stringify({ type: 'cmd', id: 'cancel', name: 'cancel', args: { targetId: 'work' } }) }),
     disconnect: () => { socket.readyState = 3; socket.onclose({ code: 4403 }); },
-    kill: () => new Promise((resolve) => runtimeMessage({ type: 'kill' }, {}, resolve)),
+    kill: () => new Promise((resolve) => runtimeMessage({ type: messaging.COMMAND_TYPE, command: 'kill' }, {}, resolve)),
   };
 }
 

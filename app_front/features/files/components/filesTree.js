@@ -17,17 +17,20 @@ export function configureFilesTree(next) {
 export function renderFilesTree() {
   if (!dom.tree) return;
   render(dirChildrenView('', 0, { onToggle: toggleFolder, onOpen: (p) => hooks.onOpen(p) }), dom.tree);
+  document.dispatchEvent(new CustomEvent('cr-files-state-changed'));
 }
 
 export function renderEmptyTree() {
   if (dom.tree) render(emptyTreeView(), dom.tree);
+  document.dispatchEvent(new CustomEvent('cr-files-state-changed'));
 }
 
-export function clearFilesTree() {
+export function clearFilesTree({ preserveExpanded = false } = {}) {
   filesState.dirs.clear();
-  filesState.expanded.clear();
+  if (!preserveExpanded) filesState.expanded.clear();
   filesState.generation += 1;
   if (dom.tree) render(nothing, dom.tree);
+  document.dispatchEvent(new CustomEvent('cr-files-state-changed'));
 }
 
 /** Loads a directory once; cached directories resolve synchronously. */
@@ -46,6 +49,10 @@ export function loadDir(relPath) {
     if (generation !== filesState.generation) return;
     if (!data.ok) return fail(data.error);
     filesState.dirs.set(relPath, { status: 'ok', entries: data.entries || [], error: '' });
+    for (const entry of data.entries || []) {
+      const path = relPath ? `${relPath}/${entry.name}` : entry.name;
+      if (entry.isDir && filesState.expanded.has(path)) loadDir(path);
+    }
     renderFilesTree();
   }).catch((err) => fail(err?.message));
 }

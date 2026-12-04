@@ -329,8 +329,40 @@ export function renderWatcherPanel(data) {
     <div class="watcher-lists">
       <div class="cr-card"><h4>${escapeHtml(t('settings.watcherFailures'))}</h4><ul class="watcher-list">${failures}</ul></div>
       <div class="cr-card"><h4>${escapeHtml(t('settings.watcherPlanRequests'))}</h4><ul class="watcher-list">${planRequests}</ul></div>
+      ${renderTestQuarantineCard(policy.testQuarantine)}
       <div class="cr-card watcher-wide"><h4>${escapeHtml(t('settings.watcherDecisions'))}</h4><ul class="watcher-list watcher-decisions">${decisionRows}</ul></div>
     </div>
     </div>
   `;
+}
+
+/**
+ * Read-only view of `policy.testQuarantine` (edited through the watcher_update
+ * policy patch). Expired entries are shown separately because they no longer
+ * shield their test.
+ *
+ * @param {unknown} entries
+ * @param {number} [now]
+ * @returns {string}
+ */
+export function renderTestQuarantineCard(entries, now = Date.now()) {
+  const list = Array.isArray(entries) ? entries.filter((entry) => entry && typeof entry === 'object' && entry.id) : [];
+  const isExpired = (/** @type {any} */ entry) => {
+    const until = Date.parse(String(entry.expiresAt || ''));
+    return Number.isFinite(until) && until <= now;
+  };
+  const expiredCount = list.filter(isExpired).length;
+  const rows = list.map((/** @type {any} */ entry) => {
+    const meta = [
+      entry.fixTodoId ? t('settings.watcherQuarantineFixTodo', { id: String(entry.fixTodoId) }) : '',
+      entry.expiresAt
+        ? t(isExpired(entry) ? 'settings.watcherQuarantineExpired' : 'settings.watcherQuarantineExpires', { date: String(entry.expiresAt).slice(0, 10) })
+        : '',
+    ].filter(Boolean).join(' · ');
+    return `<li><code>${escapeHtml(String(entry.id))}</code> — ${escapeHtml(String(entry.reason || ''))}${meta ? ` <span class="cr-hint">${escapeHtml(meta)}</span>` : ''}</li>`;
+  }).join('');
+  return `<div class="cr-card watcher-quarantine"><h4>${escapeHtml(t('settings.watcherQuarantineTitle'))}</h4>
+        <p class="cr-hint">${escapeHtml(t('settings.watcherQuarantineCounts', { active: list.length - expiredCount, expired: expiredCount }))}</p>
+        <ul class="watcher-list">${rows || `<li>${escapeHtml(t('settings.watcherQuarantineEmpty'))}</li>`}</ul>
+        <p class="cr-hint">${escapeHtml(t('settings.watcherQuarantineHint'))}</p></div>`;
 }

@@ -31,6 +31,10 @@ try {
   setSource('server');
   assert.equal((await agent.applyAgentTitle(a.id, 'auth: fix token')).reason, 'disabled');
   assert.equal(await agent.buildAgentTitleHintAsync({ chatId: a.id, mode: 'agent' }), '');
+  setSource('quick_replies');
+  assert.equal(getAutoTitleSettings().source, 'quick_replies');
+  assert.equal((await agent.applyAgentTitle(a.id, 'auth: fix token')).reason, 'disabled');
+  assert.equal(await agent.buildAgentTitleHintAsync({ chatId: a.id, mode: 'agent' }), '');
   setSource('agent', 'off');
   assert.equal((await agent.applyAgentTitle(a.id, 'auth: fix token')).reason, 'disabled');
 
@@ -106,7 +110,11 @@ try {
   const app = {};
   for (const verb of ['get', 'post', 'patch', 'delete', 'put']) app[verb] = (p, fn) => handlers.set(`${verb.toUpperCase()} ${p}`, fn);
   registerChatsRoutes(app, {});
-  registerSettingsRoutes(app, {});
+  registerSettingsRoutes(app, {
+    getLanHost: () => null,
+    getConfiguredWorkspaceSelection: () => ({ workspaceFile: '', workspaceFolder: '' }),
+    isSessionSyncEnabled: () => false,
+  });
   const call = (key, req) => new Promise((resolve) => {
     const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { resolve({ status: this.statusCode, body }); } };
     handlers.get(key)({ params: {}, query: {}, body: {}, headers: {}, ...req }, res);
@@ -150,6 +158,8 @@ try {
   // --- settings PATCH validation for source ---
   const patch = (body) => call('PATCH /api/settings', { body });
   assert.equal((await patch({ autoTitle: { source: 'bogus' } })).status, 400);
+  assert.equal((await patch({ autoTitle: { source: 'quick_replies' } })).status, 200);
+  assert.equal(getAutoTitleSettings().source, 'quick_replies');
   console.log('chat-title-agent.test.js OK');
 } finally {
   removeIsolatedDataDir();

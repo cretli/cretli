@@ -1,0 +1,28 @@
+{
+  "description": "AuthorizedKeysFile changed (different sshdConfigHash) → high, even after an openssh upgrade",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "sshd.fields.authorizedkeysfile",
+      "value": "/etc/ssh/keys/%u"
+    },
+    {
+      "op": "set",
+      "path": "sshd.sshdConfigHash",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "op": "set",
+      "path": "opensshServerVersion",
+      "value": "1:9.2p1-2+deb12u4"
+    }
+  ],
+  "fires": [
+    "authorized-keys-file-changed",
+    "sshd-config-changed"
+  ],
+  "severity": {
+    "authorized-keys-file-changed": "high"
+  }
+}

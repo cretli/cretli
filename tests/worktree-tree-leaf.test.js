@@ -208,6 +208,32 @@ test('merge conflict is aborted cleanly and returns to the leaf for a fix round'
   assert.equal(git(s.tree.worktreePath, ['log', '-1', '--merges', '--format=%an <%ae>|%cn <%ce>']).trim(), 'Repo Owner <owner@example.com>|Repo Owner <owner@example.com>');
 });
 
+test('completing a pending merge never stages agent secrets (.mcp.json, .env) but keeps .env.example', async () => {
+  const s = setup('pending-merge-secrets');
+  const a = await ensureLeafWorktree({ leafTodoId: 'leaf-a', treeRecord: s.tree, config: s.config, registryOptions: s.registryOptions });
+  const b = await ensureLeafWorktree({ leafTodoId: 'leaf-b', treeRecord: s.tree, config: s.config, registryOptions: s.registryOptions });
+  fs.writeFileSync(path.join(a.record.worktreePath, 'README.md'), 'from a\n');
+  fs.writeFileSync(path.join(b.record.worktreePath, 'README.md'), 'from b\n');
+  assert.equal((await mergeLeafIntoTree({ leafRecord: a.record, treeRecord: s.tree })).status, 'merged');
+  assert.equal((await mergeLeafIntoTree({ leafRecord: b.record, treeRecord: s.tree })).status, 'conflict');
+  const sync = await syncLeafWithTree({ leafRecord: b.record, treeRecord: s.tree });
+  assert.equal(sync.clean, false, 'the merge is left pending (MERGE_HEAD) for the implementer');
+  fs.writeFileSync(path.join(b.record.worktreePath, 'README.md'), 'from a and b\n');
+  fs.writeFileSync(path.join(b.record.worktreePath, '.mcp.json'), '{"token":"secret"}\n');
+  fs.writeFileSync(path.join(b.record.worktreePath, '.env'), 'TOKEN=secret\n');
+  fs.writeFileSync(path.join(b.record.worktreePath, '.env.example'), 'TOKEN=\n');
+  const retry = await mergeLeafIntoTree({ leafRecord: b.record, treeRecord: s.tree });
+  assert.equal(retry.status, 'merged');
+  const files = (ref) => git(s.repo, ['ls-tree', '-r', '--name-only', ref]).split('\n').filter(Boolean);
+  for (const ref of [b.record.branch, s.tree.branch]) {
+    const tracked = files(ref);
+    assert.equal(tracked.includes('.mcp.json'), false, `${ref} must not carry .mcp.json`);
+    assert.equal(tracked.includes('.env'), false, `${ref} must not carry .env`);
+    assert.equal(tracked.includes('.env.example'), true, `${ref} keeps the .env.example template`);
+  }
+  assert.equal(fs.readFileSync(path.join(b.record.worktreePath, '.mcp.json'), 'utf8'), '{"token":"secret"}\n', 'the secret stays on disk');
+});
+
 test('cleanup refuses an active worktree; retention prunes old results only', async () => {
   const s = setup('clean');
   const a = await ensureLeafWorktree({ leafTodoId: 'leaf-a', treeRecord: s.tree, config: s.config, registryOptions: s.registryOptions });

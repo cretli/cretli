@@ -61,7 +61,9 @@ test('built frontend: Chat, Terminal, Todo and Settings', async ({ page }, testI
     await expect.poll(() => [...terminalSockets].some(([socket, output]) => !socket.isClosed()
       && new URL(socket.url()).searchParams.get('scoped') === '1' && output.includes('UI_smoke_DONE'))).toBeTruthy();
 
-    await page.locator('.tab[data-panel="todo"]').click();
+    // Todo lives in the sidebar as a content mode, not in the main tab bar.
+    expect(await ensureSidebarOpen(page)).toBe(true);
+    await page.locator('#sidebar-content-modes button[data-sidebar-content="todo"]').click();
     await expect(page.locator('#todo-panel')).toBeVisible();
     for (const tab of ['watcher', 'list']) {
       await page.locator(`#todo-tabs [data-tab="${tab}"]`).click();
@@ -71,7 +73,9 @@ test('built frontend: Chat, Terminal, Todo and Settings', async ({ page }, testI
     await page.locator('#header-settings-btn').click();
     await expect(page.locator('#settings-panel')).toBeVisible();
     await expect(page.locator('#sidebar-settings-tree')).toBeVisible();
-    await page.locator('#header-menu-btn').click();
+    // Settings mode hides the main tab bar; leave it through its own exit button.
+    await page.locator('#header-settings-exit-btn').click();
+    await expect(page.locator('#settings-panel')).toBeHidden();
     await page.locator('.tab[data-panel="chat"]').click();
     await expect(modeBar.locator('button.mode')).toBeVisible();
     for (const path of ['/api/browser/policy', '/api/workspace-watcher']) {

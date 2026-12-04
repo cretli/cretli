@@ -18,7 +18,9 @@ Cretli zapisuje wszystko, co tworzy, w folderze `data/` w katalogu instalacji: c
 
 ## Automatyczne kopie lokalne
 
-Serwer zapisuje migawkę przy starcie i co godzinę. Przechowuje ostatnie kopie godzinowe, dzienne i tygodniowe, każdą z manifestem rozmiarów i sum kontrolnych. Leżą na tym samym dysku, więc nie chronią przed utratą komputera. Wypisz je poleceniem `node scripts/backup-restore.mjs --list`. Przywracanie jest próbą bez zmian, dopóki nie dodasz `--apply`; wcześniej zatrzymaj Cretli i wstrzymaj Watchery.
+Otwórz **Ustawienia → Dane i kopie zapasowe → Automatyczne kopie danych**, aby zobaczyć migawki, daty, dostępne pliki i rozmiary. Ostatnia kopia SQLite ma osobną datę, a panel oznacza kopie częściowe, niedokończone i nieczytelne. **Utwórz kopię teraz** uruchamia kopiowanie w tle. **Pliki i odzyskiwanie** pozwala wybrać i pobrać plik oraz skopiować polecenia podglądu i przywrócenia. Pobierane pliki danych mogą zawierać poświadczenia i prywatne rozmowy; eksport ustawień pomija poświadczenia.
+
+Serwer planuje migawkę dziesięć minut po starcie i co godzinę. Przechowuje do 24 kopii godzinowych, 7 dziennych i 4 tygodniowych, każdą z manifestem rozmiarów i sum kontrolnych. Bazy SQLite mają osobny cykl dzienny; ich pliki pozostają tylko w dwóch najnowszych migawkach baz. Kopie leżą na tym samym dysku, więc nie chronią przed utratą komputera. Możesz też wypisać je poleceniem `node scripts/backup-restore.mjs --list`. Najpierw wykonaj podgląd i zachowaj bieżące dane, a przed przywróceniem zatrzymaj Cretli i wstrzymaj Watchery. Przywrócenie wybranego pliku zastępuje jego zawartość, zamiast scalać dane.
 
 ## Pełna kopia offline
 

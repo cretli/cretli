@@ -108,6 +108,38 @@ try {
   deferred();
   assert.equal(requested.length, 0);
 
+  // quick_replies source: skips dispatcher when AI quick replies are enabled, falls back to server when disabled
+  const autoChat = await mk('Claude chat 10');
+  const autoRow = { ...autoChat, title: 'Auto title', titleSource: 'auto' };
+  const manualRow = { ...manual, titleSource: 'manual' };
+  const fallbackRequested = [];
+  const makeQr = (mode, qrEnabled, aiEnabled, row = autoRow) => createChatTitleDispatcher({
+    service: { requestTitle: async (id, o) => fallbackRequested.push([id, o]) },
+    loadChat: async () => row,
+    getSettings: () => ({ mode, source: 'quick_replies' }),
+    getQuickRepliesSettings: () => ({
+      enabled: qrEnabled,
+      sendImmediately: false,
+      replies: null,
+      workspaceReplies: {},
+      aiSuggestions: { enabled: aiEnabled, provider: 'inherit', model: '', learnFromHistory: true, summaryMode: 'on_title_change' },
+    }),
+    defer: (fn) => fn(),
+    log: () => {},
+  });
+  assert.equal(await makeQr('continuous', true, true, autoRow).noteRunFinished(autoRow.id, { status: 'completed' }), false);
+  assert.equal(await makeQr('continuous', true, false, autoRow).noteRunFinished(autoRow.id, { status: 'completed' }), true);
+  assert.equal(await makeQr('continuous', false, true, autoRow).noteRunFinished(autoRow.id, { status: 'completed' }), true);
+  assert.equal(await makeQr('continuous', true, false, manualRow).noteRunFinished(manualRow.id, { status: 'completed' }), false);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(fallbackRequested, [
+    [autoRow.id, { reason: 'continuous' }],
+    [autoRow.id, { reason: 'continuous' }],
+  ]);
+  assert.equal(getAutoTitleSkipReason(autoRow, { mode: 'first' }), 'not_default');
+  assert.equal(getAutoTitleSkipReason(autoRow, { mode: 'continuous' }), '');
+  assert.equal(getAutoTitleSkipReason(manualRow, { mode: 'continuous' }), 'manual');
+
   // SDK room path is wired too
   const sdkSrc = fs.readFileSync(new URL('../lib/sdk/cursor-agent-sdk-ws.ts', import.meta.url), 'utf8');
   assert.match(sdkSrc, /noteRoomRunFinishedForAutoTitle\(room, outgoingPayload\)/);

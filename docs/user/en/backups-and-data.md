@@ -18,7 +18,9 @@ Cretli stores everything it creates in the `data/` folder inside the installatio
 
 ## Automatic local backups
 
-The server writes a snapshot at startup and hourly. It keeps recent hourly, daily, and weekly copies, each with a manifest of sizes and checksums. These stay on the same disk, so they do not protect you from losing the machine. List them with `node scripts/backup-restore.mjs --list`. A restore is a dry run until you add `--apply`; stop Cretli and pause Watchers first.
+Open **Settings → Data and backups → Automatic data backups** to see snapshots, dates, available files and sizes. The latest SQLite copy has a separate date, and the panel identifies partial, unfinished and unreadable copies. **Create backup now** starts a background copy. **Files and recovery** lets you choose and download a file and copy its preview and restore commands. Downloaded data files can contain credentials and private conversations; settings exports omit credentials.
+
+The server schedules a snapshot ten minutes after startup and hourly. It keeps up to 24 hourly, 7 daily and 4 weekly copies, each with a manifest of sizes and checksums. SQLite databases use a separate daily cycle; only the two latest database snapshots retain those files. These stay on the same disk, so they do not protect you from losing the machine. You can also list them with `node scripts/backup-restore.mjs --list`. Run a preview first, preserve current data, then stop Cretli and pause Watchers before applying a restore. Restoring a selected file replaces its contents rather than merging it.
 
 ## Full offline backup
 

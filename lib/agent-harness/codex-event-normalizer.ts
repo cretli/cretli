@@ -183,6 +183,11 @@ function normalizeItem(item: unknown, status: 'running' | 'completed'): Array<Re
   const rec = asRecord(item);
   if (!rec) return [];
   const itemType = readItemType(rec);
+  if (itemType === 'sub_agent_activity' || (itemType === 'collab_agent_tool_call' && rec.tool === 'spawnAgent')) {
+    return [buildToolCallEvent({ callId: readItemId(rec), name: 'Agent', status,
+      args: { task: readString(rec.prompt) || readString(rec.agentPath) },
+    })];
+  }
   if (itemType === 'reasoning') {
     const text = readItemText(rec) || readReasoningSummary(rec);
     // Codex may expose only encrypted_content and an empty summary. Keep a

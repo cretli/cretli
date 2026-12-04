@@ -166,11 +166,12 @@ async function workload(kind, root) {
   // The legacy move saves unnormalized rows and caches them; re-read from disk so both backends are compared in the loaded (normalized) form.
   forgetTodosDocumentCache(root, cwd); forgetTodosDocumentCache(root, target);
   const exports = [await backend.exportSnapshot(root, cwd), await backend.exportSnapshot(root, target)];
-  // Timestamps differ between independent runs; content/order/unknown fields remain comparable.
-  const logical = JSON.parse(JSON.stringify(exports), (k, v) => ['updatedAt', 'createdAt', 'at'].includes(k) ? '<timestamp>' : typeof v === 'string' ? v.replaceAll(root, '<fixture-root>') : v);
+  // Wall-clock stamps differ between independent runs (incl. plan.markdownUpdatedAt from legacy load normalization);
+  // content/order/unknown fields remain comparable. See LOGICAL_EXPORT_VOLATILE_KEYS.
+  const logicalHash = migration.logicalExportHash(exports, { root });
   const dbBytes = kind === 'sqlite' ? ['', '-wal'].reduce((n, suffix) => n + (fs.existsSync(path.join(root, `${TODOS_SQLITE_FILE}${suffix}`)) ? fs.statSync(path.join(root, `${TODOS_SQLITE_FILE}${suffix}`)).size : 0), 0) : null;
   const metrics = opened?.host.getMetrics();
-  const result = { kind, fixtureBytes, fixtureHash: hash(doc), logicalExportHash: hash(logical), counts, stats, noopBytes, noopWorkerBytes, changeBytes, changeWorkerBytes, batches: { count: batches.length, maxBytes: Math.max(0, ...batches.map((b) => b.bytes)), ...summary(batches.map((b) => b.ms)) }, priorityProbe: summary(priorityProbe), bytesPerChange: changeBytes / counts.changes,
+  const result = { kind, fixtureBytes, fixtureHash: hash(doc), logicalExportHash: logicalHash, counts, stats, noopBytes, noopWorkerBytes, changeBytes, changeWorkerBytes, batches: { count: batches.length, maxBytes: Math.max(0, ...batches.map((b) => b.bytes)), ...summary(batches.map((b) => b.ms)) }, priorityProbe: summary(priorityProbe), bytesPerChange: changeBytes / counts.changes,
     writes: summary(writes.slice(0, 20)), allChanges: summary(writes), noop: summary(noop), list: summary(lists), indexedList: summary(indexedLists), detail: summary(details), claim: summary(claims), burst: summary(burst),
     eventLoop: { resolutionMs: 1, p99: hist.percentile(99) / 1e6, max: hist.max / 1e6 }, checkpoints: summary(checkpoints), steadyMetrics, metrics, dbBytes, workerLoss, rehearsal, facadeWork: /** @type {any} */ (backend).workStats?.() ?? null };
   if (opened) await opened.close();

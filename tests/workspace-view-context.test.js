@@ -100,6 +100,7 @@ function harness(options = {}) {
     initDropdown: () => ({}),
     createWorkspaceSettings: () => ({}),
     readChatLocalBootCacheForColdStart: () => null,
+    paintSidebarWorkspaceMarker: () => {},
   });
   const source = fs.readFileSync(new URL('../app_front/app/appShell/workspaceContext.js', import.meta.url), 'utf8')
     .replace(/^import\b[\s\S]*?;\s*/gm, '').replace(/^export /gm, '');
@@ -367,7 +368,8 @@ test('the Git badge keeps a pinned TODO scope across refreshes and only the rout
 test('chat selection validates workspace ownership before opening the terminal', () => {
   const chat = readChatSource();
   const body = chat.slice(chat.indexOf('function performSelectChat(id)'), chat.indexOf('export function loadWorkspaces'));
-  assert.match(body, /reportViewContextResourceConflict\('chat', chat\)/);
+  assert.match(body, /reportViewContextResourceConflict\('chat', chatOwnershipRow\(chat\)\)/,
+    'the check compares the workspace the chat effectively opens in');
   assert.match(body, /if \(!ownership\.ok\) return;/);
   assert.doesNotMatch(body, /chatController\.selectChat\(id\);[\s\S]*reportViewContextResourceConflict/);
 });

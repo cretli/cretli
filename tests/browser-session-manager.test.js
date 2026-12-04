@@ -256,6 +256,7 @@ function createFakeDriver() {
     }
     async goto(url, options) {
       this.gotoCalls.push({ url, options: options || {} });
+      if (url === 'about:blank') { this._url = url; return; }
       for (const handler of this._context.routes) {
         let aborted = false;
         const route = {
@@ -289,6 +290,7 @@ function createFakeDriver() {
     async waitForLoadState(state, options) { this.waitForCalls.push({ type: 'loadState', state, options }); }
     async waitForURL(pattern, options) { this.waitForCalls.push({ type: 'url', pattern, options }); }
     async screenshot(options) { this.screenshotOptions = options; return Buffer.from('fake-jpeg-bytes'); }
+    async routeWebSocket(_pattern, handler) { this.webSocketRouteHandler = handler; }
     async close() { this._closed = true; this.emit('close'); }
   }
 
@@ -441,6 +443,75 @@ test('blocks Service Workers and pins DNS via launch args', async () => {
     args.some((arg) => arg.startsWith('--host-resolver-rules=') && arg.includes('MAP example.com 93.184.216.34')),
     JSON.stringify(args),
   );
+});
+
+test('manual tabs bypass URL policy for navigation and resources without granting agent access', async () => {
+  const { manager, state } = createManager({ selfOrigins: ['http://127.0.0.1:3011'] });
+  const summary = await manager.createSession({ ownerSessionId: OWNER, ...SCOPE });
+  const session = manager.requireSession(summary.browserSessionId, OWNER, SCOPE);
+  const tab = session.tabs.get(session.activeTabId);
+  const scope = { ...SCOPE, manualBrowsing: true };
+  for (const url of ['http://localhost:6379/', 'http://127.0.0.1:3011/', 'https://unlisted.example.com/']) {
+    assert.equal((await manager.navigate(session.id, tab.id, url, OWNER, scope)).url, url);
+  }
+  assert.ok(!(state.launchOptions[0].args || []).some((arg) => arg.includes('MAP * ~NOTFOUND')));
+
+  let continued = 0;
+  const request = { url: () => 'http://127.0.0.1:6379/resource', frame: () => ({ page: () => tab.page }) };
+  const route = { continue: async () => { continued += 1; }, abort: async () => {} };
+  await state.contexts[0].routes[0](route, request);
+  assert.equal(continued, 1);
+  await assert.rejects(manager.prepareAgentTab(session, tab), { code: 'manual-page-requires-navigation' });
+  await state.contexts[0].routes[0](route, request);
+  assert.equal(continued, 1);
+  await assert.rejects(manager.navigate(session.id, tab.id, request.url(), OWNER, SCOPE), { code: 'navigation-blocked' });
+
+  await manager.navigate(session.id, tab.id, 'https://example.com/#agent', OWNER, SCOPE);
+  assert.equal(tab.page.gotoCalls.at(-2).url, 'about:blank');
+  assert.equal(tab.manualDocument, false);
+  await manager.prepareAgentTab(session, tab);
+});
+
+test('manual WebSockets are tab scoped, closed on agent takeover and strict afterward', async () => {
+  const { manager } = createManager();
+  const summary = await manager.createSession({ ownerSessionId: OWNER, ...SCOPE });
+  const session = manager.requireSession(summary.browserSessionId, OWNER, SCOPE);
+  const tab = session.tabs.get(session.activeTabId);
+  await manager.navigate(session.id, tab.id, 'https://example.com/', OWNER, { ...SCOPE, manualBrowsing: true });
+  let connections = 0;
+  let closes = 0;
+  const route = {
+    url: () => 'ws://127.0.0.1:6379/socket',
+    connectToServer: () => { connections += 1; },
+    close: async () => { closes += 1; },
+  };
+  await tab.page.webSocketRouteHandler(route);
+  assert.equal(connections, 1);
+  const other = await manager.createTab(session.id, OWNER, {}, { scope: SCOPE, internal: true });
+  await other.page.webSocketRouteHandler(route);
+  assert.equal(connections, 1);
+  assert.equal(closes, 1);
+  await assert.rejects(manager.prepareAgentTab(session, tab), { code: 'manual-page-requires-navigation' });
+  assert.equal(closes, 2);
+  await tab.page.webSocketRouteHandler(route);
+  assert.equal(connections, 1);
+  assert.equal(closes, 3);
+});
+
+test('queued agent input cannot use a manually opened document and panel resize keeps agent mode', async () => {
+  const { manager } = createManager();
+  const summary = await manager.createSession({ ownerSessionId: OWNER, ...SCOPE });
+  const session = manager.requireSession(summary.browserSessionId, OWNER, SCOPE);
+  const tab = session.tabs.get(session.activeTabId);
+  await manager.dispatchInput(session.id, tab.id, OWNER, { kind: 'resize', width: 800, height: 600 }, { ...SCOPE, manualBrowsing: true });
+  assert.equal(tab.manualBrowsing, false);
+  let release;
+  tab.inputChain = new Promise((resolve) => { release = resolve; });
+  tab.lastInputAt = 0;
+  const input = manager.dispatchInput(session.id, tab.id, OWNER, { kind: 'key', action: 'type', text: 'x', manualBrowsing: true }, SCOPE);
+  await manager.navigate(session.id, tab.id, 'https://example.com/', OWNER, { ...SCOPE, manualBrowsing: true });
+  release();
+  await assert.rejects(input, { code: 'manual-page-requires-navigation' });
 });
 
 test('foreign owner and foreign workspace are rejected with 403', async () => {

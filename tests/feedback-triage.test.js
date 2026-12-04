@@ -18,6 +18,7 @@ import { createCretliMcpToolHandlers } from '../lib/mcp/builtin/catalog.js';
 import { TODO_MCP_TOOLS } from '../lib/mcp/builtin/todo-tools.js';
 import { DELEGATION_MCP_TOOLS } from '../lib/mcp/builtin/delegation-tools.js';
 import { moveTodoTree } from '../lib/todo-move.js';
+import { getBuiltinMcpRuntimeDeps, setBuiltinMcpRuntimeDeps } from '../lib/mcp/builtin/runtime-deps.js';
 
 function fixture() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-feedback-triage-'));
@@ -280,9 +281,24 @@ test('detached report still routes MCP todo_start to planning and refuses implem
     };
     const session = { chatId: 'caller', workspaceFolder: f.workspaceFolder, mode: 'agent' };
     const start = TODO_MCP_TOOLS.find((tool) => tool.name === 'todo_start');
-    await start.handler({ todo_id: report.id, harness: 'codex', model: 'test', pick_id: 'pick', idempotency_key: 'start' }, { client, session });
+    // todo_start re-picks for the fresh plan chat; stub the picker.
+    const pickRoles = [];
+    const previousPick = getBuiltinMcpRuntimeDeps().todoStartModelPick;
+    setBuiltinMcpRuntimeDeps({
+      todoStartModelPick: async (args) => {
+        pickRoles.push(args.role);
+        return { structuredContent: { pick: { harness: 'codex', model: 'test' }, pickId: 'server-pick' } };
+      },
+    });
+    try {
+      await start.handler({ todo_id: report.id, harness: 'codex', model: 'test', pick_id: 'pick', idempotency_key: 'start' }, { client, session });
+    } finally {
+      setBuiltinMcpRuntimeDeps({ todoStartModelPick: previousPick });
+    }
     assert.equal(startBody.mode, 'refine');
     assert.equal(delegationInput.requestedRole, 'plan');
+    assert.deepEqual(pickRoles, ['plan']);
+    assert.equal(delegationInput.pickId, 'server-pick');
     const direct = DELEGATION_MCP_TOOLS.find((tool) => tool.name === 'delegation_start');
     await assert.rejects(direct.handler({ task_text: 'Implement', harness: 'codex', model: 'test',
       idempotency_key: 'direct', leaf_id: report.id }, { client, session }), /approved plan/);

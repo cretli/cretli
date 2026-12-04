@@ -1,0 +1,16 @@
+{
+  "description": "Account removed → info",
+  "previous": [],
+  "current": [
+    {
+      "op": "remove",
+      "path": "users[name=svc]"
+    }
+  ],
+  "fires": [
+    "account-removed"
+  ],
+  "severity": {
+    "account-removed": "info"
+  }
+}

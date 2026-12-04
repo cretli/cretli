@@ -8,7 +8,7 @@ import express from 'express';
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-port-exposure-'));
 process.env.CURSOR_REMOTE_TEST_DATA_DIR = path.join(temp, 'data');
 const auth = await import('../lib/auth.js');
-const { createPortExposureService } = await import('../lib/port-exposure/service.js');
+const { createPortExposureService, closeRetryDelayMs, CLOSE_RETRY_MAX_MS } = await import('../lib/port-exposure/service.js');
 const { createExposureLedger } = await import('../lib/port-exposure/ledger.js');
 const { normalizePortExposurePolicy } = await import('../lib/port-exposure/policy.js');
 const { createBackend, selectBackendKind } = await import('../lib/port-exposure/backends.js');
@@ -346,6 +346,56 @@ test('executor failure on close keeps the entry managed', async () => {
   assert.equal(ledger.get(4000).state, 'active');
 });
 
+test('a failing TTL close backs off exponentially, notifies once, and a success clears the streak', async () => {
+  const exec = fakeExecutor();
+  const notes = [];
+  const state = { report: natReport(), t: Date.parse('2026-01-01T00:00:00Z') };
+  const ledger = createExposureLedger({ file: nextFile() });
+  const service = createPortExposureService({
+    ledger, executor: exec, getPolicy: () => normalizePortExposurePolicy({}), getReport: async () => state.report,
+    now: () => state.t, notify: (e) => notes.push(e),
+  });
+  await service.expose({ port: 4000, ttlMs: 60_000 }, op);
+  const working = exec.run;
+  let closeCalls = 0;
+  exec.run = async (operation) => {
+    if (operation.op.endsWith('-delete')) { closeCalls += 1; return { ok: false, error: 'internal' }; }
+    return working(operation);
+  };
+  state.t += 61_000;
+  assert.deepEqual((await service.sweepExpired()).closed, []);
+  const first = ledger.get(4000);
+  assert.equal(first.closeFailures, 1);
+  assert.equal(Date.parse(first.nextCloseAttemptAt) - state.t, 30_000);
+  const callsAfterFirst = closeCalls;
+  state.t += 29_000;
+  await service.sweepExpired();
+  assert.equal(closeCalls, callsAfterFirst, 'no retry inside the backoff window');
+  // Four more failures, each after its own window: 30 s, 60 s, 120 s, 240 s.
+  for (let i = 0; i < 4; i += 1) {
+    state.t = Date.parse(ledger.get(4000).nextCloseAttemptAt);
+    await service.sweepExpired();
+  }
+  const fifth = ledger.get(4000);
+  assert.equal(fifth.closeFailures, 5);
+  assert.equal(Date.parse(fifth.nextCloseAttemptAt) - state.t, 8 * 60_000);
+  assert.equal(notes.length, 1);
+  assert.deepEqual({ ...notes[0], since: undefined }, { kind: 'close-stuck', port: 4000, owner: 'user', error: 'internal', failures: 5, since: undefined });
+  assert.equal(notes[0].since, first.closeFailingSince);
+  state.t = Date.parse(fifth.nextCloseAttemptAt);
+  await service.sweepExpired();
+  assert.equal(notes.length, 1, 'notified once per streak');
+  assert.equal(closeRetryDelayMs(20), CLOSE_RETRY_MAX_MS);
+  // A manual close is not held back by the backoff, and success ends the streak.
+  exec.run = working;
+  const closed = await service.close(4000, op);
+  assert.equal(closed.closeState, 'closed');
+  const done = ledger.history().at(-1);
+  assert.equal(done.closeFailures, undefined);
+  assert.equal(done.nextCloseAttemptAt, undefined);
+  assert.equal(done.closeReason, 'requested');
+});
+
 const proxyRule = (port) => ({ listenAddress: '0.0.0.0', listenPort: port, connectAddress: '172.20.0.2', connectPort: port });
 
 test('manual close keeps the entry open as close_pending with removal commands; reconcile confirms removal', async () => {
@@ -462,6 +512,71 @@ test('duplicate exposure of a port is rejected', async () => {
   assert.equal((await service.expose({ port: 4000 }, op)).error, 'already-exposed');
 });
 
+test('an expired or drifted exposure is superseded by a new one; a live one is not', async () => {
+  const { service, ledger, state } = setup({ executor: fakeExecutor() });
+  const first = { kind: 'agent', chatId: 'first' };
+  const second = { kind: 'agent', chatId: 'second' };
+  await service.expose({ port: 4000, ttlMs: 60_000 }, first, { consented: true });
+  const refused = await service.expose({ port: 4000 }, second, { consented: true });
+  assert.equal(refused.error, 'already-exposed');
+  assert.equal(refused.exposure.owner, 'chat:first');
+
+  // Drift: the rule is gone, so the entry serves nobody.
+  ledger.patch(4000, { state: 'drift' });
+  const drifted = await service.expose({ port: 4000, reason: 'again' }, second, { consented: true });
+  assert.equal(drifted.ok, true);
+  assert.equal(drifted.superseded.owner, 'chat:first');
+  assert.equal(ledger.get(4000).owner, 'chat:second');
+  assert.equal(ledger.get(4000).state, 'active');
+  const audit = ledger.history().find((e) => e.owner === 'chat:first');
+  assert.equal(audit.closeReason, 'superseded');
+  assert.equal(audit.closedBy, 'chat:second');
+
+  // Expired but still open (for example its close failed): taken over as well.
+  state.t = Date.parse(ledger.get(4000).expiresAt) + 1;
+  const expired = await service.expose({ port: 4000 }, first, { consented: true });
+  assert.equal(expired.ok, true);
+  assert.equal(ledger.get(4000).owner, 'chat:first');
+  assert.equal(ledger.open().length, 1);
+
+  // A pending manual close is never taken over.
+  ledger.patch(4000, { state: 'close_pending' });
+  state.t = Date.parse(ledger.get(4000).expiresAt) + 1;
+  assert.equal((await service.expose({ port: 4000 }, second, { consented: true })).error, 'already-exposed');
+});
+
+test('the same owner retries its pending_manual entry after a helper failure; others cannot', async () => {
+  const exec = fakeExecutor();
+  const run = exec.run;
+  let error = 'no_user_session';
+  exec.run = async (operation) => {
+    if (error) { exec.calls.push(operation); return { ok: false, error }; }
+    return run(operation);
+  };
+  const { service, ledger } = setup({ executor: exec, report: natReport() });
+  const actor = { kind: 'agent', chatId: 'first' };
+  const failed = await service.expose({ port: 4000 }, actor, { consented: true });
+  assert.equal(failed.entry.state, 'pending_manual');
+  assert.equal(failed.entry.lastError, 'no_user_session');
+  assert.equal((await service.expose({ port: 4000 }, { kind: 'agent', chatId: 'other' }, { consented: true })).error, 'already-exposed');
+
+  error = null;
+  const retried = await service.expose({ port: 4000 }, actor, { consented: true });
+  assert.equal(retried.ok, true);
+  assert.equal(retried.superseded.state, 'pending_manual');
+  const entry = ledger.get(4000);
+  assert.equal(entry.state, 'active');
+  assert.equal(entry.lastError, undefined);
+  assert.equal(ledger.open().length, 1);
+  assert.equal(ledger.history().find((e) => e.closeReason === 'superseded').owner, 'chat:first');
+
+  // A pending_manual entry without lastError waits for the operator: no retry.
+  const manual = setup();
+  await manual.service.expose({ port: 4000 }, op);
+  assert.equal(manual.ledger.get(4000).lastError, undefined);
+  assert.equal((await manual.service.expose({ port: 4000 }, op)).error, 'already-exposed');
+});
+
 test('ledger persists across instances', async () => {
   const file = nextFile();
   const a = createExposureLedger({ file });
@@ -503,4 +618,167 @@ test('REST: requires auth, enforces blocks server-side, operator can close', asy
     const del = await fetch(`${base}/api/port-exposures/4000`, { method: 'DELETE', headers });
     assert.equal(del.status, 200);
   });
+});
+
+test('WSL: a port in a Windows-reserved range is refused with a suggested free port', async () => {
+  const { service } = setup({
+    executor: fakeExecutor(),
+    report: natReport({ excludedPorts: [{ start: 9844, end: 9943, administered: false }, { start: 9944, end: 9950, administered: false }] }),
+  });
+  const res = await service.expose({ port: 9876 }, op);
+  assert.equal(res.ok, false);
+  assert.equal(res.error, 'port-reserved-windows');
+  assert.deepEqual(res.reservedRange, { start: 9844, end: 9943 });
+  assert.equal(res.suggestedPort, 9951);
+  assert.equal((await service.precheck(9876)).error, 'port-reserved-windows');
+  assert.equal(await service.precheck(9951), null);
+});
+
+test('reserved ranges are ignored outside WSL', async () => {
+  const { service } = setup({ report: { platform: 'linux', listeners: [], portproxy: [], excludedPorts: [{ start: 9844, end: 9943 }] } });
+  assert.equal(await service.precheck(9876), null);
+});
+
+/** Setup with an injectable LAN prober; `answers` is consumed per probe call. */
+function setupProbed(answers, report = natReport()) {
+  const calls = [];
+  const events = [];
+  const queue = [...answers];
+  const state = { report, t: Date.parse('2026-01-01T00:00:00Z') };
+  const ledger = createExposureLedger({ file: nextFile() });
+  const service = createPortExposureService({
+    ledger,
+    getPolicy: () => normalizePortExposurePolicy({}),
+    getReport: async () => state.report,
+    executor: fakeExecutor(),
+    now: () => state.t,
+    sleep: async () => {},
+    probeLan: async (port) => { calls.push(port); return queue.length > 1 ? queue.shift() : queue[0]; },
+    broadcast: (event) => events.push(event),
+  });
+  return { service, ledger, calls, state, events };
+}
+
+test('an active WSL exposure is probed: a refused LAN address is recorded as unreachable after retries', async () => {
+  const { service, calls } = setupProbed([{ ok: false, error: 'ECONNREFUSED' }]);
+  const res = await service.expose({ port: 3999 }, op);
+  assert.equal(res.ok, true);
+  assert.equal(res.entry.state, 'active');
+  assert.equal(res.entry.reachability.state, 'unreachable');
+  assert.equal(res.entry.reachability.error, 'ECONNREFUSED');
+  assert.equal(calls.length, 3);
+});
+
+test('a probe that succeeds on retry records reachable; the periodic tick re-probes', async () => {
+  const { service, ledger, calls } = setupProbed([{ ok: false, error: 'ECONNREFUSED' }, { ok: true }, { ok: true }, { ok: false, error: 'ETIMEDOUT' }]);
+  const res = await service.expose({ port: 3999 }, op);
+  assert.equal(res.entry.reachability.state, 'reachable');
+  assert.equal(calls.length, 2);
+  await service.tick();
+  assert.equal(ledger.get(3999).reachability.state, 'reachable');
+  const checked = await service.checkReachability(3999);
+  assert.equal(checked.reachability.state, 'unreachable');
+  assert.equal(await service.checkReachability(4001), null);
+});
+
+test('a Public Windows network turns a successful local probe into unreachable', async () => {
+  const { service, state, ledger } = setupProbed([{ ok: true }]);
+  state.report = { ...state.report, lanProfile: { category: 'Public', interfaceAlias: 'Wi-Fi' } };
+  const res = await service.expose({ port: 3999 }, op);
+  assert.equal(res.entry.state, 'active');
+  assert.equal(res.entry.reachability.state, 'unreachable');
+  assert.equal(res.entry.reachability.error, 'network-profile-public');
+  state.report = { ...state.report, lanProfile: { category: 'Private', interfaceAlias: 'Wi-Fi' } };
+  assert.equal((await service.checkReachability(3999)).reachability.state, 'reachable');
+  assert.equal(ledger.get(3999).reachability.error, undefined);
+});
+
+test('no LAN host: reachability is unknown, never unreachable', async () => {
+  const { service } = setupProbed([{ ok: false, skipped: 'lan-host-unknown' }]);
+  const res = await service.expose({ port: 3999 }, op);
+  assert.equal(res.entry.reachability.state, 'unknown');
+});
+
+test('non-WSL backends and pending entries are not probed', async () => {
+  const calls = [];
+  const ledger = createExposureLedger({ file: nextFile() });
+  const service = createPortExposureService({
+    ledger,
+    getPolicy: () => normalizePortExposurePolicy({}),
+    getReport: async () => ({ platform: 'linux', listeners: [], portproxy: [] }),
+    executor: { async detectFirewall() { return null; } },
+    probeLan: async (port) => { calls.push(port); return { ok: false, error: 'x' }; },
+  });
+  const res = await service.expose({ port: 3999 }, op);
+  assert.equal(res.entry.state, 'active');
+  assert.equal(res.entry.reachability, undefined);
+  assert.equal(calls.length, 0);
+});
+
+test('a port with no WSL listener is not probed and is reported unknown, not unreachable', async () => {
+  const { service, calls } = setupProbed([{ ok: false, error: 'ECONNREFUSED' }],
+    natReport({ availability: { listeners: true }, listeners: [{ address: '0.0.0.0', port: 4000 }] }));
+  const res = await service.expose({ port: 3999 }, op);
+  assert.equal(res.entry.reachability.state, 'unknown');
+  assert.equal(res.entry.reachability.error, 'not-listening');
+  assert.equal(calls.length, 0);
+});
+
+test('reachability is written and broadcast only when the outcome changes, and cleared when the entry leaves active', async () => {
+  const { service, ledger, events } = setupProbed([{ ok: true }]);
+  await service.expose({ port: 3999 }, op);
+  const first = ledger.get(3999).reachability;
+  const reachabilityEvents = () => events.filter((e) => e.reason === 'reachability').length;
+  assert.equal(reachabilityEvents(), 1);
+  await service.tick();
+  await service.checkReachability(3999);
+  assert.deepEqual(ledger.get(3999).reachability, first, 'unchanged outcome keeps the stored entry');
+  assert.equal(reachabilityEvents(), 1);
+  ledger.patch(3999, { state: 'drift' });
+  await service.checkReachability(3999);
+  assert.equal(ledger.get(3999).reachability, undefined);
+});
+
+test('suggestFreePort skips reserved ranges, the denylist and taken ports', async () => {
+  const { suggestFreePort } = await import('../lib/port-exposure/service.js');
+  const policy = normalizePortExposurePolicy({});
+  const ranges = [{ start: 9844, end: 9943 }];
+  assert.equal(suggestFreePort(9876, policy, ranges), 9944);
+  assert.equal(suggestFreePort(9876, policy, ranges, new Set([9944, 9945])), 9946);
+  assert.equal(suggestFreePort(policy.range.max, policy, ranges), null);
+});
+
+test('lan-probe: connects to a listening port, reports a refusal, and skips without a host', async () => {
+  const net = await import('node:net');
+  const { probeTcp, createLanProber } = await import('../lib/port-exposure/lan-probe.js');
+  const server = net.createServer((socket) => socket.end());
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
+  try {
+    assert.deepEqual(await probeTcp({ host: '127.0.0.1', port }), { ok: true });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+  const refused = await probeTcp({ host: '127.0.0.1', port });
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error, 'ECONNREFUSED');
+  assert.deepEqual(await createLanProber({ getHost: () => null })(port), { ok: false, skipped: 'lan-host-unknown' });
+});
+
+test('nat: a helper that forwards to another WSL address than Cretli sees never becomes active', async () => {
+  const exec = fakeExecutor();
+  const run = exec.run;
+  let target = '172.20.0.9';
+  exec.run = async (operation) => {
+    const result = await run(operation);
+    return operation.op === 'portproxy-add' ? { ...result, targetIp: target } : result;
+  };
+  const { service, ledger } = setup({ executor: exec });
+  const res = await service.expose({ port: 4000 }, op);
+  assert.equal(res.entry.state, 'pending_manual');
+  assert.equal(res.entry.lastError, 'wsl-ip-mismatch');
+  target = '172.20.0.2';
+  await service.reconcile();
+  assert.equal(ledger.get(4000).state, 'active', 'a retry with the matching target recovers');
+  assert.equal(ledger.get(4000).lastError, undefined);
 });

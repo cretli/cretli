@@ -328,3 +328,32 @@ test('harness session teardown and server shutdown also close extension children
     chromeExtensionBridge.launch = originalLaunch;
   }
 });
+
+test('chat-session approval survives a new run but remains bound to its chat, workspace and approving login', async () => {
+  const access = createChromeAccessRegistry({ onChange: () => {} });
+  let loggedIn = true;
+  const { execute, calls } = fixture({ access, resolveOwner: () => '', allowsChrome: () => false,
+    ownerActive: (owner) => loggedIn && owner === 'approving-user' });
+  rememberMcpExecutionContext({ ...session, runId: 'first', attemptId: '', delegationId: '' });
+  try {
+    const waiting = execute('chrome_tools', {}, session);
+    await new Promise(setImmediate);
+    const [prompt] = access.list();
+    assert.equal(access.resolve(prompt.id, 'session', session.chatId, 'approving-user').ok, true);
+    await waiting;
+    rememberMcpExecutionContext({ ...session, runId: 'second', attemptId: '', delegationId: '' });
+    await execute('chrome_call', args, session);
+    assert.equal(calls.length, 2);
+    assert.equal(access.list().length, 0);
+    // The grant cannot follow the chat to a different workspace.
+    const other = assert.rejects(execute('chrome_tools', {}, { ...session, workspaceFile: 'other-workspace' }), /browser-access-deny/);
+    await new Promise(setImmediate);
+    const [otherPrompt] = access.list();
+    assert.ok(otherPrompt);
+    access.resolve(otherPrompt.id, 'deny', session.chatId, 'approving-user');
+    await other;
+    loggedIn = false;
+    await assert.rejects(execute('chrome_tools', {}, session), /login authorizing Chrome access ended/);
+    assert.equal(calls.length, 2);
+  } finally { resetMcpExecutionRegistryForTests(); }
+});

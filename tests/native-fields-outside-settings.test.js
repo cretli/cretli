@@ -19,10 +19,14 @@ test('Plans panel uses no native textarea or text/date input; every primitive ha
 });
 
 test('Decisions stack uses cr-bar-textarea and keeps card gestures off the field', () => {
-  const src = read('app_front/features/decisions/cr-decision-stack.js');
+  // The card is rendered by the shared decision card host (panel and `decision` chat widget).
+  // Its options and free-text answer come from the shared decision options component.
+  const src = read('app_front/features/decisions/cr-decision-stack.js') + read('app_front/features/decisions/decisionCardHost.js')
+    + read('app_front/features/decisions/decisionOptions.js');
   assert.doesNotMatch(src, /<textarea/);
-  assert.match(src, /<cr-bar-textarea id=\$\{`other-\$\{card\.id\}`\} aria-label=/);
-  assert.equal((src.match(/closest\('button, a, textarea, cr-bar-textarea'\)/g) || []).length, 2);
+  assert.match(src, /id: `other-\$\{card\.id\}`/);
+  assert.match(src, /<cr-bar-textarea id=\$\{other\.id\} aria-label=/);
+  assert.equal((src.match(/closest\('button, a, summary, textarea, cr-bar-textarea[,']/g) || []).length, 2);
 });
 
 test('Todo defer dialog reads values from cr-bar-input with aria-labels', () => {

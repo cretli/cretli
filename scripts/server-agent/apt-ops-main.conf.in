@@ -1,0 +1,12 @@
+// Cretli security-upgrade: template for /run/cretli-agent/apt-ops-main.conf.
+// ops-exec regenerates that file before every security-upgrade. APT reads it
+// last (Dir::Etc::main), after /etc/apt/apt.conf.d, so the lines below win over
+// the host configuration. @SECURITY_ORIGINS@ is replaced by the distribution
+// security origin (Debian: Origins-Pattern, Ubuntu: Allowed-Origins).
+#clear Unattended-Upgrade::Allowed-Origins;
+#clear Unattended-Upgrade::Origins-Pattern;
+@SECURITY_ORIGINS@
+Unattended-Upgrade::Automatic-Reboot "false";
+Unattended-Upgrade::Remove-Unused-Dependencies "false";
+Unattended-Upgrade::Remove-New-Unused-Dependencies "false";
+Unattended-Upgrade::Remove-Unused-Kernel-Packages "false";

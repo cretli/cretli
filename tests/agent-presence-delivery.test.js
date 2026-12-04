@@ -318,7 +318,7 @@ const chatSource = readChatSource();
 assert.match(chatSource, /ingestAgentPresenceMessage\(chats, msg\)/);
 assert.match(
   chatSource,
-  /applyAgentStatesToChats\(chats, data\.states, \{ requestedAt \}\)/,
+  /applyAgentStatesToChats\(chats, data\.states, \{ requestedAt: sharedRequestedAt\(data, requestedAt\) \}\)/,
   'the gap HTTP fallback must pass the request time so a late answer cannot win'
 );
 // Frames are coalesced per animation frame (presenceFrameCoalescer): each
@@ -337,7 +337,7 @@ assert.match(
 );
 assert.match(
   chatSource,
-  /const applied = applyAgentStatesToChats\(chats, data\.states, \{ requestedAt \}\);\s*\n\s*if \(applied\.changed\) scheduleChatListStateRefresh\(applied\.dirtyIds\);/,
+  /const applied = applyAgentStatesToChats\(chats, data\.states, \{ requestedAt: sharedRequestedAt\(data, requestedAt\) \}\);\s*\n\s*if \(applied\.changed\) scheduleChatListStateRefresh\(applied\.dirtyIds\);/,
   'the HTTP gap/push-inbox fallback repaints only the rows it changed'
 );
 assert.match(

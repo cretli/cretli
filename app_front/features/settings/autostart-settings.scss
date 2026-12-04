@@ -1,0 +1,13 @@
+.autostart-settings-root {
+  font-size: var(--cr-font-size-sm);
+
+  .autostart-settings-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cr-space-2);
+  }
+
+  .autostart-settings-status { font-weight: 600; }
+}

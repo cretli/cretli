@@ -45,48 +45,312 @@
   -webkit-overflow-scrolling: touch;
 }
 
-/* The pull-up action bar is mobile-only. Left in flow it would share the
-   viewport column with the chat via `.terminal-viewport-wrap > div { flex: 1 }`
-   and take half of its height on desktop. */
+#chat-panel .terminal-viewport-wrap {
+  position: relative;
+  overflow: hidden;
+}
+
+/* Keep the drawer out of flex flow on desktop as well as on mobile. */
 #chat-panel .chat-mobile-overscroll-actions {
+  position: absolute;
+  z-index: 2;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--cr-space-2);
+  padding: 0 var(--cr-space-2) var(--cr-space-4);
+  background: var(--cr-bg);
+  will-change: transform;
+}
+
+#chat-panel .terminal-viewport-wrap > .sdk-rich-chat-mount {
+  position: relative;
+  z-index: 1;
+  background: var(--cr-bg);
+  padding-bottom: var(--cr-space-4);
+  will-change: transform;
+}
+
+#chat-panel .chat-mobile-menu-status {
+  color: var(--cr-text-muted);
+  font-size: var(--cr-font-size-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#chat-panel .chat-mobile-action-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--cr-space-2);
+}
+
+#chat-panel .chat-mobile-quick-replies {
+  display: flex;
+  gap: var(--cr-space-2);
+  overflow-x: auto;
+  padding-bottom: var(--cr-space-1);
+}
+
+#chat-panel .chat-mobile-quick-replies[hidden] {
   display: none;
 }
 
-@media (max-width: 768px) {
-  #chat-panel .terminal-viewport-wrap {
-    position: relative;
-    overflow: hidden;
+#chat-panel .chat-mobile-quick-replies cr-bar-button {
+  flex: 0 0 auto;
+  max-width: 15rem;
+}
+
+#chat-panel .chat-mobile-quick-replies cr-bar-button::part(control) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cr-space-1);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--cr-font-size-sm);
+}
+
+#chat-panel .chat-mobile-quick-replies cr-bar-button[data-quick-reply-source='ai']::part(control) {
+  border-color: var(--cr-info-border);
+}
+
+#chat-panel .chat-mobile-quick-replies .chat-mobile-quick-reply-ai-icon,
+#chat-panel .chat-mobile-ai-replies .chat-mobile-quick-reply-ai-icon {
+  color: var(--cr-accent);
+  font-size: var(--cr-font-size-xs);
+  flex-shrink: 0;
+}
+
+/* Action suggestions (skills, docs, todos) use the success tint so they read as a different kind. */
+#chat-panel .chat-mobile-quick-replies .chat-mobile-quick-reply-ai-icon.is-action,
+#chat-panel .chat-mobile-ai-replies .chat-mobile-quick-reply-ai-icon.is-action {
+  color: var(--cr-success);
+}
+
+/*
+ * AI suggestions get their own row above the static replies. While the drawer is open the row
+ * keeps the height of one chip row (loading skeletons, chips or the quiet placeholder), so the
+ * chat above the drawer does not jump either; it collapses only after the drawer has closed.
+ */
+#chat-panel .chat-mobile-ai-replies {
+  --chat-ai-row-height: var(--cr-toolbar-control-height);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  min-height: var(--chat-ai-row-height);
+}
+
+#chat-panel .chat-mobile-ai-replies[hidden] {
+  display: none;
+}
+
+#chat-panel .chat-mobile-ai-replies-list {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--cr-space-2);
+  min-width: 0;
+  min-height: var(--chat-ai-row-height);
+  overflow-x: auto;
+}
+
+#chat-panel .chat-mobile-ai-replies-list cr-bar-button {
+  flex: 0 0 auto;
+  max-width: 15rem;
+}
+
+#chat-panel .chat-mobile-ai-replies-list cr-bar-button::part(control) {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cr-space-1);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--cr-font-size-sm);
+  border-color: var(--cr-info-border);
+}
+
+/* "Why this suggestion?" on touch screens: floats above the AI row, so the drawer keeps its height. */
+#chat-panel .chat-mobile-ai-reply-why {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--cr-space-1));
+  left: 0;
+  z-index: 1;
+  padding: var(--cr-space-2);
+  border: 1px solid var(--cr-info-border);
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-surface-raised);
+  color: var(--cr-text);
+  font-size: var(--cr-font-size-sm);
+  white-space: pre-line;
+  box-shadow: var(--cr-overlay-panel-shadow);
+}
+
+#chat-panel .chat-mobile-ai-reply-why[hidden] {
+  display: none;
+}
+
+#chat-panel .chat-mobile-ai-replies-refresh {
+  flex: 0 0 auto;
+}
+
+/* `single` layout: the AI chips and the refresh button follow the static chips in one row, which
+   scrolls as a whole (the nested list does not scroll on its own). */
+#chat-panel .chat-mobile-quick-replies > .chat-mobile-ai-replies.is-inline {
+  flex: 0 0 auto;
+}
+
+#chat-panel .chat-mobile-ai-replies.is-inline .chat-mobile-ai-replies-list {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+#chat-panel .chat-mobile-ai-replies-refresh.is-loading .mdi {
+  animation: chat-ai-replies-spin 0.9s linear infinite;
+}
+
+#chat-panel .chat-mobile-ai-replies-placeholder {
+  color: var(--cr-text-subtle);
+  font-size: var(--cr-font-size-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#chat-panel .chat-mobile-ai-reply-skeleton {
+  flex: 0 0 auto;
+  width: 6rem;
+  height: var(--chat-ai-row-height);
+  border: 1px solid var(--cr-border-subtle);
+  border-radius: var(--cr-radius-sm);
+  background: linear-gradient(
+    90deg,
+    var(--cr-surface-2) 25%,
+    var(--cr-surface-raised) 50%,
+    var(--cr-surface-2) 75%
+  );
+  background-size: 300% 100%;
+  animation: chat-ai-replies-shimmer 1.4s ease-in-out infinite;
+  pointer-events: none;
+}
+
+#chat-panel .chat-mobile-ai-reply-skeleton:nth-child(2) {
+  width: 7.5rem;
+}
+
+#chat-panel .chat-mobile-ai-reply-skeleton:nth-child(3) {
+  width: 5rem;
+}
+
+@keyframes chat-ai-replies-shimmer {
+  0% {
+    background-position: 100% 0;
   }
 
-  /* The chat and the action bar slide up together (translateY driven from JS). */
-  #chat-panel .chat-mobile-overscroll-actions {
-    position: absolute;
-    z-index: 2;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--cr-space-2);
-    /* The chat mount supplies the gap above the bar (padding-bottom below), so no top inset here. */
-    padding: 0 var(--cr-space-2) var(--cr-space-4);
-    background: var(--cr-bg);
-    will-change: transform;
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+@keyframes chat-ai-replies-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #chat-panel .chat-mobile-ai-reply-skeleton,
+  #chat-panel .chat-mobile-ai-replies-refresh.is-loading .mdi {
+    animation: none;
+  }
+}
+
+.chat-composer-status {
+  --composer-status-color: var(--cr-neutral);
+  --composer-status-border: var(--cr-neutral-border);
+  position: relative;
+  flex-shrink: 0;
+
+  &::part(control) {
+    color: var(--composer-status-color);
+    border-color: var(--composer-status-border);
   }
 
-  #chat-panel .terminal-viewport-wrap > .sdk-rich-chat-mount {
-    position: relative;
-    z-index: 1;
-    background: var(--cr-bg);
-    /* Breathing room between the last message and the bar below (send bar or action bar). */
-    padding-bottom: var(--cr-space-4);
-    will-change: transform;
+  &[data-status-kind='busy'] {
+    --composer-status-color: var(--cr-success);
+    --composer-status-border: var(--cr-success-border);
   }
 
-  #chat-panel .chat-mobile-overscroll-actions cr-bar-button {
-    flex: 0 1 auto;
+  &[data-status-kind='sync'],
+  &[data-status-tone='reading'],
+  &[data-status-tone='waiting'] {
+    --composer-status-color: var(--cr-info);
+    --composer-status-border: var(--cr-info-border);
   }
+
+  &[data-status-kind='attention'],
+  &[data-status-tone='thinking'] {
+    --composer-status-color: var(--cr-warn);
+    --composer-status-border: var(--cr-warn-border);
+  }
+
+  &[data-status-tone='editing'] {
+    --composer-status-color: var(--cr-status);
+    --composer-status-border: var(--cr-status-border);
+  }
+
+  &[data-status-tone='waiting'] {
+    --composer-status-color: var(--cr-info);
+    --composer-status-border: var(--cr-info-border);
+  }
+}
+
+.chat-composer-status-indicator {
+  width: 0.65rem;
+  height: 0.65rem;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: var(--composer-status-color);
+}
+
+.chat-composer-status[data-status-kind='busy'] .chat-composer-status-indicator,
+.chat-composer-status[data-status-kind='sync'] .chat-composer-status-indicator {
+  width: 0.95rem;
+  height: 0.95rem;
+  background: transparent;
+  border: 2px solid var(--composer-status-color);
+  border-top-color: transparent;
+  animation: chat-composer-status-spin 0.8s linear infinite;
+}
+
+.chat-composer-status[data-status-kind='attention'] .chat-composer-status-indicator {
+  border-radius: var(--cr-radius-sm);
+}
+
+.chat-composer-status[data-status-kind='offline'] .chat-composer-status-indicator {
+  background: transparent;
+  border: 2px solid var(--composer-status-color);
+}
+
+.chat-composer-status-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@keyframes chat-composer-status-spin {
+  to { transform: rotate(360deg); }
 }
 
 .sdk-rich-stream {
@@ -526,6 +790,17 @@ cr-sdk-block.sdk-rich-opencode-permission--resolved {
 .sdk-rich-line--ok {
   background: var(--cr-success-bg);
   color: var(--cr-success);
+}
+
+// Chat widgets render their own full-width card and timestamps; hide the outer
+// stream line timestamp so it does not steal horizontal space on mobile.
+.sdk-rich-line--widget {
+  display: block;
+  padding: 0;
+}
+
+.sdk-rich-line--widget > .sdk-rich-line__timestamp {
+  display: none;
 }
 
 /*
@@ -1392,6 +1667,90 @@ cr-sdk-block.sdk-rich-opencode-permission--resolved {
   border: 1px solid var(--cr-border);
   border-radius: 6px;
   background: var(--cr-surface-inset);
+}
+
+.sdk-rich-inline-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cr-space-2);
+  margin-top: 0.45rem;
+}
+
+.sdk-rich-inline-file {
+  display: inline-flex;
+  align-items: stretch;
+  max-width: 100%;
+  border: 1px solid var(--cr-border-strong);
+  border-radius: var(--cr-radius-md);
+  background: var(--cr-surface);
+  overflow: hidden;
+  transition: border-color var(--cr-transition), background var(--cr-transition);
+
+  &:hover {
+    border-color: var(--cr-accent);
+  }
+}
+
+.sdk-rich-inline-file-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  min-width: 0;
+  padding: 0.35rem 0.6rem;
+  border: 0;
+  background: transparent;
+  color: var(--cr-text);
+  font-family: var(--cr-font-ui);
+  font-size: var(--cr-font-size-sm);
+  cursor: pointer;
+  text-align: left;
+
+  &:hover {
+    background: var(--cr-surface-hover);
+  }
+}
+
+.sdk-rich-inline-file-icon {
+  font-size: var(--cr-font-size-legacy-115);
+  color: var(--cr-accent);
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.sdk-rich-inline-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 16rem;
+}
+
+.sdk-rich-inline-file-badge {
+  flex-shrink: 0;
+  padding: 0.08rem 0.35rem;
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-surface-2);
+  border: 1px solid var(--cr-border);
+  color: var(--cr-text-muted);
+  font-family: var(--cr-font-mono);
+  font-size: var(--cr-font-size-xs);
+  line-height: 1.2;
+}
+
+.sdk-rich-inline-file-dl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 0.5rem;
+  border-left: 1px solid var(--cr-border);
+  color: var(--cr-text-muted);
+  text-decoration: none;
+  flex-shrink: 0;
+  transition: background var(--cr-transition), color var(--cr-transition);
+
+  &:hover {
+    background: var(--cr-surface-hover);
+    color: var(--cr-text-strong);
+  }
 }
 
 .sdk-image-lightbox {

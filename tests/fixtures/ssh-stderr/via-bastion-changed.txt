@@ -1,0 +1,17 @@
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @
+@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
+IT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!
+Someone could be eavesdropping on you right now (man-in-the-middle attack)!
+It is also possible that a host key has just been changed.
+The fingerprint for the ED25519 key sent by the remote host is
+SHA256:s5uiGTA2TeXA9KvCJ3uSi3XTtvU3Wu3ECh9+xfCCuis.
+Please contact your system administrator.
+Add correct host key in /home/dev/.ssh/khb2 to get rid of this message.
+Offending ED25519 key in /home/dev/.ssh/khb2:1
+  remove with:
+  ssh-keygen -f "/home/dev/.ssh/khb2" -R "[127.0.0.1]:2222"
+ED25519 host key for [127.0.0.1]:2222 has changed and you have requested strict checking.
+Host key verification failed.
+kex_exchange_identification: Connection closed by remote host
+Connection closed by UNKNOWN port 65535

@@ -52,7 +52,7 @@ function setup({ agentMode = 'ask', listeners = [{ address: '0.0.0.0', port: 517
     stop: async () => ({ ok: false, status: 409, error: 'app-not-running', message: 'not running' }),
   };
   setAppsToolsDeps({ apps: () => apps, exposure: () => service, consent: () => consent, report: async () => report, policy: () => policy });
-  return { service, ledger, consent, report };
+  return { service, ledger, consent, report, policy };
 }
 
 const errorCode = (res) => res.structuredContent?.error;
@@ -150,6 +150,23 @@ test('allow_in_range exposes without asking and port_status shows the LAN URL', 
   const status = await call('port_status', { port: 5173 });
   assert.equal(status.structuredContent.exposure.ownedByCaller, true);
   assert.equal(status.structuredContent.listening, true);
+});
+
+test('a helper failure names lastError and the next step instead of only asking for manual commands', async () => {
+  const { report, consent } = setup({ agentMode: 'allow_in_range' });
+  const policy = normalizePortExposurePolicy({ agentMode: 'allow_in_range' });
+  const entry = {
+    port: 5173, owner: 'chat:chat-a', state: 'pending_manual', lastError: 'no_user_session',
+    commands: ['netsh interface portproxy add v4tov4 listenport=5173'], expiresAt: '2026-01-01T00:00:00.000Z',
+  };
+  const exposure = { precheck: async () => null, expose: async () => ({ ok: true, entry, commands: entry.commands }) };
+  setAppsToolsDeps({ apps: () => null, exposure: () => exposure, consent: () => consent, report: async () => report, policy: () => policy });
+  const res = await call('port_expose', { port: 5173 });
+  assert.equal(res.isError, false);
+  const text = res.content.map((c) => c.text).join('\n');
+  assert.match(text, /helper failed with no_user_session/);
+  assert.match(text, /call port_expose for port 5173 again/);
+  assert.equal(res.structuredContent.exposure.lastError, 'no_user_session');
 });
 
 test('ask: pending, then once exposes and the grant is spent exactly once', async () => {
@@ -258,4 +275,201 @@ test('app tools pass the chat workspace to the apps service, not the active one'
   await tool(MCP_APPS_TOOL_NAMES.appStart).handler({ id: 'x' }, ctx);
   await tool(MCP_APPS_TOOL_NAMES.appStop).handler({ id: 'x' }, { session: { chatId: 'c', workspaceFolder: '/session/ws' } });
   assert.deepEqual(seen.map(([n, o]) => [n, o.dir]), [['list', '/chat/ws'], ['status', '/chat/ws'], ['start', '/chat/ws'], ['stop', '/session/ws']]);
+});
+
+/** Session the external MCP route builds for an operator-mode client (lib/routes/mcp-external-routes.js). */
+const operatorSession = (clientId = 'cli-1') => ({ chatId: '', sessionId: `external:${clientId}`, operatorBrowser: true });
+const callAs = (name, args, session) => tool(name).handler(args, { session });
+
+test('external operator: port_expose asks on an operator card, owns operator:<client>, and port_close works for it only', async () => {
+  const { consent, ledger, service, report } = setup();
+  const policy = normalizePortExposurePolicy({ agentMode: 'ask' });
+  setAppsToolsDeps({ exposure: () => service, consent: () => consent, report: async () => report, policy: () => policy,
+    operatorLabel: (id) => (id === 'cli-1' ? 'Laptop CLI' : '') });
+  const first = await callAs('port_expose', { port: 5173, reason: 'phone test' }, operatorSession());
+  assert.equal(errorCode(first), 'consent-pending');
+  assert.match(first.structuredContent.message, /Apps panel/);
+  assert.deepEqual(consent.list(''), []);
+  const [card] = consent.listOperators();
+  assert.equal(card.chatId, 'operator:cli-1');
+  assert.equal(card.label, 'Laptop CLI');
+  assert.equal(card.reason, 'phone test');
+  assert.equal(consent.resolve(card.id, 'once', { chatId: 'operator:cli-1' }).ok, true);
+  const ok = await callAs('port_expose', { port: 5173 }, operatorSession());
+  assert.equal(ok.isError, false, JSON.stringify(ok.structuredContent));
+  assert.equal(ok.structuredContent.exposure.owner, 'operator:cli-1');
+  assert.equal(ok.structuredContent.exposure.ownedByCaller, true);
+  assert.equal(ledger.get(5173).owner, 'operator:cli-1');
+  assert.equal(ledger.get(5173).createdBy, 'operator:cli-1');
+  assert.equal(consent.hasOnceGrant('operator:cli-1', 5173), false, 'grant spent once');
+  const status = await callAs('port_status', { port: 5173 }, operatorSession());
+  assert.equal(status.structuredContent.exposure.ownedByCaller, true);
+  assert.equal((await callAs('port_status', { port: 5173 }, operatorSession('cli-2'))).structuredContent.exposure.ownedByCaller, false);
+  // Another operator client and a chat cannot close it; the same client can (a later stateless request).
+  assert.equal(errorCode(await callAs('port_close', { port: 5173 }, operatorSession('cli-2'))), 'close-forbidden');
+  assert.equal(errorCode(await call('port_close', { port: 5173 }, 'chat-a')), 'close-forbidden');
+  const closed = await callAs('port_close', { port: 5173 }, operatorSession());
+  assert.equal(closed.isError, false, JSON.stringify(closed.structuredContent));
+  assert.equal(ledger.get(5173), null);
+});
+
+test('external operator: deny refuses, policy never refuses, and an operator cannot close a chat exposure', async () => {
+  const { consent, service } = setup({ waitMs: 5_000 });
+  const parked = callAs('port_expose', { port: 5173 }, operatorSession());
+  await new Promise((r) => setTimeout(r, 20));
+  consent.resolve(consent.listOperators()[0].id, 'deny', { chatId: 'operator:cli-1' });
+  assert.equal(errorCode(await parked), 'expose-denied-user');
+  await service.expose({ port: 5174 }, { kind: 'agent', chatId: 'chat-a' }, { consented: true });
+  assert.equal(errorCode(await callAs('port_close', { port: 5174 }, operatorSession())), 'close-forbidden');
+  setup({ agentMode: 'never' });
+  assert.equal(errorCode(await callAs('port_expose', { port: 5173 }, operatorSession())), 'expose-denied-policy');
+});
+
+test('chat-less sessions without the host operator flag (or with a non-external session id) are refused', async () => {
+  setup({ agentMode: 'allow_in_range' });
+  await assert.rejects(() => callAs('port_expose', { port: 5173 }, { chatId: '', sessionId: 'external:cli-1' }), /calling chat/);
+  await assert.rejects(() => callAs('port_expose', { port: 5173 }, { chatId: '', sessionId: 'cli-1', operatorBrowser: true }), /calling chat/);
+  await assert.rejects(() => callAs('port_close', { port: 5173 }, { chatId: '', sessionId: 'external:a:b', operatorBrowser: true }), /calling chat/);
+});
+
+test('service: REST callers cannot claim an operator owner; mcp-operator needs a valid client id', async () => {
+  const { service } = setup({ agentMode: 'allow_in_range' });
+  assert.equal((await service.expose({ port: 5173, owner: 'operator:cli-1' }, { kind: 'operator' })).error, 'owner-invalid');
+  assert.equal((await service.expose({ port: 5173 }, { kind: 'mcp-operator', clientId: '' })).error, 'actor-invalid');
+  assert.equal((await service.expose({ port: 5173 }, { kind: 'mcp-operator', clientId: 'a b' })).error, 'actor-invalid');
+  const policy = normalizePortExposurePolicy({ agentMode: 'ask' });
+  const strict = createPortExposureService({ ledger: createExposureLedger({ file: path.join(temp, `ledger-${seq += 1}.json`) }),
+    getPolicy: () => policy, getReport: async () => linuxReport(), executor: { async detectFirewall() { return null; } } });
+  assert.equal((await strict.expose({ port: 5173 }, { kind: 'mcp-operator', clientId: 'cli-1' })).error, 'agent-approval-required');
+});
+
+test('port_expose from a chat registers the port as an external LAN app in the chat workspace, once', async () => {
+  const host = setup({ agentMode: 'allow_in_range' });
+  const { loadAppsFile, saveAppsFile, validateApp } = await import('../lib/apps/schema.js');
+  const workspace = fs.mkdtempSync(path.join(temp, 'ws-'));
+  const appsService = {
+    list: ({ dir }) => loadAppsFile(dir),
+    add: (raw, { dir }) => {
+      const errors = [];
+      const app = validateApp(raw, 'app', errors);
+      if (!app) return { ok: false, error: 'invalid-apps', errors };
+      return saveAppsFile(dir, [...loadAppsFile(dir).apps, app]);
+    },
+  };
+  setAppsToolsDeps({ apps: () => appsService, exposure: () => host.service, consent: () => host.consent, report: async () => host.report, policy: () => host.policy });
+  const ctx = { session: { chatId: 'chat-a' }, workspaceFolder: workspace };
+  const first = await tool('port_expose').handler({ port: 5173, reason: 'Phone   preview of the shop' }, ctx);
+  assert.equal(first.isError, false, JSON.stringify(first.structuredContent));
+  assert.deepEqual(first.structuredContent.app, { action: 'added', appId: 'port-5173' });
+  assert.match(first.content[0].text, /Registered as app "port-5173"/);
+  const saved = loadAppsFile(workspace).apps;
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].name, 'Phone preview of the shop');
+  assert.deepEqual(saved[0].start, { external: true });
+  assert.equal(saved[0].exposure, 'lan');
+  assert.deepEqual(saved[0].ports.map((p) => [p.port, p.bind, p.expectCommand]), [[5173, '0.0.0.0', 'node']], 'the current process name is remembered');
+
+  await tool('port_close').handler({ port: 5173 }, ctx);
+  const again = await tool('port_expose').handler({ port: 5173 }, ctx);
+  assert.deepEqual(again.structuredContent.app, { action: 'existing', appId: 'port-5173' });
+  assert.equal(loadAppsFile(workspace).apps.length, 1, 'a port an app already declares is not registered twice');
+});
+
+test('port_expose skips registration on register_app=false, without a workspace, and on an invalid registry', async () => {
+  const host = setup({ agentMode: 'allow_in_range' });
+  const { loadAppsFile } = await import('../lib/apps/schema.js');
+  const workspace = fs.mkdtempSync(path.join(temp, 'ws-'));
+  let adds = 0;
+  setAppsToolsDeps({ apps: () => ({ list: ({ dir }) => loadAppsFile(dir), add: () => { adds += 1; return { ok: true }; } }),
+    exposure: () => host.service, consent: () => host.consent, report: async () => host.report, policy: () => host.policy });
+  const off = await tool('port_expose').handler({ port: 5173, register_app: false }, { session: { chatId: 'chat-a' }, workspaceFolder: workspace });
+  assert.equal(off.isError, false, JSON.stringify(off.structuredContent));
+  assert.equal(off.structuredContent.app, undefined);
+  await call('port_close', { port: 5173 });
+  const none = await call('port_expose', { port: 5173 });
+  assert.deepEqual(none.structuredContent.app, { action: 'skipped', reason: 'no-workspace' });
+  await call('port_close', { port: 5173 });
+  fs.mkdirSync(path.join(workspace, '.cretli'), { recursive: true });
+  fs.writeFileSync(path.join(workspace, '.cretli', 'apps.json'), '{ broken');
+  const bad = await tool('port_expose').handler({ port: 5173 }, { session: { chatId: 'chat-a' }, workspaceFolder: workspace });
+  assert.equal(bad.isError, false, 'the exposure itself still succeeds');
+  assert.equal(bad.structuredContent.app.action, 'skipped');
+  assert.equal(adds, 0);
+});
+
+test('port_expose and port_status hide the LAN URL when the LAN address refuses connections', async () => {
+  const { report, consent } = setup({ agentMode: 'allow_in_range' });
+  const policy = normalizePortExposurePolicy({ agentMode: 'allow_in_range' });
+  const wsl = { ...report, platform: 'wsl2', networkingMode: 'nat' };
+  const expiresAt = new Date(Date.now() + 10 * 60000).toISOString();
+  const entry = {
+    port: 5173, owner: 'chat:chat-a', backend: 'wsl-nat', state: 'active', expiresAt,
+    reachability: { state: 'unreachable', checkedAt: expiresAt, error: 'ECONNREFUSED' },
+  };
+  let probes = 0;
+  const exposure = {
+    precheck: async () => null,
+    expose: async () => ({ ok: true, entry, commands: [] }),
+    list: async () => ({ ok: true, exposures: [entry], foreign: [] }),
+    checkReachability: async () => { probes += 1; return entry; },
+  };
+  setAppsToolsDeps({ apps: () => null, exposure: () => exposure, consent: () => consent, report: async () => wsl, policy: () => policy });
+  const res = await call('port_expose', { port: 5173, register_app: false });
+  assert.equal(res.isError, false);
+  assert.equal(res.structuredContent.lanUrl, null);
+  assert.equal(res.structuredContent.lanReason, 'lan-unreachable');
+  const text = res.content.map((c) => c.text).join('\n');
+  assert.match(text, /refuses connections \(ECONNREFUSED\)/);
+  assert.match(text, /Do not give the user this link/);
+  const status = await call('port_status', { port: 5173 });
+  assert.equal(probes, 1, 'port_status re-probes an active exposure');
+  assert.equal(status.structuredContent.lanUrl, null);
+  assert.equal(status.structuredContent.lanReason, 'lan-unreachable');
+  assert.ok(status.structuredContent.exposure.expiresInMinutes >= 9);
+});
+
+test('a Public Windows network hides the LAN URL and names the fix, for Cretli and foreign rules', async () => {
+  const { report, consent } = setup({ agentMode: 'allow_in_range' });
+  const policy = normalizePortExposurePolicy({ agentMode: 'allow_in_range' });
+  const wsl = { ...report, platform: 'wsl2', networkingMode: 'nat', lanProfile: { category: 'Public', interfaceAlias: 'Ethernet 3' } };
+  const entry = { port: 5173, owner: 'chat:chat-a', backend: 'wsl-nat', state: 'active', expiresAt: new Date(Date.now() + 600000).toISOString() };
+  const exposure = {
+    precheck: async () => null,
+    expose: async () => ({ ok: true, entry, commands: [] }),
+    list: async () => ({ ok: true, exposures: [entry], foreign: [{ port: 5174, connectAddress: '172.20.0.2', connectPort: 5174 }] }),
+    checkReachability: async () => entry,
+  };
+  setAppsToolsDeps({ apps: () => null, exposure: () => exposure, consent: () => consent, report: async () => wsl, policy: () => policy });
+  const res = await call('port_expose', { port: 5173, register_app: false });
+  assert.equal(res.structuredContent.lanUrl, null);
+  assert.equal(res.structuredContent.lanReason, 'lan-profile-public');
+  assert.equal(res.structuredContent.lanFixCommand, "Set-NetConnectionProfile -InterfaceAlias 'Ethernet 3' -NetworkCategory Private");
+  assert.match(res.content.map((c) => c.text).join('\n'), /network of the LAN address is Public/);
+  const status = await call('port_status', { port: 5173 });
+  assert.equal(status.structuredContent.lanReason, 'lan-profile-public');
+  assert.match(status.content.map((c) => c.text).join('\n'), /Private/);
+});
+
+test('a reachable exposure reports its LAN URL and when it expires', async () => {
+  setup({ agentMode: 'allow_in_range' });
+  const res = await call('port_expose', { port: 5173, register_app: false, ttl_ms: 15 * 60000 });
+  assert.equal(res.structuredContent.lanUrl, 'http://198.51.100.2:5173');
+  assert.match(res.content.map((c) => c.text).join('\n'), /expires in 15 min/);
+});
+
+test('port_expose refuses a Windows-reserved port before asking the user', async () => {
+  const { report, consent } = setup({ agentMode: 'ask' });
+  Object.assign(report, { platform: 'wsl2', networkingMode: 'nat', wslAddresses: ['172.20.0.2'], excludedPorts: [{ start: 5100, end: 5199 }] });
+  const res = await call('port_expose', { port: 5173 });
+  assert.equal(errorCode(res), 'port-reserved-windows');
+  assert.equal(res.structuredContent.suggestedPort, 5200);
+  assert.deepEqual(consent.list('chat-a'), []);
+});
+
+test('app_status names a port served by an unexpected process in its text', async () => {
+  setAppsToolsDeps({ apps: () => ({ status: async () => ({ ok: true, valid: true, errors: [], orphans: [], apps: [
+    { id: 'shop', status: 'running', ports: [{ port: 3010, warnings: ['unexpected-listener'], expectCommand: 'node', listener: { command: 'docker-proxy' } }] },
+  ] }) }) });
+  const res = await call('app_status', {});
+  assert.match(res.content[0].text, /shop:3010 is served by "docker-proxy", expected "node"/);
 });

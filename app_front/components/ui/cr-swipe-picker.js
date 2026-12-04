@@ -7,12 +7,15 @@
  *
  * items: Array<{ value: string, label: string, color?: string, icon?: string, iconSrc?: string, iconInvert?: boolean }>
  * `icon` is a text glyph (emoji); `iconSrc` is an image URL such as a harness logo.
+ * `icon-only` shows a slotted marker for a single item and reports vertical steps.
  */
-import { LitElement, css, html } from 'lit';
+import { LitElement, css, html, nothing } from 'lit';
 import { haptic } from '../../lib/haptics.js';
 
 /** Finger travel per vertical step. */
 const VSTEP_PX = 34;
+/** A header icon needs a short upward gesture to stay within the viewport. */
+const ICON_VSTEP_PX = 14;
 /** Finger travel per step while dragging. */
 const STEP_PX = 44;
 /** Release speed (px/ms) from which a swipe keeps going on its own, and from which it runs to the end. */
@@ -31,6 +34,7 @@ class CrSwipePicker extends LitElement {
     items: { attribute: false },
     value: { type: String },
     label: { type: String },
+    iconOnly: { type: Boolean, attribute: 'icon-only', reflect: true },
   };
 
   static styles = css`
@@ -103,6 +107,24 @@ class CrSwipePicker extends LitElement {
     .logo.invert {
       filter: invert(1);
     }
+    :host([icon-only]) .strip {
+      padding: 0; border: 0; background: transparent;
+    }
+    :host([icon-only]) .chip {
+      width: var(--cr-control-height); height: var(--cr-control-height); padding: 0;
+      justify-content: center; background: transparent; border-color: transparent; cursor: ns-resize;
+    }
+    :host([icon-only]) .chip:hover { background: var(--cr-hover); }
+    :host([icon-only][framed]) .strip {
+      padding: 2px; border: 1px solid var(--cr-field-border); background: var(--cr-field-bg);
+    }
+    .icon-window { position: relative; width: 100%; height: 100%; overflow: hidden; }
+    .icon-current, .icon-before, .icon-after {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    }
+    .icon-track { position: absolute; inset: 0; pointer-events: none; }
+    .icon-track[hidden] { display: none; }
+    .rolling .icon-current { visibility: hidden; }
     @media (prefers-reduced-motion: reduce) {
       .strip { scroll-behavior: auto; }
     }
@@ -114,12 +136,23 @@ class CrSwipePicker extends LitElement {
     this.items = [];
     this.value = '';
     this.label = '';
+    // Icon-only consumers slot their shared marker and handle vertical steps.
+    this.iconOnly = false;
+    /** @type {{ from: HTMLElement, dir: number } | null} */
+    this._pendingIconRoll = null;
+    /** @type {{ from: HTMLElement, to: HTMLElement, dir: number } | null} */
+    this._queuedIconRoll = null;
+    /** @type {Animation | null} */
+    this._iconAnimation = null;
     /** @type {{ x: number, y: number, lastStepX: number, lastStepY?: number, samples: Array<{ x: number, t: number }>, moved: boolean, locked: '' | 'x' | 'y' } | null} */
     this._drag = null;
     this._swiped = false;
+    this._swipedTimer = 0;
     this._momentum = 0;
     this._emitTimer = 0;
     this._emittedValue = '';
+    // True between a user step and its change event; outside it the host owns `value`.
+    this._changePending = false;
     this._scrollTarget = 0;
     this._raf = 0;
   }
@@ -132,6 +165,7 @@ class CrSwipePicker extends LitElement {
     this.addEventListener('pointerup', this._onUp);
     this.addEventListener('pointercancel', this._onCancel);
     this.addEventListener('keydown', this._onKey);
+    this.addEventListener('click', this._onClickCapture, true);
   }
 
   disconnectedCallback() {
@@ -140,14 +174,30 @@ class CrSwipePicker extends LitElement {
     this.removeEventListener('pointerup', this._onUp);
     this.removeEventListener('pointercancel', this._onCancel);
     this.removeEventListener('keydown', this._onKey);
+    this.removeEventListener('click', this._onClickCapture, true);
     this._stopMomentum();
+    this._stopIconRoll();
     clearTimeout(this._emitTimer);
+    clearTimeout(this._swipedTimer);
     if (this._raf) cancelAnimationFrame(this._raf);
     this._raf = 0;
     super.disconnectedCallback();
   }
 
-  updated() {
+  updated(changed) {
+    if (this.iconOnly) {
+      const pending = this._pendingIconRoll;
+      this._pendingIconRoll = null;
+      if (changed.has('value')) {
+        const to = this._snapshotIcon();
+        if (pending && to && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+          const roll = { ...pending, to };
+          if (this._iconAnimation) this._queuedIconRoll = roll;
+          else this._startIconRoll(roll);
+        } else this._stopIconRoll();
+      }
+      return;
+    }
     // Keep the selected chip centred. The strip chases its target every frame instead of
     // using CSS smooth scrolling, which restarts on each step and stutters during a fast swipe.
     const strip = this.renderRoot.querySelector('.strip');
@@ -173,12 +223,18 @@ class CrSwipePicker extends LitElement {
   }
 
   _onDown = (ev) => {
+    if (ev.isPrimary === false || ev.button !== 0) return;
+    if (this.iconOnly) {
+      try { this.setPointerCapture(ev.pointerId); } catch (_) { /* Capture is optional. */ }
+    }
     this._stopMomentum();
     this._drag = { x: ev.clientX, y: ev.clientY, lastStepX: ev.clientX, samples: [{ x: ev.clientX, t: ev.timeStamp }], moved: false, locked: '' };
     this._swiped = false;
+    clearTimeout(this._swipedTimer);
   };
 
   _onMove = (ev) => {
+    if (ev.isPrimary === false) return;
     const drag = this._drag;
     if (!drag) return;
     drag.samples.push({ x: ev.clientX, t: ev.timeStamp });
@@ -197,14 +253,13 @@ class CrSwipePicker extends LitElement {
     if (drag.locked === 'y') {
       // Up = next. The host decides what a vertical step means and reports whether it did something.
       let dy = ev.clientY - drag.lastStepY;
-      while (Math.abs(dy) >= VSTEP_PX) {
+      const step = this.iconOnly ? ICON_VSTEP_PX : VSTEP_PX;
+      while (Math.abs(dy) >= step) {
         const dir = dy < 0 ? 1 : -1;
-        const detail = { dir, handled: false };
-        this.dispatchEvent(new CustomEvent('cr-vstep', { detail, bubbles: true, composed: true }));
-        if (detail.handled) haptic('tick');
-        drag.lastStepY += -dir * VSTEP_PX;
+        const handled = this._verticalStep(dir);
+        drag.lastStepY += -dir * step;
         dy = ev.clientY - drag.lastStepY;
-        if (!detail.handled) { drag.lastStepY = ev.clientY; break; }
+        if (!handled) { drag.lastStepY = ev.clientY; break; }
       }
       return;
     }
@@ -218,14 +273,15 @@ class CrSwipePicker extends LitElement {
     }
   };
 
-  _onCancel = () => { this._drag = null; };
+  _onCancel = (ev) => { if (ev.isPrimary !== false) this._drag = null; };
 
   _onUp = (ev) => {
+    if (ev.isPrimary === false) return;
     const drag = this._drag;
     this._drag = null;
     if (!drag || !drag.moved) return;
     this._swiped = true;
-    setTimeout(() => { this._swiped = false; }, 0);
+    this._swipedTimer = setTimeout(() => { this._swiped = false; }, 350);
     if (drag.locked === 'y') {
       this.dispatchEvent(new CustomEvent('cr-vstep-end', { bubbles: true, composed: true }));
       return;
@@ -263,9 +319,88 @@ class CrSwipePicker extends LitElement {
   }
 
   _onKey = (ev) => {
-    if (ev.key === 'ArrowRight') { ev.preventDefault(); this._step(1); }
+    if (this.iconOnly && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown')) {
+      ev.preventDefault(); this._verticalStep(ev.key === 'ArrowUp' ? 1 : -1);
+    } else if (ev.key === 'ArrowRight') { ev.preventDefault(); this._step(1); }
     else if (ev.key === 'ArrowLeft') { ev.preventDefault(); this._step(-1); }
   };
+
+  _onClickCapture = (event) => {
+    // A drag's trailing click must not activate a surrounding menu trigger.
+    if (!this._swiped || event.detail === 0) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+
+  _verticalStep(dir) {
+    const from = this.iconOnly ? this._snapshotIcon() : null;
+    const previousValue = this.value;
+    const detail = { dir, handled: false };
+    this.dispatchEvent(new CustomEvent('cr-vstep', { detail, bubbles: true, composed: true }));
+    if (detail.handled) {
+      if (from && this.value !== previousValue) this._pendingIconRoll = { from: this._pendingIconRoll?.from || from, dir };
+      haptic('tick');
+    }
+    return detail.handled;
+  }
+
+  /** Preserve the slotted marker's appearance when drawing it inside shadow DOM. */
+  _snapshotIcon() {
+    const source = [...this.children].find((child) => !child.hasAttribute('slot'));
+    if (!(source instanceof HTMLElement)) return null;
+    const clone = /** @type {HTMLElement} */ (source.cloneNode(true));
+    const style = getComputedStyle(source);
+    for (const property of ['box-sizing', 'display', 'align-items', 'justify-content', 'width', 'height', 'border', 'border-radius', 'background', 'color', 'font', 'line-height']) {
+      clone.style.setProperty(property, style.getPropertyValue(property));
+    }
+    // Material icons use a pseudo-element whose global CSS does not cross the shadow boundary.
+    const before = getComputedStyle(source, '::before');
+    if (!source.textContent && before.content.startsWith('"')) {
+      clone.textContent = before.content.slice(1, -1);
+      clone.style.font = before.font;
+    }
+    return clone;
+  }
+
+  /** A shared track moves the outgoing and incoming icons by exactly one cell. */
+  _startIconRoll(roll) {
+    const window = this.renderRoot.querySelector('.icon-window');
+    const track = /** @type {HTMLElement | null} */ (this.renderRoot.querySelector('.icon-track'));
+    const before = track?.querySelector('.icon-before');
+    const after = /** @type {HTMLElement | null} */ (track?.querySelector('.icon-after'));
+    if (!window || !track || !before || !after) return;
+    before.replaceChildren(roll.from);
+    after.replaceChildren(roll.to);
+    after.style.transform = `translateY(${roll.dir * 100}%)`;
+    track.hidden = false;
+    window.classList.add('rolling');
+    const animation = track.animate([{ transform: 'translateY(0)' }, { transform: `translateY(${-roll.dir * 100}%)` }],
+      { duration: 180, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'forwards' });
+    this._iconAnimation = animation;
+    void animation.finished.then(() => {
+      if (this._iconAnimation !== animation) return;
+      const queued = this._queuedIconRoll;
+      this._queuedIconRoll = null;
+      this._iconAnimation = null;
+      animation.cancel();
+      if (queued) this._startIconRoll({ ...queued, from: roll.to });
+      else this._stopIconRoll();
+    }).catch(() => { /* Disconnection or a programmatic change cancels the visual transition. */ });
+  }
+
+  _stopIconRoll() {
+    this._iconAnimation?.cancel();
+    this._iconAnimation = null;
+    this._queuedIconRoll = null;
+    this._pendingIconRoll = null;
+    this.renderRoot.querySelector('.icon-window')?.classList.remove('rolling');
+    const track = /** @type {HTMLElement | null} */ (this.renderRoot.querySelector('.icon-track'));
+    if (track) {
+      track.hidden = true;
+      track.querySelector('.icon-before')?.replaceChildren();
+      track.querySelector('.icon-after')?.replaceChildren();
+    }
+  }
 
   /**
    * @param {number} delta
@@ -277,6 +412,7 @@ class CrSwipePicker extends LitElement {
     const at = Math.max(0, items.findIndex((item) => item.value === this.value));
     const next = Math.min(items.length - 1, Math.max(0, at + delta));
     if (next === at) return false;
+    this._beginChange();
     this.value = items[next].value;
     haptic('tick');
     this._emitSoon();
@@ -286,9 +422,26 @@ class CrSwipePicker extends LitElement {
   /** @param {string} value */
   _choose(value) {
     if (value === this.value) return;
+    this._beginChange();
     this.value = value;
     haptic('tick');
     this._emit();
+  }
+
+  /**
+   * The value before the first user step is the baseline for the change event. The host may
+   * set `value` programmatically (e.g. a reopened modal), so the last emitted value is stale:
+   * picking that old value again must still fire `cr-change`.
+   */
+  _beginChange() {
+    if (this._changePending) return;
+    this._changePending = true;
+    this._emittedValue = this.value;
+  }
+
+  /** Fire a pending change now, e.g. before a form submits mid-swipe. */
+  flush() {
+    if (this._changePending) this._emit();
   }
 
   /** Steps during a drag or flick settle into one change event, so heavy listeners run once. */
@@ -299,6 +452,7 @@ class CrSwipePicker extends LitElement {
 
   _emit() {
     clearTimeout(this._emitTimer);
+    this._changePending = false;
     if (this.value === this._emittedValue) return;
     this._emittedValue = this.value;
     this.dispatchEvent(new CustomEvent('cr-change', { detail: { value: this.value }, bubbles: true, composed: true }));
@@ -307,7 +461,7 @@ class CrSwipePicker extends LitElement {
   render() {
     const items = Array.isArray(this.items) ? this.items : [];
     return html`
-      <div class="strip" role="listbox" aria-label=${this.label || ''}>
+      <div class="strip" role=${this.iconOnly ? 'group' : 'listbox'} aria-label=${this.label || ''}>
         ${items.map((item) => {
           const color = COLORS.has(String(item.color || '')) ? item.color : '';
           const icon = String(item.icon || '').trim();
@@ -316,17 +470,24 @@ class CrSwipePicker extends LitElement {
             <button
               type="button"
               class="chip"
-              role="option"
-              aria-selected=${selected ? 'true' : 'false'}
-              @click=${() => { if (!this._swiped) this._choose(item.value); }}
+              role=${this.iconOnly ? 'button' : 'option'}
+              aria-label=${this.iconOnly ? item.label : nothing}
+              aria-haspopup=${this.iconOnly ? this.getAttribute('aria-haspopup') || nothing : nothing}
+              aria-controls=${this.iconOnly ? this.getAttribute('aria-controls') || nothing : nothing}
+              aria-keyshortcuts=${this.iconOnly ? 'ArrowUp ArrowDown' : nothing}
+              aria-selected=${this.iconOnly ? nothing : selected ? 'true' : 'false'}
+              @click=${(event) => { if (!this._swiped || event.detail === 0) this._choose(item.value); }}
             >
-              ${item.iconSrc
+              ${this.iconOnly ? html`<span class="icon-window">
+                <span class="icon-current"><slot></slot></span>
+                <span class="icon-track" aria-hidden="true" hidden><span class="icon-before"></span><span class="icon-after"></span></span>
+              </span>` : item.iconSrc
                 ? html`<img class="logo${item.iconInvert ? ' invert' : ''}" src=${item.iconSrc} alt="" aria-hidden="true" />`
                 : html`<span
                     class="marker${icon ? ' has-icon' : ''}"
                     style=${color ? `--accent: var(--cr-ws-${color})` : ''}
                     aria-hidden="true"
-                  >${icon}</span>`}${item.label}
+                  >${icon}</span>`}${this.iconOnly ? nothing : item.label}
             </button>
           `;
         })}

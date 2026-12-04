@@ -46,6 +46,26 @@ Histogram resolution: 1 ms. API ACK uses performance.now(); host metrics (steady
 
 No thresholds were lowered. These failures block cutover. Production wiring is unchanged.
 
+## Root cause of the export hash mismatch (phase 2b, 2026-11-28)
+
+The "Logical export content/order hash equality" FAIL above came from the comparison, not from lost or
+reordered data. Reproduced on the pre-2b tree (`9acedea80^`) with the full 22.3 MB fixture and a reduced
+workload: the two exports differed **only** in `items[*].plan.markdownUpdatedAt`; with that key masked they are
+byte-equal. With a small fixture (plan length 0, so no plan) the hashes were already equal.
+
+Cause: the fixture's plans have no `updatedAt`. The legacy `normalizePlan` (`lib/persist/todos-persist.js`)
+stamps `plan.updatedAt = now` on load, and the next save derives `plan.markdownUpdatedAt` from it. Both backends
+do this, at different wall-clock times. The benchmark masked `updatedAt`, `createdAt` and `at`, but not
+`markdownUpdatedAt`.
+
+Fix: the comparator is now `logicalExportHash` in `lib/storage/todos-migration.js`, and
+`scripts/benchmark-todos.js` uses it. It masks `updatedAt`, `createdAt` and `at` anywhere and `markdownUpdatedAt`
+only directly under `plan` (`LOGICAL_EXPORT_VOLATILE_NESTED`); the same key in any other field is compared.
+Content, order and unknown fields are still compared, and key order is kept. The migration's own verification
+does not mask anything: it compares the stored documents with the source exactly (`canonicalDocsHash`), and
+since phase 2b it also compares the rows (`verifyTodosRowsAgainstDocs`). The figures above predate the fix and
+the row-level backend. The benchmark still drives the retired whole-document facade and is re-run in phase 4.
+
 ## Copy rehearsal
 
 Verified fixture copy -> migration -> count/canonical-hash verification -> new durable ACK -> clean worker close -> logical export with receipts/fence -> verification -> rollback activation -> sidecar-aware runtime read: PASS. Post-cutover ACK preserved. Export manifest: 902a210e79a5176c6e4b23820dd35d82e1116bece8ed7450996d64f1dd627cff. This is a synthetic data-copy rehearsal in OS temp, not a production backup rehearsal. Temporary files are removed after reporting.

@@ -1,7 +1,7 @@
 // @ts-nocheck
 // This module preserves the existing API implementation during the structural split.
 import { crHeaders, isApiDebugEnabled, getDebugSinceAppStartMs, formatDebugOffset, debugApiLog, rememberRestoreGeneration, isRestoreGenerationRejection, retryAfterRestoreGenerationRefresh, dedupeGetJson, cloneCached, json, redirectLogin, apiFetchJson, API_DEBUG_FLAG_LS_KEY, STARTUP_GET_TTL_MS, GIT_INFO_TTL_MS, startupGetCache, startupGetInFlight, bumpStartupGetEpoch, inFlightGetRequests, appLogger, getCurrentLang, readStorageValueWithAlias, applyChatAuthSessionBoundary, clearPushInboxCache, scopeTodoPayload, todoWorkspaceQuery, VIEW_CONTEXT_STATUS, hasExplicitWorkspace, viewContextRuntimeParams, getViewContextState, isViewContextScopedAccessAllowed, withViewContextQuery, sharedState, isWorkspaceWatcherRetryableBlockedTodo, applyCsrfFromAuthPayload, buildCretliApiHeaders, cretliApiFetch, getCsrfToken, getWidgetAccessToken, onCretliApiWrite, setCsrfToken, setWidgetAccessToken, buildChatIdsQuery, chunkExplicitChatIds, fitsChatIdsQuery, MAX_CHAT_REVISIONS_FETCH_PARTS, normalizeExplicitChatIds } from './runtime.js';
-import { invalidateStartupGetCache, sharedStartupGet, getWorkspace, getWorkspaceContext, getSettings, getApprovalAuditSummary, getSidebarLayout, patchSidebarLayout, patchSettings, patchSettingsLanHost, getBrowserPolicy, patchBrowserPolicy, buildApprovalSettingsPatch, patchApprovalBrokerSettings, getLanUrl, logout, getAuthStatus, getTerminalSession, getTaskRuns, getTasks, deleteTaskRun, getChats, getChatListSync, getChatListPage, getChatSdkMessages, getChatHistory, postChatHistoryRevisionsBatch, getChatHistoryRevisions, getChatAgentStates, disposeSdkChatRoom, postChatHistory, postChatHistoryBatch, getAgentSdkStatus, getOpenCodeStatus, getOpenCodeModels, getOpenRouterStatus, getOpenRouterModels, getCodeBuddyStatus, getCodeBuddyModels, getMistralStatus, getMistralModels, getZaiStatus, getZaiModels, getMimoStatus, getMimoModels, getDeepSeekStatus, getDeepSeekModels, getQwenStatus, getQwenModels, getClaudeStatus, getClaudeModels, startClaudePlanLogin, completeClaudePlanLogin, cancelClaudePlanLogin, getClaudePlanLimits, getContextCacheSeries, getCodexPlanLimits, getCodexStatus, getCodexModels, startCodexLogin, getCodexLoginStatus, cancelCodexLogin, logoutCodex, getWorktrees, postChat, postChatFork, postChatForkWithSummary, getChatPlan, getDelegationExecutors, getHarnessCatalog, postManualChatDelegation, postChatDelegation, getChatRecoveryRuns, postRecoveryResume, postRecoveryKeepStopped, getChatDelegations, getDelegation, getDelegationRuntime, getWorkspaceDelegations, getDelegationTree, postDelegationRetryDelivery, postDelegationCancel, postChatSeen, postDelegationAck, getDelegationAcceptContext, getDelegationReportLink, postDelegationAccept, postChatMailboxReply, postChatMailboxRetry, postDelegationRetry, patchChat, getChatTitleHistory, regenerateChatTitle, setChatTitleLock, archiveChat, deleteChat, deleteChatHistory, postChatSyncTodoPlan, getChatDiag, postSdkChatProbe, postChatResetSdkContext, postGenerateChatTitle, postGenerateChatSummary, getWorkspaces, writeWorkspaceFileFolders, convertWorkspaceFileToSelf, exportWorkspaceToFile, getFsEntries, createFsFolder, getStatusFlowScenariosFixture, getFilesEntries, getFileContent, getGitInfo, getGitBranches, getGitFileDiff, postGitAction, getGithubInfo, getGithubWorkflowRuns, getGithubWorkflowRunJobs, getGithubWorkflowJobLogs, getUpdateStatus, postUpdateApply, postDevAction, getServerHealth, getServerDiagnosticsSummary, listWidgetInstallations, createWidgetInstallation, updateWidgetInstallation, deleteWidgetInstallation, uploadScreenshot, requestSpeech, requestTranscription, postUsageEvent, getCreditLedger, getCreditLedgerForecast, getCreditLedgerHarnessLinks, mutateCreditLedger, getCreditSubscriptions, mutateCreditSubscriptions, getDeepSeekBalanceStatus, refreshDeepSeekBalanceReading, getUsagePlanLimits, getUsageSettings, saveUsageSettings, getUsageLimitResumeSettings, saveUsageLimitResumeSettings, getUsageLimitResumeItems, cancelUsageLimitResume, getUsageSummary, getUsageTimeseries, getUsageModels, getUsageInsights, getUsageCacheFreshness, getUsageResumeAdvice, getUsageKeepAlive, stopUsageKeepAlive, getUsageTop, getUsageLimitBurn, getUsageWorkflowBreakdown, getReviewFindings, postRejectReviewFinding, getDelegationStats, getHarnessHealth, getHarnessDiagnostics, getHarnessModelRoleConfig, previewHarnessModelRoleConfig, putHarnessModelRoleConfig, resetHarnessModelRoleConfig, getModelPickOverrides, putModelPickOverride, revokeModelPickOverride, resetModelPickOverrides, getHarnessBenchmarkSources, putHarnessBenchmarkImport, getWorkspaceModelPickOverrides, putWorkspaceModelPickOverride, revokeWorkspaceModelPickOverride, clearHarnessUsageLimit, ackUnclassifiedError, getHarnessVersions, updateHarnessPackages, installMistralSdk, installZaiSdk, refreshHarnessModelsCatalog, requestRealtimeToken, probeGeminiApiKey, requestGeminiLiveToken, appendVoiceSessionEvents, fetchVoiceSessionLog, listVoiceSessionLogs, updateHarnessBenchmarkSource, getPermissionGrants, revokePermissionGrants, getWakeups, getWakeupKinds, getWakeupStatus, saveWakeupKindSettings, cancelWakeup, runWakeupNow } from './index.js';
+import { invalidateStartupGetCache, sharedStartupGet, getWorkspace, getWorkspaceContext, getSettings, getApprovalAuditSummary, getSidebarLayout, patchSidebarLayout, patchSettings, patchSettingsLanHost, getBrowserPolicy, patchBrowserPolicy, buildApprovalSettingsPatch, patchApprovalBrokerSettings, getLanUrl, logout, getAuthStatus, getTerminalSession, getTaskRuns, getTasks, deleteTaskRun, getChats, getChatListSync, getChatListPage, getChatSdkMessages, getChatHistory, postChatHistoryRevisionsBatch, getChatHistoryRevisions, getChatAgentStates, disposeSdkChatRoom, postChatHistory, postChatHistoryBatch, getAgentSdkStatus, getOpenCodeStatus, getOpenCodeModels, getOpenRouterStatus, getOpenRouterModels, getCodeBuddyStatus, getCodeBuddyModels, getMistralStatus, getMistralModels, getZaiStatus, getZaiModels, getMimoStatus, getMimoModels, getDeepSeekStatus, getDeepSeekModels, getQwenStatus, getQwenModels, getClaudeStatus, getClaudeModels, startClaudePlanLogin, completeClaudePlanLogin, cancelClaudePlanLogin, getClaudePlanLimits, getContextCacheSeries, getCodexPlanLimits, getCodexStatus, getCodexModels, startCodexLogin, getCodexLoginStatus, cancelCodexLogin, logoutCodex, getWorktrees, postChat, postChatFork, postChatForkWithSummary, getChatPlan, getDelegationExecutors, getHarnessCatalog, postManualChatDelegation, postChatDelegation, getChatRecoveryRuns, postRecoveryResume, postRecoveryKeepStopped, getChatDelegations, getDelegation, getDelegationRuntime, getWorkspaceDelegations, getDelegationTree, postDelegationRetryDelivery, postDelegationCancel, postChatSeen, postDelegationAck, getDelegationAcceptContext, getDelegationReportLink, postDelegationAccept, postChatMailboxReply, postChatMailboxRetry, postDelegationRetry, patchChat, getChatTitleHistory, regenerateChatTitle, setChatTitleLock, archiveChat, deleteChat, deleteChatHistory, postChatSyncTodoPlan, getChatDiag, postSdkChatProbe, postChatResetSdkContext, postGenerateChatTitle, postGenerateChatSummary, getWorkspaces, getFsEntries, createFsFolder, getStatusFlowScenariosFixture, getFilesEntries, getFileContent, getGitInfo, getGitBranches, getGitFileDiff, postGitAction, getGithubInfo, getGithubWorkflowRuns, getGithubWorkflowRunJobs, getGithubWorkflowJobLogs, getUpdateStatus, postUpdateApply, postDevAction, getServerHealth, getServerDiagnosticsSummary, listWidgetInstallations, createWidgetInstallation, updateWidgetInstallation, deleteWidgetInstallation, uploadScreenshot, requestSpeech, requestTranscription, postUsageEvent, getCreditLedger, getCreditLedgerForecast, getCreditLedgerHarnessLinks, mutateCreditLedger, getCreditSubscriptions, mutateCreditSubscriptions, getDeepSeekBalanceStatus, refreshDeepSeekBalanceReading, getUsagePlanLimits, getUsageSettings, saveUsageSettings, getUsageLimitResumeSettings, saveUsageLimitResumeSettings, getUsageLimitResumeItems, cancelUsageLimitResume, getUsageSummary, getUsageTimeseries, getUsageModels, getUsageInsights, getUsageCacheFreshness, getUsageResumeAdvice, getUsageKeepAlive, stopUsageKeepAlive, getUsageTop, getUsageLimitBurn, getUsageWorkflowBreakdown, getReviewFindings, postRejectReviewFinding, getDelegationStats, getHarnessHealth, getHarnessDiagnostics, getHarnessModelRoleConfig, previewHarnessModelRoleConfig, putHarnessModelRoleConfig, resetHarnessModelRoleConfig, getModelPickOverrides, putModelPickOverride, revokeModelPickOverride, resetModelPickOverrides, getHarnessBenchmarkSources, putHarnessBenchmarkImport, getWorkspaceModelPickOverrides, putWorkspaceModelPickOverride, revokeWorkspaceModelPickOverride, clearHarnessUsageLimit, ackUnclassifiedError, getHarnessVersions, updateHarnessPackages, installMistralSdk, installZaiSdk, refreshHarnessModelsCatalog, requestRealtimeToken, probeGeminiApiKey, requestGeminiLiveToken, appendVoiceSessionEvents, fetchVoiceSessionLog, listVoiceSessionLogs, updateHarnessBenchmarkSource, getPermissionGrants, revokePermissionGrants, getWakeups, getWakeupKinds, getWakeupStatus, saveWakeupKindSettings, cancelWakeup, runWakeupNow } from './index.js';
 const TODO_LIST_TTL_MS = 3000;
 
 /** Drop cached todo list reads; the next `getTodos` goes to the server. */
@@ -38,8 +38,19 @@ export async function getTodos(workspaceFolder, options = {}) {
   return options.slim ? sharedStartupGet(path, load, TODO_LIST_TTL_MS) : load();
 }
 
-/** One complete todo (body, plan, changelog) for the editor. */
-export async function getTodo(id, workspaceFolder) {
+/**
+ * One complete todo (body, plan, changelog) for the editor.
+ * Pass `options.explicitWorkspace = true` when reading from a specific workspace
+ * (e.g. a chat widget) so the active header workspace's `workspaceFile`/`viewContext`
+ * is never mixed into the query.
+ */
+export async function getTodo(id, workspaceFolder, options = {}) {
+  if (options?.explicitWorkspace && workspaceFolder) {
+    const params = new URLSearchParams({ workspaceFolder });
+    if (options.workspaceId) params.set('workspaceId', String(options.workspaceId));
+    const path = `/api/todos/${encodeURIComponent(id)}?${params.toString()}`;
+    return dedupeGetJson(path, `getTodo:${path}`);
+  }
   const path = withViewContextQuery(`/api/todos/${encodeURIComponent(id)}${todoWorkspaceQuery(workspaceFolder)}`);
   return dedupeGetJson(path, `getTodo:${path}`);
 }
@@ -62,16 +73,27 @@ export async function postTodo(payload) {
   );
 }
 
-export async function patchTodo(id, payload) {
+/**
+ * @param {string} id
+ * @param {Record<string, any>} payload
+ * @param {{ itemOnly?: boolean, explicitWorkspace?: boolean }} [options]
+ */
+export async function patchTodo(id, payload, options = {}) {
   if (!id) return { ok: false, error: 'Missing id' };
   // `slim=1`: the response carries the lean list plus the complete patched `item`,
   // not every todo with its body, plan and changelog (many MB on a big workspace).
+  // `itemOnly=1`: only the patched item and its ancestors/children are enriched and
+  // returned (a few KB), avoiding a full-workspace list serialization for widgets.
+  const query = options?.itemOnly === true ? 'slim=1&itemOnly=1' : 'slim=1';
+  const body = options?.explicitWorkspace && payload?.workspaceFolder
+    ? { ...payload }
+    : scopeTodoPayload(payload || {});
   return apiFetchJson(
-    `/api/todos/${encodeURIComponent(id)}?slim=1`,
+    `/api/todos/${encodeURIComponent(id)}?${query}`,
     {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(scopeTodoPayload(payload || {})),
+      body: JSON.stringify(body),
     },
     'patchTodo'
   );
@@ -82,7 +104,7 @@ export async function patchTodo(id, payload) {
  * simply not sent so the server stores no metadata for it.
  *
  * @param {string} id
- * @param {{ deferredUntil?: string, deferredReason?: string, moveToLater?: boolean }} [options]
+ * @param {{ deferredUntil?: string, deferredReason?: string, moveToLater?: boolean, itemOnly?: boolean, workspaceFolder?: string, workspaceId?: string, explicitWorkspace?: boolean }} [options]
  */
 export async function deferTodo(id, options = {}) {
   const payload = { status: 'deferred' };
@@ -91,7 +113,12 @@ export async function deferTodo(id, options = {}) {
   const reason = String(options.deferredReason || '').trim();
   if (until) payload.deferredUntil = until;
   if (reason) payload.deferredReason = reason;
-  return patchTodo(id, payload);
+  if (options.workspaceFolder) payload.workspaceFolder = String(options.workspaceFolder).trim();
+  if (options.workspaceId) payload.workspaceId = String(options.workspaceId).trim();
+  return patchTodo(id, payload, {
+    itemOnly: options.itemOnly === true,
+    explicitWorkspace: options.explicitWorkspace === true,
+  });
 }
 
 /** Brings a deferred todo back as a draft (`idea`); the server drops the deferral metadata. */
@@ -250,6 +277,45 @@ export async function verifyIntegrationTodo(todoId, workspaceFolder, options = {
       }),
     },
     'verifyIntegrationTodo',
+  );
+}
+
+/**
+ * Accept (all or a subset of) the open scope proposal of a leaf.
+ * `files` omitted accepts every proposed file.
+ */
+export async function acceptTodoScopeRequest(todoId, workspaceFolder, { files, expectedUpdatedAt } = {}) {
+  const id = String(todoId || '').trim();
+  if (!id) return { ok: false, error: 'Missing task' };
+  return apiFetchJson(
+    `/api/todos/${encodeURIComponent(id)}/scope-request/accept${todoWorkspaceQuery(workspaceFolder)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(scopeTodoPayload({
+        ...(Array.isArray(files) ? { files } : {}),
+        expectedUpdatedAt: String(expectedUpdatedAt || '').trim(),
+      })),
+    },
+    'acceptTodoScopeRequest',
+  );
+}
+
+/** Reject the open scope proposal of a leaf; its blocked backoff stays. */
+export async function rejectTodoScopeRequest(todoId, workspaceFolder, { reason, expectedUpdatedAt } = {}) {
+  const id = String(todoId || '').trim();
+  if (!id) return { ok: false, error: 'Missing task' };
+  return apiFetchJson(
+    `/api/todos/${encodeURIComponent(id)}/scope-request/reject${todoWorkspaceQuery(workspaceFolder)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(scopeTodoPayload({
+        reason: String(reason || '').trim(),
+        expectedUpdatedAt: String(expectedUpdatedAt || '').trim(),
+      })),
+    },
+    'rejectTodoScopeRequest',
   );
 }
 
@@ -478,6 +544,47 @@ export async function deleteTodo(id, workspaceFolder) {
   return apiFetchJson(`/api/todos/${encodeURIComponent(id)}${todoWorkspaceQuery(workspaceFolder)}`, { method: 'DELETE' }, 'deleteTodo');
 }
 
+/** Image URL of one todo attachment, scoped to the todo's workspace (for `<img src>`). */
+export function todoAttachmentSrc(id, attachmentId, workspaceFolder) {
+  return withViewContextQuery(
+    `/api/todos/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}${todoWorkspaceQuery(workspaceFolder)}`,
+  );
+}
+
+/**
+ * Upload one image as a todo attachment. The raw file is the request body; the
+ * server sniffs the real format, so the declared type only selects the parser.
+ *
+ * @param {string} id
+ * @param {Blob & { name?: string }} file
+ * @param {string} [workspaceFolder]
+ */
+export async function postTodoAttachment(id, file, workspaceFolder) {
+  if (!id || !file) return { ok: false, error: 'Missing id or file' };
+  return apiFetchJson(
+    `/api/todos/${encodeURIComponent(id)}/attachments${todoWorkspaceQuery(workspaceFolder)}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': file.type && file.type.startsWith('image/') ? file.type : 'application/octet-stream',
+        'X-Filename': encodeURIComponent(String(file.name || '')),
+      },
+      body: file,
+    },
+    'postTodoAttachment',
+    { timeoutMs: 60000 },
+  );
+}
+
+export async function deleteTodoAttachment(id, attachmentId, workspaceFolder) {
+  if (!id || !attachmentId) return { ok: false, error: 'Missing id' };
+  return apiFetchJson(
+    `/api/todos/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}${todoWorkspaceQuery(workspaceFolder)}`,
+    { method: 'DELETE' },
+    'deleteTodoAttachment',
+  );
+}
+
 /**
  * Starts or opens the agent chat linked to a Todo.
  * `payload` is forwarded as-is; pass `{ forceNew: true }` to always create a
@@ -493,6 +600,36 @@ export async function postTodoStartAgent(id, payload = {}) {
       body: JSON.stringify(scopeTodoPayload(payload || {})),
     },
     'postTodoStartAgent'
+  );
+}
+
+/**
+ * Move a todo subtree from `workspaceFolder` into `targetWorkspaceFolder` (a registered workspace id or
+ * an absolute folder). The server refuses trees with run history.
+ */
+export async function moveTodo(id, { workspaceFolder = '', targetWorkspaceFolder = '', expectedUpdatedAt = '' } = {}) {
+  if (!id) return { ok: false, error: 'Missing id' };
+  return apiFetchJson(
+    `/api/todos/${encodeURIComponent(id)}/move`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(scopeTodoPayload({ workspaceFolder, targetWorkspaceFolder, expectedUpdatedAt })),
+    },
+    'moveTodo'
+  );
+}
+
+/**
+ * Registered workspace that holds the repository the todo's body or plan points at
+ * (`suggestion` is null when there is no such link).
+ */
+export async function getTodoSuggestedWorkspace(id, workspaceFolder = '') {
+  if (!id) return { ok: false, error: 'Missing id' };
+  return apiFetchJson(
+    `/api/todos/${encodeURIComponent(id)}/suggested-workspace${todoWorkspaceQuery(workspaceFolder)}`,
+    undefined,
+    'getTodoSuggestedWorkspace'
   );
 }
 

@@ -6,6 +6,7 @@ import { normalizeSdkUiMode } from '../../../../lib/sdk/sdk-ui-mode.ts';
 import { isContextAdvisoryEnabled, normalizeContextAdvisoryWarnPercent } from '../../../../lib/sdk/sdk-context-advisory.ts';
 import { createVoiceReadOptions } from '../../voice/voiceReadControls.js';
 import { getStoredDictationResumeAfterSend, setStoredDictationResumeAfterSend } from '../../sendBar/sendBarMedia.js';
+import { getStoredCrejtVoiceDictation, setStoredCrejtVoiceDictation } from '../../voice/crejtVoiceTrigger.js';
 import { writeLocalStorageSafe } from '../chatLocalStorage.js';
 import {
   getShowSendFieldEnabled,
@@ -23,6 +24,11 @@ import { isAutoContextCompressionSettingOn } from '../services/chatContextCompre
 
 const CHAT_SETTINGS_TABS = ['chat', 'voice', 'context', 'diagnosis'];
 
+/** Toggle control read through `.checked` (cr-checkbox or native checkbox). */
+/** @typedef {HTMLElement & { checked: boolean }} CheckedEl */
+/** Field read through `.value` (cr-bar-input, cr-bar-select, textarea, input). */
+/** @typedef {HTMLElement & { value: string }} ValueEl */
+
 /**
  * @param {string} tabId
  */
@@ -30,7 +36,7 @@ function applyChatSettingsTab(tabId) {
   const nextTab = CHAT_SETTINGS_TABS.includes(tabId) ? tabId : 'chat';
   const modal = document.getElementById('chat-settings-modal');
   if (!modal) return;
-  modal.querySelectorAll('[data-chat-settings-tab]').forEach((el) => {
+  modal.querySelectorAll('[data-chat-settings-tab]').forEach((/** @type {HTMLElement} */ el) => {
     const isMatch = el.dataset.chatSettingsTab === nextTab;
     if (el.getAttribute('role') === 'tab') {
       el.classList.toggle('active', isMatch);
@@ -44,7 +50,7 @@ function applyChatSettingsTab(tabId) {
 export function initChatSettingsTabs() {
   const tabBar = document.getElementById('chat-settings-tabs');
   if (!tabBar) return;
-  tabBar.querySelectorAll('[data-chat-settings-tab]').forEach((btn) => {
+  tabBar.querySelectorAll('[data-chat-settings-tab]').forEach((/** @type {HTMLElement} */ btn) => {
     btn.addEventListener('click', () => {
       applyChatSettingsTab(btn.dataset.chatSettingsTab || 'chat');
     });
@@ -60,24 +66,24 @@ export function openChatSettingsModal() {
   if (!chat) return;
   const modal = document.getElementById('chat-settings-modal');
   const modalDialog = modal?.querySelector('.chat-settings-dialog');
-  const titleInput = document.getElementById('chat-settings-title-input');
-  const showSendFieldCheckbox = document.getElementById('chat-settings-show-send-field');
-  const autoUpdateTitleCheckbox = document.getElementById('chat-settings-auto-update-title');
-  const showDiagCheckbox = document.getElementById('chat-settings-show-diag');
-  const sdkVerboseLogsCheckbox = document.getElementById('chat-settings-sdk-verbose-logs');
-  const sdkUiModeSelect = document.getElementById('chat-settings-sdk-ui-mode');
-  const sdkSystemPromptInput = document.getElementById('chat-settings-sdk-system-prompt');
-  const autoContextCompressionEnabledCheckbox = document.getElementById(
+  const titleInput = /** @type {ValueEl | null} */ (document.getElementById('chat-settings-title-input'));
+  const showSendFieldCheckbox = /** @type {CheckedEl | null} */ (document.getElementById('chat-settings-show-send-field'));
+  const autoUpdateTitleCheckbox = /** @type {CheckedEl | null} */ (document.getElementById('chat-settings-auto-update-title'));
+  const showDiagCheckbox = /** @type {CheckedEl | null} */ (document.getElementById('chat-settings-show-diag'));
+  const sdkVerboseLogsCheckbox = /** @type {CheckedEl | null} */ (document.getElementById('chat-settings-sdk-verbose-logs'));
+  const sdkUiModeSelect = /** @type {(ValueEl & { options: Array<{ value: string, label: string }> }) | null} */ (document.getElementById('chat-settings-sdk-ui-mode'));
+  const sdkSystemPromptInput = /** @type {ValueEl | null} */ (document.getElementById('chat-settings-sdk-system-prompt'));
+  const autoContextCompressionEnabledCheckbox = /** @type {CheckedEl | null} */ (document.getElementById(
     'chat-settings-auto-context-compression-enabled'
-  );
-  const autoContextCompressionThresholdInput = document.getElementById(
+  ));
+  const autoContextCompressionThresholdInput = /** @type {ValueEl | null} */ (document.getElementById(
     'chat-settings-auto-context-compression-threshold'
-  );
-  const contextAdvisoryEnabledCheckbox = document.getElementById('chat-settings-context-advisory-enabled');
-  const contextAdvisoryWarnPercentInput = document.getElementById(
+  ));
+  const contextAdvisoryEnabledCheckbox = /** @type {CheckedEl | null} */ (document.getElementById('chat-settings-context-advisory-enabled'));
+  const contextAdvisoryWarnPercentInput = /** @type {ValueEl | null} */ (document.getElementById(
     'chat-settings-context-advisory-warn-percent'
-  );
-  const contextSummaryResetCheckbox = document.getElementById('chat-settings-context-summary-reset');
+  ));
+  const contextSummaryResetCheckbox = /** @type {CheckedEl | null} */ (document.getElementById('chat-settings-context-summary-reset'));
   const sessionMetaEl = document.getElementById('chat-settings-session-meta');
   if (!modal || !titleInput) return;
   titleInput.value = chat.title || '';
@@ -96,6 +102,10 @@ export function openChatSettingsModal() {
     sdkVerboseLogsCheckbox.checked = getSdkVerboseLogsEnabled();
   }
   if (sdkUiModeSelect) {
+    sdkUiModeSelect.options = [
+      { value: 'full', label: t('chat.sdkUiModeFull') },
+      { value: 'compact', label: t('chat.sdkUiModeCompact') },
+    ];
     sdkUiModeSelect.value = normalizeSdkUiMode(chat.sdkUiMode);
   }
   if (sdkSystemPromptInput) {
@@ -103,11 +113,12 @@ export function openChatSettingsModal() {
     const sdkPromptRow = sdkSystemPromptInput.closest('.chat-settings-form');
     if (sdkPromptRow) {
       sdkSystemPromptInput.hidden = chat.agentTransport !== 'sdk';
+      /** @type {HTMLElement | null} */
       const label = sdkPromptRow.querySelector('[for="chat-settings-sdk-system-prompt"]');
       if (label) label.hidden = chat.agentTransport !== 'sdk';
-      const hint = label?.nextElementSibling?.classList?.contains('chat-settings-hint-inline')
+      const hint = /** @type {HTMLElement | null} */ (label?.nextElementSibling?.classList?.contains('chat-settings-hint-inline')
         ? label.nextElementSibling
-        : sdkSystemPromptInput.nextElementSibling;
+        : sdkSystemPromptInput.nextElementSibling);
       if (hint?.classList?.contains('chat-settings-hint-inline')) {
         hint.hidden = chat.agentTransport !== 'sdk';
       }
@@ -156,10 +167,12 @@ export function openChatSettingsModal() {
     voiceReadMount.replaceChildren(chatRuntime.chatSettingsVoiceRead.root);
   }
   chatRuntime.chatSettingsVoiceRead?.refresh();
-  const resumeDictationCheckbox = document.getElementById('chat-settings-resume-dictation');
+  const resumeDictationCheckbox = /** @type {CheckedEl | null} */ (document.getElementById('chat-settings-resume-dictation'));
   if (resumeDictationCheckbox) {
     resumeDictationCheckbox.checked = getStoredDictationResumeAfterSend();
   }
+  const crejtVoiceCheckbox = /** @type {CheckedEl | null} */ (document.getElementById('chat-settings-crejtvoice-dictation'));
+  if (crejtVoiceCheckbox) crejtVoiceCheckbox.checked = getStoredCrejtVoiceDictation();
   applyChatSettingsTab('chat');
   chatRuntime.chatSettingsModalApi?.open();
   if (modalDialog instanceof HTMLElement) {
@@ -198,6 +211,8 @@ function isChatSettingsModalOpenFor(chatId) {
 
 const TITLE_REASON_KEYS = {
   first: 'chat.titleReasonFirst',
+  continuous: 'chat.titleReasonContinuous',
+  quick_replies: 'chat.titleReasonQuickReplies',
   regenerate: 'chat.titleReasonRegenerate',
   rename: 'chat.titleReasonRename',
   backfill: 'chat.titleReasonBackfill',
@@ -226,12 +241,24 @@ async function refreshChatTitleHistorySection(chat, loaded = null) {
     return;
   }
   const currentTitle = typeof data.title === 'string' ? data.title : (chat.title || '');
+  const firstTitleIndex = history.findIndex((entry) => entry?.kind !== 'summary');
   history.forEach((entry, index) => {
     const li = document.createElement('li');
     const at = document.createElement('span');
     at.className = 'chat-settings-title-history-at';
     const when = new Date(entry.at);
     at.textContent = Number.isNaN(when.getTime()) ? '' : when.toLocaleString();
+    if (entry.kind === 'summary') {
+      const summaryText = document.createElement('span');
+      summaryText.className = 'chat-settings-title-history-text';
+      summaryText.textContent = entry.summary || '';
+      const meta = document.createElement('span');
+      meta.className = 'chat-settings-title-history-meta';
+      meta.textContent = t('chat.titleHistorySummaryEntry');
+      li.append(at, summaryText, meta);
+      listEl.appendChild(li);
+      return;
+    }
     const text = document.createElement('span');
     text.className = 'chat-settings-title-history-text';
     text.textContent = entry.title || '';
@@ -241,7 +268,7 @@ async function refreshChatTitleHistorySection(chat, loaded = null) {
     const reasonKey = TITLE_REASON_KEYS[entry.reason];
     meta.textContent = reasonKey ? `${sourceLabel} · ${t(reasonKey)}` : sourceLabel;
     li.append(at, text, meta);
-    if (index === 0 && entry.title === currentTitle) {
+    if (index === firstTitleIndex && entry.title === currentTitle) {
       const current = document.createElement('span');
       current.className = 'chat-settings-title-history-meta';
       current.textContent = `(${t('chat.titleHistoryCurrent')})`;
@@ -255,6 +282,12 @@ async function refreshChatTitleHistorySection(chat, loaded = null) {
         void restoreChatTitleFromHistory(chat, entry.title, restore);
       });
       li.appendChild(restore);
+    }
+    if (entry.summary) {
+      const summaryLine = document.createElement('div');
+      summaryLine.className = 'chat-settings-title-history-meta';
+      summaryLine.textContent = entry.summary;
+      li.appendChild(summaryLine);
     }
     listEl.appendChild(li);
   });
@@ -405,6 +438,10 @@ export function saveChatSettings() {
   const resumeDictationCheckbox = document.getElementById('chat-settings-resume-dictation');
   if (resumeDictationCheckbox && chatHost.isChatSettingsControlOnVisibleTab(resumeDictationCheckbox)) {
     setStoredDictationResumeAfterSend(!!resumeDictationCheckbox.checked);
+  }
+  const crejtVoiceCheckbox = /** @type {CheckedEl | null} */ (document.getElementById('chat-settings-crejtvoice-dictation'));
+  if (crejtVoiceCheckbox && chatHost.isChatSettingsControlOnVisibleTab(crejtVoiceCheckbox)) {
+    setStoredCrejtVoiceDictation(!!crejtVoiceCheckbox.checked);
   }
   const showDiagCheckbox = document.getElementById('chat-settings-show-diag');
   if (showDiagCheckbox && chatHost.isChatSettingsControlOnVisibleTab(showDiagCheckbox)) {

@@ -8,6 +8,7 @@
 @use './layout/terminal-panel';
 @use './features/tasks/task-picker';
 @use './features/files/files-tree';
+@use './features/files/file-preview';
 @use './features/todo/todo-list';
 @use './features/todo/todo-card-and-dialog';
 @use './features/git/git-panel';
@@ -17,7 +18,9 @@
 @use './features/chat/chat-toolbar-and-modals';
 @use './features/chat/new-chat-dialog';
 @use './features/chat/restart-modal-and-send-bar';
+@use './features/chat/clipboard-suggestion';
 @use './features/chat/sdk-rich-chat';
+@use './features/chat/native-subagents';
 @use './features/settings/usage';
 @use './features/settings/terminal';
 @use './features/settings/notifications';

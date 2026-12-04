@@ -184,7 +184,11 @@ export function restoreSidebarFocus(body, info) {
   }
   if (!el && info.chatId && !info.actionKind) {
     el = body.querySelector('.sidebar-chat-item[data-chat-id="' + sidebarSelectorCssEscape(info.chatId) + '"]');
+    // A removed live row must not pull focus and the viewport into its new
+    // archive location. Only restore virtual archive focus captured there.
+    if (!info.sidebarKey && el?.closest('.sidebar-archive-list')) return;
     if (!el) {
+      if (!info.sidebarKey) return;
       void ensureArchivedChatRowMounted(body, info.chatId).then((mounted) => {
         if (!mounted) return;
         try {
@@ -332,4 +336,3 @@ export function handleSidebarArchiveKeydown(ev, body) {
   }
   return false;
 }
-

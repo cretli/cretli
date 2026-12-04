@@ -262,12 +262,15 @@ class CrSdkBlock extends LitElement {
       width: 0.85rem;
       height: 0.85rem;
       color: var(--cr-success);
+      /* Rotate the HTML box, not the <svg>: SVG transforms are not composited,
+         so animating the svg repainted the page on the main thread every frame. */
+      animation: cr-sdk-spin 0.8s linear infinite;
+      will-change: transform;
     }
 
     .spinner svg {
       width: 100%;
       height: 100%;
-      animation: cr-sdk-spin 0.8s linear infinite;
     }
 
     @keyframes cr-sdk-spin {

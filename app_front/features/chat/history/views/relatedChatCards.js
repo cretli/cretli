@@ -162,7 +162,9 @@ export function installRelatedChatCards(rv) {
       || content.querySelector('.sdk-rich-mailbox-details')?.open === true;
     const title = kind === 'peer'
       ? t('chat.mailboxPeerMessage')
-      : kind === 'task'
+      : kind === 'decision'
+        ? t('chat.mailboxDecisionAnswer')
+        : kind === 'task'
         ? t('chat.mailboxTaskFromParent')
         : t('chat.mailboxReplyFromChild');
     content.innerHTML = [
@@ -177,7 +179,8 @@ export function installRelatedChatCards(rv) {
     ].filter(Boolean).join('');
     rv.decorateHistoryCardReports(content);
     const actions = content.querySelector('.sdk-rich-delegation-actions');
-    if (actions instanceof HTMLElement && fromChatId) {
+    // A decision answer comes from a decision card (`decision:<id>`), not from another chat.
+    if (actions instanceof HTMLElement && fromChatId && kind !== 'decision') {
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
       openBtn.className = 'sdk-rich-delegation-btn';

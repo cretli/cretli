@@ -4,6 +4,7 @@ import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 import { navigateSpa } from '../../app/appShell/spaNavigationBridge.js';
 import { readCurrentWorkspaceScope } from '../tasks/state/workspaceScope.js';
 import { takeoverAncestors, takeoverPids } from './takeoverPids.js';
+import './exposeConsentCard.js';
 import '../../components/ui/index.js';
 import './apps-panel.scss';
 
@@ -268,7 +269,10 @@ function portRow(app, p) {
   const local = `http://127.0.0.1:${p.port}`;
   // A loopback address means nothing on a phone, so a remote UI only links what it can reach.
   const openUrl = lan || (isRemoteUi() ? '' : local);
-  const owner = e && String(e.owner || '').startsWith('chat:') ? openChat(String(e.owner).slice(5)) : (e ? t('apps.byUser') : nothing);
+  const ownerId = String(e?.owner || '');
+  const owner = !e ? nothing
+    : ownerId.startsWith('chat:') ? openChat(ownerId.slice(5))
+      : ownerId.startsWith('operator:') ? t('apps.byOperator') : t('apps.byUser');
   return html`<li class="apps-port">
     <div class="apps-port-line">
       <code>:${p.port}</code><span class="apps-meta">${p.role}</span>
@@ -277,6 +281,7 @@ function portRow(app, p) {
       ${p.health?.code ? html`<span class="apps-meta" data-tone=${p.health.ok ? 'success' : 'error'}>HTTP ${p.health.code}</span>` : nothing}
     </div>
     ${p.ownedBy === 'foreign' ? html`<div class="apps-meta" data-tone="error">${t('apps.portConflictHint', { command: p.listener?.command || '?' })}</div>` : nothing}
+    ${(p.warnings || []).includes('unexpected-listener') ? html`<div class="apps-meta" data-tone="error">${t('apps.unexpectedListenerHint', { command: p.listener?.command || '?', expected: p.expectCommand || '?' })}</div>` : nothing}
     ${e ? html`<div class="apps-meta">${owner} · ${t('apps.expires')} ${new Date(e.expiresAt).toLocaleString()}</div>` : nothing}
     ${lan ? html`<div class="apps-port-line"><code>${lan}</code>
       <cr-bar-button @click=${() => copy(lan)}>${t('apps.copyLan')}</cr-bar-button>
@@ -513,6 +518,7 @@ function paint() {
       <cr-bar-button variant="primary" @click=${() => openAdd()}>${t('apps.addNew')}</cr-bar-button>
     </div>
     ${state.error ? html`<p class="cr-status" data-tone="error">${state.error}</p>` : nothing}
+    <cr-expose-consent operator hidden></cr-expose-consent>
     ${!s && !state.error ? html`<p class="cr-hint" data-apps-loading>${t('apps.loading')}</p>` : nothing}
     ${s && s.valid === false ? html`<p class="cr-status" data-tone="error">${t('apps.invalidFile')}: ${(s.errors || []).join('; ')}</p>` : nothing}
     ${s?.listenersAvailable === false ? html`<p class="cr-status" data-tone="error">${t('apps.listenersUnavailable')}</p>` : nothing}

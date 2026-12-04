@@ -14,6 +14,7 @@ import { readBarInputLiveValue } from '../../components/ui/read-bar-input-live-v
 import { getViewContextRuntimeScope, withViewContextQuery } from '../../app/appShell/viewContextBridge.js';
 import { collectWorkspaceFolders } from '../voice/voiceWorkspaceMatch.js';
 import { mountExternalMcpConnectCards } from './externalMcpConnectCards.js';
+import { crConfirm } from '../../lib/crDialogs.js';
 
 const ROOT_ID = 'settings-external-mcp-root';
 const TTL_DAY_CHOICES = [7, 30, 90, 365];
@@ -362,7 +363,7 @@ function openExportDialog({ heading, text: initialText, fileName, hint = '', rot
     const regenerate = /** @type {any} */ (document.createElement('cr-bar-button'));
     regenerate.textContent = t('settings.externalMcpRotate');
     regenerate.addEventListener('click', async () => {
-      if (!window.confirm(t('settings.externalMcpRotateConfirm'))) return;
+      if (!(await crConfirm(t('settings.externalMcpRotateConfirm'), { danger: true }))) return;
       regenerate.disabled = true;
       const result = await rotate();
       if (!result.text) {

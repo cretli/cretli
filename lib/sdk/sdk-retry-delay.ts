@@ -40,13 +40,15 @@ export function computeRateLimitRetryDelayMs(retryAttempt: number): number {
 export function schedulePendingPromptRun(
   item: PendingPromptItem | null | undefined,
   runPending: (pending: { text: string; mode: string; clientSentAt: number | null }) => void
-): void {
-  if (!item || typeof item.text !== 'string') return;
+): () => void {
+  if (!item || typeof item.text !== 'string') return () => {};
   const delayMs = Math.max(0, Number(item.scheduleAfterMs) || 0);
-  const invoke = () => runPending(item);
+  let cancelled = false;
+  const invoke = () => { if (!cancelled) runPending(item); };
   if (delayMs > 0) {
-    setTimeout(invoke, delayMs);
-    return;
+    const timer = setTimeout(invoke, delayMs);
+    return () => { cancelled = true; clearTimeout(timer); };
   }
   queueMicrotask(invoke);
+  return () => { cancelled = true; };
 }

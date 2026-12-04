@@ -284,6 +284,36 @@ test('classifyAndRecordOpenRuns classifies, records, and escalates unknown evide
   }
 });
 
+test('an escalated run older than the stale age leaves the open set as lifecycle unknown (never interrupted)', () => {
+  const dir = tempDir();
+  try {
+    const store = openRecoveryStore({ dataDir: dir });
+    const old = writeRunIntent(baseIntent({ harness: 'testfake', chatId: 'chat-stale' }), store).run;
+    const probeUnknown = () => ({ known: false, busy: false });
+    const now = Date.parse(old.createdAt) + 2 * 24 * 60 * 60_000;
+    const opts = { store, probeLiveness: probeUnknown, baseMs: 1000, capMs: 1000, maxAttempts: 1 };
+
+    // First pass: re-probe planned, the run keeps its active state.
+    classifyAndRecordOpenRuns({ ...opts, now });
+    assert.equal(getRun(old.logicalRunId, store).state, 'starting');
+
+    // Escalated but younger than the stale age: still active.
+    classifyAndRecordOpenRuns({ ...opts, now, staleUnknownAgeMs: 3 * 24 * 60 * 60_000 });
+    assert.equal(getRun(old.logicalRunId, store).state, 'starting');
+
+    // Escalated and stale: lifecycle unknown, out of the open-run scans.
+    const out = classifyAndRecordOpenRuns({ ...opts, now });
+    assert.equal(out.classifications[0].markedUnknown, true);
+    const row = getRun(old.logicalRunId, store);
+    assert.equal(row.state, 'unknown');
+    assert.equal(row.bootEvidence.escalated, true);
+    assert.equal(listOpenRuns({}, store).length, 0);
+  } finally {
+    closeRecoveryStore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('classifyAndRecordOpenRuns reports an unavailable store instead of throwing', () => {
   closeRecoveryStore();
   const result = classifyAndRecordOpenRuns();

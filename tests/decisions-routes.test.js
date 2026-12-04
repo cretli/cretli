@@ -3,6 +3,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { makeTempDir } from './helpers/temp-dir.js';
 import express from 'express';
 import { ISOLATED_DATA_DIR as dataDir } from './helpers/isolated-data-dir.js';
@@ -12,6 +13,7 @@ import { createWidgetInstallation, createWidgetAccessToken } from '../lib/widget
 import { addTodo, getTodo, updateTodo } from '../lib/persist/todos-store.js';
 import { createDecision, listPendingDecisions, closeDecisionStores } from '../lib/decisions/decision-store.js';
 import { registerDecisionsRoutes } from '../lib/routes/decisions-routes.js';
+import { CretliApiClient } from '../lib/remote-api-client.js';
 import { subscribeChatListUpdates, unsubscribeChatListUpdates } from '../lib/chat-list-updates.js';
 
 const cwd = makeTempDir('cretli-decisions-');
@@ -64,6 +66,43 @@ test('server classification cannot be lowered and timeout recommendation is refu
   assert.equal((await listPendingDecisions(dataDir, cwd)).items.filter((item) => item.dedupeKey === 'classification').length, 1);
   for (const kind of ['plan_approval', 'integration', 'policy_upgrade', 'needs_human']) {
     await assert.rejects(() => createDecision(dataDir, { ...input, kind, dedupeKey: kind, onTimeout: 'recommended' }), /Recommended timeout/);
+  }
+});
+
+test('decision read route accepts a symlink alias of its workspace and refuses another workspace', async () => {
+  const alias = path.join(dataDir, `decision-workspace-alias-${randomUUID()}`);
+  const otherWorkspace = makeTempDir('cretli-decisions-other-');
+  fs.symlinkSync(cwd, alias, 'dir');
+  const card = await createDecision(dataDir, {
+    kind: 'question', workspaceFolder: cwd, subject: { chatId: 'route-symlink', updatedAt: '1' },
+    title: 'Read through an alias', dedupeKey: `route-symlink:${randomUUID()}`,
+    options: [{ id: 'a', label: 'A', effect: 'A' }, { id: 'b', label: 'B', effect: 'B' }],
+  });
+  const aliased = await request('GET', `/api/decisions/${card.id}?workspaceFolder=${encodeURIComponent(alias)}`, humanHeaders);
+  assert.equal(aliased.status, 200);
+  assert.equal(aliased.body.decision.id, card.id);
+  const agentAliased = await request('GET', `/api/decisions/${card.id}?workspaceFolder=${encodeURIComponent(alias)}`, {
+    cookie: cookie(agentSession),
+  });
+  assert.equal(agentAliased.status, 200);
+  assert.equal(agentAliased.body.decision.id, card.id);
+
+  const foreign = await request('GET', `/api/decisions/${card.id}?workspaceFolder=${encodeURIComponent(otherWorkspace)}`, humanHeaders);
+  assert.equal(foreign.status, 404);
+  const agentForeign = await request('GET', `/api/decisions/${card.id}?workspaceFolder=${encodeURIComponent(otherWorkspace)}`, {
+    cookie: cookie(agentSession),
+  });
+  assert.equal(agentForeign.status, 404);
+
+  const client = new CretliApiClient({ baseUrl: base });
+  client.sessionCookie = cookie(agentSession);
+  assert.equal((await client.decisionReadInWorkspace({ decisionId: card.id, workspaceFolder: alias })).decision.id, card.id);
+  await assert.rejects(client.decisionReadInWorkspace({ decisionId: card.id, workspaceFolder: otherWorkspace }),
+    (error) => error.code === 'OUT_OF_SCOPE');
+
+  for (const [workspaceFolder, status] of [[alias, 200], [otherWorkspace, 404]]) {
+    const events = await request('GET', `/api/decisions/${card.id}/events?workspaceFolder=${encodeURIComponent(workspaceFolder)}`, humanHeaders);
+    assert.equal(events.status, status);
   }
 });
 
@@ -249,7 +288,7 @@ test('an active claim survives GET sync and a worker restart; only an explicit h
   assert.equal(await status(), 'pending');
 });
 
-test('needs_human choices and Other answer reach the source chat as structured responses', async () => {
+test('needs_human choices and Other answer reach the source chat as readable notices', async () => {
   const { randomUUID } = await import('node:crypto');
   const { createWatcherHumanDecision } = await import('../lib/decisions/decision-request.js');
   const { loadChatHistory } = await import('../lib/persist/chat-history-service.js');
@@ -266,7 +305,10 @@ test('needs_human choices and Other answer reach the source chat as structured r
     assert.equal(answer.body.decision.response.optionId, other ? '__other__' : 'retry');
     const history = await loadChatHistory(chatId);
     const notice = JSON.parse(history.events.at(-1).rec.payload);
-    const response = JSON.parse(notice.text);
+    assert.equal(notice.action, 'decision_response');
+    assert.ok(notice.text.includes(other ? 'Use another approach' : 'Retry'), notice.text);
+    assert.ok(!notice.text.trim().startsWith('{'), 'notice is prose, not raw JSON');
+    const response = answer.body.decision.response;
     assert.equal(response.decisionId, decision.id);
     assert.deepEqual(response.todoIds, ['leaf']);
     assert.equal(response.text, other ? 'Use another approach' : '');

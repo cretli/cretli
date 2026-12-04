@@ -147,7 +147,8 @@ export async function ensureTodoLoaded(id) {
 export async function openTodo(id) {
   const item = await ensureTodoLoaded(id);
   if (!item) return false;
-  S.showPanelFn('todo');
+  // Route restoration already painted the panel; navigating again would restore the same task recursively.
+  if (!document.getElementById('todo-panel')?.classList.contains('active')) S.showPanelFn('todo');
   openEditor(String(item.id));
   return true;
 }
@@ -188,6 +189,7 @@ export function syncEditorItem() {
     return;
   }
   S.editorCard.item = item;
+  if (S.editorAttachments) S.editorAttachments.item = item;
   S.editorCard.statusIcon = resolveTodoStatusIcon(item, S.latestItems, getChatsList(), getTerminalStateMetaPublic);
   S.editorCard.planInherited = hasApprovedAncestorPlan(S.latestItems, item);
   S.editorCard.hasChildren = S.latestItems.some((row) => row.parentId === item.id);

@@ -6,7 +6,7 @@ import { writeTextToClipboard } from '../../../../lib/clipboard.js';
 import { probeSync } from '../../../../lib/perfProbe.js';
 import { t } from '../../../../i18n/index.js';
 import { escapeHtml } from '../../chatHtmlUtils.js';
-import { decorateMarkdownTables, repairLooseTableRows } from '../../../../lib/render-markdown.js';
+import { allowLocalFileLinks, decorateMarkdownLinks, decorateMarkdownTables, repairLooseTableRows } from '../../../../lib/render-markdown.js';
 
 /** @type {import('highlight.js').HLJSApi | null} */
 let hljsEngine = null;
@@ -69,7 +69,7 @@ function bindMarkdownFence(instance) {
 }
 
 function createMarkdownIt(MarkdownIt) {
-  return decorateMarkdownTables(bindMarkdownFence(
+  return decorateMarkdownLinks(allowLocalFileLinks(decorateMarkdownTables(bindMarkdownFence(
     new MarkdownIt({
       html: false,
       linkify: true,
@@ -91,7 +91,7 @@ function createMarkdownIt(MarkdownIt) {
         return `<pre class="sdk-rich-pre"><code class="${languageClass.trim()}">${escapeHtml(code)}</code></pre>`;
       },
     }),
-  ));
+  ))));
 }
 
 function loadMarkdownIt() {

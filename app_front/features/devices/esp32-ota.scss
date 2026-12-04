@@ -1,0 +1,15 @@
+.esp32-ota {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-3);
+  min-width: 0;
+  .devices-header, p { margin: 0; }
+  .esp32-ota-firmware, .esp32-ota-form { display: flex; flex-direction: column; gap: var(--cr-space-2); }
+  .esp32-ota-hash { overflow-wrap: anywhere; font-size: var(--cr-font-size-xs); }
+  input[type="file"] { max-width: 100%; }
+  .devices-list { padding: 0; }
+  @media (max-width: 600px) {
+    > .devices-header > h3 { flex-basis: 100%; }
+    > .devices-header > .devices-spacer { display: none; }
+  }
+}

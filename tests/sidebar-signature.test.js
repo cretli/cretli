@@ -161,3 +161,38 @@ test('setSidebarChatRowsActiveChatId updates every registered row payload', asyn
   assert.equal(pass.getSidebarChatRowRegistration('c2').activeChatId, 'c2');
   pass.__resetSidebarChatRowPassForTest();
 });
+
+test('hiding a workspace DOES change the structural signature', async () => {
+  installLocalStorageStub();
+  const { writeHiddenWorkspacesSet } = await import('../app_front/features/sidebar/state/sidebarPersistence.js');
+  const state = baseState();
+  const view = makeView(state);
+  const before = view.renderSignature();
+  writeHiddenWorkspacesSet(new Set(['/w']));
+  const after = view.renderSignature();
+  assert.notEqual(after, before);
+});
+
+test('scope flag and the shared sort order apply in every view', async () => {
+  installLocalStorageStub();
+  const { writeViewMode } = await import('../app_front/features/sidebar/state/sidebarPersistence.js');
+  const { writeSidebarOnlyActiveWorkspaceFlag } = await import('../app_front/features/sidebar/sidebarOnlyActiveFilter.js');
+  const { writeSidebarSortMode } = await import('../app_front/features/sidebar/sidebarListSort.js');
+  const view = makeView(baseState());
+  writeViewMode('all');
+  const unscoped = view.renderSignature();
+  writeSidebarOnlyActiveWorkspaceFlag(true);
+  const before = view.renderSignature();
+  assert.notEqual(before, unscoped);
+  // One sort order serves every chat layout.
+  writeSidebarSortMode('title');
+  assert.notEqual(view.renderSignature(), before);
+  for (const mode of ['workspaces', 'agents']) {
+    writeViewMode(mode);
+    const scoped = view.renderSignature();
+    writeSidebarOnlyActiveWorkspaceFlag(false);
+    assert.notEqual(view.renderSignature(), scoped);
+    writeSidebarOnlyActiveWorkspaceFlag(true);
+  }
+  writeViewMode('workspaces');
+});

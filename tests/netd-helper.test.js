@@ -10,7 +10,7 @@ import {
   MAX_REQUEST_BYTES, BUILTIN_DENYLIST, buildPipeSddl, parseSddl, validateRequest, isServerTrusted, planUninstall, isProxyOwned, hasForeignConflict, isFirewallRuleOwned, isHyperVRuleOwned,
   HELPER_FIREWALL_PROFILE, HELPER_FIREWALL_REMOTE, RULE_PREFIX, RULE_SPEC, RULE_TOKEN_PATTERN,
 } from '../lib/port-exposure/netd-protocol.js';
-import { createNetdClient } from '../lib/port-exposure/netd-client.js';
+import { createNetdClient, isWslInteropError } from '../lib/port-exposure/netd-client.js';
 import { createBackend } from '../lib/port-exposure/backends.js';
 import { mirroredExposeCommands, natExposeCommands, WSL_VM_CREATOR_ID } from '../lib/port-exposure/commands.js';
 
@@ -152,6 +152,10 @@ test('client retries ERROR_PIPE_BUSY through WaitNamedPipe within 5 s, then repo
   assert.match(loop, /-ne \[NetctlNative\]::ERROR_PIPE_BUSY/);
   assert.match(loop, /WaitNamedPipe\(\$script:NetdPipePath, \[uint32\]\$remaining\)/);
   assert.match(loop, /\$remaining -le 0\) \{ Write-NetctlResult \$false 'helper_busy'/);
+  // A missing pipe (helper not running) is a different failure than a busy one.
+  assert.match(body, /ERROR_FILE_NOT_FOUND = 2/);
+  assert.match(loop, /-eq \[NetctlNative\]::ERROR_FILE_NOT_FOUND\) \{ Write-NetctlResult \$false 'helper_unavailable'/);
+  assert.equal((loop.match(/'helper_busy'/g) || []).length, 1);
 });
 
 test('client verifies the server on the sending handle, before the request is written (fail-closed)', () => {
@@ -259,6 +263,14 @@ test('R4-F1: persistent local store facts match; foreign or missing store facts 
   assert.ok(!isFirewallRuleOwned(missingType, 3000, name, token(3000)));
   assert.match(common, /PSObject\.Properties\['PolicyStoreSource'\]/);
   assert.match(common, /PSObject\.Properties\['PolicyStoreSourceType'\]/);
+});
+
+test('firewall facts read Owner only when the build exposes it (StrictMode)', () => {
+  // Windows 26200+ has Owner on the rule, not on the security filter; an unguarded read
+  // threw under StrictMode and turned every expose/close into `internal`.
+  assert.match(common, /\$rule\.PSObject\.Properties\['Owner'\]/);
+  assert.match(common, /\$security\[0\]\.PSObject\.Properties\['Owner'\]/);
+  assert.doesNotMatch(common, /Owner = \[string\]\$security\[0\]\.Owner/);
 });
 
 test('R4-F1: Hyper-V uses only available properties and name-bound token', () => {
@@ -375,6 +387,16 @@ test('WSL address lookup: distro name is passed unquoted and comes from the vali
   assert.match(body, /\$cfg\.distro -notmatch '\^\[A-Za-z0-9\._-\]\{1,64\}\$'/);
 });
 
+test('installer prints and logs each step, and keeps its window open with -Pause', () => {
+  const body = code(installer);
+  assert.match(body, /\[switch\]\$Pause/);
+  assert.match(body, /install-progress\.log[\s\S]*function Write-Step/);
+  assert.match(body, /function Wait-BeforeClose[\s\S]*KeyAvailable/);
+  // The failure path shows the reason and waits before the window closes.
+  assert.match(body, /trap \{[\s\S]*Write-Step 'Failed\.'[\s\S]*Wait-BeforeClose 120/);
+  assert.ok((body.match(/Write-Step '/g) || []).length >= 12, 'every long step reports progress');
+});
+
 test('installer: SID of the desktop user, protected ACL, SYSTEM task with restart policy', () => {
   const body = code(installer);
   assert.match(body, /explorer\.exe/);
@@ -397,6 +419,13 @@ function fakePowershell(script) {
   return file;
 }
 const jsonReply = (obj) => `printf '%s\\n' '${JSON.stringify(obj)}'`;
+
+test('adapter reports the target the helper chose for an expose', async () => {
+  const netd = createNetdClient({
+    run: async () => ({ stdout: '{"v":1,"id":"x","ok":true,"data":{"port":3000,"targetIp":"172.20.0.2"}}\n', code: 0 }),
+  });
+  assert.deepEqual(await netd.executor.run({ op: 'portproxy-add', port: 3000 }), { ok: true, targetIp: '172.20.0.2' });
+});
 
 test('adapter passes a closed argument list to powershell.exe -File', async () => {
   const calls = [];
@@ -426,6 +455,34 @@ test('adapter maps every helper failure to a coded failure', async () => {
   assert.deepEqual(await missing.executor.run({ op: 'firewall-add', port: 3000 }), { ok: false, error: 'helper_missing' });
 });
 
+test('adapter maps broken WSL interop (ENOEXEC / PE shell fallback) to wsl_interop_broken', async () => {
+  const interopFailures = [
+    { code: 'ENOEXEC', stdout: '', stderr: '' },
+    { code: 126, stdout: '', stderr: '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe: cannot execute binary file: Exec format error\n' },
+    { code: 2, stdout: '', stderr: '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe: 1: MZ\x90\x00: not found\n/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe: 9: Syntax error: "(" unexpected\n' },
+  ];
+  for (const res of interopFailures) {
+    assert.equal(isWslInteropError(res), true);
+    const netd = createNetdClient({ run: async () => res });
+    assert.deepEqual(await netd.executor.run({ op: 'firewall-add', port: 3000 }), { ok: false, error: 'wsl_interop_broken' });
+    assert.equal((await netd.status({ refresh: true })).state, 'wsl_interop_broken');
+  }
+  assert.equal(isWslInteropError({ code: 1, stdout: 'not-json', stderr: '' }), false);
+});
+
+test('helper_busy, helper_unavailable and timeout stay three distinct codes', async () => {
+  const codes = new Set();
+  for (const code of ['helper_busy', 'helper_unavailable']) {
+    const netd = createNetdClient({ run: async () => ({ stdout: JSON.stringify({ v: 1, id: 'x', ok: false, code }) + '\n', code: 1 }) });
+    const result = await netd.executor.run({ op: 'firewall-add', port: 3000 });
+    assert.deepEqual(result, { ok: false, error: code });
+    codes.add(result.error);
+  }
+  const timedOut = createNetdClient({ run: async () => ({ stdout: '', code: 1, timedOut: true }) });
+  codes.add((await timedOut.executor.run({ op: 'firewall-add', port: 3000 })).error);
+  assert.deepEqual([...codes].sort(), ['helper_busy', 'helper_unavailable', 'timeout']);
+});
+
 test('adapter times out a hanging helper', async () => {
   const netd = createNetdClient({ powershell: fakePowershell('sleep 5'), timeoutMs: 200 });
   const started = Date.now();
@@ -445,7 +502,7 @@ test('adapter validates before spawning anything', async () => {
 });
 
 test('every helper failure makes the WSL backends fall back to manual (pending_manual with commands)', async () => {
-  const codes = ['timeout', 'helper_missing', 'helper_busy', 'server_untrusted', 'no_user_session', 'port_denylisted'];
+  const codes = ['timeout', 'helper_missing', 'helper_unavailable', 'helper_busy', 'server_untrusted', 'no_user_session', 'port_denylisted'];
   for (const code of codes) {
     const failing = createNetdClient({ run: async () => ({ stdout: JSON.stringify({ v: 1, id: 'x', ok: false, code }) + '\n', code: 1 }) });
     const nat = createBackend('wsl-nat', { executor: failing.executor, getWslIp: () => '172.20.0.2' });

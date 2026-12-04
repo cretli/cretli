@@ -347,6 +347,54 @@ body.files-preview-resizing {
   touch-action: pan-x pan-y;
 }
 
+.files-preview-media {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-2);
+  height: 100%;
+  min-height: 0;
+  white-space: normal;
+  font-family: var(--cr-font-ui);
+  font-size: var(--cr-font-size-sm);
+}
+
+.files-preview-media-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.files-preview-media-stage--pdf {
+  align-items: stretch;
+  justify-content: stretch;
+}
+
+.files-preview-media-stage img,
+.files-preview-media-stage video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.files-preview-media-stage audio {
+  width: 100%;
+  max-width: 32rem;
+}
+
+.files-preview-media-actions {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: var(--cr-space-3);
+}
+
+.files-preview-media-actions a {
+  color: var(--cr-link);
+}
+
 .hljs {
   color: var(--cr-code-text);
   background: var(--cr-code-bg);
@@ -683,6 +731,11 @@ body.files-preview-resizing {
 }
 
 .todo-toolbar.panel-toolbar[hidden] {
+  display: none;
+}
+
+/* The host style of cr-bar-button (inline-block) would otherwise win over the UA [hidden] rule. */
+.todo-review-backlog-btn[hidden] {
   display: none;
 }
 

@@ -15,6 +15,8 @@ import {
   resolveSystemChromiumPath,
   resolveCdpEndpoint,
   detectExternalRuntime,
+  describeCdpProbeFailure,
+  isWslHost,
 } from '../lib/browser/runtime-detect.js';
 
 test('Termux/Android hosts are unsupported', async () => {
@@ -315,6 +317,38 @@ test('CDP runtime is available without probing or launching a local Chromium bin
   assert.equal(launched, false);
 });
 
+test('a failed CDP probe names the probed host:port and adds a WSL hint for loopback', async () => {
+  const fake = { chromium: { connectOverCDP: async () => ({}) } };
+  const probe = (url, isWsl) => detectExternalRuntime({
+    env: { CRETLI_BROWSER_CDP_URL: url },
+    importModule: async () => fake,
+    fetch: async () => { throw new TypeError('fetch failed'); },
+    isWsl,
+  });
+  const plain = await probe('http://127.0.0.1:9222', false);
+  assert.equal(plain.available, false);
+  assert.match(plain.reason, /^External CDP browser unavailable at 127\.0\.0\.1:9222: fetch failed$/);
+  const wsl = await probe('http://127.0.0.1:9222', true);
+  assert.match(wsl.reason, /at 127\.0\.0\.1:9222: fetch failed\. Cretli runs in WSL/);
+  assert.match(wsl.reason, /Windows host/);
+  // A non-loopback endpoint under WSL is already the host address: no hint.
+  const gateway = await probe('http://172.20.0.1:9222', true);
+  assert.doesNotMatch(gateway.reason, /WSL/);
+  assert.match(gateway.reason, /at 172\.20\.0\.1:9222/);
+  // Credentials and the path never reach the message.
+  const message = describeCdpProbeFailure('http://user:secret@localhost/json', new Error('x'), { isWsl: true });
+  assert.match(message, /at localhost:80: x\. Cretli runs in WSL/);
+  assert.doesNotMatch(message, /secret|json/);
+});
+
+test('WSL detection reads the env vars and /proc/version', () => {
+  assert.equal(isWslHost({ WSL_DISTRO_NAME: 'Ubuntu' }, () => ''), true);
+  assert.equal(isWslHost({ WSL_INTEROP: '/run/WSL/1_interop' }, () => ''), true);
+  assert.equal(isWslHost({}, () => 'Linux version 6.6.0-microsoft-standard-WSL2'), true);
+  assert.equal(isWslHost({}, () => 'Linux version 6.8.0-generic'), false);
+  assert.equal(isWslHost({}, () => { throw new Error('ENOENT'); }), false);
+});
+
 test('CDP runtime refuses proxy and required network boundaries', async () => {
   for (const mode of ['proxy', 'required']) {
     let imported = false;
@@ -331,4 +365,37 @@ test('CDP runtime refuses proxy and required network boundaries', async () => {
     assert.match(result.reason, /cannot enforce/);
     assert.equal(imported, true);
   }
+});
+
+
+test('CDP localhost retries the other validated address family', async () => {
+  const probes = [];
+  const result = await resolveCdpEndpoint('http://localhost:9222', {
+    lookup: async () => [{ address: '::1' }, { address: '127.0.0.1' }],
+    fetch: async (url) => {
+      probes.push(String(url));
+      if (url.hostname === '[::1]') throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } });
+      return { ok: true, json: async () => ({ webSocketDebuggerUrl: 'ws://localhost:9222/devtools/browser/id' }) };
+    },
+  });
+  assert.equal(probes.length, 2);
+  assert.equal(result.endpoint, 'ws://127.0.0.1:9222/devtools/browser/id');
+});
+
+
+test('CDP connection diagnostics retain the network code without exposing the endpoint', async () => {
+  await assert.rejects(resolveCdpEndpoint('http://127.0.0.1:9222', {
+    fetch: async () => { throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } }); },
+  }), (error) => {
+    assert.match(error.message, /ECONNREFUSED/);
+    assert.match(error.message, /Chrome is running/);
+    assert.ok(!error.message.includes('127.0.0.1'));
+    return true;
+  });
+  let probed = false;
+  await assert.rejects(resolveCdpEndpoint('http://localhost:9222', {
+    lookup: async () => [{ address: '127.0.0.1' }, { address: '8.8.8.8' }],
+    fetch: async () => { probed = true; },
+  }), /private, link-local, or loopback/);
+  assert.equal(probed, false);
 });

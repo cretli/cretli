@@ -1,0 +1,25 @@
+{
+  "description": "New nologin account outside sudo/wheel does not fire",
+  "previous": [],
+  "current": [
+    {
+      "op": "push",
+      "path": "users",
+      "value": {
+        "name": "svc2",
+        "uid": 1003,
+        "gid": 1003,
+        "shell": "/usr/sbin/nologin",
+        "interactiveShell": false,
+        "uid0": false,
+        "privilegedGroups": [],
+        "passwordState": "locked"
+      }
+    }
+  ],
+  "notFires": [
+    "account-new-privileged",
+    "account-uid0-new"
+  ],
+  "exact": []
+}

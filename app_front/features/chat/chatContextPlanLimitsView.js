@@ -61,13 +61,18 @@ function renderPaceTextHtml(pace, { t, lang }) {
 
 /** Show account quotas separately from the context window of the current chat. */
 export function renderChatContextPlanLimitsHtml(payload, { t, lang = 'en', now = Date.now(), harness = 'codex' }) {
-  const titleKey = harness === 'claude' ? 'chat.contextPlanLimitsTitleClaude' : 'chat.contextPlanLimitsTitle';
+  const titleKey = harness === 'claude'
+    ? 'chat.contextPlanLimitsTitleClaude'
+    : harness === 'antigravity'
+      ? 'chat.contextPlanLimitsTitleAntigravity'
+      : 'chat.contextPlanLimitsTitle';
   const heading = `<h3>${escapeHtml(t(titleKey))}</h3>`;
   if (!payload) return heading + `<p class="settings-hint">${escapeHtml(t('usage.loading'))}</p>`;
   if (!payload.available) {
     const key = payload.reason === 'api-key' ? 'chat.contextPlanLimitsApiKey'
       : payload.reason === 'login-required' ? 'chat.contextPlanLimitsLogin'
       : payload.reason === 'no-data' ? 'chat.contextPlanLimitsNoData'
+      : payload.reason === 'missing-cli' ? 'settings.harnessStatusAntigravityMissing'
       : 'usage.planCodexReadFailed';
     return heading + `<p class="settings-hint">${escapeHtml(t(key))}</p>`;
   }
@@ -77,7 +82,8 @@ export function renderChatContextPlanLimitsHtml(payload, { t, lang = 'en', now =
     const label = type === 'five_hour' ? t('harnessHealth.windowFiveHour')
       : type === 'seven_day' ? t('harnessHealth.windowSevenDay')
         : type === 'seven_day_opus' ? t('chat.contextPlanWindowOpus')
-          : type === 'seven_day_sonnet' ? t('chat.contextPlanWindowSonnet') : String(type || '—');
+          : type === 'seven_day_sonnet' ? t('chat.contextPlanWindowSonnet')
+            : type === 'quota' ? t('chat.contextPlanWindowQuota') : String(type || '—');
     const resetMs = Date.parse(window.resetsAt);
     const expired = Number.isFinite(resetMs) && resetMs <= now;
     const percent = window.utilization;
@@ -101,6 +107,14 @@ export function renderChatContextPlanLimitsHtml(payload, { t, lang = 'en', now =
       + `<p class="settings-hint">${escapeHtml(expired ? t('chat.contextPlanResetPending') : t('chat.contextPlanRenews', { time: reset }))}</p>`
       + (remaining == null && !expired ? `<p class="settings-hint">${escapeHtml(t('chat.contextPlanNoPercent'))}</p>` : '')
       + '</article>');
+  }
+  if (payload.quotaViaCliOnly === true) {
+    const tier = payload.planType
+      ? `<p class="chat-context-breakdown-note">${escapeHtml(t('chat.contextPlanTier', { plan: payload.planType }))}</p>`
+      : '';
+    const lockGrid = rows.length ? `<div class="chat-context-quota-grid">${rows.join('')}</div>` : '';
+    const cliHint = `<p class="settings-hint">${escapeHtml(t('chat.contextPlanAntigravityCliHint'))}</p>`;
+    return heading + tier + lockGrid + cliHint;
   }
   const stored = payload.stored === true && payload.observedAt
     ? `<p class="settings-hint">${escapeHtml(t('chat.contextPlanStoredAt', { time: new Date(payload.observedAt).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' }) }))}</p>` : '';

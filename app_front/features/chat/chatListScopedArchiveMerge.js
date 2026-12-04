@@ -2,16 +2,18 @@ import { normalizeChatWorkspaceScopeForListLoad } from './chatListLoadFreshness.
 
 /**
  * After a scoped archive GET, keep archived rows from other workspaces in RAM while
- * applying the server window for the expanded workspace (additive reconcile).
+ * applying the server window for the expanded file and folder-only group.
  *
- * @param {object[]} existingChats
- * @param {object[]} reconciledRows
+ * @param {Record<string, any>[]} existingChats
+ * @param {Record<string, any>[]} reconciledRows
  * @param {string} archiveWorkspace
+ * @param {string} [archiveWorkspaceFolder]
  * @returns {object[]}
  */
-export function mergeRuntimeChatListAfterScopedArchiveLoad(existingChats, reconciledRows, archiveWorkspace) {
+export function mergeRuntimeChatListAfterScopedArchiveLoad(existingChats, reconciledRows, archiveWorkspace, archiveWorkspaceFolder = '') {
   const scopedKey = normalizeChatWorkspaceScopeForListLoad(archiveWorkspace);
-  if (!scopedKey) return reconciledRows;
+  const folder = normalizeChatWorkspaceScopeForListLoad(archiveWorkspaceFolder);
+  if (!scopedKey && !folder) return reconciledRows;
   const mergedById = new Map();
   for (const row of reconciledRows) {
     if (row?.id) mergedById.set(row.id, row);
@@ -20,7 +22,8 @@ export function mergeRuntimeChatListAfterScopedArchiveLoad(existingChats, reconc
     if (!chat?.id || mergedById.has(chat.id)) continue;
     if (!chat.archivedAt) continue;
     const wsKey = normalizeChatWorkspaceScopeForListLoad(chat.workspaceFile);
-    if (wsKey === scopedKey) continue;
+    if ((scopedKey && wsKey === scopedKey)
+      || (!wsKey && folder && normalizeChatWorkspaceScopeForListLoad(chat.workspaceFolder) === folder)) continue;
     mergedById.set(chat.id, chat);
   }
   return Array.from(mergedById.values());

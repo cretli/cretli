@@ -1,0 +1,29 @@
+{
+  "description": "New uid 0 account → critical",
+  "previous": [],
+  "current": [
+    {
+      "op": "push",
+      "path": "users",
+      "value": {
+        "name": "toor",
+        "uid": 0,
+        "gid": 0,
+        "shell": "/bin/bash",
+        "interactiveShell": true,
+        "uid0": true,
+        "privilegedGroups": [],
+        "passwordState": "locked"
+      }
+    }
+  ],
+  "fires": [
+    "account-uid0-new"
+  ],
+  "notFires": [
+    "account-new-privileged"
+  ],
+  "severity": {
+    "account-uid0-new": "critical"
+  }
+}

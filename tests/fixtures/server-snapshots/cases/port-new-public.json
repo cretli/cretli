@@ -1,0 +1,19 @@
+{
+  "description": "New non-loopback listening port → high",
+  "previous": [],
+  "current": [
+    {
+      "op": "push",
+      "path": "ports.listening",
+      "value": {
+        "proto": "tcp",
+        "address": "0.0.0.0",
+        "port": 8080,
+        "process": "node"
+      }
+    }
+  ],
+  "fires": [
+    "port-new-public"
+  ]
+}

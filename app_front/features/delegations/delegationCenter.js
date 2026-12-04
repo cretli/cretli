@@ -13,6 +13,7 @@ import {
   postDelegationRetryDelivery,
 } from '../../core/api/index.js';
 import { t } from '../../i18n/index.js';
+import { crConfirm } from '../../lib/crDialogs.js';
 
 const FILTERS = [
   ['needs_attention', 'settings.delegationsFilterAttention'],
@@ -34,15 +35,16 @@ const inflightActions = new Set();
 let loadedRows = [];
 let nextCursor = '';
 const initializedFilters = new WeakSet();
-let confirmImpl = (message) => window.confirm(message);
+/** @type {(message: string) => boolean | Promise<boolean>} */
+let confirmImpl = (message) => crConfirm(message);
 
 /**
  * Test hook for confirmation prompts.
  *
- * @param {(message: string) => boolean} fn
+ * @param {(message: string) => boolean | Promise<boolean>} fn
  */
 export function setDelegationCenterConfirm(fn) {
-  confirmImpl = typeof fn === 'function' ? fn : (message) => window.confirm(message);
+  confirmImpl = typeof fn === 'function' ? fn : (message) => crConfirm(message);
 }
 
 /**
@@ -407,7 +409,7 @@ async function onListClick(event) {
   const id = String(target.getAttribute('data-id') || '');
   if (!id || !act) return;
   const row = loadedRows.find((item) => String(item.id) === id) || {};
-  if (!confirmImpl(confirmMessage(act, row))) return;
+  if (!(await confirmImpl(confirmMessage(act, row)))) return;
   const mailboxId = String(target.getAttribute('data-mailbox-id') || '');
   const key = act === 'retry-delivery' ? `${act}:${id}:${mailboxId}` : `${act}:${id}`;
   if (inflightActions.has(key)) return;

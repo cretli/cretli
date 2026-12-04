@@ -9,11 +9,12 @@ const dir = new URL('../app_front/features/devices/', import.meta.url);
 const FILES = fs.readdirSync(dir).filter((f) => /\.(js|scss)$/.test(f));
 const read = (f) => fs.readFileSync(new URL(f, dir), 'utf8');
 
+const PROTOCOL_VALUES = new Set(['AltGraph', 'Default']);
 const COLOR = /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/;
 const ATTR_TEXT = /\b(?:placeholder|title|aria-label|heading|label|alt)=(["'])[^"']*[A-Za-z]{2,}[^"']*\1/;
 const NODE_TEXT = />[^<>]*[A-Za-z]{2,}[^<>]*</;
 /** Lowercase identifier-like tokens (state values, css classes, i18n keys, mdi icons) are not UI text; prose starts uppercase or has spaces. */
-const TOKEN_ALLOWED = (text) => /^[a-z][A-Za-z0-9_.:-]*$/.test(text) || /^mdi(-[a-z-]+)?( |$)/.test(text);
+const TOKEN_ALLOWED = (text) => /^[a-z][A-Za-z0-9_.:/-]*$/.test(text) || /^mdi(-[a-z-]+)?( |$)/.test(text);
 /** Removes comments (line and block) while leaving string and template contents alone. */
 function stripComments(src) {
   let out = '';
@@ -137,7 +138,8 @@ export function scan(name, source) {
   for (const m of src.matchAll(/\b(?:setMessage|setStatus)\(\s*(['"`][^'"`]*)/g)) found.push(`${name} literal message ${m[1]}`);
   // Prose assigned or returned outside templates: capitalised or multi-word strings are UI text.
   for (const lit of literalsOf(src.replace(/^\s*import .*$/gm, ''))) {
-    if (/^[A-Z][a-z]+|[A-Za-z]+ [A-Za-z]+/.test(lit) && !/^[A-Z][A-Z_]+$/.test(lit) && !/^(?:application|text)\//.test(lit) && !/^[A-Z][a-z]+(-[A-Z][a-z]+)+$/.test(lit)) found.push(`${name} prose literal "${lit}"`);
+    // PROTOCOL_VALUES are wire values (DOM key names, Windows desktop names), not UI text.
+    if (/^[A-Z][a-z]+|[A-Za-z]+ [A-Za-z]+/.test(lit) && !PROTOCOL_VALUES.has(lit) && !/^[A-Z][A-Z_]+$/.test(lit) && !/^(?:application|text)\//.test(lit) && !/^[A-Z][a-z]+(-[A-Z][a-z]+)+$/.test(lit)) found.push(`${name} prose literal "${lit}"`);
   }
   return [...new Set(found)];
 }

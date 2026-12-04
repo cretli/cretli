@@ -1,5 +1,5 @@
 /**
- * Skille, komendy i agenci w panelu chevron (^) — ten sam popup co ESC/Enter/Stop.
+ * Skills, commands and agents in the shared composer tools panel.
  */
 import { getCursorContext } from '../../core/api/index.js';
 import { CONTEXT_PICKER_RECENT_SECTION_MAX } from '../../config.js';
@@ -15,6 +15,23 @@ import {
 
 /** Skills picked in the popup: registry ID by call name, until the next send. */
 const pickedSkillIds = new Map();
+
+/**
+ * Register a skill as picked, exactly like choosing it in the popup: the next send carries its
+ * registry ID in `selectedSkillIds` while `@name` is still in the message. Used by AI action
+ * suggestions (`run_skill`), where the name in the text alone would not activate the skill.
+ *
+ * @param {string} name call name inserted as `@name`
+ * @param {string} id registry ID of the skill
+ * @returns {boolean} false when the name or ID is empty
+ */
+export function registerPickedSkill(name, id) {
+  const skillName = typeof name === 'string' ? name.trim() : '';
+  const skillId = typeof id === 'string' ? id.trim() : '';
+  if (!skillName || !skillId) return false;
+  pickedSkillIds.set(skillName, skillId);
+  return true;
+}
 
 /**
  * IDs of the picked skills whose `@name` is still in the message, as structured
@@ -106,6 +123,21 @@ export function initExtraBarContextPicker({ getInputElement, getWorkspaceFolder 
   if (!(container instanceof HTMLElement) || !(wrap instanceof HTMLElement)) {
     return;
   }
+  const focusTrigger = () => {
+    const trigger = document.querySelector('#chat-panel.active .chat-tab-pane.active .chat-composer-status')
+      || document.querySelector('#terminal-panel.active .send-keys-toggle-extra-btn');
+    if (trigger instanceof HTMLElement) trigger.focus();
+  };
+  document.getElementById('chat-extra-bar-close')?.addEventListener('click', () => {
+    closeExtraBar();
+    focusTrigger();
+  });
+  wrap.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    closeExtraBar();
+    focusTrigger();
+  });
 
   container.innerHTML = `
     <div class="extra-bar-context-picker-head">

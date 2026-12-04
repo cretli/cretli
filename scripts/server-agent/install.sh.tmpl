@@ -1,0 +1,423 @@
+#!/bin/sh
+# Cretli audit access installer (template).
+#
+# Cretli renders @PUBLIC_KEY@ (the audit public key, "<type> <base64>") and
+# @INSTANCE_ID@ before delivery. Run as root from the directory that also holds
+# cretli-agent and root-helper:
+#
+#   sh install.sh --target --from 198.51.100.7
+#   sh install.sh --bastion-for 10.0.0.5:22 --bastion-for 10.0.0.6:22 --from 198.51.100.7
+#   sh install.sh --target --from 198.51.100.7 --with-ops --ops-key ops.pub
+#
+# Roles: --target installs the forced-command agent and the root helper;
+# --bastion-for HOST:PORT (repeatable) allows only local forwarding to the
+# listed targets. --from ADDRESS[/PREFIX] (repeatable, required) restricts
+# where the audit key may connect from. The script keeps exactly one managed
+# authorized_keys line and replaces it idempotently.
+#
+# --with-ops --ops-key FILE.pub (target only) also installs the write
+# operations: the cretli-ops account with its own managed key line (the
+# operations key, never the audit key), the cretli-ops wrapper, ops-helper,
+# ops-exec, a second sudoers rule, the APT configuration and an empty
+# restart-units list. Without --with-ops nothing of it is installed; running
+# again with it on a host installed earlier only adds the operations part.
+# BEGIN BIN
+BIN_AWK=/usr/bin/awk
+BIN_CHMOD=/usr/bin/chmod
+BIN_CHOWN=/usr/bin/chown
+BIN_CMP=/usr/bin/cmp
+BIN_CP=/usr/bin/cp
+BIN_GETENT=/usr/bin/getent
+BIN_ID=/usr/bin/id
+BIN_INSTALL=/usr/bin/install
+BIN_MKDIR=/usr/bin/mkdir
+BIN_MKTEMP=/usr/bin/mktemp
+BIN_MV=/usr/bin/mv
+BIN_PASSWD=/usr/bin/passwd
+BIN_RM=/usr/bin/rm
+BIN_SSHD=/usr/sbin/sshd
+BIN_STAT=/usr/bin/stat
+BIN_SYSTEMCTL=/usr/bin/systemctl
+BIN_USERADD=/usr/sbin/useradd
+BIN_VISUDO=/usr/sbin/visudo
+SYSROOT=
+# END BIN
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+LC_ALL=C
+export PATH LC_ALL
+IFS=$(printf ' \t\nx')
+IFS=${IFS%x}
+set -f
+umask 022
+
+PUBLIC_KEY='@PUBLIC_KEY@'
+INSTANCE_ID='@INSTANCE_ID@'
+ACCOUNT=cretli-audit
+AGENT_PATH=/usr/local/bin/cretli-agent
+HELPER_DIR=/usr/local/lib/cretli-agent
+HELPER_PATH=/usr/local/lib/cretli-agent/root-helper
+SUDOERS_PATH=/etc/sudoers.d/cretli-agent
+OPS_ACCOUNT=cretli-ops
+OPS_HOME=/var/lib/cretli-ops
+OPS_WRAPPER_PATH=/usr/local/bin/cretli-ops
+OPS_HELPER_PATH=/usr/local/lib/cretli-agent/ops-helper
+OPS_EXEC_PATH=/usr/local/lib/cretli-agent/ops-exec
+OPS_SUDOERS_PATH=/etc/sudoers.d/cretli-ops
+APT_OPS_CONF_PATH=/etc/cretli-agent/apt-ops.conf
+APT_OPS_TEMPLATE_PATH=/etc/cretli-agent/apt-ops-main.conf.in
+APT_OPS_CONF='Dir::Etc::main "/run/cretli-agent/apt-ops-main.conf";'
+AUDIT_JUMP_PATH=/etc/ssh/sshd_config.d/50-cretli-audit.conf
+# Keep byte-identical with AUDIT_JUMP_CONF in root-helper.
+AUDIT_JUMP_CONF='# cretli-audit-managed: restricts the cretli-audit account to local TCP forwarding.
+Match User cretli-audit
+    AllowTcpForwarding local
+    AllowStreamLocalForwarding no
+    PermitListen none
+    PermitTunnel no
+    X11Forwarding no
+    AllowAgentForwarding no
+    PermitTTY no'
+
+die() { printf 'cretli-audit install: %s\n' "$1" >&2; exit "${2:-1}"; }
+usage() { die "usage: install.sh [--target] [--bastion-for HOST:PORT]... --from ADDRESS[/PREFIX]... [--with-ops --ops-key FILE.pub]" 2; }
+
+is_ipv4() {
+  case "$1" in ''|*[!0-9.]*) return 1;; esac
+  v4_rest=$1; v4_count=0
+  while [ -n "$v4_rest" ]; do
+    v4_part=${v4_rest%%.*}
+    case "$v4_part" in ''|*[!0-9]*) return 1;; esac
+    [ "${#v4_part}" -le 3 ] && [ "$v4_part" -le 255 ] || return 1
+    v4_count=$((v4_count + 1))
+    case "$v4_rest" in *.*) v4_rest=${v4_rest#*.}; [ -n "$v4_rest" ] || return 1;; *) v4_rest='';; esac
+  done
+  [ "$v4_count" -eq 4 ]
+}
+
+is_ipv6() {
+  case "$1" in ''|*[!0-9A-Fa-f:]*|*:::*) return 1;; *:*) ;; *) return 1;; esac
+  [ "${#1}" -le 39 ]
+}
+
+# ADDRESS[/PREFIX] with IPv4 prefix <= 32 and IPv6 prefix <= 128.
+valid_from() {
+  vf_addr=${1%%/*}
+  vf_prefix=''
+  case "$1" in */*) vf_prefix=${1#*/};; esac
+  if is_ipv4 "$vf_addr"; then vf_max=32
+  elif is_ipv6 "$vf_addr"; then vf_max=128
+  else return 1; fi
+  if [ -n "$vf_prefix" ] || [ "$1" != "$vf_addr" ]; then
+    case "$vf_prefix" in ''|*[!0-9]*) return 1;; esac
+    [ "${#vf_prefix}" -le 3 ] && [ "$vf_prefix" -le "$vf_max" ] || return 1
+  fi
+  return 0
+}
+
+# HOST:PORT or [IPv6]:PORT.
+valid_dest() {
+  case "$1" in
+    \[*\]:*) vd_host=${1%]:*}; vd_host=${vd_host#\[}; vd_port=${1##*]:}; is_ipv6 "$vd_host" || return 1;;
+    *:*:*) return 1;;
+    *:*) vd_host=${1%:*}; vd_port=${1##*:}
+      case "$vd_host" in ''|-*|.*|*[!A-Za-z0-9.-]*) return 1;; esac
+      [ "${#vd_host}" -le 253 ] || return 1;;
+    *) return 1;;
+  esac
+  case "$vd_port" in ''|0*|*[!0-9]*) return 1;; esac
+  [ "${#vd_port}" -le 5 ] && [ "$vd_port" -le 65535 ]
+}
+
+# Root-owned, not a symlink, no group/world write bit.
+path_safe() {
+  ps_st=$("$BIN_STAT" -c '%u:%a:%F' -- "$1" 2>/dev/null) || return 1
+  ps_owner=${ps_st%%:*}
+  ps_rest=${ps_st#*:}
+  ps_mode=${ps_rest%%:*}
+  ps_kind=${ps_rest#*:}
+  [ "$ps_owner" = 0 ] || return 1
+  [ "$ps_kind" != 'symbolic link' ] || return 1
+  case "$ps_mode" in ''|*[!0-7]*) return 1;; esac
+  ps_other=${ps_mode#"${ps_mode%?}"}
+  ps_group=${ps_mode%?}
+  ps_group=${ps_group#"${ps_group%?}"}
+  case "$ps_group$ps_other" in *[2367]*) return 1;; esac
+  return 0
+}
+
+# Check a path and each parent directory.
+chain_safe() {
+  cs_p=$1
+  while :; do
+    path_safe "$SYSROOT$cs_p" || return 1
+    [ "$cs_p" = / ] && return 0
+    cs_p=${cs_p%/*}
+    [ -n "$cs_p" ] || cs_p=/
+  done
+}
+
+# --- Arguments. ---
+role_target=0
+from_list=''
+dest_list=''
+with_ops=0
+ops_key_file=''
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --target) role_target=1; shift;;
+    --from)
+      [ "$#" -ge 2 ] || usage
+      valid_from "$2" || die "invalid --from value: $2" 2
+      case ",$from_list," in *",$2,"*) ;; *) from_list="$from_list${from_list:+,}$2";; esac
+      shift 2;;
+    --bastion-for)
+      [ "$#" -ge 2 ] || usage
+      valid_dest "$2" || die "invalid --bastion-for value: $2" 2
+      case " $dest_list " in *" $2 "*) ;; *) dest_list="$dest_list${dest_list:+ }$2";; esac
+      shift 2;;
+    --with-ops) with_ops=1; shift;;
+    --ops-key)
+      [ "$#" -ge 2 ] || usage
+      [ -n "$2" ] || usage
+      ops_key_file=$2
+      shift 2;;
+    *) usage;;
+  esac
+done
+[ -n "$from_list" ] || die "refusing to install with an empty from= restriction; pass --from" 2
+[ "$role_target" = 1 ] || [ -n "$dest_list" ] || die "choose --target and/or --bastion-for" 2
+
+key_type=${PUBLIC_KEY%% *}
+key_b64=${PUBLIC_KEY#* }
+case "$key_type" in
+  ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|ssh-rsa) ;;
+  *) die "the template was not rendered with a valid public key" 2;;
+esac
+case "$key_b64" in ''|*[!A-Za-z0-9+/=]*) die "the template was not rendered with a valid public key" 2;; esac
+case "$INSTANCE_ID" in ''|-*|*[!A-Za-z0-9._-]*) die "the template was not rendered with a valid instance id" 2;; esac
+[ "${#INSTANCE_ID}" -le 64 ] || die "instance id too long" 2
+
+# Operations key: a separate key file, never the audit key.
+ops_type='' ops_b64=''
+if [ "$with_ops" = 1 ] || [ -n "$ops_key_file" ]; then
+  [ "$with_ops" = 1 ] && [ -n "$ops_key_file" ] || die "--with-ops and --ops-key FILE.pub must be used together" 2
+  [ "$role_target" = 1 ] || die "--with-ops needs --target" 2
+  [ -f "$ops_key_file" ] || die "cannot read the operations key file: $ops_key_file" 2
+  ops_pub=$("$BIN_AWK" 'NF >= 2 && $1 !~ /^#/ { print $1 " " $2; exit }' "$ops_key_file" 2>/dev/null) || ops_pub=''
+  ops_type=${ops_pub%% *}
+  ops_b64=${ops_pub#* }
+  case "$ops_type" in
+    ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|ssh-rsa) ;;
+    *) die "the operations key file does not hold a supported public key" 2;;
+  esac
+  case "$ops_b64" in ''|*[!A-Za-z0-9+/=]*) die "the operations key file does not hold a supported public key" 2;; esac
+  [ "$ops_b64" != "$key_b64" ] || die "the operations key must differ from the audit key" 2
+fi
+
+[ "$("$BIN_ID" -u)" = 0 ] || die "run as root"
+
+# --- Build the managed authorized_keys line. ---
+marker="cretli-audit-managed:$INSTANCE_ID"
+if [ "$role_target" = 1 ]; then command_path=$AGENT_PATH; else command_path=/bin/false; fi
+if [ -n "$dest_list" ]; then
+  opts='restrict,port-forwarding'
+  for dest in $dest_list; do opts="$opts,permitopen=\"$dest\""; done
+else
+  opts='restrict'
+fi
+managed_line="$opts,from=\"$from_list\",command=\"$command_path\" $key_type $key_b64 $marker"
+
+work=$("$BIN_MKTEMP" -d /tmp/cretli-install.XXXXXXXXXX) || die "cannot create a temporary directory"
+trap '"$BIN_RM" -rf -- "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+
+"$BIN_SSHD" -T </dev/null > "$work/sshd-T" 2>/dev/null || die "sshd -T failed; fix the sshd configuration first"
+
+# --- Accounts: system user, locked password, /bin/sh for the forced command. ---
+# ensure_account NAME HOME COMMENT sets acct_uid, acct_gid and acct_home.
+ensure_account() {
+  ea_name=$1
+  if ! "$BIN_GETENT" passwd "$ea_name" > "$work/account" 2>/dev/null; then
+    "$BIN_USERADD" --system --user-group --create-home --home-dir "$2" \
+      --shell /bin/sh --comment "$3" "$ea_name" || die "useradd failed"
+    "$BIN_GETENT" passwd "$ea_name" > "$work/account" 2>/dev/null || die "the $ea_name account was not created"
+  fi
+  "$BIN_PASSWD" -l "$ea_name" >/dev/null 2>&1 || die "cannot lock the password of $ea_name"
+  acct_uid=$("$BIN_AWK" -F: 'NR == 1 { print $3 }' "$work/account")
+  acct_gid=$("$BIN_AWK" -F: 'NR == 1 { print $4 }' "$work/account")
+  acct_home=$("$BIN_AWK" -F: 'NR == 1 { print $6 }' "$work/account")
+  acct_shell=$("$BIN_AWK" -F: 'NR == 1 { print $7 }' "$work/account")
+  case "$acct_uid$acct_gid" in ''|*[!0-9]*) die "unexpected uid/gid for $ea_name";; esac
+  [ "$acct_uid" != 0 ] || die "$ea_name has uid 0; refusing"
+  [ "$acct_shell" = /bin/sh ] || die "$ea_name must use /bin/sh (forced commands need a shell); current shell: $acct_shell"
+  case "$acct_home" in /*) ;; *) die "unexpected home directory for $ea_name";; esac
+  case "$acct_home" in *[!A-Za-z0-9._/-]*|*/../*|*/..) die "unexpected home directory for $ea_name";; esac
+}
+
+# install_sudoers PATH RULE: validate the rule in a temporary file (ignored by
+# sudo: its name has a dot) and move it into place only after visudo accepts it.
+install_sudoers() {
+  is_tmp=$("$BIN_MKTEMP" "$SYSROOT/etc/sudoers.d/.cretli-agent.XXXXXX") || die "cannot create a temporary sudoers file"
+  printf '%s\n' "$2" > "$is_tmp" \
+    && "$BIN_CHOWN" root:root "$is_tmp" \
+    && "$BIN_CHMOD" 0440 "$is_tmp" \
+    || { "$BIN_RM" -f -- "$is_tmp"; die "cannot write the sudoers rule"; }
+  if ! "$BIN_VISUDO" -cf "$is_tmp" >/dev/null 2>&1; then
+    "$BIN_RM" -f -- "$is_tmp"
+    die "visudo rejected the sudoers rule; nothing was installed in /etc/sudoers.d"
+  fi
+  "$BIN_MV" -f -- "$is_tmp" "$SYSROOT$1" || { "$BIN_RM" -f -- "$is_tmp"; die "cannot install the sudoers rule"; }
+}
+
+# install_key NAME UID GID HOME MARKER KEY_B64 LINE FORBIDDEN_B64: keep exactly
+# one managed line (MARKER) in the account's authorized_keys. Any other line
+# that uses KEY_B64 or FORBIDDEN_B64 (the other Cretli key) stops the installer.
+install_key() {
+  ik_name=$1 ik_uid=$2 ik_gid=$3 ik_home=$4
+  home_dir=$SYSROOT$ik_home
+  ssh_dir=$home_dir/.ssh
+  ak_path=$ssh_dir/authorized_keys
+  [ -d "$home_dir" ] && [ ! -L "$home_dir" ] || die "home directory of $ik_name is missing or a symlink"
+  [ ! -L "$ssh_dir" ] || die "$ik_home/.ssh is a symlink; refusing"
+  if [ ! -d "$ssh_dir" ]; then "$BIN_MKDIR" -m 0700 -- "$ssh_dir" || die "cannot create $ik_home/.ssh"; fi
+  "$BIN_CHOWN" "$ik_uid:$ik_gid" "$ssh_dir" && "$BIN_CHMOD" 0700 "$ssh_dir" || die "cannot set permissions on $ik_home/.ssh"
+  [ ! -L "$ak_path" ] || die "authorized_keys of $ik_name is a symlink; refusing"
+  if [ -e "$ak_path" ] && [ ! -f "$ak_path" ]; then die "authorized_keys of $ik_name is not a regular file"; fi
+  ak_source=/dev/null
+  [ -f "$ak_path" ] && ak_source=$ak_path
+  "$BIN_AWK" -v marker="$5" -v key="$6" -v line="$7" -v other="$8" '
+    $NF == marker { if (!done) print line; done = 1; next }
+    { for (i = 1; i <= NF; i++) { if ($i == key) foreign = 1; if (other != "" && $i == other) foreign = 4 } print }
+    END { if (!done) print line; exit (foreign ? (foreign == 4 ? 4 : 3) : 0) }' "$ak_source" > "$work/authorized_keys"
+  ak_rc=$?
+  if [ "$ik_name" = "$ACCOUNT" ]; then ik_label=audit; else ik_label=operations; fi
+  [ "$ak_rc" != 3 ] || die "another authorized_keys line of $ik_name already uses the $ik_label key without the $5 marker; remove it and run the installer again"
+  [ "$ak_rc" != 4 ] || die "authorized_keys of $ik_name holds the other Cretli key; the audit and operations keys must stay separate"
+  [ "$ak_rc" = 0 ] || die "cannot read the existing authorized_keys"
+  ak_tmp=$("$BIN_MKTEMP" "$ssh_dir/.authorized_keys.XXXXXX") || die "cannot create a temporary authorized_keys"
+  "$BIN_CP" -- "$work/authorized_keys" "$ak_tmp" \
+    && "$BIN_CHOWN" "$ik_uid:$ik_gid" "$ak_tmp" \
+    && "$BIN_CHMOD" 0600 "$ak_tmp" \
+    && "$BIN_MV" -f -- "$ak_tmp" "$ak_path" \
+    || { "$BIN_RM" -f -- "$ak_tmp"; die "cannot install authorized_keys"; }
+}
+
+ensure_account "$ACCOUNT" /var/lib/cretli-audit 'Cretli read-only audit'
+audit_uid=$acct_uid audit_gid=$acct_gid audit_home=$acct_home
+
+# --- Bastion: sshd drop-in that limits the account to local forwarding. ---
+dropin=$SYSROOT$AUDIT_JUMP_PATH
+had_dropin=0
+restore_dropin() {
+  if [ "$had_dropin" = 1 ]; then
+    "$BIN_CP" -p -- "$work/dropin.old" "$dropin" 2>/dev/null
+  else
+    "$BIN_RM" -f -- "$dropin"
+  fi
+}
+if [ -n "$dest_list" ]; then
+  "$BIN_AWK" 'tolower($1) == "include" { for (i = 2; i <= NF; i++) if ($i == "/etc/ssh/sshd_config.d/*.conf" || $i == "sshd_config.d/*.conf") f = 1 } END { exit !f }' \
+    "$SYSROOT/etc/ssh/sshd_config" 2>/dev/null \
+    || die "/etc/ssh/sshd_config does not include /etc/ssh/sshd_config.d/*.conf; add 'Include /etc/ssh/sshd_config.d/*.conf' at the top and run the installer again"
+  chain_safe /etc/ssh/sshd_config.d || die "/etc/ssh/sshd_config.d or a parent is not root-owned or is writable by others"
+  [ ! -L "$dropin" ] || die "$AUDIT_JUMP_PATH is a symlink; refusing"
+  printf '%s\n' "$AUDIT_JUMP_CONF" > "$work/dropin.new"
+  dropin_changed=1
+  if [ -e "$dropin" ]; then
+    had_dropin=1
+    "$BIN_CP" -p -- "$dropin" "$work/dropin.old" || die "cannot back up $AUDIT_JUMP_PATH"
+    "$BIN_CMP" -s -- "$work/dropin.new" "$dropin" && dropin_changed=0
+  fi
+  if [ "$dropin_changed" = 1 ]; then
+    dropin_tmp=$("$BIN_MKTEMP" "$SYSROOT/etc/ssh/sshd_config.d/.50-cretli-audit.XXXXXX") || die "cannot create a temporary drop-in"
+    "$BIN_CP" -- "$work/dropin.new" "$dropin_tmp" \
+      && "$BIN_CHOWN" root:root "$dropin_tmp" \
+      && "$BIN_CHMOD" 0644 "$dropin_tmp" \
+      && "$BIN_MV" -f -- "$dropin_tmp" "$dropin" \
+      || { "$BIN_RM" -f -- "$dropin_tmp"; die "cannot write $AUDIT_JUMP_PATH"; }
+  fi
+  if ! "$BIN_SSHD" -t </dev/null >/dev/null 2>&1; then
+    [ "$dropin_changed" = 1 ] && restore_dropin
+    die "sshd -t rejected the configuration; the previous drop-in state was restored and sshd was not reloaded"
+  fi
+  verify_addr=${from_list%%,*}
+  verify_addr=${verify_addr%%/*}
+  if ! "$BIN_SSHD" -T -C "user=$ACCOUNT,host=cretli-verify,addr=$verify_addr" </dev/null > "$work/sshd-C" 2>/dev/null \
+    || ! "$BIN_AWK" '
+      $1 == "allowtcpforwarding" && $2 == "local" { a = 1 }
+      $1 == "permitlisten" && $2 == "none" { b = 1 }
+      $1 == "allowstreamlocalforwarding" && $2 == "no" { c = 1 }
+      END { exit !(a && b && c) }' "$work/sshd-C"; then
+    [ "$dropin_changed" = 1 ] && restore_dropin
+    die "sshd -T -C for $ACCOUNT does not show allowtcpforwarding local, permitlisten none and allowstreamlocalforwarding no (an earlier file may override them); the previous state was restored and sshd was not reloaded"
+  fi
+  if [ "$dropin_changed" = 1 ]; then
+    "$BIN_SYSTEMCTL" try-reload-or-restart ssh.service </dev/null || die "sshd reload failed; check 'systemctl status ssh'"
+  fi
+fi
+
+# --- Target: agent, root helper and the single sudoers rule. ---
+if [ "$role_target" = 1 ]; then
+  case "$0" in */*) src_dir=${0%/*};; *) src_dir=.;; esac
+  [ -f "$src_dir/cretli-agent" ] && [ -f "$src_dir/root-helper" ] || die "cretli-agent and root-helper must be next to the installer"
+  if [ "$with_ops" = 1 ]; then
+    for ops_file in cretli-ops ops-helper ops-exec apt-ops-main.conf.in; do
+      [ -f "$src_dir/$ops_file" ] || die "$ops_file must be next to the installer"
+    done
+  fi
+  "$BIN_MKDIR" -p "$SYSROOT/usr/local/bin" "$SYSROOT$HELPER_DIR" "$SYSROOT/etc/cretli-agent" "$SYSROOT/etc/sudoers.d" \
+    || die "cannot create directories"
+  "$BIN_CHOWN" root:root "$SYSROOT$HELPER_DIR" "$SYSROOT/etc/cretli-agent" \
+    && "$BIN_CHMOD" 0755 "$SYSROOT$HELPER_DIR" "$SYSROOT/etc/cretli-agent" \
+    || die "cannot set directory ownership"
+  for safe_path in "$HELPER_DIR" /usr/local/bin /etc/cretli-agent /etc/sudoers.d; do
+    chain_safe "$safe_path" || die "$safe_path or a parent is not root-owned or is writable by others"
+  done
+  "$BIN_INSTALL" -o root -g root -m 0755 "$src_dir/cretli-agent" "$SYSROOT$AGENT_PATH" || die "cannot install cretli-agent"
+  "$BIN_INSTALL" -o root -g root -m 0755 "$src_dir/root-helper" "$SYSROOT$HELPER_PATH" || die "cannot install root-helper"
+  chain_safe "$HELPER_PATH" && chain_safe "$AGENT_PATH" || die "installed files are not root-owned"
+  if [ ! -e "$SYSROOT/etc/cretli-agent/log-units" ]; then
+    "$BIN_INSTALL" -o root -g root -m 0644 /dev/null "$SYSROOT/etc/cretli-agent/log-units" || die "cannot create log-units"
+  fi
+  install_sudoers "$SUDOERS_PATH" "$ACCOUNT ALL=(root) NOPASSWD: $HELPER_PATH"
+fi
+
+# --- Operations (--with-ops): account, wrapper, helper, sudoers, APT files. ---
+if [ "$with_ops" = 1 ]; then
+  ensure_account "$OPS_ACCOUNT" "$OPS_HOME" 'Cretli operations'
+  ops_uid=$acct_uid ops_gid=$acct_gid ops_home=$acct_home
+  "$BIN_MKDIR" -p "$SYSROOT/var/lib/cretli-agent/ops" || die "cannot create /var/lib/cretli-agent/ops"
+  "$BIN_CHOWN" root:root "$SYSROOT/var/lib/cretli-agent" "$SYSROOT/var/lib/cretli-agent/ops" \
+    && "$BIN_CHMOD" 0755 "$SYSROOT/var/lib/cretli-agent" \
+    && "$BIN_CHMOD" 0700 "$SYSROOT/var/lib/cretli-agent/ops" \
+    || die "cannot set ownership of /var/lib/cretli-agent"
+  chain_safe /var/lib/cretli-agent/ops || die "/var/lib/cretli-agent/ops or a parent is not root-owned or is writable by others"
+  "$BIN_INSTALL" -o root -g root -m 0755 "$src_dir/cretli-ops" "$SYSROOT$OPS_WRAPPER_PATH" || die "cannot install cretli-ops"
+  "$BIN_INSTALL" -o root -g root -m 0755 "$src_dir/ops-helper" "$SYSROOT$OPS_HELPER_PATH" || die "cannot install ops-helper"
+  "$BIN_INSTALL" -o root -g root -m 0755 "$src_dir/ops-exec" "$SYSROOT$OPS_EXEC_PATH" || die "cannot install ops-exec"
+  "$BIN_INSTALL" -o root -g root -m 0644 "$src_dir/apt-ops-main.conf.in" "$SYSROOT$APT_OPS_TEMPLATE_PATH" || die "cannot install the APT template"
+  printf '%s\n' "$APT_OPS_CONF" > "$work/apt-ops.conf" || die "cannot write apt-ops.conf"
+  "$BIN_INSTALL" -o root -g root -m 0644 "$work/apt-ops.conf" "$SYSROOT$APT_OPS_CONF_PATH" || die "cannot install apt-ops.conf"
+  if [ ! -e "$SYSROOT/etc/cretli-agent/restart-units" ]; then
+    "$BIN_INSTALL" -o root -g root -m 0644 /dev/null "$SYSROOT/etc/cretli-agent/restart-units" || die "cannot create restart-units"
+  fi
+  for safe_path in "$OPS_WRAPPER_PATH" "$OPS_HELPER_PATH" "$OPS_EXEC_PATH" "$APT_OPS_CONF_PATH" "$APT_OPS_TEMPLATE_PATH" /etc/cretli-agent/restart-units; do
+    chain_safe "$safe_path" || die "$safe_path or a parent is not root-owned or is writable by others"
+  done
+  install_sudoers "$OPS_SUDOERS_PATH" "$OPS_ACCOUNT ALL=(root) NOPASSWD: $OPS_HELPER_PATH"
+fi
+
+# --- authorized_keys: exactly one managed line per account and instance. ---
+install_key "$ACCOUNT" "$audit_uid" "$audit_gid" "$audit_home" "$marker" "$key_b64" "$managed_line" "$ops_b64"
+if [ "$with_ops" = 1 ]; then
+  ops_line="restrict,from=\"$from_list\",command=\"$OPS_WRAPPER_PATH\" $ops_type $ops_b64 cretli-ops-managed:$INSTANCE_ID"
+  install_key "$OPS_ACCOUNT" "$ops_uid" "$ops_gid" "$ops_home" "cretli-ops-managed:$INSTANCE_ID" "$ops_b64" "$ops_line" "$key_b64"
+fi
+
+# --- Hints. ---
+if "$BIN_AWK" '$1 == "allowusers" || $1 == "allowgroups" { f = 1 } END { exit !f }' "$work/sshd-T"; then
+  printf '%s\n' "note: sshd has AllowUsers/AllowGroups set; add $ACCOUNT (or its group) there, otherwise the audit key cannot log in." >&2
+  [ "$with_ops" = 0 ] || printf '%s\n' "note: add $OPS_ACCOUNT there as well, otherwise the operations key cannot log in." >&2
+fi
+printf '%s\n' "Installed Cretli audit access for $ACCOUNT (target: $role_target, bastion destinations: ${dest_list:-none}, operations: $with_ops)."

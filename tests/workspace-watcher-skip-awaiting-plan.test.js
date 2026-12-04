@@ -137,12 +137,20 @@ test('plan gate inputs, predicate and guardrail agree on every branch', () => {
     assert.equal(guard.kind, row.kind, `${row.name}: kind`);
     if (row.reason) assert.equal(guard.reason, row.reason, `${row.name}: reason`);
   }
-  const rereview = evaluateWorkspaceWatcherGuardrails({
-    watcher: { ...base, ...standing('t') }, pickedTodo: leaf('t', { plan: { markdown: '# d' } }), items: [leaf('t', { plan: { markdown: '# d' } })], now: NOW,
+  const rereviewInput = {
+    watcher: { ...base, ...standing('t') }, now: NOW,
     planReviewResolver: () => ({ state: 'stale', stateReason: 'plan_edited_after_review' }),
-  });
+  };
+  const sensitiveTodo = leaf('t', { plan: { markdown: '# d' }, track: 'sensitive' });
+  const rereview = evaluateWorkspaceWatcherGuardrails({ ...rereviewInput, pickedTodo: sensitiveTodo, items: [sensitiveTodo] });
   assert.equal(rereview.reason, 'plan_rereview');
   assert.equal(rereview.allowed, true);
+  const standardTodo = leaf('t', { plan: { markdown: '# d' } });
+  const noRereview = evaluateWorkspaceWatcherGuardrails({ ...rereviewInput, pickedTodo: standardTodo, items: [standardTodo] });
+  assert.equal(noRereview.kind, 'wait_plan_approval');
+  assert.equal(noRereview.reason, 'awaiting_plan_approval');
+  assert.equal(noRereview.allowed, false);
+  assert.equal(noRereview.planRereview, undefined);
   // planApprovalScope 'root': the standing request is looked up by the root id.
   const root = { id: 'root-1', status: 'doing', body: '## plan', plan: { markdown: '# p' } };
   const child = leaf('c1', { parentId: 'root-1' });

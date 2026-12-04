@@ -525,6 +525,25 @@ runCase('idempotency: stores a compact digest, replays legacy raw signatures, re
   assert.throws(() => addTodo(dataDir, project, { title: 'Brand new' }), (e) => e.code === 'LIMIT');
 });
 
+runCase('persistence keeps the defensive plan cut but warns about it', () => {
+  const dataDir = path.join(tmpRoot, 'plancut');
+  mkdirSync(dataDir, { recursive: true });
+  const project = path.join(tmpRoot, 'plancutproj');
+  mkdirSync(project, { recursive: true });
+  addTodo(dataDir, project, { title: 'Plan cut' });
+  const id = loadTodosData(dataDir, project).items[0].id;
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => { warnings.push(args.join(' ')); };
+  try {
+    updateTodo(dataDir, project, id, { plan: { markdown: 'w'.repeat(32050) } });
+  } finally {
+    console.warn = originalWarn;
+  }
+  assert.equal(loadTodosData(dataDir, project).items[0].plan.markdown.length, 32000);
+  assert.ok(warnings.some((line) => /plan\.markdown truncated from 32050 to 32000/.test(line)), warnings.join('\n'));
+});
+
 runCase('plan approval resets when markdown changes', () => {
   const dataDir = path.join(tmpRoot, 'planreset');
   mkdirSync(dataDir, { recursive: true });

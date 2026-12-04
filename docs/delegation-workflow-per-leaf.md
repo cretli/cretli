@@ -718,6 +718,33 @@ If the run is still active without fresh evidence after those waits, report
 "no confirmation yet". An older result is not evidence for the timed-out call.
 Pass pagination `cursor` values only by copying the previous `next_cursor`.
 
+## Verify: isolated retry and test quarantine
+
+Tests that fail only under parallel load are not a regression of the leaf.
+Two mechanisms keep them from blocking a host verify (`lib/test-quarantine.js`,
+`lib/job-queue/verify-runner.js`, `lib/review-verify-baseline.js`):
+
+- **Isolated retry.** A non-quarantined id that fails in the main pool gets
+  exactly one fresh, isolated retry after the pool (the queued runner marks the
+  row `retried` / `retryOk`; on the raw fallback runner the classification
+  reruns it once, only while the verify budget lasts). PASS on the retry makes
+  it a flaky failure with source `retry` (`flakyFailures` plus
+  `flakyRetryIds`), never a new failure. FAIL on the retry continues to the
+  baseline classification as before. Only failures are retried, only once.
+- **Quarantine.** Ids on the workspace Watcher policy list
+  `testQuarantine` (`docs/workspace-watcher.md`) are kept out of the main pool
+  and run afterwards one at a time with `retry=1`. Their final outcome lands in
+  `quarantined: [{ id, ok, attempts }]` and never in `newFailures`, so a
+  quarantined FAIL does not fail the verify. An entry past its `expiresAt` is
+  ignored (the test is treated normally) and its id is reported in
+  `quarantineExpired`.
+
+`delegation_show` and the compact `delegation_list` row report, next to the
+existing `flaky_failure_ids`: `flaky_retry_ids` (the `source: retry` subset),
+`quarantined_ids`, `quarantined_failed_ids` and `quarantine_expired_ids`. The
+`delegation_show` text adds a `verify_flakes:` line when any of them is set.
+The automatic verify handoff still sends only `newFailures` back.
+
 ## Review findings ledger
 
 Code reviews also feed a durable, server-side findings ledger keyed by
@@ -730,6 +757,22 @@ resolved PASS round (`onReviewRoundResolved`), independent of
 orchestrator rejections and is included in the patch idempotency fingerprint.
 See `docs/review-lessons.md` for keys, outcomes and the
 `CRETLI_REVIEW_FINDINGS_BLOCK` flag.
+
+### Unverified findings from a no-verdict review
+
+A code review that ends as `[adapter_no_verdict]` (substantive body, no VERDICT
+line) is still infra for rounds and metrics, but its parsed open findings
+(`parseReviewFindings`; FIXED / OUT_OF_SCOPE / FOLLOW_UP entries dropped) are
+merged by the server finish hook into `openFindingsText` under an
+`[unverified finding <hash>]` marker (`countReview: false`: no verdict, no
+`consecutiveSameFail`, no `same_findings`, no review event). The row records
+`unverifiedFindingsAt`. The next review prompt renders them in the regression
+gate under `[UNVERIFIED PRIOR FINDINGS (previous reviewer gave no verdict)]`
+and the reviewer must confirm or refute each one. A parent `workflow_update`
+PASS clears only verified findings; the unverified ones are cleared by the
+finish hook when a PASS comes from a review queued at or after
+`unverifiedFindingsAt`, i.e. one whose prompt carried them. A degraded report
+or a no-verdict report without parseable findings changes nothing.
 
 ## Review lessons prompt blocks
 
@@ -751,7 +794,9 @@ stored on the delegation record as `injectedLessonIds`.
 `rawOk`, `implementDelegationId`) plus `new_failure_count`,
 `preexisting_failure_count`, `flaky_failure_count`, the corresponding
 `new_failure_ids` / `preexisting_failure_ids` / `flaky_failure_ids` (first 10,
-each capped at 240 characters), `baseline_source` and `detail_available: true`, but never
+each capped at 240 characters), the quarantine fields `quarantined_ids` /
+`quarantined_failed_ids` / `flaky_retry_ids` / `quarantine_expired_ids` (same
+caps), `baseline_source` and `detail_available: true`, but never
 `outputTail`, per-test `results` or `dataDir`. Rows also carry
 `verify_recorded`, `verify_pending`, `report_length` and
 `report_full_via: "delegation_show"`; `report_preview` stays a 240-char preview

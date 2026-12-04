@@ -15,12 +15,14 @@ import { escapeHtml } from '../chat/chatHtmlUtils.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 import { parseExplicitSdkMode } from '../../../lib/sdk/sdk-mode.ts';
 import { createBrowserWsClient } from './browserWsClient.js';
+import { createBrowserGestureController } from './browserGesture.js';
 import { errorText, externalHolderText } from './browserErrors.js';
 import { newSessionBody, renderExternalWarning, sessionModeBadgeHtml, syncNewSessionModeSelect } from './browserSessionModes.js';
 import {
   DESKTOP_VIEWPORT, FRAME_RATE_LIMIT_RETRY_MAX, FRAME_RATE_LIMIT_RETRY_MS, FRAME_REFRESH_THROTTLE_MS, GESTURE_TAP_SLOP_PX,
   LIVE_FRAME_INTERVAL_MS, LIVE_PULL_INTERVAL_MS, PHONE_VIEWPORT, PULL_LIMIT, PULL_RENDER_MAX, SCROLL_INPUT_MIN_INTERVAL_MS, TYPE_TEXT_MAX,
 } from './browserPanelTuning.js';
+import { crConfirm } from '../../lib/crDialogs.js';
 
 const API_BASE = '/api/browser';
 
@@ -46,8 +48,6 @@ const state = {
   mobileViewport: true,
   busy: false,
   initDone: false,
-  /** @type {{ button: string, id: number, startX: number, startY: number, lastX: number, lastY: number, moved: boolean, dx: number, dy: number, raf: any } | null} */
-  gesture: null,
   /** @type {any} */
   frameRefreshTimer: null,
   /** @type {any} */
@@ -62,6 +62,14 @@ let liveView = null;
 
 /** @type {((path: string, init: Record<string, unknown>) => Promise<Record<string, any>>) | null} */
 let testApiImpl = null;
+
+const frameGesture = createBrowserGestureController({
+  getPoint: framePointFromEvent,
+  getScale: previewToPageScale,
+  enqueueScroll: enqueueScrollInput,
+  sendTap: (point, button) => void sendTapOrClick(point, currentPreview(), button),
+  tapSlopPx: GESTURE_TAP_SLOP_PX,
+});
 
 /** Client-side scroll coalescing so wheel + gesture paths respect the input rate cap. */
 const scrollInputCoalesce = {
@@ -617,7 +625,7 @@ export async function createSession() {
 async function releaseExternalSession() {
   if (state.busy) return;
   const holderText = externalHolderText(String(state.external?.holder || ''));
-  if (!window.confirm(t('browser.externalReleaseConfirm', { holder: holderText }))) return;
+  if (!(await crConfirm(t('browser.externalReleaseConfirm', { holder: holderText }), { danger: true }))) return;
   state.busy = true;
   try {
     await api('/external/release', { method: 'POST' });
@@ -639,7 +647,7 @@ async function closeSession() {
   // there is no undo, so the button asks first. The id is quoted so a user with
   // several sessions can tell which one the panel is about to kill.
   const sessionId = state.sessionId;
-  if (!window.confirm(t('browser.closeSessionConfirm', { id: sessionId.slice(0, 8) }))) return;
+  if (!(await crConfirm(t('browser.closeSessionConfirm', { id: sessionId.slice(0, 8) }), { danger: true }))) return;
   state.busy = true;
   try {
     resetScrollInputCoalesce();
@@ -914,88 +922,6 @@ function framePointFromEvent(event) {
   const rect = img.getBoundingClientRect();
   if (!rect.width || !rect.height) return null;
   return { x: event.clientX - rect.left, y: event.clientY - rect.top };
-}
-
-/**
- * Pointer gesture on the frame: a drag scrolls the page, a tap clicks it.
- * Pointer Events cover mouse, touch and pen with one path, so the old
- * `click`-only handler is replaced by this.
- * @param {PointerEvent} event
- */
-function onFramePointerDown(event) {
-  if (event.pointerType === 'mouse' && event.button !== 0 && event.button !== 2) return;
-  const point = framePointFromEvent(event);
-  if (!point) return;
-  const button = event.pointerType === 'mouse' && event.button === 2 ? 'right' : 'left';
-  state.gesture = { button, id: event.pointerId, startX: point.x, startY: point.y, lastX: point.x, lastY: point.y, moved: false, dx: 0, dy: 0, raf: null };
-  try { /** @type {any} */ (event.target).setPointerCapture(event.pointerId); } catch { /* capture is best-effort */ }
-  event.preventDefault();
-}
-
-/**
- * @param {PointerEvent} event
- */
-function onFramePointerMove(event) {
-  const g = state.gesture;
-  if (!g || event.pointerId !== g.id) return;
-  const point = framePointFromEvent(event);
-  if (!point) return;
-  const dx = point.x - g.lastX;
-  const dy = point.y - g.lastY;
-  g.lastX = point.x;
-  g.lastY = point.y;
-  if (g.button === 'right') return;
-  if (!g.moved && Math.hypot(point.x - g.startX, point.y - g.startY) > GESTURE_TAP_SLOP_PX) {
-    g.moved = true;
-  }
-  if (g.moved) {
-    g.dx += dx;
-    g.dy += dy;
-    if (g.raf == null) {
-      g.raf = requestAnimationFrame(() => flushGestureScroll());
-    }
-    event.preventDefault();
-  }
-}
-
-/** Flushes the accumulated drag delta as one scroll input (rAF-coalesced). */
-function flushGestureScroll() {
-  const g = state.gesture;
-  if (!g) return;
-  g.raf = null;
-  if (g.dx === 0 && g.dy === 0) return;
-  const dx = g.dx;
-  const dy = g.dy;
-  g.dx = 0;
-  g.dy = 0;
-  const scale = previewToPageScale();
-  // Drag down (dy > 0) should scroll the page up, so negate the delta.
-  void enqueueScrollInput(-dx * scale, -dy * scale, { x: g.lastX, y: g.lastY });
-}
-
-/**
- * @param {PointerEvent} event
- */
-function onFramePointerUp(event) {
-  const g = state.gesture;
-  if (!g || event.pointerId !== g.id) return;
-  state.gesture = null;
-  try { /** @type {any} */ (event.target).releasePointerCapture?.(event.pointerId); } catch { /* best-effort */ }
-  event.preventDefault();
-  if (g.raf != null) {
-    cancelAnimationFrame(g.raf);
-    g.raf = null;
-  }
-  if (g.button === 'right') {
-    // Right button never scrolls: forward it as a right click at the press point.
-    void sendTapOrClick({ x: g.startX, y: g.startY }, currentPreview(), 'right');
-    return;
-  }
-  if (g.moved) {
-    flushGestureScroll();
-    return;
-  }
-  void sendTapOrClick({ x: g.startX, y: g.startY }, currentPreview());
 }
 
 /**
@@ -1320,10 +1246,10 @@ export function initBrowserPanel(deps = {}) {
   document.getElementById('browser-reload-btn')?.addEventListener('click', () => void historyAction('reload'));
 
   const frameEl = document.getElementById('browser-frame');
-  frameEl?.addEventListener('pointerdown', (event) => onFramePointerDown(event));
-  frameEl?.addEventListener('pointermove', (event) => onFramePointerMove(event));
-  frameEl?.addEventListener('pointerup', (event) => onFramePointerUp(event));
-  frameEl?.addEventListener('pointercancel', (event) => onFramePointerUp(event));
+  frameEl?.addEventListener('pointerdown', frameGesture.down);
+  frameEl?.addEventListener('pointermove', frameGesture.move);
+  frameEl?.addEventListener('pointerup', frameGesture.up); frameEl?.addEventListener('pointercancel', frameGesture.cancel);
+  frameEl?.addEventListener('lostpointercapture', frameGesture.cancel);
   frameEl?.addEventListener('wheel', (event) => onFrameWheel(event), { passive: false });
   frameEl?.addEventListener('contextmenu', (event) => {
     // A long-press or right click on the preview would otherwise pop the host

@@ -366,6 +366,8 @@ test('MCP integrate_next drives the batch and is scoped to the caller workspace'
     batch: { batchId: created.batch.id, entryId: entry.entryId, attempt: entry.attempt, epoch: created.batch.epoch, token: created.secret },
   });
   assert.equal(report.isError, false, report.content[0].text);
+  // The report returns the current revision so the next CAS update does not conflict.
+  assert.match(String(report.structuredContent.updated_at || ''), /^\d{4}-\d{2}-\d{2}T/);
   await agentConfirm(world, world.todos[0].id);
   const done = await handlers.integrate_next({ ...capability, entry_id: entry.entryId, attempt: entry.attempt, outcome: 'merged', summary: 'ok' });
   assert.equal(done.isError, false, done.content[0].text);

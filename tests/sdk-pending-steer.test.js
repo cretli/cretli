@@ -3,9 +3,11 @@ import test from 'node:test';
 import {
   canSteerSdkChat,
   consumePendingSdkSteer,
+  hasPendingQueueSdkSteer,
   rememberPendingSdkSteer,
   settleDeliveredSdkSteer,
   settleRefusedSdkSteer,
+  settleRemoteDeliveredSdkSteer,
 } from '../app_front/features/chat/services/sdkPendingSteer.js';
 import { handleQueueControlMessage } from '../lib/agent-harness/queue-controls.ts';
 
@@ -109,4 +111,36 @@ test('queueSteer without a running turn keeps the prompt queued and reports a st
   assert.equal(sent[0]?.type, 'sdkSteerError');
   assert.equal(sent[0]?.code, 'steer_no_active_run');
   assert.equal(sent[0]?.text, 'wait');
+});
+
+test('a steer delivered from another device promotes the queued block this view still shows', () => {
+  const chat = fakeChat();
+  const queued = new Set(['from laptop']);
+  chat._sdkRichView.hasQueuedPrompt = (text) => queued.has(String(text).trim());
+  chat._sdkRichView.promoteQueuedPrompt = (text) => {
+    queued.delete(text);
+    chat.promoted.push(text);
+  };
+
+  // No pending entry on this device: the local path does nothing.
+  assert.equal(settleDeliveredSdkSteer(chat, 'from laptop'), false);
+  assert.equal(settleRemoteDeliveredSdkSteer(chat, ' from laptop '), true);
+  assert.deepEqual(chat.promoted, ['from laptop']);
+  // The later ack (or a repeated event) finds nothing queued and changes nothing.
+  assert.equal(settleRemoteDeliveredSdkSteer(chat, 'from laptop'), false);
+  assert.equal(settleRemoteDeliveredSdkSteer(chat, 'unrelated'), false);
+  assert.deepEqual(chat.promoted, ['from laptop']);
+});
+
+test('a queue steer awaiting its ack blocks a duplicate send for the same text', () => {
+  const chat = fakeChat();
+  assert.equal(hasPendingQueueSdkSteer(chat, 'fix it'), false);
+  rememberPendingSdkSteer(chat, 'fix it', 'direct');
+  assert.equal(hasPendingQueueSdkSteer(chat, 'fix it'), false, 'a direct steer is not a queue steer');
+  rememberPendingSdkSteer(chat, ' fix it ', 'queue');
+  assert.equal(hasPendingQueueSdkSteer(chat, 'fix it'), true);
+  assert.equal(hasPendingQueueSdkSteer(chat, 'other'), false);
+  consumePendingSdkSteer(chat, 'fix it');
+  consumePendingSdkSteer(chat, 'fix it');
+  assert.equal(hasPendingQueueSdkSteer(chat, 'fix it'), false, 'settled steer frees the text');
 });

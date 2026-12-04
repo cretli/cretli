@@ -1,0 +1,9 @@
+{"operationId":"44444444-4444-4444-b444-444444444444",
+"instanceId":"inst-2",
+"verb":"security-upgrade",
+"arg":"",
+"state":"running",
+"reason":"",
+"startedAt":"2026-11-28T11:00:00Z",
+"finishedAt":"",
+"result":null}

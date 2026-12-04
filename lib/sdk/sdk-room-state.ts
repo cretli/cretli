@@ -64,6 +64,7 @@ export function buildSdkRoomStatePayload(
     type: 'sdkRoomState',
     eventStreamId,
     busy: !!room?.busy,
+    retry: room?._sdkCapacityRetry || null,
     hasCurrentRun: !!room?.currentRun,
     runId: currentRunId || lastRunId || null,
     lastRunId: lastRunId || null,

@@ -173,3 +173,62 @@ export function healLegacyShowSendFieldPreference() {
   if (readLocalStorageSafe(SHOW_SEND_FIELD_KEY, '') !== 'false') return;
   writeLocalStorageSafe(SHOW_SEND_FIELD_KEY, 'true', 'healLegacyShowSendFieldPreference');
 }
+
+/** How a settled chat widget card (consent answered or expired) stays in the history. */
+export const CHAT_WIDGET_RESOLVED_STYLE_KEY = 'cretli-chat-widget-resolved-style';
+/** `'0'` hides the "N pending actions" shortcut above the send bar; anything else shows it. */
+export const CHAT_WIDGET_PENDING_BAR_KEY = 'cretli-chat-widget-pending-bar';
+/** How chat widgets handle todos/decisions from another registered workspace: `allow` | `ask` | `block`. */
+export const CHAT_WIDGET_CROSS_WORKSPACE_KEY = 'cretli-chat-widget-cross-workspace';
+/** Window event raised after a chat widget preference changed (cards and the bar re-render). */
+export const CHAT_WIDGET_PREFS_EVENT = 'cretli:chat-widget-prefs-changed';
+export const CHAT_WIDGET_RESOLVED_STYLES = Object.freeze(['compact', 'expanded']);
+export const CHAT_WIDGET_CROSS_WORKSPACE_MODES = Object.freeze(['allow', 'ask', 'block']);
+
+function notifyChatWidgetPrefsChanged() {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') return;
+  window.dispatchEvent(new CustomEvent(CHAT_WIDGET_PREFS_EVENT));
+}
+
+/** @returns {'compact' | 'expanded'} */
+export function getChatWidgetResolvedStyle() {
+  const value = readLocalStorageSafe(CHAT_WIDGET_RESOLVED_STYLE_KEY, 'compact');
+  return value === 'expanded' ? 'expanded' : 'compact';
+}
+
+/** @param {unknown} style compact | expanded; anything else stores `compact` */
+export function setChatWidgetResolvedStyle(style) {
+  writeLocalStorageSafe(CHAT_WIDGET_RESOLVED_STYLE_KEY, style === 'expanded' ? 'expanded' : 'compact', 'setChatWidgetResolvedStyle');
+  notifyChatWidgetPrefsChanged();
+}
+
+export function getChatWidgetPendingBarEnabled() {
+  return readLocalStorageSafe(CHAT_WIDGET_PENDING_BAR_KEY, '1') !== '0';
+}
+
+/** @param {boolean} value */
+export function setChatWidgetPendingBarEnabled(value) {
+  writeLocalStorageSafe(CHAT_WIDGET_PENDING_BAR_KEY, value ? '1' : '0', 'setChatWidgetPendingBarEnabled');
+  notifyChatWidgetPrefsChanged();
+}
+
+/**
+ * @param {unknown} mode
+ * @returns {'allow' | 'ask' | 'block'}
+ */
+export function normalizeChatWidgetCrossWorkspaceMode(mode) {
+  const value = typeof mode === 'string' ? mode.trim().toLowerCase() : '';
+  if (value === 'ask' || value === 'block') return value;
+  return 'allow';
+}
+
+/** @returns {'allow' | 'ask' | 'block'} */
+export function getChatWidgetCrossWorkspaceMode() {
+  return normalizeChatWidgetCrossWorkspaceMode(readLocalStorageSafe(CHAT_WIDGET_CROSS_WORKSPACE_KEY, 'allow'));
+}
+
+/** @param {unknown} mode allow | ask | block; anything else stores `allow` */
+export function setChatWidgetCrossWorkspaceMode(mode) {
+  writeLocalStorageSafe(CHAT_WIDGET_CROSS_WORKSPACE_KEY, normalizeChatWidgetCrossWorkspaceMode(mode), 'setChatWidgetCrossWorkspaceMode');
+  notifyChatWidgetPrefsChanged();
+}

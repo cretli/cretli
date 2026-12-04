@@ -520,10 +520,10 @@ test('new-session mode select sends browserMode only when picked; fallback is a 
 
 test('Browser mode markup and i18n keys exist in both locales', () => {
   const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-  assert.match(html, /id="browser-default-mode"/);
-  for (const v of ['builtin', 'external', 'auto']) assert.match(html, new RegExp(`<option value="${v}"`));
+  assert.match(html, /<cr-bar-select[^>]+id="browser-default-mode"/);
   assert.match(html, /id="browser-new-session-mode"/);
   const settings = readFileSync(new URL('../app_front/app/appShell/browserStorageTools.js', import.meta.url), 'utf8');
+  for (const v of ['builtin', 'external', 'auto']) assert.match(settings, new RegExp(`value:\\s*'${v}'`));
   assert.match(settings, /body\.defaultMode = defaultMode\.value/);
   for (const lang of ['en', 'pl']) {
     const src = readFileSync(new URL(`../app_front/i18n/${lang}.js`, import.meta.url), 'utf8');

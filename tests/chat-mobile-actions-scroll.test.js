@@ -105,3 +105,69 @@ test('a touch drag 30–60px above the bottom scrolls content before revealing a
     assert.ok(sample.after.prevented.length > 0 && sample.after.prevented.every((prevented) => !prevented), JSON.stringify(sample));
   }
 });
+
+test('quick replies insert literal text into the draft and follow the saved configuration', { timeout: 180_000 }, async () => {
+  const { result, pageErrors } = await runRichViewScenario(async ({ viewUrl }) => {
+    const { mountChatMobileOverscrollActions } = await import(new URL('../features/chat/views/chatMobileActions.js', viewUrl));
+    const { setChatQuickRepliesSettings } = await import(new URL('../features/chat/chatQuickReplies.js', viewUrl));
+    const pane = document.createElement('div');
+    const wrap = document.createElement('div');
+    const container = document.createElement('div');
+    const input = document.createElement('textarea');
+    document.body.append(pane);
+    pane.append(wrap, input);
+    wrap.append(container);
+    let inputs = 0;
+    let submits = 0;
+    input.addEventListener('input', () => { inputs++; });
+    pane._sendBar = { input, focusInput: () => input.focus(), submit: () => { submits++; } };
+    setChatQuickRepliesSettings({ enabled: true, replies: ['<b>Literal reply</b>', 'Continue'] });
+    mountChatMobileOverscrollActions({ chat: { id: 'quick-reply-chat' }, pane, container, viewportWrap: wrap });
+    const row = wrap.querySelector('.chat-mobile-quick-replies');
+    const labels = [...row.children].map((button) => button.textContent);
+    const noMarkup = row.querySelector('b') === null;
+    input.value = 'Existing draft';
+    row.firstElementChild.click();
+    const inserted = { value: input.value, inputs, submits, focused: document.activeElement === input };
+    input.readOnly = true;
+    row.lastElementChild.click();
+    const readOnlyValue = input.value;
+    const refresh = () => wrap.dispatchEvent(new TouchEvent('touchstart', { changedTouches: [] }));
+    setChatQuickRepliesSettings({ enabled: false, replies: ['Continue'] });
+    refresh();
+    const disabledHidden = row.hidden && row.children.length === 0;
+    setChatQuickRepliesSettings({ enabled: true, replies: [] });
+    refresh();
+    const emptyHidden = row.hidden;
+    setChatQuickRepliesSettings({ enabled: true, replies: ['New saved reply'] });
+    refresh();
+    const refreshed = row.textContent;
+    input.readOnly = false;
+    input.value = 'Draft';
+    input.blur();
+    setChatQuickRepliesSettings({ enabled: true, sendImmediately: true, replies: ['New saved reply'] });
+    row.firstElementChild.click();
+    const immediate = { value: input.value, submits, focused: document.activeElement === input };
+    input.readOnly = true;
+    row.firstElementChild.click();
+    return { labels, noMarkup, inserted, readOnlyValue, disabledHidden, emptyHidden, refreshed, immediate, readOnlySubmits: submits };
+  }, {
+    viewport: { width: 390, height: 844 }, hasTouch: true,
+    beforeScenario: async (page) => {
+      await page.route('**/features/chat/services/chatDeleteArchive.js', (route) => route.fulfill({
+        contentType: 'text/javascript',
+        body: 'export const requestArchiveChatConfirmed = () => {}; export const requestDeleteChat = () => {}; export const requestRestoreChat = () => {};',
+      }));
+    },
+  });
+  assert.deepEqual(pageErrors, []);
+  assert.deepEqual(result.labels, ['<b>Literal reply</b>', 'Continue']);
+  assert.equal(result.noMarkup, true);
+  assert.deepEqual(result.inserted, { value: 'Existing draft <b>Literal reply</b>', inputs: 1, submits: 0, focused: true });
+  assert.equal(result.readOnlyValue, result.inserted.value);
+  assert.equal(result.disabledHidden, true);
+  assert.equal(result.emptyHidden, true);
+  assert.equal(result.refreshed, 'New saved reply');
+  assert.deepEqual(result.immediate, { value: 'Draft New saved reply', submits: 1, focused: false });
+  assert.equal(result.readOnlySubmits, 1);
+});

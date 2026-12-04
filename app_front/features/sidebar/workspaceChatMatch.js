@@ -9,7 +9,27 @@
  */
 export function normalizeWorkspacePath(pathValue) {
   if (typeof pathValue !== 'string') return '';
+  // Stored paths are almost always normalized already; skip the regex passes
+  // then (this runs per chat on every sidebar / model-label pass).
+  if (pathValue.charCodeAt(pathValue.length - 1) !== 47 && !pathValue.includes('\\')
+    && pathValue.trim().length === pathValue.length) {
+    return pathValue;
+  }
   return pathValue.replace(/\\/g, '/').replace(/\/$/, '').trim();
+}
+
+/** Normalized clone-folder sets per source collection: one filter pass reuses one set. */
+const normalizedCloneFolders = new WeakMap();
+
+/** @param {Iterable<string> | undefined} folders */
+function cloneFolderSet(folders) {
+  if (!folders) return new Set();
+  const cached = typeof folders === 'object' ? normalizedCloneFolders.get(folders) : null;
+  if (cached) return cached;
+  const set = new Set([...folders].map((folder) => normalizeWorkspacePath(folder)).filter(Boolean));
+  // Arrays are rebuilt by the caller when the configuration changes, so identity is the key.
+  if (typeof folders === 'object') normalizedCloneFolders.set(folders, set);
+  return set;
 }
 
 /** Resolve the workspace row that owns a folder (configured folder first, then its directory). */
@@ -85,9 +105,7 @@ export function chatBelongsToWorkspaceGroup(chat, params = {}) {
   const chatFile = normalizeWorkspacePath(chat?.workspaceFile);
   const chatFolder = normalizeWorkspacePath(chat?.workspaceFolder);
   const groupFolder = normalizeWorkspacePath(params.groupFolder);
-  const cloneFolders = new Set(
-    [...(params.cloneFolders || [])].map((folder) => normalizeWorkspacePath(folder)).filter(Boolean),
-  );
+  const cloneFolders = cloneFolderSet(params.cloneFolders);
 
   if (!workspaceFile) return false;
 

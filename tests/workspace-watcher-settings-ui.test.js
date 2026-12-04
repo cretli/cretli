@@ -82,7 +82,7 @@ test('the settings panel renders the monitoring dashboard from the stats endpoin
   assert.match(source, /import[\s\S]*watcherDashboard\.js/);
   assert.match(source, /import[\s\S]*watcherTimeline\.js/);
   assert.ok(source.includes('id="watcher-dashboard"'), 'the dashboard container is present');
-  assert.match(source, /renderWatcherTimelineHtml\(/);
+  assert.match(source, /renderWatcherTimelineParts\(/);
   assert.match(source, /renderWatcherStatsHtml\(/);
   assert.match(source, /renderWatcherLiveHtml\(/);
   assert.match(source, /renderWatcherAlertsHtml\(/);

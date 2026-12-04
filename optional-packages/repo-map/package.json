@@ -1,0 +1,9 @@
+{
+  "name": "cretli-optional-repo-map",
+  "private": true,
+  "description": "Isolated dependencies for the repo map experiment (scripts/repo-map). Not part of the production install.",
+  "dependencies": {
+    "@huggingface/transformers": "4.3.2",
+    "umap-js": "1.4.0"
+  }
+}

@@ -11,3 +11,4 @@ export * from './git.js';
 export * from './system.js';
 export * from './usage.js';
 export * from './voice.js';
+export * from './uploadFile.js';

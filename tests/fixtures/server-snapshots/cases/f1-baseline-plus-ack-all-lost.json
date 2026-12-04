@@ -1,0 +1,45 @@
+{
+  "description": "F1: baseline + acknowledged variant, current without restrictions → restriction lost (not generic change)",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "authorizedKeys.accounts[user=alice].files[0].keys[1].options",
+      "value": {
+        "other": []
+      }
+    }
+  ],
+  "expectedAccess": {
+    "baselineFrom": "previous",
+    "acknowledged": [
+      {
+        "account": "alice",
+        "fingerprint": "SHA256:Ddv/LxPUpLq75sgiXeg2w86LzcIV8GgIAF3rpKw7u34",
+        "options": {
+          "command": "/usr/bin/rsync --server",
+          "from": "203.0.113.0/24",
+          "restrict": true,
+          "other": [
+            "no-pty"
+          ]
+        }
+      }
+    ]
+  },
+  "fires": [
+    "grant-restriction-lost"
+  ],
+  "notFires": [
+    "grant-options-changed"
+  ],
+  "details": {
+    "grant-restriction-lost": {
+      "lost": [
+        "command",
+        "from",
+        "restrict"
+      ]
+    }
+  }
+}

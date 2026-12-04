@@ -139,6 +139,25 @@ test('plan mode blocks input but allows screenshot', async () => {
   assert.equal(frame.frame.mimeType, 'image/jpeg');
 });
 
+test('only a trusted human WS input enables manual browsing, including in plan mode', async () => {
+  const { manager, session, tab } = await setup();
+  const ws = connect(manager, session, tab, { ownerActive: () => true });
+  ws.emit('message', JSON.stringify({ type: 'input', mode: 'plan', event: { kind: 'key', action: 'press', key: 'Enter' } }));
+  await tick();
+  assert.ok(ws.sent.some((m) => m.type === 'ack' && m.op === 'input'));
+  const target = manager.requireTab(session.browserSessionId, tab.browserTabId, 'owner-a', SCOPE).tab;
+  assert.equal(target.manualBrowsing, true);
+
+  target.manualBrowsing = false;
+  target.manualDocument = false;
+  target.lastInputAt = 0;
+  const agent = connect(manager, session, tab, { ownerActive: () => false });
+  agent.emit('message', JSON.stringify({ type: 'input', mode: 'agent', manualBrowsing: true, source: 'ui', event: { kind: 'key', action: 'press', key: 'Enter', manualBrowsing: true } }));
+  await tick();
+  assert.ok(agent.sent.some((m) => m.type === 'ack' && m.op === 'input'));
+  assert.equal(target.manualBrowsing, false);
+});
+
 test('enforces one unacknowledged screenshot frame per tab', async () => {
   // Allow forced frames immediately so this test isolates WS backpressure from
   // the manager's force interval (covered in the session-manager tests).

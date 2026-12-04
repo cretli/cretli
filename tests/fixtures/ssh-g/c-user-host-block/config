@@ -1,0 +1,3 @@
+Host shop-prod
+  HostName 198.51.100.7
+  User admin

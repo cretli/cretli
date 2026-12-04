@@ -47,6 +47,8 @@
     "store.apps-state",
     "store.devices",
     "store.deviceRuns",
+    "store.esp32-ota",
+    "store.esp32-project-history-archive",
     "store.port-exposures",
     "store.browser-policy",
     "store.docs-state"
@@ -222,7 +224,7 @@
       "domainOwner": "lib/persist/todos-persist.js",
       "backend": { "kind": "sqlite-wal-full", "schemaVersion": 1, "file": "todos.sqlite" },
       "bootstrapMarker": { "path": "todos-backend.json", "detect": "backend-field" },
-      "managedPaths": ["todos/*.json", "todos.sqlite", "todos-backend.json", "todo-material/**"],
+      "managedPaths": ["todos/*.json", "todos.sqlite", "todos.sqlite-wal", "todos.sqlite-shm", "todos-backend.json", "todos-rollback-state.json", "todo-material/**"],
       "retainedPaths": [],
       "lockOrderRank": 50,
       "locks": ["storage worker transaction; rank-50 todo owner"],
@@ -1068,6 +1070,40 @@
         ],
         "unknownGaps": []
       }
+    },
+    {
+      "id": "store.esp32-ota",
+      "domainOwner": "lib/esp32-ota/store.js",
+      "backend": { "kind": "json-document", "schemaVersion": 1, "file": "esp32-ota/state.json" },
+      "bootstrapMarker": { "path": "esp32-ota/state.json", "detect": "file-exists" },
+      "managedPaths": ["esp32-ota/state.json"],
+      "retainedPaths": [],
+      "lockOrderRank": 277,
+      "locks": ["in-process RMW", "per-device upload exclusion"],
+      "buffers": { "inMemoryCache": true, "flushStrategy": "synchronous atomic rename" },
+      "secrets": { "classification": "token-secret-in-document", "exportBoundary": "encrypted opt-in backup only" },
+      "rawValidator": "schemaVersion 1; devices array with workspace, private token, status and bounded deployment history",
+      "adapters": { "export": "operator-only", "snapshot": "stop-server-copy", "flush": "atomic-rename", "restore": "atomic-replace", "migration": "none" },
+      "durability": { "mode": "fsync file then atomic-rename" },
+      "ackClasses": ["post-commit"],
+      "writers": { "known": [{ "channel": "http", "module": "lib/esp32-ota/service.js" }], "unknownGaps": [] }
+    },
+    {
+      "id": "store.esp32-project-history-archive",
+      "domainOwner": "lib/backup/offline/managed-files.js",
+      "backend": { "kind": "json-document-per-key" },
+      "bootstrapMarker": { "path": "esp32-printer-mcp", "detect": "directory-exists" },
+      "managedPaths": [],
+      "retainedPaths": ["esp32-printer-mcp/*.json"],
+      "lockOrderRank": 278,
+      "locks": ["per-device exclusive filesystem lock; orphan locks require operator inspection"],
+      "buffers": { "inMemoryCache": false, "flushStrategy": "fsync file, atomic rename, fsync directory before print" },
+      "secrets": { "classification": "operational", "exportBoundary": "include; no tokens or raster content" },
+      "rawValidator": "per-request device id, request id, transfer profile, timestamp and sent/failed/unknown outcome; unknown is durable before TCP",
+      "adapters": { "export": "logical-json", "snapshot": "stop-server-and-printer-MCP-copy", "flush": "synchronous", "restore": "operator-reconcile-physical-output-before-any-print; never replay attempts", "migration": "copied to the owning workspace var/esp32-printer/attempts; retained legacy archive, no runtime writers" },
+      "durability": { "mode": "retained migration archive; application owns new writes" },
+      "ackClasses": ["post-commit; sent confirms BLE transfer only"],
+      "writers": { "known": [], "unknownGaps": [] }
     },
     {
       "id": "store.devices",

@@ -45,3 +45,29 @@ test('shows pace under the bar: ahead of an even burn rate, with hourly ticks', 
   assert.match(html, /contextPlanPace_ahead 30/);
   assert.equal((html.match(/<i /g) || []).length, 4);
 });
+
+test('renders antigravity plan tier, CLI hint, active lockout window and missing-cli fallback', () => {
+  const agOptions = { ...options, harness: 'antigravity' };
+  const idle = renderChatContextPlanLimitsHtml({
+    available: true,
+    planType: 'Google AI Pro',
+    quotaViaCliOnly: true,
+    windows: [],
+  }, agOptions);
+  assert.match(idle, /contextPlanLimitsTitleAntigravity/);
+  assert.match(idle, /contextPlanTier Google AI Pro/);
+  assert.match(idle, /contextPlanAntigravityCliHint/);
+
+  const locked = renderChatContextPlanLimitsHtml({
+    available: true,
+    planType: 'Google AI Pro',
+    quotaViaCliOnly: true,
+    windows: [{ rateLimitType: 'quota', utilization: 100, status: 'rejected', resetsAt: '2026-10-14T18:00:00Z' }],
+  }, agOptions);
+  assert.match(locked, /contextPlanWindowQuota/);
+  assert.match(locked, /contextPlanRemaining 0%/);
+  assert.match(locked, /contextPlanRenews/);
+
+  const missing = renderChatContextPlanLimitsHtml({ available: false, reason: 'missing-cli' }, agOptions);
+  assert.match(missing, /harnessStatusAntigravityMissing/);
+});

@@ -88,3 +88,49 @@ test('async diff, status and patch scope match their sync twins', async (t) => {
   assert.deepEqual(asyncScope, syncScope);
   assert.equal(await writePatchScopeAsync({ ...result, patchSha256: 'bad' }), null);
 });
+
+test('a cut-off or killed Git run is marked incomplete; a normal exit 1 is not', async (t) => {
+  const { dir } = createTempRepo();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'big.txt'), 'x'.repeat(4096));
+  const noIndex = ['diff', '--no-index', '--binary', '--', '/dev/null', 'big.txt'];
+  for (const run of [runGit, runGitAsync]) {
+    const full = await run(noIndex, dir, { allowFailure: true });
+    assert.equal(full.status, 1);
+    assert.equal(full.incomplete, undefined, `${run.name}: exit 1 of --no-index is a result`);
+    const cut = await run(noIndex, dir, { allowFailure: true, maxBuffer: 64 });
+    assert.equal(cut.status, 1);
+    assert.equal(cut.incomplete, true, `${run.name}: maxBuffer overflow`);
+    const killed = await run(sleepArgs(2), dir, { allowFailure: true, timeoutMs: 100 });
+    assert.equal(killed.incomplete, true, `${run.name}: timeout`);
+  }
+});
+
+test('the diff collectors refuse a failed untracked diff and ignore textconv and external diff', async (t) => {
+  const { dir } = createTempRepo();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // A textconv driver and an external diff would both rewrite the patch text,
+  // for a tracked file (tracked.dat) and an untracked one (raw.dat).
+  fs.writeFileSync(path.join(dir, '.gitattributes'), '*.dat diff=upper\n');
+  fs.writeFileSync(path.join(dir, 'tracked.dat'), 'first line\n');
+  runGit(['add', '.gitattributes', 'tracked.dat'], dir);
+  runGit(['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'dat'], dir);
+  const base = runGit(['rev-parse', 'HEAD'], dir).stdout.trim();
+  runGit(['config', 'diff.upper.textconv', 'tr a-z A-Z <'], dir);
+  runGit(['config', 'diff.external', 'false'], dir);
+  fs.appendFileSync(path.join(dir, 'tracked.dat'), 'second line\n');
+  fs.writeFileSync(path.join(dir, 'raw.dat'), 'lower case bytes\n');
+  for (const collect of [collectWorktreeExecutionDiff, collectWorktreeExecutionDiffAsync]) {
+    const { patch } = await collect({ worktreePath: dir, baseCommit: base });
+    assert.match(patch, /\+lower case bytes/, collect.name);
+    assert.match(patch, /\+second line/, collect.name);
+    assert.doesNotMatch(patch, /LOWER CASE|SECOND LINE/, collect.name);
+  }
+  if (process.getuid?.() === 0) return; // root reads mode-000 files
+  const locked = path.join(dir, 'locked.txt');
+  fs.writeFileSync(locked, 'secret\n');
+  fs.chmodSync(locked, 0o000);
+  t.after(() => { if (fs.existsSync(locked)) fs.chmodSync(locked, 0o644); });
+  assert.throws(() => collectWorktreeExecutionDiff({ worktreePath: dir, baseCommit: base }), /locked\.txt/);
+  await assert.rejects(collectWorktreeExecutionDiffAsync({ worktreePath: dir, baseCommit: base }), /locked\.txt/);
+});

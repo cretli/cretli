@@ -14,6 +14,7 @@ import {
 } from './views/instancesViews.js';
 import { getClientInstanceId } from '../../lib/clientInstance.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
+import { crConfirm } from '../../lib/crDialogs.js';
 
 const POLL_MS = 5000;
 
@@ -348,9 +349,9 @@ export function initInstancesPanel() {
     });
   }
   if (clearBtn) {
-    clearBtn.addEventListener('click', () => {
+    clearBtn.addEventListener('click', async () => {
       if (!selectedInstanceId) return;
-      if (!window.confirm(t('instances.clearLogsConfirm'))) return;
+      if (!(await crConfirm(t('instances.clearLogsConfirm'), { danger: true }))) return;
       cretliApiFetch(`${window.location.origin || ''}/api/client-instances/${encodeURIComponent(selectedInstanceId)}/logs`, {
         method: 'DELETE',
       })

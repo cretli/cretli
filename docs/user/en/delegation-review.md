@@ -28,8 +28,14 @@ In plain terms, Cretli picks from the models you enabled as favorites in **Setti
 
 You can instead set a **fixed pair** of reviewers per kind of review. Plan reviews can also run in three cooperation modes: independent (the default, reviewers cannot see each other), exchange (one round to see peer summaries), or collaborative.
 
+## Working with one harness
+
+One harness is enough for an independent review as long as it has a second model that did not write the work. If a fixed pair depends on an unavailable harness, you can ask the chat to switch review to automatic selection with one reviewer per round. It does this with `deleg_settings_set` only when you ask; code review, the review sandbox and the rule that authors never review their own work stay in force, and the change is recorded.
+
+When no reviewer can be picked, `model_pick` explains why: the fixed pair is unavailable, every available model is an author of the work (then a settings change does not help; enable another model), or a review that asks for different harnesses has too few of them.
+
 ## Limits you control
 
 Delegated children cannot start further delegations by default; nesting is an explicit opt-in with a depth limit. You can set round, time, and spending budgets per task. Check which harnesses you enable before allowing automatic work, and read the diff yourself before integrating.
 
-<!-- sources: docs/delegation-workflow-per-leaf.md, docs/plan-reviewer-cooperation.md, docs/todo-review-contract.md, docs/workspace-watcher.md -->
+<!-- sources: docs/mcp/SETUP.md, docs/delegation-workflow-per-leaf.md, docs/plan-reviewer-cooperation.md, docs/todo-review-contract.md, docs/workspace-watcher.md -->

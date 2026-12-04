@@ -16,7 +16,7 @@ import {
 } from '../lib/workspace-watcher-scheduler.js';
 import { decideWorkspaceWatcherAction, pickNextWorkspaceReadyTodo } from '../lib/workspace-watcher.js';
 import { buildWorkspaceWatcherCycleClosePatch } from '../lib/workspace-watcher-cycle-close.js';
-import { normalizeWorkspaceWatcherPolicy, normalizeWorkspaceWatcherRow } from '../lib/persist/workspace-watchers-persist.js';
+import { normalizeWorkspaceWatcherDecision, normalizeWorkspaceWatcherPolicy, normalizeWorkspaceWatcherRow } from '../lib/persist/workspace-watchers-persist.js';
 
 const NOW = Date.parse('2026-01-01T12:00:00Z');
 const healthy = { alarms: [] };
@@ -289,7 +289,18 @@ test('parallel scope: undeclared scope reports parallel_scope_unknown naming the
   assert.deepEqual(explainParallelScopeBlock(items, items[4]), {
     code: 'parallel_scope_collision',
     conflictLeafId: 'busy',
+    scopeEntry: 'lib/a.js',
+    conflictScopeEntry: 'lib/a.js',
   });
+});
+
+test('Why?: a scope collision names the colliding entries and the stored decision keeps them', () => {
+  const items = parallelItems().filter((r) => r.id !== 'disj' && r.id !== 'nos');
+  const rejections = explainWorkspaceWatcherRejections({ items, readyLeaves: [], classify: () => '' });
+  const expected = { id: 'clash', filter: 'parallel_scope_collision', conflictLeafId: 'busy', scopeEntry: 'lib/a.js', conflictScopeEntry: 'lib/a.js' };
+  assert.deepEqual(rejections, [expected]);
+  const stored = normalizeWorkspaceWatcherDecision({ at: '2026-01-01T12:00:00.000Z', kind: 'idle_no_work', reason: 'parallel_scope_collision', rejections });
+  assert.deepEqual(stored?.rejections, [expected]);
 });
 
 test('Why?: idle decision names parallel_scope_unknown when no leaf reaches the ready list', () => {

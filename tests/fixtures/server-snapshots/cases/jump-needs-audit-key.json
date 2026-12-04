@@ -1,0 +1,25 @@
+{
+  "description": "v3: bastion without audit key → medium, not host-unreachable",
+  "previous": [],
+  "current": [],
+  "collectorHistory": [
+    {
+      "result": "jump-needs-audit-key"
+    },
+    {
+      "result": "jump-needs-audit-key"
+    },
+    {
+      "result": "jump-needs-audit-key"
+    }
+  ],
+  "fires": [
+    "jump-needs-audit-key"
+  ],
+  "notFires": [
+    "host-unreachable"
+  ],
+  "severity": {
+    "jump-needs-audit-key": "medium"
+  }
+}

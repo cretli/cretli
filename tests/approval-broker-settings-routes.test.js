@@ -43,6 +43,9 @@ function createSettingsClient() {
     post(path, fn) {
       handlers.set(`POST ${path}`, fn);
     },
+    put(path, fn) {
+      handlers.set(`PUT ${path}`, fn);
+    },
   };
   const ctx = {
     port: 0,

@@ -34,12 +34,12 @@ function writeSettings(value) {
 const row = (id) => /** @type {any} */ (listExternalMcpClients().find((client) => client.id === id));
 
 test('approval is merged once, keeps other keys and is taken back alone', () => {
-  writeSettings({ env: { A: '1' }, enabledMcpjsonServers: ['domq'], permissions: { allow: ['Bash'] } });
+  writeSettings({ env: { A: '1' }, enabledMcpjsonServers: ['acme'], permissions: { allow: ['Bash'] } });
   assert.equal(approveClaudeProjectServer(folder).added, true);
-  assert.deepEqual(readSettings(), { env: { A: '1' }, enabledMcpjsonServers: ['domq', 'cretli'], permissions: { allow: ['Bash'] } });
+  assert.deepEqual(readSettings(), { env: { A: '1' }, enabledMcpjsonServers: ['acme', 'cretli'], permissions: { allow: ['Bash'] } });
   assert.equal(approveClaudeProjectServer(folder).added, false, 'idempotent');
   assert.equal(unapproveClaudeProjectServer(folder), true);
-  assert.deepEqual(readSettings().enabledMcpjsonServers, ['domq']);
+  assert.deepEqual(readSettings().enabledMcpjsonServers, ['acme']);
   assert.equal(unapproveClaudeProjectServer(folder), false);
 });
 

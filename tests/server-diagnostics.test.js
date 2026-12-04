@@ -345,3 +345,19 @@ test('todos-write-stats emits every interval, including zeros and keys outside t
   assert.deepEqual(todos[0].details.todosWriteStats, { writes: 2, bytes: 30, stringifyMs: 6, ioMs: 8, maxMs: 9 });
   assert.deepEqual(todos[1].details.todosWriteStats, { writes: 0, bytes: 0, stringifyMs: 0, ioMs: 0, maxMs: 0 });
 });
+
+test('shutdown-step keeps the fixed step name and its duration only', (context) => {
+  const dataDir = createTempDirectory();
+  const recorder = createRecorder(dataDir);
+  context.after(() => {
+    recorder.stop();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+  const entry = recorder.record('shutdown-step', { signal: 'SIGTERM', step: 'browser-close', ms: 1234.6, extra: 'dropped' });
+  assert.equal(entry.details.step, 'browser-close');
+  assert.equal(entry.details.ms, 1235);
+  assert.equal(entry.details.extra, undefined);
+  const odd = recorder.record('shutdown-step', { step: 'Not A Step!', ms: Number.NaN });
+  assert.equal(odd.details.step, undefined);
+  assert.equal(odd.details.ms, undefined);
+});

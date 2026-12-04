@@ -86,6 +86,15 @@ assert.ok(parentNotifications.some((row) => (
   Array.isArray(row.records)
   && row.records.some((rec) => rec.variant === 'delegation' && rec.historySeq === startedCard.seq)
 )));
+// The accepted run must advance the parent's card past `starting`, otherwise the
+// card keeps saying "starting" while the executor is already working.
+assert.equal(first.delegation.status, 'running');
+await settleDelegationHistoryTasks();
+const parentCards = loadChatHistory(parent.id).events
+  .filter((row) => row.rec.variant === 'delegation')
+  .map((row) => JSON.parse(row.rec.payload))
+  .filter((card) => card.id === first.delegation.id);
+assert.equal(parentCards.at(-1)?.status, 'running', 'latest parent card must show the running status');
 assert.match(first.delegation.planMarkdown, /Planner/);
 assert.equal(getMockChatRun(first.delegation.childChatId)?.hold, true);
 const relatedChild = (loadChatHistory(parent.id)?.events || []).filter((row) => row.rec?.variant === 'relatedChat');

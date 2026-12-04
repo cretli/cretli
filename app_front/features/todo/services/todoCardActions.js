@@ -27,6 +27,7 @@ import {
   onTitleBlur,
 } from './todoFieldHandlers.js';
 import { refreshTodoList } from './todoListRefresh.js';
+import { runScopeRequestDecision } from './todoScopeRequestResult.js';
 import { getWorkspaceContext, setStatus } from './todoPanelContext.js';
 import { rowMenus } from '../state/todoPanelState.js';
 import {
@@ -37,6 +38,7 @@ import {
   openEditor,
 } from '../views/todoEditor.js';
 import { confirmAction, integrationFilterLabel } from '../views/todoToolbar.js';
+import { crPrompt } from '../../../lib/crDialogs.js';
 
 /**
  * Second meta line for a row: `#e7212fc3 · 2 chaty · 2d temu`.
@@ -116,6 +118,7 @@ export function bindCardHandlers(card) {
   card.addEventListener('todo-recover', onRecoverTodo);
   card.addEventListener('todo-release-unknown', onReleaseUnknownTodo);
   card.addEventListener('todo-integration', onIntegrationDecision);
+  card.addEventListener('todo-scope-request', onScopeRequestDecision);
   card.addEventListener('todo-title-save', onTitleBlur);
   card.addEventListener('todo-body-save', onBodyBlur);
   card.addEventListener('todo-delete', onDelete);
@@ -203,7 +206,7 @@ export async function onReleaseUnknownTodo(e) {
   const title = String(detail.title || id).trim();
   const ctx = getWorkspaceContext();
   if (!id || !revision || !ctx.workspaceFolder) return;
-  if (!confirmAction(t('todo.recoveryReleaseUnknownConfirm', { title }))) return;
+  if (!(await confirmAction(t('todo.recoveryReleaseUnknownConfirm', { title })))) return;
   const card = e.currentTarget instanceof HTMLElement ? e.currentTarget : null;
   const feedback = card?.querySelector('.todo-action-feedback');
   const showFeedback = (message, isError = false) => {
@@ -237,6 +240,30 @@ export async function onReleaseUnknownTodo(e) {
 }
 
 /**
+ * Accept (all / selected files) or reject the open scope proposal of a leaf.
+ *
+ * @param {Event} e
+ */
+export async function onScopeRequestDecision(e) {
+  const detail = /** @type {any} */ (e)?.detail || {};
+  await runScopeRequestDecision({
+    api,
+    workspaceFolder: getWorkspaceContext().workspaceFolder,
+    refresh: refreshTodoList,
+    afterSuccess: async (id) => {
+      await refreshWatcherPanel();
+      openEditor(id);
+    },
+    setStatus,
+    t,
+    askReject: async () => {
+      if (!(await confirmAction(t('todo.scopeRequestRejectConfirm')))) return null;
+      return crPrompt(t('todo.scopeRequestRejectReason'));
+    },
+  }, detail);
+}
+
+/**
  * Human integration decision from the editor card: confirm marks the todo done
  * (unblocking siblings), reject returns it to the pool with the worktree kept.
  *
@@ -256,15 +283,15 @@ export async function onIntegrationDecision(e) {
   let reason = '';
   if (action === 'invalidate' || action === 'no-code') {
     const promptKey = action === 'no-code' ? 'todo.integrationAskNoCodeReason' : 'todo.integrationAskInvalidationReason';
-    const suppliedReason = typeof window.prompt === 'function' ? window.prompt(t(promptKey)) : null;
+    const suppliedReason = await crPrompt(t(promptKey));
     if (suppliedReason == null || !suppliedReason.trim()) return;
     reason = suppliedReason.trim();
   }
   if (action === 'confirm') {
     const item = findItem(id);
-    if (!item || typeof window.prompt !== 'function') return;
+    if (!item) return;
     // One click: the server records the current workspace branch and HEAD commit.
-    if (!confirmAction(t('todo.integrationSimpleConfirm', { title: item.title || id }))) return;
+    if (!(await confirmAction(t('todo.integrationSimpleConfirm', { title: item.title || id })))) return;
     proof = { simple: true };
   }
   const showFeedback = (message, isError = false) => {

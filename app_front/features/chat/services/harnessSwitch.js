@@ -20,6 +20,7 @@ import {
 import { isEmbedWidgetMode, normalizeNewChatHarness } from './newChatHarnessState.js';
 import { chatRuntime, chats, removedChatIds } from '../state/chatRuntimeState.js';
 import { chatHost } from './chatHost.js';
+import { crAlert } from '../../../lib/crDialogs.js';
 
 function getOldChatDispositionOptions() {
   return [
@@ -75,7 +76,7 @@ async function applyOldChatDisposition(oldChat, newChatId, action) {
       data = null;
     }
     if (!data?.ok) {
-      window.alert(data?.error || t('chat.harnessSwitchDeleteFailed'));
+      void crAlert(data?.error || t('chat.harnessSwitchDeleteFailed'));
       chatHost.closeChat(oldChat.id, { skipApiDelete: false, switchToChatId: newChatId });
     } else {
       removedChatIds.add(oldChat.id);
@@ -380,7 +381,7 @@ export async function switchChatHarnessInWidget(chat, harness, model) {
     }
     const result = await executeHarnessSwitch(chat, nextHarness, nextModel, choice);
     if (!result.ok) {
-      window.alert(result.error || t('chat.harnessSwitchFailed'));
+      void crAlert(result.error || t('chat.harnessSwitchFailed'));
       clearPendingHarnessSwitch(chat);
     }
   } finally {

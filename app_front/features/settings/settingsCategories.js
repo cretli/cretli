@@ -1,6 +1,6 @@
 /** Stable category metadata shared by navigation and search. Scopes describe existing panels. */
 export const SETTINGS_CATEGORIES = [
-  { id: 'workspace', labelKey: 'settings.category.workspace', icon: 'mdi-folder-outline', scopes: ['global', 'workspace', 'per-item'], group: 'general', advanced: false, keywords: 'folders projects katalog folder' },
+  { id: 'workspace', labelKey: 'settings.category.workspace', icon: 'mdi-folder-outline', scopes: ['per-item'], group: 'general', advanced: false, keywords: 'folders projects katalog folder' },
   { id: 'connection', labelKey: 'settings.category.connection', icon: 'mdi-connection', scopes: ['global'], group: 'system', advanced: false, keywords: 'network certificates sieć certyfikaty' },
   { id: 'harness', labelKey: 'settings.category.harness', icon: 'mdi-robot-outline', scopes: ['global'], group: 'agents', advanced: false, keywords: 'models keys permissions modele klucze uprawnienia' },
   { id: 'interface', labelKey: 'settings.category.interface', icon: 'mdi-palette-outline', scopes: ['global'], group: 'general', advanced: false, keywords: 'theme notifications terminal voice motyw powiadomienia głos' },
@@ -90,6 +90,8 @@ export const SETTINGS_SUBCATEGORIES = [
   { id: 'harness-codex-approvals', tab: 'harness-codex-approvals', parent: 'harness-codex', labelKey: 'settings.harnessSubtabApprovals' },
   { id: 'harness-codex-stats', tab: 'harness-codex-stats', parent: 'harness-codex', labelKey: 'settings.harnessSubtabStats' },
   { id: 'chat-general', tab: 'chat', parent: 'chat', labelKey: 'settings.tabsChatGeneral' },
+  { id: 'chat-aux-ai', tab: 'chat-aux-ai', parent: 'chat', labelKey: 'settings.tabsChatAuxAi' },
+  { id: 'chat-quick-replies', tab: 'chat-quick-replies', parent: 'chat', labelKey: 'quickReplies.title' },
   { id: 'chat-titles', tab: 'chat-titles', parent: 'chat', labelKey: 'settings.tabsChatTitles' },
   { id: 'chat-archive', tab: 'chat-archive', parent: 'chat', labelKey: 'settings.tabsChatArchive' },
   { id: 'chat-uploads', tab: 'chat-uploads', parent: 'chat', labelKey: 'settings.tabsChatUploads' },

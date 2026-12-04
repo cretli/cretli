@@ -8,7 +8,7 @@ import { parseInheritedPrompt } from '../../../../../lib/conversation-fork.js';
 import { t } from '../../../../i18n/index.js';
 import { resolveChatMessageRefAction } from '../../../../../lib/chat-message-ref.js';
 import { escapeHtml } from '../../chatHtmlUtils.js';
-import { appendInlineImageThumbs, appendInlineVideos, collectInlineImageRefs, collectInlineVideoRefs, stripScreenshotMarkers } from '../services/inlineImages.js';
+import { appendInlineFiles, appendInlineImageThumbs, appendInlineVideos, collectInlineFileRefs, collectInlineImageRefs, collectInlineVideoRefs, stripScreenshotMarkers } from '../services/inlineImages.js';
 
 /**
  * User, assistant and context-seed message blocks and queued prompts.
@@ -176,20 +176,26 @@ export function installUserBlocks(rv) {
     if (block.parentNode === rv.stream && rv.stream.lastElementChild !== block) {
       rv.stream.appendChild(block);
     }
-    block.addEventListener('cr-sdk-block-force-send', () => {
-      if (typeof hooks.onForceSendQueueItem === 'function') hooks.onForceSendQueueItem(text);
-    });
-    block.addEventListener('cr-sdk-block-steer', () => {
-      if (typeof hooks.onSteerQueueItem === 'function') hooks.onSteerQueueItem(text);
-    });
-    block.addEventListener('cr-sdk-block-remove', () => {
-      if (typeof hooks.onRemoveQueueItem === 'function') hooks.onRemoveQueueItem(text);
-    });
-    block.addEventListener('cr-sdk-block-move', (event) => {
-      const direction = event?.detail?.direction;
-      if (direction !== 'up' && direction !== 'down') return;
-      if (typeof hooks.onMoveQueueItem === 'function') hooks.onMoveQueueItem(text, direction);
-    });
+    // A block can be queued again after a promote (markUserPromptQueued); bind the
+    // listeners once, otherwise every tap would send each queue control twice.
+    block._queuedActionText = text;
+    if (!block._queuedActionsBound) {
+      block._queuedActionsBound = true;
+      block.addEventListener('cr-sdk-block-force-send', () => {
+        if (typeof hooks.onForceSendQueueItem === 'function') hooks.onForceSendQueueItem(block._queuedActionText);
+      });
+      block.addEventListener('cr-sdk-block-steer', () => {
+        if (typeof hooks.onSteerQueueItem === 'function') hooks.onSteerQueueItem(block._queuedActionText);
+      });
+      block.addEventListener('cr-sdk-block-remove', () => {
+        if (typeof hooks.onRemoveQueueItem === 'function') hooks.onRemoveQueueItem(block._queuedActionText);
+      });
+      block.addEventListener('cr-sdk-block-move', (event) => {
+        const direction = event?.detail?.direction;
+        if (direction !== 'up' && direction !== 'down') return;
+        if (typeof hooks.onMoveQueueItem === 'function') hooks.onMoveQueueItem(block._queuedActionText, direction);
+      });
+    }
     applyMessageSourceActions(block);
   }
 
@@ -393,10 +399,12 @@ export function installUserBlocks(rv) {
       delegation: `${t('sdkView.parentChat')}${sourceTitle ? ` · ${sourceTitle}` : ''}`,
       mailbox: `${text === 'Child reply' ? t('sdkView.childChat') : t('sdkView.parentChat')}${sourceTitle ? ` · ${sourceTitle}` : ''}`,
       watcher: t('sdkView.watcher'),
-      system: origin?.subtype === 'resume' ? t('sdkView.systemResume')
-        : origin?.subtype === 'wakeup' ? t('sdkView.systemWakeup')
-          : origin?.subtype === 'keep_alive' ? t('sdkView.systemKeepAlive')
-            : t('sdkView.automation'),
+      system: ({
+        resume: t('sdkView.systemResume'),
+        wakeup: t('sdkView.systemWakeup'),
+        decision: t('sdkView.systemDecision'),
+        keep_alive: t('sdkView.systemKeepAlive'),
+      })[String(origin?.subtype || '')] || t('sdkView.automation'),
     };
     if (labels[kind]) block.label = labels[kind];
     if (kind && labels[kind]) block.classList.add(`sdk-rich-block--origin-${kind}`);
@@ -437,6 +445,7 @@ export function installUserBlocks(rv) {
     extracted.todoIds.forEach((todoId) => appendTodoHistoryRow(body, todoId));
     appendInlineImageThumbs(body, collectInlineImageRefs(text));
     appendInlineVideos(body, collectInlineVideoRefs(text));
+    appendInlineFiles(body, collectInlineFileRefs(text));
     if (!textForDisplay && extracted.todoIds.length === 0 && !body.childElementCount) return null;
     block.appendChild(body);
     return block;

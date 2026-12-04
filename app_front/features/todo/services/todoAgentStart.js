@@ -2,8 +2,9 @@ import * as api from '../../../core/api/index.js';
 import { openTodoAgentChat, openTodoAgentStartModal } from '../../chat/index.js';
 import { startTodoForVoice } from '../todoVoiceStart.js';
 import { t } from '../../../i18n/index.js';
+import { normalizeTodoWorkspaceFolder } from '../todoWorkspaceScope.js';
 import { navigateSpa } from '../../../app/appShell/spaNavigationBridge.js';
-import { chooseDirtyWorktreePolicy, askDeferDetails } from '../views/todoDialogs.js';
+import { chooseDirtyWorktreePolicy, askDeferDetails, chooseActiveTodoStart } from '../views/todoDialogs.js';
 import { buildTodoReviewTaskText, resolveTodoReviewParentChatId } from '../todoReviewStart.js';
 import { findItem } from './todoDetail.js';
 import { refreshTodoList } from './todoListRefresh.js';
@@ -73,17 +74,45 @@ export async function onStartAgent(e) {
   }
 }
 
+/**
+ * Workspace the picker should preselect: the one holding the repository the todo points at, else the
+ * active one. A failed lookup never blocks the picker.
+ *
+ * @param {{ id?: string }} item
+ * @returns {Promise<{ workspaceFile: string, workspaceFolder: string }>}
+ */
+async function resolvePickerWorkspace(item) {
+  const ctx = getWorkspaceContext();
+  try {
+    const data = await api.getTodoSuggestedWorkspace(String(item.id), ctx.workspaceFolder);
+    const suggestion = data?.ok ? data.suggestion : null;
+    if (suggestion?.workspaceId && suggestion?.workspaceFolder) {
+      return { workspaceFile: String(suggestion.workspaceId), workspaceFolder: String(suggestion.workspaceFolder) };
+    }
+  } catch {
+    // Fall back to the active workspace.
+  }
+  return { workspaceFile: ctx.workspaceFile, workspaceFolder: ctx.workspaceFolder };
+}
+
 /** Open the shared harness and model picker before creating a fresh TODO chat. */
-export function openTodoStartPicker(item) {
+export async function openTodoStartPicker(item) {
   if (!item?.id) return;
   const harness = resolveTodoStartHarness(item);
+  const picked = await resolvePickerWorkspace(item);
   openTodoAgentStartModal({
     harness,
-    onStart: ({ harness: selectedHarness, model }) => startTodoAgent(String(item.id), {
+    workspaceFile: picked.workspaceFile,
+    workspaceFolder: picked.workspaceFolder,
+    allowBackground: true,
+    onStart: ({ harness: selectedHarness, model, workspaceFile, workspaceFolder, background }) => startTodoAgent(String(item.id), {
       forceNew: true,
       agentTransport: selectedHarness,
       model,
       item,
+      targetWorkspaceFile: workspaceFile,
+      targetWorkspaceFolder: workspaceFolder,
+      background,
     }),
   });
 }
@@ -94,39 +123,103 @@ export function openTodoStartPicker(item) {
  * Stop it by cancelling that chat's run (chat WebSocket `{ type: 'cancel' }`,
  * the same path as the chat stop button) and its children through
  * `POST /api/delegations/:id/cancel` with `tree: true`.
+ *
+ * @param {any} item
+ * @param {TodoPickerOptions} [options]
  */
-export function openTodoFullPicker(item) {
+export async function openTodoFullPicker(item, options = {}) {
   if (!item?.id || String(item.status || '') === 'done') return;
+  if (item.activeStart?.mode === 'full') { void handleActiveTodoStart(item); return; }
+  const picked = await resolvePickerWorkspace(item);
   openTodoAgentStartModal({
     harness: resolveTodoStartHarness(item),
-    onStart: ({ harness, model }) => startTodoAgent(String(item.id), {
+    workspaceFile: picked.workspaceFile,
+    workspaceFolder: picked.workspaceFolder,
+    allowBackground: true,
+    onStart: ({ harness, model, workspaceFile, workspaceFolder, background }) => notifyStarted(options, startTodoAgent(String(item.id), {
       mode: 'full',
       forceNew: true,
       agentTransport: harness,
       model,
       item,
-    }),
+      targetWorkspaceFile: workspaceFile,
+      targetWorkspaceFolder: workspaceFolder,
+      background,
+    })),
   });
+}
+
+/**
+ * Pick the author of a draft without starting execution.
+ *
+ * @param {any} item
+ * @param {TodoPickerOptions} [options]
+ */
+export async function openTodoPlanPicker(item, options = {}) {
+  if (!item?.id || String(item.status || '') === 'done') return;
+  if (item.activeStart?.mode === 'plan') { void handleActiveTodoStart(item); return; }
+  const picked = await resolvePickerWorkspace(item);
+  openTodoAgentStartModal({
+    harness: resolveTodoStartHarness(item),
+    workspaceFile: picked.workspaceFile,
+    workspaceFolder: picked.workspaceFolder,
+    allowBackground: true,
+    onStart: ({ harness, model, workspaceFile, workspaceFolder, background }) => notifyStarted(options, startTodoAgent(String(item.id), {
+      mode: 'plan',
+      forceNew: true,
+      agentTransport: harness,
+      model,
+      item,
+      targetWorkspaceFile: workspaceFile,
+      targetWorkspaceFolder: workspaceFolder,
+      background,
+    })),
+  });
+}
+
+/**
+ * Optional callbacks of the start pickers: `onStarted` receives the started chat (the chat
+ * widget shows "started in chat X" and records the action), `resumeRounds` asks the refine start
+ * to lift a round-cap stop first.
+ *
+ * @typedef {{ onStarted?: (result: { ok: boolean, chatId?: string, chatTitle?: string }) => void, resumeRounds?: boolean }} TodoPickerOptions
+ */
+
+/**
+ * @param {TodoPickerOptions} options
+ * @param {Promise<{ ok: boolean, chatId?: string, chatTitle?: string } | undefined>} started
+ */
+async function notifyStarted(options, started) {
+  const result = await started;
+  if (result?.ok) {
+    try { options?.onStarted?.(result); } catch { /* The caller's feedback must not fail the start. */ }
+  }
+  return result;
 }
 
 /**
  * Pick harness and model for a chat that runs the plan review-and-refine loop
  * (`cretli-todo-refine-loop` skill). The chat is linked to the todo but does not
  * become its executor chat and does not change its status.
+ *
+ * @param {any} item
+ * @param {TodoPickerOptions} [options]
  */
-export function openTodoRefinePicker(item) {
+export function openTodoRefinePicker(item, options = {}) {
   if (!item?.id || String(item.status || '') === 'done') return;
+  if (item.activeStart?.mode === 'refine') { void handleActiveTodoStart(item); return; }
   openTodoAgentStartModal({
     harness: resolveTodoStartHarness(item),
     planReviewerCooperationMode: true,
-    onStart: ({ harness, model, planReviewerCooperationMode }) => startTodoAgent(String(item.id), {
+    onStart: ({ harness, model, planReviewerCooperationMode }) => notifyStarted(options, startTodoAgent(String(item.id), {
       mode: 'refine',
       forceNew: true,
       agentTransport: harness,
       model,
       item,
       planReviewerCooperationMode,
-    }),
+      ...(options?.resumeRounds === true ? { resumeRounds: true } : {}),
+    })),
   });
 }
 
@@ -136,6 +229,7 @@ export function onReviewStart(e) {
   const subject = e?.detail?.subject === 'plan' ? 'plan' : 'code';
   const item = findItem(id);
   if (!item?.id) return;
+  if (subject === 'plan' && item.activeStart?.mode === 'refine') { void handleActiveTodoStart(item); return; }
   if (!resolveTodoReviewParentChatId(item)) {
     setStatus(t('todo.reviewStartNoChat'), true);
     return;
@@ -184,17 +278,17 @@ export async function startTodoReview(item, subject, harness, model) {
  * and keeps the previous one in the todo history.
  *
  * @param {string} id
- * @param {{ forceNew?: boolean, reuseChatId?: string, expectedUpdatedAt?: string, agentTransport?: string, model?: string, item?: object | null }} [options]
+ * @param {Parameters<typeof startTodoAgentOnce>[1]} [options] same options as `startTodoAgentOnce`
  */
 export async function startTodoAgent(id, options = {}) {
   const todoId = String(id || '').trim();
-  if (!todoId) return;
+  if (!todoId) return { ok: false };
   // The row menu and the card button can both fire; never create two chats for
   // the same todo while the first request is in flight.
-  if (startAgentInFlight.has(todoId)) return;
+  if (startAgentInFlight.has(todoId)) return { ok: false };
   startAgentInFlight.add(todoId);
   try {
-    await startTodoAgentOnce(todoId, options);
+    return await startTodoAgentOnce(todoId, options);
   } finally {
     startAgentInFlight.delete(todoId);
   }
@@ -204,14 +298,22 @@ export async function startTodoAgent(id, options = {}) {
  * @param {string} todoId
  * @param {{
  *   forceNew?: boolean,
- *   mode?: 'refine' | 'full',
+ *   force?: boolean,
+ *   mode?: 'plan' | 'refine' | 'full',
  *   agentTransport?: string,
  *   model?: string,
  *   item?: object | null,
  *   planReviewerCooperationMode?: string,
  *   reuseChatId?: string,
  *   expectedUpdatedAt?: string,
- * }} [options]
+ *   targetWorkspaceFile?: string,
+ *   targetWorkspaceFolder?: string,
+ *   background?: boolean,
+ *   resumeRounds?: boolean,
+ *   dirtyPolicy?: string,
+ * }} [options] `target*` is the workspace the picker chose; a different one than the todo's moves the
+ *   todo there first. `background` creates the chat without opening it (the server starts the run).
+ * @returns {Promise<{ ok: boolean, chatId?: string, chatTitle?: string }>} the chat that was opened or created
  */
 export async function startTodoAgentOnce(todoId, options = {}) {
   const forceNew = options.forceNew === true;
@@ -221,28 +323,56 @@ export async function startTodoAgentOnce(todoId, options = {}) {
   const ctx = getWorkspaceContext();
   if (!ctx.workspaceFile || !ctx.workspaceFolder) {
     setStatus(t('todo.selectWorkspace'), true);
-    return;
+    return { ok: false };
   }
   const harness = String(options.agentTransport || resolveTodoStartHarness(item)).trim();
+  const targetFolder = String(options.targetWorkspaceFolder || '').trim();
+  const crossWorkspace = Boolean(targetFolder)
+    && normalizeTodoWorkspaceFolder(targetFolder) !== normalizeTodoWorkspaceFolder(ctx.workspaceFolder);
+  const background = options.background === true;
   // The server only reuses `todo.chatId`; sourceChat/plan links do not count.
   const willCreate = !reuseChatId && (forceNew || !item.chatId);
   if (willCreate && harness === 'sdk' && !S.sdkReady) {
     setStatus(t('todo.sdkRequiresApiKey'), true);
-    return;
+    return { ok: false };
   }
-  if (forceNew && !refine && String(item.status || '') === 'done' && !confirmAction(t('todo.confirmStartDone'))) {
-    return;
+  if (forceNew && !refine && String(item.status || '') === 'done' && !(await confirmAction(t('todo.confirmStartDone')))) {
+    return { ok: false };
   }
+  if (crossWorkspace) {
+    // Todos live in their workspace's store, so running one elsewhere means moving it there first.
+    if (!(await confirmAction(t('todo.confirmMoveToWorkspace')))) return { ok: false };
+    setStatus(t('todo.movingToWorkspace'));
+    try {
+      const moved = await api.moveTodo(todoId, {
+        workspaceFolder: ctx.workspaceFolder,
+        targetWorkspaceFolder: targetFolder,
+        expectedUpdatedAt: String(/** @type {any} */ (item).updatedAt || ''),
+      });
+      if (!moved?.ok) {
+        setStatus(moved?.error || t('todo.moveFailed'), true);
+        return { ok: false };
+      }
+    } catch {
+      setStatus(t('todo.networkError'), true);
+      return { ok: false };
+    }
+    refreshTodoList();
+  }
+  const runFile = crossWorkspace ? String(options.targetWorkspaceFile || '') : ctx.workspaceFile;
+  const runFolder = crossWorkspace ? targetFolder : ctx.workspaceFolder;
   setStatus(t('todo.creatingAgent'));
   /** @type {any} */
   const payload = {
-    workspaceFile: ctx.workspaceFile,
-    workspaceFolder: ctx.workspaceFolder,
+    workspaceFile: runFile,
+    workspaceFolder: runFolder,
     model: String(options.model || 'auto'),
     agentTransport: harness,
     ...(options.dirtyPolicy ? { dirtyPolicy: options.dirtyPolicy } : {}),
   };
   if (forceNew) payload.forceNew = true;
+  if (options.force === true) payload.force = true;
+  if (background) payload.background = true;
   if (reuseChatId) {
     payload.reuseChatId = reuseChatId;
     payload.expectedUpdatedAt = String(options.expectedUpdatedAt || /** @type {any} */ (item).updatedAt || '');
@@ -250,7 +380,8 @@ export async function startTodoAgentOnce(todoId, options = {}) {
   // Continuing in a fresh chat runs the executor, never a plan-mode draft.
   if (forceNew && !refine) payload.sdkMode = 'agent';
   if (refine) payload.mode = 'refine';
-  if (options.mode === 'full') payload.mode = 'full';
+  if (options.mode === 'full' || options.mode === 'plan') payload.mode = options.mode;
+  if (refine && options.resumeRounds === true) payload.resumeRounds = true;
   if (refine && options.planReviewerCooperationMode) {
     payload.cooperationMode = options.planReviewerCooperationMode;
   }
@@ -260,32 +391,63 @@ export async function startTodoAgentOnce(todoId, options = {}) {
       // Worktree prepare can take minutes; the server answered 202 and the UI
       // polls until the chat exists (D4).
       setStatus(t('todo.worktreePreparing'));
-      data = await pollTodoStartAgentStatus(todoId, ctx.workspaceFolder, forceNew, reuseChatId);
+      data = await pollTodoStartAgentStatus(todoId, runFolder, forceNew, reuseChatId);
     }
     if (!data?.ok || !data.chat) {
+      if (data?.code === 'TODO_START_ACTIVE' && data.chatId) {
+        const choice = await chooseActiveTodoStart(String(data.chatId));
+        if (choice === 'force') return startTodoAgentOnce(todoId, { ...options, force: true });
+        if (choice === 'open') {
+          openTodoAgentChat({ id: String(data.chatId) }, { reused: true });
+          S.showPanelFn('chat');
+        }
+        return { ok: false };
+      }
       if (data?.code === 'WORKTREE_DIRTY' && Array.isArray(data.details?.dirtyPaths)) {
         const choice = await chooseDirtyWorktreePolicy(data.details.dirtyPaths);
-        if (choice) return startTodoAgentOnce(todoId, { ...options, dirtyPolicy: choice });
+        // A move already happened: retry in the workspace the todo now lives in.
+        if (choice) return startTodoAgentOnce(todoId, { ...options, dirtyPolicy: choice, ...(crossWorkspace ? { targetWorkspaceFolder: '' } : {}) });
       }
       if (reuseChatId && String(data?.code || '').startsWith('TODO_REUSE_')) {
         setStatus(`${data.error || t('todo.startAgentFailed')} ${t('todo.reuseTryNew')}`, true);
-        return;
+        return { ok: false };
       }
       setStatus(data?.error || t('todo.startAgentFailed'), true,
         data?.code === 'WORKTREE_PREPARE_FAILED' ? data.details || {} : null);
-      return;
+      return { ok: false };
     }
-    renderList(data);
+    // The response lists the run workspace's todos; the panel shows the active workspace's.
+    if (!crossWorkspace) renderList(data);
     openTodoAgentChat(data.chat, {
       initialPrompt: data.initialPrompt,
+      initialDisplayText: data.initialDisplayText,
       continuationPrompt: data.continuationPrompt,
       reused: !!data.reused,
+      ...(background ? { background: true, initialRun: data.initialRun } : {}),
     });
-    S.showPanelFn('chat');
+    if (!background) S.showPanelFn('chat');
     setStatus(refine ? t('todo.refinePlanStarted') : data.reused ? t('todo.openedLinkedChat') : t('todo.startedAgent'));
+    return { ok: true, chatId: String(data.chat.id || ''), chatTitle: String(data.chat.title || '') };
   } catch {
     setStatus(t('todo.networkError'), true);
+    return { ok: false };
   }
+}
+
+/** Apply the explicit human choice when a todo already has an active start. */
+async function handleActiveTodoStart(item) {
+  const active = item?.activeStart;
+  if (!active?.chatId) return false;
+  const choice = await chooseActiveTodoStart(String(active.chatId));
+  if (choice === 'force') return startTodoAgentOnce(String(item.id), {
+    item, mode: active.mode, forceNew: true, force: true,
+    ...(active.mode === 'plan' ? { targetWorkspaceFolder: getWorkspaceContext().workspaceFolder, targetWorkspaceFile: getWorkspaceContext().workspaceFile } : {}),
+  });
+  if (choice === 'open') {
+    openTodoAgentChat({ id: String(active.chatId) }, { reused: true });
+    S.showPanelFn('chat');
+  }
+  return true;
 }
 
 /**

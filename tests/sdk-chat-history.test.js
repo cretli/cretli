@@ -99,6 +99,23 @@ runCase('splitSdkFormattedConversation: [user] tag', () => {
   assert.equal(segs[1].role, 'assistant');
 });
 
+runCase('splitSdkFormattedConversation: attachment markers stay on user turn', () => {
+  const onlyUser = splitSdkFormattedConversation(
+    '\n> Check this screenshot\n[Screenshot: /tmp/shot.jpg]\n'
+  );
+  assert.deepEqual(onlyUser, [
+    { role: 'user', text: 'Check this screenshot\n[Screenshot: /tmp/shot.jpg]' },
+  ]);
+
+  const withReply = splitSdkFormattedConversation(
+    '\n> Check these files\n[Screenshot: /tmp/a.png]\n[File: /tmp/b.txt]\nHere is the answer.\n'
+  );
+  assert.deepEqual(withReply, [
+    { role: 'user', text: 'Check these files\n[Screenshot: /tmp/a.png]\n[File: /tmp/b.txt]' },
+    { role: 'assistant', text: 'Here is the answer.' },
+  ]);
+});
+
 // --- isValidSdkHistoryRecord ---
 
 runCase('isValidSdkHistoryRecord: sdk + event object', () => {

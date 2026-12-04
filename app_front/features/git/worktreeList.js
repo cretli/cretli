@@ -344,7 +344,7 @@ async function startMerge(workspaceFolder, row, instructions, picked) {
     return;
   }
   setStatus(t('worktrees.mergeStarted'));
-  openTodoAgentChat(data.chat, { initialPrompt: data.initialPrompt });
+  openTodoAgentChat(data.chat, { initialPrompt: data.initialPrompt, initialDisplayText: data.initialDisplayText });
   window.dispatchEvent(new CustomEvent('cretli-panel-open', { detail: { panel: 'chat' } }));
   await refreshWorktreeList();
 }

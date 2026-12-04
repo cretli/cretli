@@ -8,6 +8,7 @@ import { createChatController } from '../app_front/features/chat/chatController.
 import { createChatArchiveCatalog } from '../app_front/features/chat/chatArchiveCatalog.js';
 import { __resetChatBootListHydrationControllerForTest } from '../app_front/features/chat/chatLocalBootAsyncHydrate.js';
 import { CHAT_LIST_FULL_INDEX_FRESH_MS } from '../app_front/features/chat/chatListLoadFreshness.js';
+import { chatArchiveBatch } from '../app_front/features/chat/chatArchiveBatch.js';
 
 /**
  * @param {object} options
@@ -229,6 +230,34 @@ __resetChatBootListHydrationControllerForTest();
   await controller.loadChatsFromServer({ skipAutoSelect: true });
   assert.equal(chats.length, 100, 'fresh GET (>64 rows) must commit sliced reconcile');
   assert.equal(chats[0].id, 'wide-0');
+}
+
+__resetChatBootListHydrationControllerForTest();
+
+{
+  let reply;
+  const { chats, controller } = makeController({
+    getChatsApi: () => new Promise((resolve) => { reply = resolve; }),
+  });
+  chats.push({ id: 'swiped', title: 'Archived locally', archivedAt: '2026-01-01' });
+  const staleRead = controller.loadChatsFromServer({ skipAutoSelect: true });
+  const settle = chatArchiveBatch.begin();
+  settle();
+  reply({ ok: true, fullIndex: true, chats: [{ id: 'swiped', title: 'Stale live row' }] });
+  await staleRead;
+  assert.equal(chats[0].archivedAt, '2026-01-01', 'a read from before the write cannot revive the row');
+
+  const secondSettle = chatArchiveBatch.begin();
+  const duringWrite = controller.loadChatsFromServer({ skipAutoSelect: true, forceRefresh: true });
+  reply({ ok: true, fullIndex: true, chats: [{ id: 'swiped', title: 'Still live on server' }] });
+  await duringWrite;
+  assert.equal(chats[0].archivedAt, '2026-01-01', 'reads during a pending write cannot overwrite optimistic state');
+  secondSettle();
+
+  const freshRead = controller.loadChatsFromServer({ skipAutoSelect: true, forceRefresh: true });
+  reply({ ok: true, fullIndex: true, chats: [{ id: 'swiped', title: 'Confirmed', archivedAt: '2026-01-02' }] });
+  await freshRead;
+  assert.equal(chats[0].archivedAt, '2026-01-02', 'the settled batch can reconcile authoritative state');
 }
 
 console.log('chat-list-load-scope-guard.test.js OK');

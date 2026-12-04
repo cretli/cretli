@@ -4,6 +4,7 @@
  * These events intentionally stay on the existing window channel. The socket
  * remains the only transport; this module only translates selected frames.
  */
+import { requestWidgetResync } from '../widgets/widgetResync.js';
 
 export function dispatchTodoChangedEvent(msg) {
   if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return false;
@@ -24,6 +25,12 @@ export function dispatchTodoReconnectEvent() {
     detail: { workspaceFolder: '', todoId: '', reason: 'reconnect' },
   }));
   return true;
+}
+
+/** After a socket reconnect: the Todo panel and the chat widgets both missed the frames of the gap. */
+export function dispatchReconnectEvents() {
+  requestWidgetResync('reconnect');
+  return dispatchTodoReconnectEvent();
 }
 
 

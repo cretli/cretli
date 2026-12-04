@@ -1,3 +1,5 @@
+import { readAntigravityTier } from './antigravity-plan-limits.js';
+
 /** ACP selectors can group choices; authorization always uses the advertised values. */
 export function acpConfigChoices(option) {
   return (option?.options || []).flatMap((choice) => Array.isArray(choice.options) ? acpConfigChoices(choice) : [choice]);
@@ -48,9 +50,11 @@ export async function configureAntigravitySession(connection, sessionId, initial
     if (!agent) throw new Error('This Antigravity session cannot switch from Plan to Agent');
     await connection.request('session/set_mode', { sessionId, modeId: agent.id });
   }
+  const planTier = readAntigravityTier(state?._meta?.antigravity?.tier);
   return {
     modelId: selector('model')?.currentValue || (model === 'default' ? state.models?.currentModelId || '' : model),
     thinkingLevel: selector('thought_level')?.currentValue || '',
     mode: selector('mode')?.currentValue || mode,
+    ...(planTier ? { planTier } : {}),
   };
 }

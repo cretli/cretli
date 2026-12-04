@@ -37,6 +37,9 @@
 }
 
 .header-context-title {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-2);
   flex: 1;
   min-width: 0;
   margin-right: 0.4rem;
@@ -48,6 +51,26 @@
   text-overflow: ellipsis;
   opacity: 0.95;
   cursor: pointer;
+  touch-action: pan-x;
+  user-select: none;
+
+  &.is-chat-swiping { cursor: ns-resize; }
+
+  .header-context-workspace {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    pointer-events: none;
+    .mdi { font-size: var(--cr-font-size-lg); }
+  }
+  .header-context-chat {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+  }
+  [hidden] { display: none; }
 
   &.is-empty {
     opacity: 0.4;
@@ -572,16 +595,10 @@ body.sidebar-swipe-settling {
   z-index: 3;
   display: flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.4rem 0.5rem;
+  gap: var(--cr-space-1);
+  padding: 0.4rem var(--cr-space-1);
   border-bottom: 1px solid var(--cr-border);
   flex-shrink: 0;
-
-  #sidebar-search {
-    flex: 1 1 auto;
-    min-width: 0;
-    width: auto;
-  }
 
   .sidebar-close-btn,
   .sidebar-pin-btn {
@@ -605,6 +622,8 @@ body.sidebar-swipe-settling {
       background: var(--cr-hover);
       border-color: var(--cr-border-strong);
     }
+    &:disabled { opacity: 0.5; cursor: default; }
+    &:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: -2px; }
 
     .mdi {
       font-size: var(--cr-font-size-legacy-1);
@@ -633,7 +652,7 @@ body.sidebar-swipe-settling {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: var(--cr-space-2);
   padding: 0.35rem 0.5rem calc(0.35rem + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--cr-border);
@@ -1173,6 +1192,26 @@ body.sidebar-workspace-drag-active {
   font-style: italic;
 }
 
+/* Day separator between root chats of a date-sorted list. */
+.sidebar-date-separator {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  padding: var(--cr-space-2) 0.5rem var(--cr-space-1);
+  color: var(--cr-text-muted);
+  font-size: var(--cr-font-size-legacy-078);
+  font-weight: 600;
+  user-select: none;
+  pointer-events: none;
+  &::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--cr-border);
+  }
+}
+
 .sidebar-chat-more {
   list-style: none;
   display: flex;
@@ -1425,6 +1464,17 @@ body.sidebar-workspace-drag-active {
     }
   }
 
+  &.is-watcher {
+    .sidebar-chat-item-title-text {
+      color: var(--cr-text-subtle);
+    }
+
+    &:hover .sidebar-chat-item-title-text,
+    &.is-active .sidebar-chat-item-title-text {
+      color: var(--cr-text);
+    }
+  }
+
   &.is-child {
     padding-left: calc(0.5rem + var(--sidebar-nest-level, 1) * 1.05rem);
   }
@@ -1548,6 +1598,21 @@ body.theme-light .sidebar-chat-item-harness--codex img {
   align-items: center;
   overflow: hidden;
   font-size: var(--cr-font-size-legacy-085);
+}
+
+.sidebar-chat-item-watcher-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 0.25rem;
+  color: color-mix(in srgb, var(--cr-info) 68%, var(--cr-text-muted));
+  font-size: var(--cr-font-size-legacy-075);
+  line-height: 1;
+
+  &--scout {
+    color: color-mix(in srgb, var(--cr-plan) 68%, var(--cr-text-muted));
+  }
 }
 
 .sidebar-chat-item-title-text {
@@ -2125,59 +2190,286 @@ body.theme-light .sidebar-chat-item-harness--codex img {
   }
 }
 
+@keyframes cr-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--cr-toast-tx, -50%), 10px, 0) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translate3d(var(--cr-toast-tx, -50%), 0, 0) scale(1);
+  }
+}
+
+@keyframes cr-toast-progress {
+  from {
+    transform: scaleX(1);
+  }
+
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes cr-toast-icon-pop {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.4;
+  }
+
+  65% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes cr-toast-text-swap {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cr-toast-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes cr-toast-check-draw {
+  from {
+    stroke-dashoffset: 22;
+  }
+
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
 .cr-pwa-update-banner {
+  --cr-toast-tx: -50%;
+  --cr-toast-accent: var(--cr-accent);
   position: fixed;
   left: 50%;
-  bottom: calc(var(--cr-space-4, 1rem) + env(safe-area-inset-bottom, 0px));
+  bottom: calc(var(--cr-space-3, 0.75rem) + env(safe-area-inset-bottom, 0px));
   z-index: 10050;
   display: flex;
   align-items: center;
-  gap: var(--cr-space-3, 0.75rem);
-  max-width: min(92vw, 420px);
-  padding: var(--cr-space-3, 0.75rem) var(--cr-space-4, 1rem);
-  transform: translateX(-50%);
+  gap: var(--cr-space-2, 0.5rem);
+  width: max-content;
+  min-width: 11rem;
+  max-width: min(calc(100vw - 1.5rem), 420px);
+  padding: 0.6rem 0.65rem 0.6rem 0.75rem;
+  overflow: hidden;
+  transform: translate3d(var(--cr-toast-tx), 0, 0);
   border: 1px solid var(--cr-border-strong, var(--cr-color-444));
-  border-radius: var(--cr-radius-lg, 8px);
-  background: var(--cr-surface, var(--cr-color-252526));
+  border-radius: var(--cr-radius-lg, 10px);
+  background: var(--cr-surface-elevated, var(--cr-surface, var(--cr-color-252526)));
+  backdrop-filter: blur(10px);
   color: var(--cr-text, var(--cr-color-d4d4d4));
-  box-shadow: 0 8px 24px var(--cr-color-rgba-0-0-0-0-35);
+  box-shadow: 0 10px 28px var(--cr-color-rgba-0-0-0-0-35);
+  animation: cr-toast-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transition:
+    width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease,
+    transform 180ms ease,
+    border-color 280ms ease,
+    background 280ms ease;
+
+  &.is-morphing-width .cr-pwa-update-banner__text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  &.is-leaving {
+    opacity: 0;
+    transform: translate3d(var(--cr-toast-tx), 8px, 0) scale(0.98);
+    pointer-events: none;
+  }
+
+  &[data-tone='loading'] {
+    --cr-toast-accent: var(--cr-accent);
+    border-color: var(--cr-border-strong);
+  }
+
+  &[data-tone='success'] {
+    --cr-toast-accent: var(--cr-success);
+    border-color: var(--cr-success-border);
+  }
+
+  &[data-tone='error'] {
+    --cr-toast-accent: var(--cr-error);
+    border-color: var(--cr-error-border);
+  }
+
+  &[data-tone='warn'] {
+    --cr-toast-accent: var(--cr-warn);
+    border-color: var(--cr-warn-border);
+  }
+
+  &[data-tone='info'] {
+    --cr-toast-accent: var(--cr-info);
+    border-color: var(--cr-info-border);
+  }
+
+  @media (min-width: 769px) {
+    --cr-toast-tx: 0;
+    left: auto;
+    right: var(--cr-space-4, 1rem);
+    bottom: var(--cr-space-4, 1rem);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+    transition: none;
+  }
+}
+
+.cr-pwa-update-banner__icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.45rem;
+  height: 1.45rem;
+  border-radius: 999px;
+  font-size: var(--cr-font-size-legacy-095);
+  line-height: 1;
+  color: var(--cr-toast-accent);
+  background: var(--cr-surface-2, var(--cr-color-rgba-255-255-255-0-08));
+  transition: background 220ms ease, color 220ms ease;
+
+  &[hidden] {
+    display: none;
+  }
+
+  &.is-popping {
+    animation: cr-toast-icon-pop 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .cr-toast-spinner-svg {
+    width: 1rem;
+    height: 1rem;
+    animation: cr-toast-spin 700ms linear infinite;
+  }
+
+  .cr-toast-check-svg {
+    width: 1rem;
+    height: 1rem;
+
+    path {
+      stroke-dasharray: 22;
+      stroke-dashoffset: 0;
+      animation: cr-toast-check-draw 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    }
+  }
+
+  .cr-pwa-update-banner[data-tone='success'] & {
+    background: var(--cr-success-bg);
+  }
+
+  .cr-pwa-update-banner[data-tone='error'] & {
+    background: var(--cr-error-bg);
+  }
+
+  .cr-pwa-update-banner[data-tone='warn'] & {
+    background: var(--cr-warn-bg);
+  }
+
+  .cr-pwa-update-banner[data-tone='info'] & {
+    background: var(--cr-info-bg);
+  }
 }
 
 .cr-pwa-update-banner__text {
-  flex: 1;
-  font-size: var(--cr-font-size-legacy-0875);
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--cr-font-size-sm, 0.85rem);
+  font-weight: 500;
+  line-height: 1.35;
+
+  &.is-swapping {
+    animation: cr-toast-text-swap 180ms ease-out;
+  }
 }
 
 .cr-pwa-update-banner__action {
+  &[hidden] {
+    display: none;
+  }
+  flex: 0 0 auto;
   border: 1px solid var(--cr-accent, var(--cr-color-007acc));
   border-radius: var(--cr-radius-sm, 4px);
   background: var(--cr-primary, var(--cr-color-094771));
   color: var(--cr-text, var(--cr-color-d4d4d4));
-  padding: 0.35rem 0.75rem;
+  font-size: var(--cr-font-size-xs, 0.78rem);
+  font-weight: 600;
+  padding: 0.3rem 0.65rem;
   cursor: pointer;
+  transition: filter var(--cr-transition, 120ms ease);
+
+  &:hover,
+  &:focus-visible {
+    filter: brightness(1.12);
+  }
 }
 
 .cr-pwa-update-banner__dismiss {
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: 1.65rem;
+  height: 1.65rem;
   margin: 0;
   padding: 0;
   border: 0;
-  border-radius: var(--cr-radius-sm, 4px);
+  border-radius: 999px;
   background: transparent;
   color: var(--cr-text-muted, var(--cr-color-9d9d9d));
-  font-size: var(--cr-font-size-legacy-125);
+  font-size: var(--cr-font-size-lg);
   line-height: 1;
   cursor: pointer;
+  transition: color var(--cr-transition, 120ms ease), background var(--cr-transition, 120ms ease);
 }
 
 .cr-pwa-update-banner__dismiss:hover,
 .cr-pwa-update-banner__dismiss:focus-visible {
   color: var(--cr-text, var(--cr-color-d4d4d4));
   background: var(--cr-hover, var(--cr-color-rgba-255-255-255-0-08));
+}
+
+.cr-pwa-update-banner__progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--cr-toast-accent);
+  opacity: 0.75;
+  transform-origin: left center;
+  animation: cr-toast-progress var(--cr-toast-duration, 2200ms) linear forwards;
+  pointer-events: none;
+
+  .cr-pwa-update-banner.is-paused & {
+    animation-play-state: paused;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
 }
 
 .sidebar-filter-heading {
@@ -2221,86 +2513,112 @@ body.theme-light .sidebar-chat-item-harness--codex img {
     font-size: calc(var(--cr-font-size-md) * 0.9);
     line-height: 1;
   }
-}
 
-// View mode switch (Workspaces | All | Agents) under the search row. A single thumb
-// slides under the active button; its position comes from --thumb-x / --thumb-w.
-.sidebar-view-modes {
-  position: relative;
-  display: flex;
-  gap: 2px;
-  margin: var(--cr-space-2) var(--cr-space-2) var(--cr-space-1);
-  padding: 2px;
-  // Same border and fill as the search field above it.
-  border: 1px solid var(--cr-field-border);
-  border-radius: var(--cr-radius-sm);
-  background: var(--cr-field-bg);
-  flex-shrink: 0;
-  // Horizontal swipes belong to the switch; vertical panning still scrolls the page.
-  touch-action: pan-y;
-}
-
-.sidebar-view-modes-thumb {
-  position: absolute;
-  top: 2px;
-  bottom: 2px;
-  left: 0;
-  width: var(--thumb-w, 0);
-  transform: translateX(var(--thumb-x, 0));
-  border-radius: var(--cr-radius-sm);
-  background: var(--cr-active);
-  pointer-events: none;
-}
-
-// No slide on the first placement or for users who prefer reduced motion.
-.sidebar-view-modes.is-ready .sidebar-view-modes-thumb {
-  transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1), width 200ms cubic-bezier(0.4, 0, 0.2, 1);
-
-  @media (prefers-reduced-motion: reduce) {
-    transition: none;
+  // Uploaded image icons carry their own background; the accent tint would only frame them.
+  &.has-image {
+    background: transparent;
+    overflow: hidden;
   }
 }
 
-// While the finger drags the highlight it must track 1:1, without easing.
-.sidebar-view-modes.is-thumb-dragging .sidebar-view-modes-thumb {
-  transition: none;
+// Uploaded workspace icon image (sidebar marker, menus, settings badge, pickers).
+.ws-icon-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: inherit;
 }
 
-.sidebar-view-mode-btn {
-  position: relative;
+// Shared segmented controls keep only their placement rules here.
+// Toolbar of the selected content mode: the chat tabs on the left, the mode's
+// search / filter / refresh squares on the right.
+.sidebar-mode-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-1);
+  flex-shrink: 0;
+  padding: var(--cr-space-2) var(--cr-space-2) var(--cr-space-1);
+  min-width: 0;
+}
+.sidebar-view-modes { display: block; flex: 1; min-width: 0; }
+.sidebar-mode-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  margin-left: auto;
+
+  > .sidebar-toolbar-btn,
+  > .sidebar-only-active-btn {
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(var(--cr-control-height) + 6px);
+    height: calc(var(--cr-control-height) + 6px);
+    padding: 0;
+    background: transparent;
+    color: var(--cr-text-muted);
+    border: 1px solid transparent;
+    border-radius: var(--cr-radius-sm);
+    cursor: pointer;
+    .mdi { font-size: var(--cr-font-size-legacy-1); }
+    &:hover { color: var(--cr-text); background: var(--cr-hover); border-color: var(--cr-border-strong); }
+    &:disabled { opacity: 0.5; cursor: default; }
+    &:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: -2px; }
+  }
+  > .sidebar-toolbar-btn.is-active { color: var(--cr-text); background: var(--cr-hover); border-color: var(--cr-border-strong); }
+  > .sidebar-only-active-btn.is-active { color: var(--cr-accent); border-color: var(--cr-accent); }
+}
+.sidebar-active-workspace {
+  display: inline-flex; flex: 0 0 calc(var(--cr-control-height) + 6px); height: calc(var(--cr-control-height) + 6px);
+  align-items: center; justify-content: center; color: var(--cr-text-muted);
+  cursor: ns-resize;
+  .mdi { font-size: var(--cr-font-size-legacy-1); }
+  &[hidden] { display: none; }
+}
+.sidebar-content-modes {
+  flex: 1; min-width: 0;
+  .mdi { font-size: var(--cr-font-size-legacy-1); }
+}
+// The header actions are squares the size of the workspace picker; the content
+// mode switch absorbs the remaining width.
+.sidebar-head-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
+// Todo tabs sit in the mode bar (moved there by todoModeMenu.js) and, like the
+// todo filter and "new" squares, only show while the Todo mode is open.
+#sidebar-mode-bar #todo-tabs {
   flex: 1;
   min-width: 0;
-  height: 1.7rem;
-  padding: 0 var(--cr-space-2);
-  border: 0;
-  border-radius: var(--cr-radius-sm);
-  background: transparent;
-  color: var(--cr-text-muted);
-  font: inherit;
-  font-size: var(--cr-font-size-sm);
-  cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transition: color var(--cr-transition);
-  // Touch screens paint a tap flash on buttons that would sit under the sliding thumb.
-  -webkit-tap-highlight-color: transparent;
-  touch-action: manipulation;
-  user-select: none;
-
-  &:hover {
-    color: var(--cr-text);
+  padding: 0;
+  margin: 0;
+  mask-image: linear-gradient(to right, currentColor 0, currentColor calc(100% - 20px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, currentColor 0, currentColor calc(100% - 20px), transparent 100%);
+  .cr-tab-count {
+    padding-inline: 0.35rem;
+    background: var(--cr-surface-raised);
+    border: 1px solid var(--cr-border-subtle);
   }
+}
+body:not([data-sidebar-content='todo']) #sidebar-mode-bar {
+  #todo-tabs, #sidebar-todo-filter-btn, #sidebar-todo-new-btn { display: none; }
+}
+// The search row now opens right under the mode bar.
+.sidebar-mode-bar + .sidebar-search-row { padding-top: 0; }
+.sidebar-head .sidebar-head-actions > button {
+  width: calc(var(--cr-control-height) + 6px);
+  height: calc(var(--cr-control-height) + 6px);
+}
 
-  &.is-active {
-    color: var(--cr-text);
-    font-weight: 500;
-  }
-
-  &:focus-visible {
-    outline: 2px solid var(--cr-accent);
-    outline-offset: -2px;
-  }
+.sidebar-search-row {
+  flex-shrink: 0;
+  padding: var(--cr-space-2) var(--cr-space-2) 0;
+  #sidebar-search { display: block; width: 100%; }
+}
+#sidebar-docs-body, .sidebar-resource-body { flex: 1; min-height: 0; overflow: hidden; }
+.sidebar-resource-body[hidden], #sidebar-docs-body[hidden], #sidebar-content-modes[hidden], #sidebar-search-row[hidden], #sidebar-search-btn[hidden], #sidebar-docs-refresh[hidden] { display: none; }
+body[data-sidebar-content]:not([data-sidebar-content="chats"]):not([data-sidebar-mode="settings"]) {
+  #sidebar-filter-btn, #sidebar-view-modes, #sidebar-chat-body, #sidebar-workspace-bar { display: none; }
 }
 
 // Agents mode lists only the watcher section; the workspace groups stay out of the way.
@@ -2386,3 +2704,167 @@ body.theme-light .sidebar-chat-item-harness--codex img {
     color: var(--cr-text-muted);
   }
 }
+
+
+cr-todo-sidebar { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+
+#sidebar-todo-body {
+  #todo-panel { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+  .todo-layout { min-width: 0; }
+  // Filter, sort, selection, refresh, usage and "new" live in the mode bar
+  // (todoModeMenu.js); the row keeps only status text and the review backlog action.
+  .todo-status-filter-trigger, .todo-sort-trigger, #todo-batch-select-btn,
+  #todo-new-open-btn, #todo-usage-open-btn { display: none; }
+  .todo-toolbar:not(:has(#todo-status:not(:empty), #todo-review-backlog-btn:not([hidden]))) { display: none; }
+  .todo-toolbar {
+    flex-wrap: wrap;
+    gap: var(--cr-space-1);
+    padding: var(--cr-space-1) var(--cr-space-2);
+
+    @media (max-width: 768px) {
+      --cr-control-height: 2.25rem;
+      --cr-toolbar-control-height: 2.25rem;
+    }
+  }
+  #todo-refresh-btn, .todo-search-btn, .todo-cwd-hint { display: none; }
+  .todo-toolbar #todo-status:empty { display: none; }
+  .todo-scroll { padding: 0.35rem 0.5rem 1rem; }
+
+  // Rows copy the chat list row (.sidebar-chat-item): same height, title size,
+  // hover tint and tree guides; the meta line is the small second line.
+  .todo-rows { gap: 0; }
+  .todo-row {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 0.25rem;
+    min-height: var(--sidebar-row-height);
+    margin: 0;
+    padding: 0 0.25rem 0 calc(0.25rem + var(--todo-level) * 1.05rem);
+    border: 0;
+    border-radius: 4px;
+    background: transparent var(--todo-tree-lines, none);
+    &:hover { background-color: var(--cr-hover); }
+  }
+  .todo-row[data-batch-selected='true'] { background-color: var(--cr-active); }
+  // Tree guides of a child row: its own vertical line plus a tick to the row.
+  .todo-row:not([data-level='0'])::before,
+  .todo-row:not([data-level='0'])::after {
+    content: '';
+    position: absolute;
+    left: calc(0.72rem + (var(--todo-level) - 1) * 1.05rem);
+    pointer-events: none;
+    opacity: 0.9;
+  }
+  .todo-row:not([data-level='0'])::before {
+    top: 0;
+    bottom: 0;
+    width: auto;
+    border-left: 1px solid var(--cr-border);
+    border-radius: 0;
+    background: none;
+  }
+  .todo-row:not([data-level='0'])::after {
+    top: calc(0.8rem - 0.5px);
+    width: 0.52rem;
+    border-top: 1px solid var(--cr-border);
+  }
+  .todo-row[data-last-child='1']:not([data-level='0'])::before { bottom: calc(100% - 0.8rem); }
+  .todo-row-toggle {
+    flex: 0 0 1.1rem;
+    width: 1.1rem;
+    min-width: 1.1rem;
+    height: var(--sidebar-row-height);
+    padding: 0;
+    .mdi { font-size: var(--cr-font-size-legacy-1); }
+  }
+  // Rows without children keep their status icon on the same spine as the others.
+  .todo-row > .todo-row-toggle[hidden] + .todo-row-main { padding-inline-start: 1.35rem; }
+  .todo-row-main {
+    gap: 0.4rem;
+    min-height: var(--sidebar-row-height);
+    padding: 0.2rem 0;
+  }
+  .todo-item-status-icon {
+    flex: 0 0 1rem;
+    font-size: var(--cr-font-size-legacy-1);
+    &[data-tone='active'] { color: var(--cr-accent); }
+    &[data-tone='waiting'] { color: var(--cr-warn); }
+    &[data-tone='integration'] { color: var(--cr-success); }
+  }
+  .todo-row-text { gap: 0 0.4rem; }
+  .todo-row-text .todo-row-title,
+  .todo-row-title {
+    display: block;
+    font-size: var(--cr-font-size-legacy-085);
+    font-weight: 400;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    -webkit-line-clamp: unset;
+    line-clamp: unset;
+  }
+  // One meta line like the chat list (the global narrow-screen rule clamps it to two).
+  .todo-row-meta {
+    display: block;
+    flex: 1 1 0;
+    font-size: var(--cr-font-size-legacy-068);
+    line-height: 1.15;
+    white-space: nowrap;
+    -webkit-line-clamp: unset;
+    line-clamp: unset;
+  }
+  .todo-row-stage-host .todo-stage-step { flex: 0 0 auto; width: 0.32rem; height: 0.32rem; }
+  .todo-row-progress {
+    display: inline-block;
+    margin-inline-end: 0.3rem;
+    padding: 0 0.3rem;
+    border: 1px solid var(--cr-border-subtle);
+    border-radius: 999px;
+    background: var(--cr-surface-raised);
+    font-variant-numeric: tabular-nums;
+  }
+  .todo-row-badge, .todo-row-mark, .todo-row-review { font-size: var(--cr-font-size-legacy-075); }
+  .todo-row-add, .todo-row-menu {
+    flex: 0 0 1.5rem;
+    width: 1.5rem;
+    min-width: 1.5rem;
+    height: 1.5rem;
+    opacity: 0.6;
+  }
+  .todo-row:hover .todo-row-menu, .todo-row-menu:focus-visible { opacity: 1; }
+  // Day label above the first root task of a day, like the chat list separators.
+  .todo-row[data-day-label]::before {
+    content: attr(data-day-label);
+    flex: 0 0 100%;
+    order: -1;
+    margin: var(--cr-space-2) 0 var(--cr-space-1);
+    padding: var(--cr-space-2) 0.25rem 0;
+    border-top: 1px solid var(--cr-border);
+    color: var(--cr-text-muted);
+    font-size: var(--cr-font-size-legacy-078);
+    font-weight: 600;
+    pointer-events: none;
+  }
+  .todo-rows > .todo-row[data-day-label]:first-child::before { margin-top: 0; padding-top: 0; border-top: 0; }
+}
+
+// Todo's menus are portaled to body and must clear the sidebar drawer.
+.todo-status-filter-panel:not(.sidebar-filter-panel), .todo-row-menu-panel { z-index: 1400; }
+
+cr-files-sidebar {
+  display: flex; flex-direction: column; height: 100%; min-height: 0;
+  .sidebar-resource-context { display: flex; align-items: center; gap: var(--cr-space-2); flex-shrink: 0; padding: var(--cr-space-2); color: var(--cr-text-muted); font-size: var(--cr-font-size-sm); }
+  .sidebar-resource-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sidebar-resource-context cr-icon-button { flex-shrink: 0; }
+  .sidebar-resource-tree { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--cr-space-1) var(--cr-space-3); }
+  .sidebar-resource-empty, .cr-status { padding: var(--cr-space-2); color: var(--cr-text-muted); font-size: var(--cr-font-size-sm); }
+  .sidebar-todo-row { display: flex; min-width: 0; align-items: center; }
+  .sidebar-resource-row, .sidebar-todo-toggle { display: flex; align-items: center; gap: var(--cr-space-2); min-width: 0; min-height: 2rem; padding: 0 var(--cr-space-1); border: 0; border-radius: var(--cr-radius-sm); background: transparent; color: var(--cr-text); font: inherit; font-size: var(--cr-font-size-md); text-align: start; cursor: pointer; touch-action: pan-y; }
+  .sidebar-resource-row { flex: 1; }
+  .sidebar-todo-toggle { flex: 0 0 1.25rem; justify-content: center; }
+  .sidebar-todo-toggle:disabled { visibility: hidden; }
+  .sidebar-resource-row:hover, .sidebar-todo-toggle:hover { background: var(--cr-hover); }
+  .sidebar-resource-row:focus-visible, .sidebar-todo-toggle:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: -2px; }
+}
+

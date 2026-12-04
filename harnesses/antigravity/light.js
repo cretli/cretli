@@ -12,7 +12,11 @@ export default {
       // Authentication is checked by ACP on session creation; never inspect credential stores.
       return { available, configured: available };
     },
-    refreshModels: () => listAntigravityModels(), refreshIsNetworkInference: false,
+    refreshModels: (/** @type {Record<string, unknown>} */ deps) => {
+      const list = typeof deps?.listAntigravityModels === 'function' ? deps.listAntigravityModels : listAntigravityModels;
+      return list(deps);
+    },
+    refreshIsNetworkInference: false,
   },
   mcpAdapter: { harness: 'antigravity', transports: ['stdio', 'http'], liveUpdate: false, callControl: 'bridge', unsupportedFeature: '' },
 };

@@ -7,6 +7,7 @@ import {
   isServerRestartTimedOut,
   shouldSuppressDisconnectUi,
 } from './serverRestartState.js';
+import { crConfirm } from '../lib/crDialogs.js';
 
 export const SERVER_RESTART_READY_EVENT = 'cretli-server-restart-ready';
 
@@ -25,6 +26,10 @@ const RECOVERING_TRANSITION_MS = 1200;
 const SUCCESS_AUTO_DISMISS_MS = 1800;
 const RECOVERING_WATCHDOG_MS = 5000;
 const RECOVERING_DISMISSIBLE_MS = 2500;
+/** A restart this page only observed (agent, operator, systemd) may also wait out the supervisor stop timeout. */
+const OBSERVED_RESTART_TIMEOUT_MS = 150000;
+/** The success card stays longer when the new instance is still loading its data. */
+const SUCCESS_BOOTING_DISMISS_MS = 4500;
 
 let initialized = false;
 let state = null;
@@ -41,6 +46,41 @@ let recoveringDismissFallbackTimerId = null;
 let visibilityListenerBound = false;
 let modalWatchdogIntervalId = null;
 let recoveringBackendPollTimerId = null;
+/** Last boot phase name of the new instance while it reported `booting`, '' once ready. */
+let newInstanceBootPhase = '';
+
+/** @param {string} phase */
+function bootPhaseLabel(phase) {
+  const name = String(phase || '');
+  if (/history|conversation/.test(name)) return t('serverRestart.bootPhaseHistory');
+  if (/delegation|watcher|todo/.test(name)) return t('serverRestart.bootPhaseDelegations');
+  return t('serverRestart.bootPhaseData');
+}
+
+/** @param {any} health */
+function noteNewInstanceLifecycle(health) {
+  const lifecycle = health?.lifecycle;
+  newInstanceBootPhase = lifecycle?.state === 'booting' ? String(lifecycle.phase || 'boot') : '';
+}
+
+function elapsedSeconds() {
+  const startedAt = Number(state?.startedAt);
+  return String(Number.isFinite(startedAt) ? Math.max(0, Math.round((Date.now() - startedAt) / 1000)) : 0);
+}
+
+/**
+ * Live hint while waiting: what the server is doing and for how long, so the wait is explained.
+ * @param {'stopping' | 'starting' | 'newInstance'} stage
+ */
+function updateWaitingHint(stage) {
+  if (!isPollingPhase() || restartFlowFinished || !isRestartLoadingModalVisible()) return;
+  const hintEl = document.getElementById('restart-server-loading-hint');
+  if (!hintEl) return;
+  const key = stage === 'stopping' ? 'serverRestart.hintStopping'
+    : stage === 'newInstance' ? 'serverRestart.hintNewInstance'
+      : 'serverRestart.hintStarting';
+  hintEl.textContent = t(key, { seconds: elapsedSeconds() });
+}
 
 function readStoredState() {
   if (typeof sessionStorage === 'undefined') return null;
@@ -206,7 +246,9 @@ function showRecoveryCompleteModal() {
   restartFlowFinished = true;
   setModalContent({
     title: t('serverRestart.restoredTitle'),
-    hint: t('serverRestart.restoredHint'),
+    hint: newInstanceBootPhase
+      ? t('serverRestart.bootingHint', { phase: bootPhaseLabel(newInstanceBootPhase) })
+      : t('serverRestart.restoredHint'),
     loading: false,
     canClose: true,
   });
@@ -214,10 +256,12 @@ function showRecoveryCompleteModal() {
 
 function scheduleAutoDismissSuccessModal() {
   clearSuccessTransitionTimers();
+  const delayMs = newInstanceBootPhase ? SUCCESS_BOOTING_DISMISS_MS : SUCCESS_AUTO_DISMISS_MS;
+  newInstanceBootPhase = '';
   successTransitionTimerId = setTimeout(() => {
     successTransitionTimerId = null;
     closeModal();
-  }, SUCCESS_AUTO_DISMISS_MS);
+  }, delayMs);
 }
 
 function completeRecoveringUi() {
@@ -271,6 +315,7 @@ function pollRecoveringBackend() {
       scheduleRecoveringBackendPoll(1000);
       return;
     }
+    noteNewInstanceLifecycle(health);
     completeRecoveringUi();
   }).catch(() => {
     if (state?.phase !== 'recovering' || restartFlowFinished) return;
@@ -389,10 +434,15 @@ function poll() {
     stableToken = result.stableToken;
     stableProbeCount = result.stableProbeCount;
     if (result.status === 'waiting') {
+      // A reply from the old instance means it is still finishing its work; no reply means the
+      // old one is gone and the new one is not listening yet.
+      updateWaitingHint(health?.ok ? 'stopping' : 'starting');
       schedulePoll();
       return;
     }
+    noteNewInstanceLifecycle(health);
     if (result.status === 'stabilizing') {
+      updateWaitingHint('newInstance');
       schedulePoll(750);
       return;
     }
@@ -401,6 +451,7 @@ function poll() {
     if (generation !== pollGeneration || !isPollingPhase() || restartFlowFinished) return;
     stableToken = '';
     stableProbeCount = 0;
+    updateWaitingHint('starting');
     schedulePoll();
   });
 }
@@ -530,11 +581,9 @@ export async function restartServer({ source = 'manual', mode = 'drain' } = {}) 
   // and retry with `force`: the shutdown flush then records every active job
   // as `interrupted` / `server_restart` (retryable once), not stop-only.
   if (response?.ok === false && response.canForce === true && Number(response.activeDelegations) > 0) {
-    const confirmed = typeof window !== 'undefined' && typeof window.confirm === 'function'
-      ? window.confirm(t('serverRestart.activeDelegationsConfirm', {
-        count: String(Number(response.activeDelegations) || 0),
-      }))
-      : false;
+    const confirmed = await crConfirm(t('serverRestart.activeDelegationsConfirm', {
+      count: String(Number(response.activeDelegations) || 0),
+    }), { danger: true });
     if (!confirmed) {
       finishWithError(response?.error || t('serverRestart.rejected'));
       return response;
@@ -562,10 +611,47 @@ export async function restartServer({ source = 'manual', mode = 'drain' } = {}) 
   return response;
 }
 
+/**
+ * A restart this page did not request (agent tool, another device, operator, systemd): the
+ * stopping server announced itself, so show the same status card and wait for the next instance.
+ * @param {{ serverInstanceToken?: string, planned?: boolean }} detail
+ */
+export function observeServerRestart(detail = {}) {
+  const previousToken = String(detail?.serverInstanceToken || '').trim();
+  if (!previousToken || !canStartServerRestart(state?.phase)) return false;
+  bumpPollGeneration();
+  clearSuccessTransitionTimers();
+  resetRestartFlowFlags();
+  stableToken = '';
+  stableProbeCount = 0;
+  newInstanceBootPhase = '';
+  state = {
+    phase: 'waiting',
+    source: 'server',
+    previousToken,
+    restartRequestId: '',
+    startedAt: Date.now(),
+    timeoutMs: OBSERVED_RESTART_TIMEOUT_MS,
+  };
+  storeState();
+  setModalContent({
+    title: t('serverRestart.restarting'),
+    hint: t('serverRestart.hintStopping', { seconds: '0' }),
+    loading: true,
+    canClose: true,
+  });
+  schedulePoll(1000);
+  return true;
+}
+
 export function initServerRestartCoordinator() {
   if (initialized) return;
   initialized = true;
   bindRecoveringVisibilityHandler();
+  window.addEventListener('cretli-server-lifecycle', (event) => {
+    const detail = /** @type {CustomEvent} */ (event).detail;
+    if (detail?.state === 'stopping') observeServerRestart(detail);
+  });
   const closeBtn = document.getElementById('restart-server-loading-close');
   if (closeBtn) closeBtn.addEventListener('click', closeModal);
   const modal = document.getElementById('restart-server-loading-modal');

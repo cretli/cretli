@@ -27,6 +27,8 @@ import {
 import { loadSettings } from '../persist/settings.js';
 import { browserScopeKey, resolveBrowserPolicy } from '../browser/policy-store.js';
 import { resolveDataPath } from '../runtime-paths.js';
+import { createClaudeNativeSubagentSink } from './claude-native-subagents.ts';
+import { getNativeSubagentService } from '../native-subagents/index.js';
 import { randomUUID } from 'crypto';
 import { rejectArchivedRoomPromptAsync } from '../chat-message-guard.js';
 import {
@@ -799,6 +801,9 @@ export function buildClaudeQueryOptions(
       : extras.env,
     abortController: extras.abortController,
     includePartialMessages: true,
+    // Child text/thinking is needed for the read-only native-subagent transcript; the
+    // parent normalizer drops every parent_tool_use_id text block.
+    forwardSubagentText: true,
     systemPrompt: extras.systemPrompt || CLAUDE_SYSTEM_PROMPT,
     stderr: (data: unknown) => appendClaudeStderrChunk(room, data),
     canUseTool: createRoomClaudeCanUseTool(room),
@@ -1366,7 +1371,10 @@ export function createClaudePromptRunner({
     // every streamed message cost seconds of event loop per turn.
     const changed = room.claudeSessionId !== next;
     room.claudeSessionId = next;
-    if (changed && room.chatId) runChatWrite('setChatClaudeSessionId', () => setChatClaudeSessionIdAsync(room.chatId, next), room.chatId);
+    if (changed && room.chatId) runChatWrite('setChatClaudeSessionId', async () => {
+      await setChatClaudeSessionIdAsync(room.chatId, next);
+      await updateChatAsync(room.chatId, { claudeSessionAuthMode: getAuthMode() });
+    }, room.chatId);
     // A native session id that differs from the one seen before is a new
     // session for instruction purposes (bumps the epoch, nothing else).
     noteNativeSession(room, { nativeSessionId: next });
@@ -1568,8 +1576,40 @@ export function createClaudePromptRunner({
    * broadcast as answer content for the next turn. The exception is the model
    * answering a finished background task, which opens its own follow-up run.
    */
+  function captureNativeSubagents(message: unknown): void {
+    if (!room.chatId) return;
+    try {
+      if (!room._nativeSubagentSink) {
+        const chatId = room.chatId;
+        const service = getNativeSubagentService({ dataDir: resolveDataPath() });
+        room._nativeSubagentSink = createClaudeNativeSubagentSink(
+          (events) => service.ingest(chatId, events),
+          (error) => console.warn('[claude] native subagent ingest failed', (error as { code?: string })?.code || 'error'),
+          async () => (await service.list(chatId)).subagents,
+        );
+      }
+      room._nativeSubagentSink.push(message);
+      if (((message as { type?: string })?.type === 'result' || (message as { subtype?: string })?.subtype === 'task_notification') && !room._nativeImportTimer) {
+        // Recover transcripts the live stream missed; read-only, never starts a query.
+        const timer = setTimeout(() => {
+          room._nativeImportTimer = null;
+          const sink = room._nativeSubagentSink;
+          void Promise.resolve(sink?.flush())
+            .then(() => getNativeSubagentService({ dataDir: resolveDataPath() }).importHistory(room.chatId, 'claude'))
+            .catch((error: unknown) => console.warn('[claude] native subagent import failed', (error as { code?: string })?.code || 'error'));
+        }, 2000);
+        timer.unref?.();
+        room._nativeImportTimer = timer;
+      }
+    } catch (error) {
+      console.warn('[claude] native subagent capture failed', (error as { code?: string })?.code || 'error');
+    }
+  }
+
   function handleSessionMessage(session: ClaudeSession, message: unknown): void {
     if (room._claudeSession !== session) return;
+    // Captured before the active-turn gate: children keep talking between turns.
+    captureNativeSubagents(message);
     const raw = message as { type?: string; suggestion?: unknown; session_id?: unknown };
     if (raw?.type === 'prompt_suggestion') {
       const text = typeof raw.suggestion === 'string' ? raw.suggestion.trim().slice(0, 500) : '';
@@ -1932,6 +1972,7 @@ export function createClaudePromptRunner({
         await interruptActiveQuery(room);
         break;
       }
+      captureNativeSubagents(message);
       dispatchClaudeMessage(message, null);
     }
   }

@@ -1,0 +1,34 @@
+{
+  "description": "Attacker key (not in inventory) added to a nologin account → critical",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "authorizedKeys.accounts[user=svc].files[0]",
+      "value": {
+        "path": "/home/svc/.ssh/authorized_keys",
+        "status": "ok",
+        "invalidLines": 0,
+        "keys": [
+          {
+            "fingerprint": "SHA256:EvilEvilEvilEvilEvilEvilEvilEvilEvilEvilEvA",
+            "type": "ssh-ed25519",
+            "comment": "x",
+            "options": {
+              "other": []
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "fires": [
+    "grant-unknown-key"
+  ],
+  "notFires": [
+    "grant-new"
+  ],
+  "severity": {
+    "grant-unknown-key": "critical"
+  }
+}

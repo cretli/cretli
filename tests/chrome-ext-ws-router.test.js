@@ -90,6 +90,83 @@ test('socket error before pairing is handled and cleaned up', async () => {
   } finally { await fx.close(); }
 });
 
+test('hostile pairing fields close safely and a healthy pairing still works', async () => {
+  const fx = await createFixture();
+  try {
+    for (const payload of [
+      { type: 'pair', code: { toString: null }, extensionId: EXT_ID },
+      { type: 'pair', code: 'ABCD', extensionId: EXT_ID, label: { toString: null } },
+      { type: 'auth', installId: { toString: null }, token: 'x' },
+      { type: 'auth', installId: 'x', token: { toString: null } },
+    ]) {
+      const client = fx.client();
+      await client.open();
+      client.json(payload);
+      assert.equal((await client.closed).code, 4403);
+    }
+    const healthy = await fx.pairedClient();
+    assert.equal(fx.bridge.status(OWNER).connected, true);
+    await healthy.close();
+  } finally { await fx.close(); }
+});
+
+test('hostile authenticated results fail the active command safely and preserve later connections', async () => {
+  const fx = await createFixture();
+  try {
+    const client = await fx.pairedClient();
+    fx.store.approveDomain(OWNER, 'shop.example.com');
+    const opened = fx.bridge.execute(ctxFor(), 'open_url', { url: 'https://shop.example.com/' });
+    const command = await client.next('cmd');
+    client.json({ type: 'result', id: command.id, ok: false, error: { code: { toString: null } } });
+    assert.equal((await opened).error.code, 'E_INTERNAL');
+    await client.close();
+    const next = await fx.pairedClient();
+    assert.equal(fx.bridge.status(OWNER).connected, true);
+    await next.close();
+  } finally { await fx.close(); }
+});
+
+test('extension socket receives missed-pong keepalive and disconnects', async () => {
+  const fx = await createFixture({ keepaliveOptions: { intervalMs: 20, maxMissed: 1 } });
+  try {
+    const client = fx.client();
+    await client.open();
+    const socket = fx.serverSockets()[0];
+    // The keepalive is the only server-side 'pong' listener; dropping it makes the
+    // pongs invisible, as with a half-open extension, so the socket must be terminated.
+    assert.ok(socket.listenerCount('pong') > 0, 'keepalive must be attached to /ws-chrome-ext');
+    socket.removeAllListeners('pong');
+    assert.equal((await client.closed).code, 1006);
+  } finally { await fx.close(); }
+});
+
+test('deferred authorization rechecks disconnect, kill and replacement before sending', async () => {
+  for (const change of ['disconnect', 'kill', 'replacement']) {
+    const fx = await createFixture();
+    try {
+      const first = await fx.pairedClient();
+      fx.store.approveDomain(OWNER, 'shop.example.com');
+      let release;
+      const gate = new Promise((resolve) => { release = resolve; });
+      let calls = 0;
+      const running = fx.bridge.execute(ctxFor({ authorize: async () => { calls += 1; if (calls === 2) await gate; } }), 'open_url', { url: 'https://shop.example.com/' });
+      while (calls < 2) await new Promise((resolve) => setImmediate(resolve));
+      if (change === 'disconnect') first.ws.terminate();
+      if (change === 'kill') fx.bridge.setKilled(OWNER, true);
+      if (change === 'replacement') {
+        const replacement = fx.client();
+        await replacement.open();
+        replacement.json({ type: 'auth', installId: first.paired.installId, token: first.paired.token });
+        await replacement.next('authed');
+      }
+      release();
+      const result = await running;
+      assert.equal(result.error.code, change === 'kill' ? 'E_KILLED' : 'E_DISCONNECTED');
+      assert.equal(first.messages.some((message) => message.type === 'cmd'), false);
+    } finally { await fx.close(); }
+  }
+});
+
 test('kill switch refuses commands with E_KILLED, closes the socket and refuses reconnects', async () => {
   const fx = await createFixture();
   try {

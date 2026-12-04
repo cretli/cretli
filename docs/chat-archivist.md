@@ -23,7 +23,12 @@ completion, not independent verification of repository state or task correctness
 Missing context must result in uncertainty. Unsupported history formats remain
 uncertain rather than authorizing an archive.
 
-The request reuses the configured auto-title HTTP provider/model. It consumes
+The request reuses the configured auto-title HTTP provider/model. The Archiving
+settings tab exposes the shared provider/model controls and a connection test.
+Changes also affect automatic titles; API keys stay in the provider settings.
+Automatic selection skips subscription agents and chooses the first available
+HTTP provider. An explicitly selected subscription provider must be changed
+manually. The unavailable-provider dialog links directly to Archiving settings. It consumes
 that provider's quota, has a 90-second timeout and a 1,000-token output cap.
 Subscription agent adapters are excluded; no source session or child chat is
 started. Provider failures or malformed answers result in uncertainty. Completion
@@ -31,9 +36,20 @@ requires valid assistant-event references for every family member. The provider
 and model are retained with successful assessments.
 
 `mode: "idle"` is the default and uses `idleDays * DAY`. On-demand
-`mode: "manual"` uses the shared 15-minute `CHAT_ARCHIVE_GRACE_MS`; all other
-family gates still apply. Assessments retain `graceMs`, which subsequent archive
-operations reuse; older assessments fall back to `idleDays * DAY`.
+`mode: "manual"` uses the shared 15-minute `CHAT_ARCHIVE_GRACE_MS`; `mode: "immediate"`
+uses a 0-ms grace window for explicit post-task wrap-up from the bottom action drawer,
+in-chat auto-archive notice, or `archive` widget. All other family gates still apply.
+Assessments retain `graceMs`, which subsequent archive operations reuse; older
+assessments fall back to `idleDays * DAY`.
+
+A refused fork family names the first failing gate, checked in this order:
+`family_pinned` (operator or Watcher thread), `family_running` (a member is not
+confirmed idle), `family_archived_member`, `family_recent` (with
+`details.retryAfterMs` until the grace window ends), `family_too_large` (with
+`details.count` and `details.max`, currently 10). Anything else stays
+`family_blocked`, for example a delegation child that is not terminal. The route
+returns `details` next to `code`. These refusals happen before any provider call,
+so the UI keeps the menu item clickable and lets the server explain the gate.
 
 A `needs_action` result includes up to five `openItems` with `title` (120
 characters) and `detail` (600 characters). Invalid entries are discarded without

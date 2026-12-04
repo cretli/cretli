@@ -1,0 +1,23 @@
+{
+  "description": "New account with a shell → high",
+  "previous": [],
+  "current": [
+    {
+      "op": "push",
+      "path": "users",
+      "value": {
+        "name": "mallory",
+        "uid": 1001,
+        "gid": 1001,
+        "shell": "/bin/bash",
+        "interactiveShell": true,
+        "uid0": false,
+        "privilegedGroups": [],
+        "passwordState": "locked"
+      }
+    }
+  ],
+  "fires": [
+    "account-new-privileged"
+  ]
+}

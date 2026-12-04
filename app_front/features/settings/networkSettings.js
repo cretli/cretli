@@ -1,6 +1,10 @@
 /**
  * Settings -> Connection -> Network: read-only network report, repair suggestions,
  * Windows helper card (install/uninstall from the UI) and the port exposure policy.
+ *
+ * The same section also mounts into a `settings` chat widget (`mountNetworkSettingsEmbed`). Data,
+ * draft and install state are shared with the Settings page; each embed keeps its own tab, its own
+ * Save button and its own confirm dialog, so nothing opens twice.
  */
 import { html, render, nothing } from 'lit';
 import { t } from '../../i18n/index.js';
@@ -16,7 +20,7 @@ const AGENT_MODES = ['ask', 'allow_in_range', 'never'];
 /** A report older than this is shown at once and followed by one re-read of the renewed copy. */
 const REPORT_FRESH_MS = 20_000;
 const REPORT_RENEW_DELAY_MS = 1500;
-const ISSUE_ORDER = ['stale-wsl-address', 'dead-proxy', 'unsafe-debug-proxy', 'missing-proxy', 'recommend-mirrored'];
+const ISSUE_ORDER = ['wsl-interop-broken', 'lan-profile-public', 'stale-wsl-address', 'dead-proxy', 'unsafe-debug-proxy', 'missing-proxy', 'recommend-mirrored'];
 
 const TABS = Object.freeze(['status', 'exposures', 'diagnostics', 'policy']);
 // See the Apps panel: the same entry cr-tabs writes, read before the first render.
@@ -36,8 +40,18 @@ const state = {
   /** Install flow: null | { action, info, remote } for the confirm dialog. */
   confirm: null,
   /** Result of the last install/uninstall: { state: 'success'|'cancelled'|'failed'|'busy'|..., message? } */
-  installResult: null, installing: false,
+  installResult: null, installing: false, installLines: [],
+  /** True while following an install another page started (see followRunningInstall). */
+  installElsewhere: false,
 };
+
+/**
+ * Chat widget mounts: root element -> its own tab. Page roots are the `.network-settings-root`
+ * elements without `data-network-embed`.
+ * @type {Map<HTMLElement, { tab: string }>}
+ */
+const embeds = new Map();
+const PAGE_ROOT_SELECTOR = '.network-settings-root:not([data-network-embed])';
 
 async function api(path, init) {
   const response = await cretliApiFetch(path, init);
@@ -130,6 +144,8 @@ function exposuresCard() {
     ${open.length ? open.map((e) => html`<div class="network-rule">
         <code>:${e.port}</code>
         <span class="network-badge" data-tone=${e.state === 'active' ? 'success' : ''}>${t(`settings.networkExposureState_${e.state}`)}</span>
+        ${e.state === 'active' && e.reachability?.state === 'unreachable' ? html`<span class="network-badge" data-tone="error"
+          title=${e.reachability.error || ''}>${t('settings.networkExposureUnreachable')}</span>` : nothing}
         <span class="network-meta">${e.reason || e.owner} · ${t('settings.networkExposureUntil')} ${new Date(e.expiresAt).toLocaleString()}</span>
         <cr-bar-button ?disabled=${state.busy} @click=${() => closeExposure(e.port)}>${t('settings.networkExposureClose')}</cr-bar-button>
       </div>`) : html`<p class="cr-hint">${t('settings.networkNoExposures')}</p>`}
@@ -167,43 +183,98 @@ function diagnosticsCard() {
 }
 
 const HELPER_KEYS = { ready: 'settings.networkHelperReady' };
-function helperCard() {
+const INSTALL_ERROR_KEYS = {
+  wsl_interop_broken: 'settings.networkInstallError_wsl_interop_broken',
+  stage_failed: 'settings.networkInstallError_stage_failed',
+  timeout: 'settings.networkInstallError_timeout',
+};
+const formatInstallMessage = (msg) => (msg && INSTALL_ERROR_KEYS[msg] ? t(INSTALL_ERROR_KEYS[msg]) : msg);
+const DEFAULT_WSL_INTEROP_REPAIR_CMD = "sudo sh -c 'echo :WSLInterop:M::MZ::/init:PF > /proc/sys/fs/binfmt_misc/register && mkdir -p /etc/binfmt.d && echo :WSLInterop:M::MZ::/init:PF > /etc/binfmt.d/WSLInterop.conf'";
+
+/** @param {HTMLElement | null} root */
+function helperCard(root) {
   const r = state.report;
   if (!r || !isWsl()) return nothing;
   const h = r.helper || {};
   const installed = Boolean(h.installed) && h.state !== 'helper_missing';
   const running = h.state === 'ready';
+  const interopBroken = h.state === 'wsl_interop_broken';
+  const interopCmd = interopBroken
+    ? ((r.issues || []).find((i) => i.code === 'wsl-interop-broken')?.command || DEFAULT_WSL_INTEROP_REPAIR_CMD)
+    : null;
   const res = state.installResult;
+  const resMsg = res ? formatInstallMessage(res.message) : '';
   return html`<div class="cr-card">
     <h3 class="cr-section-title">${t('settings.networkHelperTitle')}</h3>
     <p><span class="network-badge" data-tone=${running ? 'success' : 'error'}>${t(HELPER_KEYS[h.state] || 'settings.networkHelperNotRunning')}</span>
       ${h.state && !running ? html`<span class="network-meta"> ${h.state}</span>` : nothing}
-      ${h.version ? html`<span class="network-meta"> v${h.version}</span>` : nothing}</p>
+      ${h.scriptsCurrent === true ? html` <span class="network-badge" data-tone="success" data-helper-scripts="current">${t('settings.networkHelperScriptsCurrent')}</span>` : nothing}
+      ${h.scriptsCurrent === false ? html` <span class="network-badge" data-tone="error" data-helper-scripts="outdated"
+        title=${(h.outdatedScripts || []).join(', ')}>${t('settings.networkHelperScriptsOutdated')}</span>` : nothing}</p>
+    ${interopBroken ? html`<p class="cr-hint">${t('settings.networkHelperWslInteropHint')}</p>
+      <div class="network-issue">
+        <code class="network-command">${interopCmd}</code>
+        <cr-bar-button @click=${() => copy(interopCmd)}>${t('settings.networkCopyCommand')}</cr-bar-button>
+      </div>` : nothing}
+    ${h.scriptsCurrent === false ? html`<p class="cr-hint">${t('settings.networkHelperScriptsOutdatedHint')}</p>` : nothing}
     <p class="cr-hint">${t('settings.networkHelperHint')}</p>
     <div class="cr-row">
       ${installed
-        ? html`<cr-bar-button ?disabled=${state.installing} @click=${() => openConfirm('reinstall')}>${t('settings.networkHelperReinstall')}</cr-bar-button>
-               <cr-bar-button ?disabled=${state.installing} @click=${() => openConfirm('uninstall')}>${t('settings.networkHelperUninstall')}</cr-bar-button>`
-        : html`<cr-bar-button variant="primary" ?disabled=${state.installing} @click=${() => openConfirm('install')}>${t('settings.networkHelperInstall')}</cr-bar-button>`}
+        ? html`<cr-bar-button ?disabled=${state.installing || interopBroken} @click=${() => openConfirm('reinstall', root)}>${t('settings.networkHelperReinstall')}</cr-bar-button>
+               <cr-bar-button ?disabled=${state.installing || interopBroken} @click=${() => openConfirm('uninstall', root)}>${t('settings.networkHelperUninstall')}</cr-bar-button>`
+        : html`<cr-bar-button variant="primary" ?disabled=${state.installing || interopBroken} @click=${() => openConfirm('install', root)}>${t('settings.networkHelperInstall')}</cr-bar-button>`}
     </div>
-    ${state.installing ? html`<p class="cr-status" role="status">${t('settings.networkInstallWaiting')}</p>` : nothing}
+    ${state.installing ? html`<p class="cr-status" role="status">${t(state.installElsewhere ? 'settings.networkInstallElsewhere' : 'settings.networkInstallWaiting')}</p>
+      ${state.installLines.length ? html`<pre class="network-command" data-install-progress>${state.installLines.join('\n')}</pre>` : nothing}` : nothing}
     ${res ? html`<p class="cr-status" role="status" data-tone=${res.state === 'success' ? 'success' : 'error'} data-install-state=${res.state}>
-      ${t(`settings.networkInstallState_${res.state}`)}${res.message ? html`: ${res.message}` : nothing}</p>` : nothing}
+      ${t(`settings.networkInstallState_${res.state}`)}${resMsg ? html`: ${resMsg}` : nothing}</p>` : nothing}
   </div>`;
 }
 
-async function openConfirm(action) {
+/** @param {string} action @param {HTMLElement | null} root the page or embed root that asked */
+async function openConfirm(action, root) {
   let info = null;
   try { info = await api('/api/net-env/netd/install-info'); } catch { /* the dialog still works without the hash */ }
-  state.confirm = { action, info, remote: isRemoteUi() };
+  state.confirm = { action, info, remote: isRemoteUi(), root };
   paint();
+}
+
+/**
+ * The server runs one install at a time and keeps it only in memory, so a page that did not start
+ * it (another tab, a chat card, a reload) learns about it here and follows it until it ends.
+ */
+let followTimer = null;
+async function followRunningInstall() {
+  if (followTimer || state.installing) return;
+  let p;
+  try { p = await api('/api/net-env/netd/install-progress'); } catch { return; }
+  if (!p?.installing || state.installing) return;
+  state.installing = true; state.installElsewhere = true; state.installResult = null;
+  state.installLines = Array.isArray(p.lines) ? p.lines : [];
+  paint();
+  followTimer = setInterval(async () => {
+    let next = null;
+    try { next = await api('/api/net-env/netd/install-progress'); } catch { /* retry on the next tick */ }
+    if (!next || !state.installElsewhere) return;
+    if (next.installing) { state.installLines = Array.isArray(next.lines) ? next.lines : []; paint(); return; }
+    clearInterval(followTimer); followTimer = null;
+    state.installing = false; state.installElsewhere = false;
+    await load(true);
+  }, 2000);
 }
 
 async function runInstall() {
   const c = state.confirm;
   if (!c || state.installing) return;
   state.confirm = null;
-  state.installing = true; state.installResult = null; paint();
+  state.installing = true; state.installResult = null; state.installLines = []; paint();
+  // The elevated window's output is unreachable from here: poll the installer's own step log.
+  const poll = setInterval(async () => {
+    try {
+      const p = await api('/api/net-env/netd/install-progress');
+      if (state.installing && Array.isArray(p?.lines)) { state.installLines = p.lines; paint(); }
+    } catch { /* best effort */ }
+  }, 2000);
   try {
     const path = c.action === 'uninstall' ? '/api/net-env/netd/uninstall' : `/api/net-env/netd/install${c.action === 'reinstall' ? '?reinstall=1' : ''}`;
     const body = await postJson(path, {});
@@ -211,12 +282,17 @@ async function runInstall() {
   } catch (err) {
     state.installResult = { state: 'failed', message: String(err?.message || '') };
   }
+  clearInterval(poll);
   state.installing = false;
+  // 409 busy: an install another page started is still waiting (usually for UAC on the Windows
+  // desktop). Follow it like that page does instead of only saying "busy".
+  if (state.installResult?.state === 'busy') { state.installResult = null; await followRunningInstall(); return; }
   await load(true);
 }
 
-function confirmDialog() {
-  const c = state.confirm;
+/** @param {HTMLElement} root only the root that opened the dialog shows it */
+function confirmDialog(root) {
+  const c = state.confirm && state.confirm.root === root ? state.confirm : null;
   const uninstall = c?.action === 'uninstall';
   return html`<cr-dialog ?open=${Boolean(c)} .heading=${t(uninstall ? 'settings.networkUninstallTitle' : 'settings.networkInstallTitle')} @cr-dialog-close=${() => { state.confirm = null; paint(); }}>
     ${c ? html`
@@ -234,28 +310,38 @@ function confirmDialog() {
   </cr-dialog>`;
 }
 
+/**
+ * A `<label>` cannot point into the controls' shadow roots, so the visible caption is plain text and
+ * the control gets the same name through `aria-label` (see the call sites).
+ */
 function field(label, control) {
-  return html`<div class="cr-field"><label class="cr-field-label">${label}</label>${control}</div>`;
+  return html`<div class="cr-field"><span class="cr-field-label" aria-hidden="true">${label}</span>${control}</div>`;
 }
 
-function policyCard() {
+/** @param {boolean} embedded an embed has no page footer, so it carries its own Save button */
+function policyCard(embedded = false) {
   const d = state.draft;
   if (!d) return nothing;
   const set = (key) => (e) => { d[key] = e.target.value; };
   return html`<div class="cr-card">
     <p class="cr-hint">${t('settings.networkPolicyHint')}</p>
     <div class="network-policy-grid">
-      ${field(t('settings.networkRangeMin'), html`<cr-bar-input type="number" .value=${String(d.min)} @input=${set('min')}></cr-bar-input>`)}
-      ${field(t('settings.networkRangeMax'), html`<cr-bar-input type="number" .value=${String(d.max)} @input=${set('max')}></cr-bar-input>`)}
-      ${field(t('settings.networkDefaultTtl'), html`<cr-bar-input type="number" .value=${String(d.defaultHours)} @input=${set('defaultHours')}></cr-bar-input>`)}
-      ${field(t('settings.networkMaxTtl'), html`<cr-bar-input type="number" .value=${String(d.maxHours)} @input=${set('maxHours')}></cr-bar-input>`)}
+      ${field(t('settings.networkRangeMin'), html`<cr-bar-input type="number" aria-label=${t('settings.networkRangeMin')} .value=${String(d.min)} @input=${set('min')}></cr-bar-input>`)}
+      ${field(t('settings.networkRangeMax'), html`<cr-bar-input type="number" aria-label=${t('settings.networkRangeMax')} .value=${String(d.max)} @input=${set('max')}></cr-bar-input>`)}
     </div>
-    ${field(t('settings.networkDenylist'), html`<cr-bar-input .value=${d.denylist} @input=${set('denylist')}></cr-bar-input>`)}
+    <div class="network-policy-grid">
+      ${field(t('settings.networkDefaultTtl'), html`<cr-bar-input type="number" aria-label=${t('settings.networkDefaultTtl')} .value=${String(d.defaultHours)} @input=${set('defaultHours')}></cr-bar-input>`)}
+      ${field(t('settings.networkMaxTtl'), html`<cr-bar-input type="number" aria-label=${t('settings.networkMaxTtl')} .value=${String(d.maxHours)} @input=${set('maxHours')}></cr-bar-input>`)}
+    </div>
+    ${field(t('settings.networkDenylist'), html`<cr-bar-input aria-label=${t('settings.networkDenylist')} .value=${d.denylist} @input=${set('denylist')}></cr-bar-input>`)}
     <p class="cr-hint">${t('settings.networkDenylistHint')}</p>
     <div class="network-policy-grid">
-      ${field(t('settings.networkAgentMode'), html`<select @change=${set('agentMode')}>${AGENT_MODES.map((m) => html`<option value=${m} ?selected=${d.agentMode === m}>${t(`settings.networkAgentMode_${m}`)}</option>`)}</select>`)}
-      ${field(t('settings.networkBackend'), html`<select @change=${set('backend')}>${BACKENDS.map((m) => html`<option value=${m} ?selected=${d.backend === m}>${m}</option>`)}</select>`)}
+      ${field(t('settings.networkAgentMode'), html`<select aria-label=${t('settings.networkAgentMode')} @change=${set('agentMode')}>${AGENT_MODES.map((m) => html`<option value=${m} ?selected=${d.agentMode === m}>${t(`settings.networkAgentMode_${m}`)}</option>`)}</select>`)}
+      ${field(t('settings.networkBackend'), html`<select aria-label=${t('settings.networkBackend')} @change=${set('backend')}>${BACKENDS.map((m) => html`<option value=${m} ?selected=${d.backend === m}>${m}</option>`)}</select>`)}
     </div>
+    ${embedded ? html`<div class="cr-row">
+      <cr-bar-button variant="primary" data-network-save ?disabled=${state.busy} @click=${saveNetworkSettings}>${t('settings.save')}</cr-bar-button>
+    </div>` : nothing}
   </div>`;
 }
 
@@ -282,21 +368,32 @@ export async function saveNetworkSettings() {
   finally { state.busy = false; paint(); }
 }
 
-function tabButton(tab, key, count) {
-  return html`<button type="button" class="cr-tab" data-tab=${tab} role="tab" aria-selected=${String(state.tab === tab)}>${t(key)}${count ? ` (${count})` : ''}</button>`;
+/** @param {(tab: string) => void} [onSelect] embed tabs switch themselves; page tabs go through cr-tabs */
+function tabButton(current, tab, key, count, onSelect) {
+  const selected = current === tab;
+  return html`<button type="button" class="cr-tab ${selected ? 'active' : ''}" data-tab=${tab} role="tab" aria-selected=${String(selected)}
+    tabindex=${selected ? 0 : -1} @click=${onSelect ? () => { onSelect(tab); paint(); } : nothing}>${t(key)}${count ? ` (${count})` : ''}</button>`;
 }
 
-function tabBar() {
+/**
+ * @param {string} current selected tab
+ * @param {(tab: string) => void} onChange
+ * @param {boolean} embedded an embed keeps its tab in memory: cr-tabs would read and write a shared
+ *   localStorage key and move the Settings page (or another card) along with it
+ */
+function tabBar(current, onChange, embedded) {
+  const buttons = (onSelect) => html`
+    ${tabButton(current, 'status', 'settings.networkTabStatus', 0, onSelect)}
+    ${tabButton(current, 'exposures', 'settings.networkTabExposures', openExposures().length, onSelect)}
+    ${tabButton(current, 'diagnostics', 'settings.networkTabDiagnostics', visibleIssues().length, onSelect)}
+    ${tabButton(current, 'policy', 'settings.networkTabPolicy', 0, onSelect)}`;
+  if (embedded) return html`<div class="cr-tabs network-tabs" role="tablist" aria-label=${t('settings.networkTabsAria')}>${buttons(onChange)}</div>`;
   return html`<cr-tabs class="cr-tabs network-tabs" storage-key=${TAB_STORAGE_KEY} aria-label=${t('settings.networkTabsAria')}
-      @cr-tabs-change=${(e) => { state.tab = e.detail?.value || TABS[0]; paint(); }}>
-    ${tabButton('status', 'settings.networkTabStatus')}
-    ${tabButton('exposures', 'settings.networkTabExposures', openExposures().length)}
-    ${tabButton('diagnostics', 'settings.networkTabDiagnostics', visibleIssues().length)}
-    ${tabButton('policy', 'settings.networkTabPolicy')}
-  </cr-tabs>`;
+      @cr-tabs-change=${(e) => { onChange(e.detail?.value || TABS[0]); paint(); }}>${buttons(undefined)}</cr-tabs>`;
 }
 
-function statusTab() {
+/** @param {HTMLElement | null} root */
+function statusTab(root) {
   return html`<div class="cr-card">
       <div class="network-head">
         <h3 class="cr-section-title">${t('settings.networkLanTitle')}</h3>
@@ -304,26 +401,74 @@ function statusTab() {
       </div>
       ${lanSummary(state.report)}
     </div>
-    ${helperCard()}`;
+    ${helperCard(root)}`;
 }
 
-function tabContent() {
-  if (state.tab === 'exposures') return exposuresCard();
-  if (state.tab === 'diagnostics') return state.report ? diagnosticsCard() : html`<p class="cr-hint">${t('settings.networkLoading')}</p>`;
-  if (state.tab === 'policy') return policyCard();
-  return statusTab();
+/** @param {string} tab @param {HTMLElement} root @param {boolean} embedded */
+function tabContent(tab, root, embedded) {
+  if (tab === 'exposures') return exposuresCard();
+  if (tab === 'diagnostics') return state.report ? diagnosticsCard() : html`<p class="cr-hint">${t('settings.networkLoading')}</p>`;
+  if (tab === 'policy') return policyCard(embedded);
+  return statusTab(root);
+}
+
+/**
+ * @param {HTMLElement} root
+ * @param {string} tab
+ * @param {(tab: string) => void} onTab
+ * @param {boolean} embedded
+ */
+function paintRoot(root, tab, onTab, embedded) {
+  render(html`
+    ${tabBar(tab, onTab, embedded)}
+    <span class="cr-status" role="status" data-tone=${state.tone}>${state.message}</span>
+    ${state.loadError ? html`<p class="cr-status" data-tone="error">${state.loadError}</p>` : nothing}
+    <div class="network-tab-body">${tabContent(tab, root, embedded)}</div>
+    ${embedded ? nothing : confirmDialog(root)}`, root);
+  if (embedded) render(confirmDialog(root), embedDialogHost(root));
+}
+
+/**
+ * Dialog host of an embed, outside the chat history: the chat mount sets `will-change: transform`,
+ * which makes it the containing block of `position: fixed`, so a dialog inside the card would open
+ * inside the scrolled history instead of over the page.
+ * @type {WeakMap<HTMLElement, HTMLElement>}
+ */
+const embedDialogHosts = new WeakMap();
+/** @param {HTMLElement} root */
+function embedDialogHost(root) {
+  let host = embedDialogHosts.get(root);
+  if (!host) {
+    host = document.createElement('div');
+    // Same scope class for the dialog styles; data-network-embed keeps it out of the page paint.
+    host.className = 'network-settings-root';
+    host.setAttribute('data-network-embed', 'dialog');
+    document.body.append(host);
+    embedDialogHosts.set(root, host);
+  }
+  return host;
 }
 
 function paint() {
-  document.querySelectorAll('.network-settings-root').forEach((root) => {
+  document.querySelectorAll(PAGE_ROOT_SELECTOR).forEach((root) => {
     if (!(root instanceof HTMLElement)) return;
-    render(html`
-      ${tabBar()}
-      <span class="cr-status" role="status" data-tone=${state.tone}>${state.message}</span>
-      ${state.loadError ? html`<p class="cr-status" data-tone="error">${state.loadError}</p>` : nothing}
-      <div class="network-tab-body">${tabContent()}</div>
-      ${confirmDialog()}`, root);
+    paintRoot(root, state.tab, (tab) => { state.tab = tab; }, false);
+    // Autostart and supervisor share the Settings section but are server status, not network
+    // exposure: show them with the Status tab only, so Diagnostics and Policy stay on topic.
+    const section = root.closest('.settings-section');
+    section?.querySelectorAll(':scope > .autostart-settings-root, :scope > cr-supervisor-settings').forEach((el) => {
+      if (el instanceof HTMLElement) el.hidden = state.tab !== 'status';
+    });
   });
+  for (const [root, view] of embeds) {
+    if (!root.isConnected) {
+      embeds.delete(root);
+      const host = embedDialogHosts.get(root);
+      if (host) { render(nothing, host); host.remove(); embedDialogHosts.delete(root); }
+      continue;
+    }
+    paintRoot(root, view.tab, (tab) => { view.tab = tab; }, true);
+  }
   // settingsFooters.js owns `hidden` per settings tab; Save only means something on the policy tab.
   const footer = document.querySelector('[data-settings-footer-for="connection-network"]');
   if (footer instanceof HTMLElement) footer.style.display = state.tab === 'policy' ? '' : 'none';
@@ -348,10 +493,46 @@ async function load(refresh = false) {
       if (!refresh && age > REPORT_FRESH_MS) setTimeout(() => { void load(); }, REPORT_RENEW_DELAY_MS);
     }),
   ];
+  if (isWsl() || !state.report) void followRunningInstall();
   const failed = (await Promise.allSettled(parts)).find((r) => r.status === 'rejected');
   state.loadError = failed ? String(/** @type {any} */ (failed).reason?.message || t('settings.networkLoadError')) : '';
   state.refreshing = false;
   paint();
+}
+
+/** `portExposuresChanged` frames come in bursts; one re-read per burst. */
+const EMBED_CHANGE_DEBOUNCE_MS = 300;
+let embedChangeTimer = null;
+function onExposuresChanged() {
+  if (!embeds.size) return;
+  if (embedChangeTimer) clearTimeout(embedChangeTimer);
+  embedChangeTimer = setTimeout(() => { embedChangeTimer = null; void load(); }, EMBED_CHANGE_DEBOUNCE_MS);
+}
+
+/**
+ * Mounts the section into a chat widget. The embed re-reads on `cretli:apps-changed` (raised for
+ * every `appsChanged` / `portExposuresChanged` frame), so an exposure that turns active shows up.
+ *
+ * @param {HTMLElement} root
+ * @param {{ tab?: string }} [options]
+ * @returns {() => void} unmount
+ */
+export function mountNetworkSettingsEmbed(root, options = {}) {
+  const tab = TABS.includes(String(options.tab)) ? String(options.tab) : TABS[0];
+  root.classList.add('network-settings-root', 'cr-form');
+  root.setAttribute('data-network-embed', '');
+  if (!embeds.size) window.addEventListener('cretli:apps-changed', onExposuresChanged);
+  embeds.set(root, { tab });
+  if (state.report || state.policy) paint();
+  void load();
+  return () => {
+    embeds.delete(root);
+    if (state.confirm?.root === root) state.confirm = null;
+    if (!embeds.size) window.removeEventListener('cretli:apps-changed', onExposuresChanged);
+    render(nothing, root);
+    const host = embedDialogHosts.get(root);
+    if (host) { render(nothing, host); host.remove(); embedDialogHosts.delete(root); }
+  };
 }
 
 let saveBound = false;

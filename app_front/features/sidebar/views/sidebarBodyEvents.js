@@ -177,14 +177,12 @@ export function createSidebarBodyEvents(ctx) {
     setArchiveSectionOpen(key, nextOpen);
     ctx.setArchiveCollapsedForChatId(key, nextOpen ? '' : getActiveChatId());
     if (nextOpen) {
-      // Scope the archived load to this workspace's file only: expanding one
-      // group must not pull every archived row in the index. Clone groups share
-      // a workspaceFile, so resolve it from the sidebar key (the route windows by
-      // chat.workspaceFile, which covers every folder/clone of that file).
+      // Load this file's archive plus chats assigned only to the group's folder.
+      // Clones share a file, so resolve it from the sidebar key.
       const scopeWorkspaceFile = getWorkspaces().find(
         (workspace) => (workspace.sidebarKey || workspace.workspaceFile || '') === key,
       )?.workspaceFile || key;
-      Promise.resolve(requestLoadArchivedChats(scopeWorkspaceFile)).catch(() => {});
+      Promise.resolve(requestLoadArchivedChats(scopeWorkspaceFile, getPreferredWorkspaceFolder(key))).catch(() => {});
     }
     render();
   }
@@ -354,6 +352,10 @@ export function createSidebarBodyEvents(ctx) {
     const pinnedRow = target.closest('.sidebar-pinned-chat');
     if (pinnedRow) {
       openPinnedChatRow(pinnedRow);
+      return;
+    }
+    if (target.closest('.native-subagent-row')) {
+      closeSidebarAfterMobileAction();
       return;
     }
     const subchatArchive = target.closest('.sidebar-subchat-group-archive');

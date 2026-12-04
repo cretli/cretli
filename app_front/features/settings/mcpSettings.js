@@ -6,6 +6,19 @@ import { t } from '../../i18n/index.js';
 import { setSettingsScopeName } from './settingsScopeBadges.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 import { getCurrentLang } from '../../i18n/index.js';
+import {
+  availabilitySummary,
+  bindScopePicker,
+  loadAvailabilityMatrix,
+  readPickerOptions,
+  readScopePicker,
+  renderScopePickerHtml,
+  scopeBadgeName,
+  scopeOptionsFrom,
+  writeScopePicker,
+} from './mcpScopeView.js';
+import { formatUsageLine, toggleHistoryPanel } from './mcpHistoryView.js';
+import { toggleLogsPanel } from './mcpLogsView.js';
 export { refreshExternalMcpSettingsPanel } from './externalMcpSettings.js';
 
 /** @typedef {{ id: string, name: string, enabled?: boolean, revision?: number, transport: string, scope?: string[] | null, harnesses?: string[], secretKeys?: string[], oauth?: Record<string, any>, availableToAutomaticAgents?: boolean, connection?: Record<string, any> }} McpServer */
@@ -92,10 +105,11 @@ async function runMcpRefresh(id) {
     renderedSignature = '';
     root.innerHTML = `<p class="settings-hint">${escapeHtml(t('settings.mcpLoading'))}</p>`;
   }
-  const [list, status, workspaces] = await Promise.all([
+  const [list, status, workspaces, usage] = await Promise.all([
     mcpApi('/api/mcp/servers'),
     mcpApi('/api/mcp/status'),
     mcpApi('/api/workspaces'),
+    mcpApi('/api/mcp/access-log/summary'),
   ]);
   if (id !== latestRefreshId) return; // superseded by a newer refresh
   if (!list.json?.ok) {
@@ -113,6 +127,7 @@ async function runMcpRefresh(id) {
     statuses: Array.isArray(status.json?.statuses) ? status.json.statuses : [],
     workspaces: Array.isArray(workspaces.json?.workspaces) ? workspaces.json.workspaces : [],
     oauthPresets: Array.isArray(list.json.oauthPresets) ? list.json.oauthPresets : [],
+    usage: Array.isArray(usage.json?.servers) ? usage.json.servers : [],
   };
   const signature = JSON.stringify(data);
   if (signature === renderedSignature) return;
@@ -122,22 +137,16 @@ async function runMcpRefresh(id) {
 
 /**
  * @param {HTMLElement} root
- * @param {{ revision: number, servers: McpServer[], statuses: McpStatus[], workspaces: McpWorkspace[], oauthPresets: { id: string, label: string, clientIdKey: string, clientSecretKey: string }[] }} data
+ * @param {{ revision: number, servers: McpServer[], statuses: McpStatus[], workspaces: McpWorkspace[], oauthPresets: { id: string, label: string, clientIdKey: string, clientSecretKey: string }[], usage?: Record<string, any>[] }} data
  */
 function renderMcpPanel(root, data) {
-  const workspaceOptions = [
-    { value: 'all', label: t('settings.mcpAllWorkspaces') },
-    ...data.workspaces.map((row) => {
-      const id = String(row.id || row.workspaceFile || '').trim();
-      return { value: id, label: String(row.label || row.workspaceFile || row.folder || id) };
-    }),
-  ];
+  scopeOptions = scopeOptionsFrom(data.workspaces);
   const harnessChecks = HARNESSES.map(([id, label]) => (
     `<cr-checkbox data-harness="${escapeAttr(id)}">${escapeHtml(label)}</cr-checkbox>`
   )).join('');
   const cards = data.servers.length === 0
     ? `<p class="settings-hint">${escapeHtml(t('settings.mcpEmpty'))}</p>`
-    : data.servers.map((server) => renderServerCard(server, data.statuses, data.workspaces)).join('');
+    : data.servers.map((server) => renderServerCard(server, data.statuses, data.workspaces, data.usage || [])).join('');
   root.innerHTML = `
     <div class="cr-card mcp-settings-form" id="mcp-form">
       <h4 id="mcp-form-title">${escapeHtml(t('settings.mcpAddTitle'))}</h4>
@@ -184,8 +193,8 @@ function renderMcpPanel(root, data) {
         <p class="cr-hint">${escapeHtml(t('settings.mcpOAuthClientHint'))}</p>
       </div>
       <div class="cr-field">
-        <span class="cr-field-label">${escapeHtml(t('settings.mcpWorkspace'))}</span>
-        <cr-bar-select id="mcp-form-scope"></cr-bar-select>
+        <span class="cr-field-label">${escapeHtml(t('settings.mcpAvailabilityLabel'))}</span>
+        ${renderScopePickerHtml(scopeOptions, escapeHtml, escapeAttr)}
       </div>
       <div class="cr-field">
         <span class="cr-field-label">${escapeHtml(t('settings.mcpHarnesses'))}</span>
@@ -205,13 +214,11 @@ function renderMcpPanel(root, data) {
     transport.options = [{ value: 'stdio', label: 'stdio' }, { value: 'http', label: 'HTTP' }];
     transport.value = 'stdio';
   }
-  const scope = /** @type {any} */ (root.querySelector('#mcp-form-scope'));
-  if (scope) {
-    scope.options = workspaceOptions;
-    scope.value = 'all';
-    scope.addEventListener('cr-change', () => publishScopeBadge(root));
+  bindScopePicker(root, () => {
+    delete root.dataset.mcpScopeEmptyConfirmed;
     publishScopeBadge(root);
-  }
+  });
+  publishScopeBadge(root);
   oauthPresets = data.oauthPresets || [];
   const presetSelect = /** @type {any} */ (root.querySelector('#mcp-form-oauth-preset'));
   if (presetSelect) {
@@ -265,7 +272,37 @@ function renderMcpPanel(root, data) {
     btn.addEventListener('click', () => startOAuthLogin(btn.getAttribute('data-mcp-oauth-login'), root));
   });
   root.querySelectorAll('[data-mcp-access-log]').forEach((btn) => {
-    btn.addEventListener('click', () => toggleAccessLog(btn.getAttribute('data-mcp-access-log'), root));
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-mcp-access-log') || '';
+      const box = /** @type {HTMLElement | null} */ (root.querySelector(`[data-access-log-for="${CSS.escape(id)}"]`));
+      if (box) void toggleHistoryPanel(box, id, { api: mcpApi, workspaces: scopeOptions });
+    });
+  });
+  root.querySelectorAll('[data-mcp-logs]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-mcp-logs') || '';
+      const box = /** @type {HTMLElement | null} */ (root.querySelector(`[data-logs-for="${CSS.escape(id)}"]`));
+      const path = `/api/mcp/servers/${encodeURIComponent(id)}`;
+      // Quick actions here only call the API; a full panel refresh would close this panel.
+      if (box) {
+        void toggleLogsPanel(box, id, {
+          api: mcpApi,
+          onTest: async () => { await mcpApi(`${path}/test`, { method: 'POST', body: {} }); },
+          onRefresh: async () => { await mcpApi(`${path}/refresh`, { method: 'POST', body: {} }); },
+        });
+      }
+    });
+  });
+  root.querySelectorAll('details[data-mcp-availability]').forEach((details) => {
+    details.addEventListener('toggle', () => {
+      const el = /** @type {HTMLDetailsElement} */ (details);
+      if (!el.open || el.dataset.loaded === '1') return;
+      el.dataset.loaded = '1';
+      const id = el.getAttribute('data-mcp-availability') || '';
+      const server = data.servers.find((row) => row.id === id);
+      const box = /** @type {HTMLElement | null} */ (el.querySelector('[data-availability-body]'));
+      if (server && box) void loadAvailabilityMatrix(box, id, server, mcpApi, HARNESSES);
+    });
   });
   root.querySelectorAll('[data-mcp-oauth-manual]').forEach((btn) => {
     btn.addEventListener('click', () => startOAuthLogin(btn.getAttribute('data-mcp-oauth-manual'), root, { manual: true }));
@@ -276,56 +313,6 @@ function renderMcpPanel(root, data) {
   root.querySelectorAll('[data-mcp-oauth-logout]').forEach((btn) => {
     btn.addEventListener('click', () => oauthLogout(btn.getAttribute('data-mcp-oauth-logout')));
   });
-}
-
-/**
- * Shows or hides the recent tool calls made to one server (who, which tool, outcome).
- * @param {string | null} id
- * @param {HTMLElement} root
- */
-async function toggleAccessLog(id, root) {
-  if (!id) return;
-  const box = /** @type {HTMLElement | null} */ (root.querySelector(`[data-access-log-for="${CSS.escape(id)}"]`));
-  if (!box) return;
-  if (!box.hidden) {
-    box.hidden = true;
-    return;
-  }
-  box.hidden = false;
-  box.textContent = t('settings.mcpLoading');
-  const res = await mcpApi(`/api/mcp/access-log?serverId=${encodeURIComponent(id)}&limit=30`);
-  const entries = Array.isArray(res.json?.entries) ? res.json.entries : [];
-  if (!res.json?.ok) {
-    box.textContent = res.json?.error || t('settings.mcpLoadError');
-    return;
-  }
-  // Built with DOM nodes: every value here comes from the server log, so nothing is parsed as HTML.
-  const node = (tag, className, text) => {
-    const el = document.createElement(tag);
-    el.className = className;
-    if (text != null) el.textContent = String(text);
-    return el;
-  };
-  if (!entries.length) {
-    box.replaceChildren(node('p', 'cr-hint', t('settings.mcpAccessLogEmpty')));
-    return;
-  }
-  const tone = { ok: 'success', error: 'warning', denied: 'warning', unavailable: 'muted' };
-  const list = node('ul', 'mcp-access-list');
-  for (const row of entries) {
-    const badge = node('span', 'mcp-badge', t(`settings.mcpAccessOutcome_${row.outcome}`));
-    badge.dataset.tone = tone[row.outcome] || 'muted';
-    const item = node('li', '');
-    item.append(
-      node('span', 'mcp-access-time', new Date(row.at).toLocaleString()),
-      node('span', 'mcp-access-tool', row.tool),
-      badge,
-      node('span', 'mcp-access-meta', [row.harness, row.mode, row.ms != null ? `${row.ms} ms` : ''].filter(Boolean).join(' · ')),
-    );
-    if (row.reason) item.append(node('span', 'mcp-access-reason', row.reason));
-    list.append(item);
-  }
-  box.replaceChildren(node('p', 'cr-hint', t('settings.mcpAccessLogHint')), list);
 }
 
 /** Select value that leaves a hand-written `oauth` block (mcp.json) untouched. */
@@ -509,8 +496,10 @@ function renderScopeChips(server, workspaces) {
   </div>`;
 }
 
-/** @param {McpServer} server @param {McpStatus[]} statuses @param {McpWorkspace[]} [workspaces] */
-function renderServerCard(server, statuses, workspaces = []) {
+/** @param {McpServer} server @param {McpStatus[]} statuses @param {McpWorkspace[]} [workspaces] @param {Record<string, any>[]} [usage] */
+function renderServerCard(server, statuses, workspaces = [], usage = []) {
+  const available = availabilitySummary(server, scopeOptions);
+  const usageRow = usage.find((row) => row.serverId === server.id);
   const related = statuses.filter((row) => row.serverId === server.id);
   const groups = groupStatusLines(related);
   const statusBlock = groups.length === 0
@@ -549,6 +538,11 @@ function renderServerCard(server, statuses, workspaces = []) {
         <span class="mcp-badge" data-tone="${enabled ? 'success' : 'muted'}">${escapeHtml(enabled ? t('settings.mcpBadgeEnabled') : t('settings.mcpBadgeDisabled'))}</span>
       </div>
       ${renderScopeChips(server, workspaces)}
+      <details class="mcp-availability-details" data-mcp-availability="${id}">
+        <summary${available.warning ? ' data-tone="warning"' : ''}>${escapeHtml(available.text)}</summary>
+        <div data-availability-body></div>
+      </details>
+      <p class="cr-hint mcp-usage-line" data-mcp-usage-for="${id}">${escapeHtml(formatUsageLine(usageRow))}</p>
       <cr-checkbox data-mcp-automatic="${id}" ${server.availableToAutomaticAgents === true ? 'checked' : ''}>${escapeHtml(t('settings.mcpAutomaticAgents'))}</cr-checkbox>
       <p class="cr-hint">${escapeHtml(secrets)}</p>
       ${statusBlock}
@@ -558,6 +552,7 @@ function renderServerCard(server, statuses, workspaces = []) {
         ${oauthButtons}
         ${oauthExtra}
         <cr-bar-button data-mcp-access-log="${id}">${escapeHtml(t('settings.mcpAccessLog'))}</cr-bar-button>
+        <cr-bar-button data-mcp-logs="${id}">${escapeHtml(t('settings.mcpLogs'))}</cr-bar-button>
         <cr-bar-button data-mcp-edit="${id}">${escapeHtml(t('settings.mcpEdit'))}</cr-bar-button>
         <cr-bar-button data-mcp-duplicate="${id}">${escapeHtml(t('settings.mcpDuplicate'))}</cr-bar-button>
         <cr-bar-button data-mcp-toggle="${id}" data-enabled="${enabled ? '1' : '0'}">${escapeHtml(enabled ? t('settings.mcpDisable') : t('settings.mcpEnable'))}</cr-bar-button>
@@ -569,6 +564,7 @@ function renderServerCard(server, statuses, workspaces = []) {
         <cr-bar-button variant="primary" data-oauth-paste-submit="${id}">${escapeHtml(t('settings.mcpOAuthPasteSubmit'))}</cr-bar-button>
       </div>
       <div class="mcp-access-log" data-access-log-for="${id}" hidden></div>
+      <div class="mcp-logs" data-logs-for="${id}" hidden></div>
       <pre class="mcp-tools-preview" data-tools-for="${id}" hidden></pre>
     </article>
   `;
@@ -583,11 +579,13 @@ let editingId = null;
  * @param {HTMLElement} root
  */
 export function publishScopeBadge(root) {
-  const scope = /** @type {any} */ (root.querySelector('#mcp-form-scope'));
-  if (!scope) return;
-  const row = (scope.options || []).find((/** @type {any} */ option) => option.value === scope.value);
-  setSettingsScopeName(root, row?.label || '');
+  if (!root.querySelector('#mcp-form-scope')) return;
+  setSettingsScopeName(root, scopeBadgeName(readScopePicker(root), readPickerOptions(root)));
 }
+
+/** Registered workspaces as picker options; set on every render. */
+/** @type {{ id: string, label: string }[]} */
+let scopeOptions = [];
 
 /** @param {HTMLElement} root */
 export function resetServerForm(root) {
@@ -603,7 +601,8 @@ export function resetServerForm(root) {
   set('#mcp-form-secret', '');
   set('#mcp-form-secret-name', '');
   set('#mcp-form-transport', 'stdio');
-  set('#mcp-form-scope', 'all');
+  writeScopePicker(root, 'all');
+  delete root.dataset.mcpScopeEmptyConfirmed;
   set('#mcp-form-oauth-preset', '');
   set('#mcp-form-oauth-hint', '');
   set('#mcp-form-oauth-client-id', '');
@@ -659,11 +658,8 @@ export function startEdit(root, server) {
     set('#mcp-form-oauth-preset', known ? server.oauth.preset : OAUTH_KEEP_CUSTOM);
     set('#mcp-form-oauth-hint', server.oauth.loginHint || '');
   }
-  const scope = Array.isArray(server.scope) ? (server.scope.length === 1 ? server.scope[0] : '') : 'all';
-  const scopeEl = /** @type {any} */ (root.querySelector('#mcp-form-scope'));
-  // A multi-workspace scope has no single-select value: keep it untouched unless changed.
-  root.dataset.mcpInitialScope = Array.isArray(server.scope) && server.scope.length !== 1 ? 'multi' : '';
-  if (scopeEl && scope) scopeEl.value = scope;
+  // Multi-workspace scopes round-trip: every stored id is loaded, unknown ones included.
+  writeScopePicker(root, Array.isArray(server.scope) ? server.scope : 'all');
   root.querySelectorAll('#mcp-form-harnesses cr-checkbox').forEach((el) => {
     /** @type {any} */ (el).checked = (server.harnesses || []).includes(el.getAttribute('data-harness'));
   });
@@ -692,7 +688,13 @@ async function saveServerForm(root, data) {
   }
   const transport = (/** @type {McpControl | null} */ (root.querySelector('#mcp-form-transport')))?.value || 'stdio';
   const harnesses = [...root.querySelectorAll('#mcp-form-harnesses cr-checkbox')].filter((el) => /** @type {McpControl} */ (el).checked).map((el) => el.getAttribute('data-harness'));
-  const scopeValue = (/** @type {McpControl | null} */ (root.querySelector('#mcp-form-scope')))?.value || 'all';
+  const scope = readScopePicker(root);
+  if (Array.isArray(scope) && scope.length === 0 && root.dataset.mcpScopeEmptyConfirmed !== '1') {
+    // Saving an empty selection is allowed (available nowhere), but only after a second click.
+    root.dataset.mcpScopeEmptyConfirmed = '1';
+    if (status) status.textContent = t('settings.mcpScopeEmptyConfirm');
+    return;
+  }
   const secret = (/** @type {McpControl | null} */ (root.querySelector('#mcp-form-secret')))?.value || '';
   const existing = editingId ? data.servers.find((row) => row.id === editingId) : null;
   /** @type {Record<string, unknown>} */
@@ -707,9 +709,7 @@ async function saveServerForm(root, data) {
     body.enabled = true;
     body.kind = 'external';
   }
-  if (!existing || root.dataset.mcpInitialScope !== 'multi') {
-    body.scope = scopeValue === 'all' ? 'all' : [scopeValue];
-  }
+  body.scope = scope;
   const secretName = String((/** @type {McpControl | null} */ (root.querySelector('#mcp-form-secret-name')))?.value || '').trim()
     || (transport === 'http' ? 'Authorization' : 'MCP_TOKEN');
   /** Plain entries and secret references of the stored bag survive; the API only returns { set } for secrets. */
@@ -765,6 +765,7 @@ async function saveServerForm(root, data) {
     return;
   }
   editingId = null;
+  delete root.dataset.mcpScopeEmptyConfirmed;
   await refreshMcpSettingsPanel({ force: true });
 }
 

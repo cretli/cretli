@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   attachTodoIntegrationReadModels,
   summarizeTodoIntegration,
+  todoIntegrationMatchesFilter,
 } from '../lib/todo-integration-read.js';
 import { fingerprintTodoMaterial, fingerprintTodoTree } from '../lib/todo-integration-proof.js';
 
@@ -58,6 +59,17 @@ test('a human no-code classification is tied to task material', () => {
   };
   assert.equal(summarizeTodoIntegration(recorded).detail, 'no_code_changes');
   assert.equal(summarizeTodoIntegration({ ...recorded, body: 'Now changes code' }).detail, 'stale_evidence');
+});
+
+test('todoIntegrationMatchesFilter: a no-code result only matches no_code_changes (Todo panel rule)', () => {
+  const noCode = { state: 'unconfirmed', detail: 'no_code_changes' };
+  assert.equal(todoIntegrationMatchesFilter(noCode, 'no_code_changes'), true);
+  assert.equal(todoIntegrationMatchesFilter(noCode, 'unconfirmed'), false);
+  assert.equal(todoIntegrationMatchesFilter({ state: 'unconfirmed', detail: 'stale_evidence' }, 'unconfirmed'), true);
+  assert.equal(todoIntegrationMatchesFilter({ state: 'unconfirmed', detail: 'stale_evidence' }, 'stale_evidence'), true);
+  assert.equal(todoIntegrationMatchesFilter({ state: 'awaiting', detail: 'conflict' }, 'conflict'), true);
+  assert.equal(todoIntegrationMatchesFilter({ state: 'awaiting' }, 'integrated'), false);
+  assert.equal(todoIntegrationMatchesFilter(noCode, ''), true);
 });
 
 test('parent integration aggregates required leaves by target branch, not done status', () => {

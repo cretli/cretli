@@ -21,7 +21,7 @@ import {
   startMcpOAuth,
 } from '../lib/mcp/mcp-oauth.js';
 
-/** Minimal OAuth 2.1 authorization server + protected resource, like domq's /mcp. */
+/** Minimal OAuth 2.1 authorization server + protected resource, like a project's /mcp. */
 function startFakeAuthServer() {
   const calls = { register: [], token: [] };
   const server = http.createServer(async (req, res) => {
@@ -83,7 +83,7 @@ test('OAuth login: discovery, registration, PKCE login URL, code exchange, refre
   try {
     const base = `http://127.0.0.1:${fake.address().port}`;
     const created = await createMcpServer({
-      name: 'domq',
+      name: 'acme',
       transport: 'http',
       harnesses: ['claude'],
       connection: { url: `${base}/mcp` },

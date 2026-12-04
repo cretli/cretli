@@ -22,16 +22,18 @@ import {
 } from '../../features/todo/todoRecoveryView.js';
 import { renderMarkdownHtml } from '../../lib/render-markdown.js';
 import { isWorkspaceWatcherRetryableBlockedTodo } from '../../../lib/workspace-watcher-blocked-reason.js';
-import { isTodoAwaitingIntegration, isTodoIntegrationBlockedByReview } from '../../../lib/todo-integration-state.js';
+import { isTodoAwaitingIntegration, isTodoIntegrationBlockedByReview, resolveTodoIntegrationNextAction } from '../../../lib/todo-integration-state.js';
 import './cr-todo-review-badge.js';
 import './cr-todo-review-findings.js';
 import { buildTodoStageView } from '../../features/todo/todoStageView.js';
 import { shouldOfferPlanApproval } from '../../features/todo/planApprovalVisibility.js';
 import { resolveTodoReviewParentChatId } from '../../features/todo/todoReviewStart.js';
 import './cr-bar-select.js';
+import { renderIntegrationEvidenceSub, renderIntegrationEvidenceTargets } from './todoIntegrationEvidence.js';
+import './cr-segmented-control.js';
 import './cr-bar-input.js';
 import './cr-bar-textarea.js';
-import './cr-bar-button.js';
+import './cr-bar-button.js'; import './cr-todo-scope-request.js';
 import '../../features/todo/crTodoUsage.js';
 import '../../features/todo/crTodoHistory.js';
 
@@ -263,12 +265,6 @@ class CrTodoCard extends LitElement {
     if (!id) return;
     this._emit('todo-delete', { id });
   }
-
-  _setBodyPreview = (preview) => (event) => {
-    event.preventDefault();
-    if (this.bodyPreview === preview) return;
-    this.bodyPreview = preview;
-  };
 
   /* ---------------------------------------------------------------- tabs */
 
@@ -631,24 +627,11 @@ class CrTodoCard extends LitElement {
     const body = item?.body != null ? String(item.body) : '';
     return html`
       <div class="todo-item-body">
-        <div class="todo-item-body-tabs" role="group" aria-label=${t('todo.notes')}>
-          <button
-            type="button"
-            class="todo-item-body-tab"
-            aria-pressed=${this.bodyPreview ? 'false' : 'true'}
-            @click=${this._setBodyPreview(false)}
-          >
-            ${t('todo.editBody')}
-          </button>
-          <button
-            type="button"
-            class="todo-item-body-tab"
-            aria-pressed=${this.bodyPreview ? 'true' : 'false'}
-            @click=${this._setBodyPreview(true)}
-          >
-            ${t('todo.previewBody')}
-          </button>
-        </div>
+        <cr-segmented-control class="todo-item-body-tabs" .value=${this.bodyPreview ? 'preview' : 'edit'}
+          aria-label=${t('todo.notes')} @cr-segmented-change=${(event) => { this.bodyPreview = event.detail.value === 'preview'; }}>
+          <button type="button" value="edit">${t('todo.editBody')}</button>
+          <button type="button" value="preview">${t('todo.previewBody')}</button>
+        </cr-segmented-control>
         ${this.bodyPreview
           ? html`<div class="todo-item-body-preview files-preview-markdown"
               >${body.trim()
@@ -812,9 +795,7 @@ class CrTodoCard extends LitElement {
       <section class="todo-overview-card todo-integration-alert" role="status" aria-live="polite">
         <div class="todo-overview-card-head">
           <strong>${t('todo.sectionIntegration')}: <span class="todo-overview-state" data-tone=${summary.state === 'integrated' ? 'success' : 'info'}>${this._integrationLabel(item)}</span></strong>
-          ${hasEvidence
-            ? html`<span class="todo-overview-card-sub">${summary.targetBranch} · ${String(summary.targetCommit || '').slice(0, 8)}</span>`
-            : nothing}
+          ${renderIntegrationEvidenceSub(summary)}
         </div>
         ${hasDetails
           ? html`<details class="todo-overview-details">
@@ -825,10 +806,9 @@ class CrTodoCard extends LitElement {
               ${detail === 'proof_invalidated' ? html`<p>${reason.replace(/^proof_invalidated:\s*/, '')}</p>` : nothing}
               ${detail === 'working_directory_applied' ? html`<p>${t('todo.integrationWorkingDirectoryHint')}</p>` : nothing}
               ${detail === 'rejected' ? html`<p>${t('todo.integrationRejected')}</p>` : nothing}
-              ${detail === 'conflict' ? html`<p>${t('todo.integrationConflict')}</p><p class="cr-hint">${reason}</p>` : nothing}
+              ${detail === 'conflict' ? html`<p>${t('todo.integrationPatchConflict')}</p><p class="cr-hint">${reason}</p>` : nothing}
+              ${renderIntegrationEvidenceTargets(summary)}
               ${hasEvidence ? html`
-                <p class="cr-hint">${t('todo.integrationTargetBranch')}: ${summary.targetBranch}</p>
-                <p class="cr-hint">${t('todo.integrationTargetCommit')}: ${summary.targetCommit}</p>
                 <p class="cr-hint">${t('todo.integrationConfirmedAt')}: ${summary.confirmedAt} · ${summary.source}</p>
               ` : nothing}
               ${summary.aggregate ? html`
@@ -855,12 +835,14 @@ class CrTodoCard extends LitElement {
   _renderAwaitingIntegration(item, id) {
     const summary = item.integrationSummary || {};
     const applied = String(item.integration?.appliedAt || '').trim(), reviewBlocked = isTodoIntegrationBlockedByReview(item);
+    const nextAction = resolveTodoIntegrationNextAction(item);
     return html`
       <section class="todo-integration-alert todo-attention" role="status" aria-live="polite">
         <div>
           <strong>${t(reviewBlocked ? 'todo.integrationReviewFailed' : 'todo.integrationReady')}</strong>
           <p>${t(reviewBlocked ? 'todo.integrationReviewFailedHint' : 'todo.integrationReadyHint')}</p>
-          ${summary.detail === 'conflict' ? html`<p>${t('todo.integrationConflict')}</p><p class="cr-hint">${String(summary.reason || '')}</p>` : nothing}
+          ${nextAction ? html`<p class="todo-integration-next"><strong>${t('todo.integrationNextLabel')}:</strong> ${t(`todo.integrationNext.${nextAction}`)}</p>` : nothing}
+          ${summary.detail === 'conflict' ? html`<p>${t('todo.integrationPatchConflict')}</p><p class="cr-hint">${String(summary.reason || '')}</p>` : nothing}
           ${summary.detail === 'rejected' ? html`<p>${t('todo.integrationRejected')}</p>` : nothing}
           ${applied ? html`
             <p class="cr-hint">${t('todo.integrationWorkingDirectoryHint')}</p>
@@ -900,7 +882,7 @@ class CrTodoCard extends LitElement {
                 aria-label=${t('todo.statusFromChildren')}
               ></span>`
             : nothing}
-        </div>
+        </div><cr-todo-scope-request .todoId=${id} .revision=${item?.updatedAt ? String(item.updatedAt) : ''} .request=${item?.scopeRequest}></cr-todo-scope-request>
         ${!isTodoAwaitingIntegration(item) ? this._renderIntegrationCard(item, id) : nothing}
         ${!isTodoAwaitingIntegration(item) && this._canPrepareManualIntegration(item) ? html`
           <section class="todo-overview-card todo-integration-alert todo-integration-prepare" role="status" aria-live="polite">

@@ -11,6 +11,7 @@ import { resolveAgentStateFromRoomState, shouldSyncHistoryFromRoomState } from '
 import { dispatchAppsChangedEvent, dispatchBrowserConsentEvent, dispatchPortExposeConsentEvent,
   dispatchDeviceRunConsentEvent, dispatchTodoChangedEvent } from './events.js';
 import { t } from '../../../i18n/index.js';
+import { handleChatWidgetFrame } from '../widgets/widgetSocket.js';
 import { applyClaudeMeasuredContextUsage, applyClaudeContextBreakdown, applyCodexMeasuredContextUsage, applyServerContextOccupancy, isClaudeContextMeterChat, isMeasuredContextTransportChat, resetChatContextMeterState } from '../chatContextMeter.js';
 import { ROOM_STATE_GAP_SYNC_COOLDOWN_MS, ROOM_STATE_MISSING_INTERACTIVE_SYNC_COOLDOWN_MS, shouldHttpCatchUpAfterWsReplay } from '../chatResumePolicy.js';
 import { recordPongReceived, shouldMarkResumeSocketHealthy } from '../chatPingPolicy.js';
@@ -23,7 +24,8 @@ import { chatRuntime } from '../state/chatRuntimeState.js';
 import { noteServerHistoryIdentity } from '../../../lib/sdk-chat-history-store.js';
 import { clearHistorySyncInFlightAfterWsReplay } from '../chatHistoryConvergence.js';
 import { handleSdkPromptLifecycleMessage } from './sdkPromptLifecycle.js';
-import { consumePendingSdkSteer, settleDeliveredSdkSteer, settleRefusedSdkSteer } from '../services/sdkPendingSteer.js';
+import { appendSdkErrorOnce } from '../sdkErrorPresentation.js';
+import { consumePendingSdkSteer, settleDeliveredSdkSteer, settleRefusedSdkSteer, settleRemoteDeliveredSdkSteer } from '../services/sdkPendingSteer.js';
 import { buildHarnessLaunchLabel, isHarnessHelloTransport, resolveHarnessDisplayLabel, resolveHarnessModeLabel } from '../sdk-transport-labels.js';
 import {
   noteInAppSignalIfLive,
@@ -140,8 +142,14 @@ export function createSocketMessageHandler(chat, socket, ctx) {
         dispatchTodoChangedEvent(msg);
         return;
       }
+      if (handleChatWidgetFrame(msg, chat)) return;
       if (msg.type === 'browserConsentChanged') {
         dispatchBrowserConsentEvent(msg);
+        return;
+      }
+      if (msg.type === 'serverLifecycle') {
+        // The server is stopping: the restart coordinator shows the status and waits for the next instance.
+        window.dispatchEvent(new CustomEvent('cretli-server-lifecycle', { detail: msg }));
         return;
       }
       if (msg.type === 'appsChanged' || msg.type === 'portExposuresChanged') {
@@ -161,6 +169,7 @@ export function createSocketMessageHandler(chat, socket, ctx) {
         return;
       }
       if (msg.type === 'notificationsChanged') {
+        window.dispatchEvent(new CustomEvent('cretli-notifications-changed', { detail: msg }));
         // The frame carries only { revision, reason }: the notification store
         // ignores a stale revision and otherwise does a full GET.
         if (typeof onNotificationsChanged === 'function') onNotificationsChanged(msg);
@@ -256,6 +265,7 @@ export function createSocketMessageHandler(chat, socket, ctx) {
         return;
       }
       if (msg.type === 'sdkRoomState') {
+        chat._sdkRichView?.syncRetry?.(msg.retry);
         handleSdkPromptLifecycleMessage(chat, msg, ctx);
         if (typeof msg.eventStreamId === 'string') {
           syncSdkEventStream(chat, msg.eventStreamId);
@@ -334,6 +344,7 @@ export function createSocketMessageHandler(chat, socket, ctx) {
         return;
       }
       if (msg.type === 'hello' && isHarnessHelloTransport(msg.transport)) {
+        chat._sdkRichView?.syncRetry?.(msg.retry);
         // A hello means the server accepted the handshake: the setup error is fixed.
         delete chat._sdkSetupErrorAt;
         delete chat._sdkSetupErrorCode;
@@ -402,7 +413,8 @@ export function createSocketMessageHandler(chat, socket, ctx) {
         const steerText = typeof msg.text === 'string' ? msg.text : '';
         if (outcome === 'complete_delivered') {
           // Harnesses without a user event for the steer (Cursor SDK) settle the queued echo here.
-          settleDeliveredSdkSteer(chat, steerText);
+          // Steered from another device: no local pending entry, but the queued block is still shown.
+          if (!settleDeliveredSdkSteer(chat, steerText)) settleRemoteDeliveredSdkSteer(chat, steerText);
           chat._sdkRichView?.appendMetaNotice?.(t('chat.sdkSteerDelivered'));
         } else {
           // Reverted: the follow-up `sdkQueued` keeps the queued echo.
@@ -689,7 +701,6 @@ export function createSocketMessageHandler(chat, socket, ctx) {
       }
       if (msg.type === 'sdkRunFinished') {
         if (!shouldHandleSdkRunFinished(chat, msg)) {
-          chat._lastShownSdkErrorText = '';
           const replayState = resolveAgentStateFromMessage(chat._agentState || 'active', msg);
           const hasVisibleQueue = (chat._sdkRichView?.queuedCount || 0) > 0;
           if (replayState) setAgentState(chat, hasVisibleQueue ? 'active' : replayState);
@@ -720,20 +731,13 @@ export function createSocketMessageHandler(chat, socket, ctx) {
             ...readSdkViewOrderMeta(msg),
             lastErrorCode: typeof msg.lastErrorCode === 'string' ? msg.lastErrorCode.trim() : '',
           });
-          const errorCode = typeof msg.lastErrorCode === 'string' ? msg.lastErrorCode.trim() : '';
-          if (errorCode === 'cursor_rate_limit') {
-            chat._sdkRichView.appendError(
-              t('chat.sdkRateLimitError', {
-                detail: typeof msg.lastErrorMessage === 'string' ? msg.lastErrorMessage : '',
-              })
-            );
+          chat._sdkRichView.clearRetry?.();
+          if (msg.lastErrorCode === 'cursor_rate_limit') {
+            appendSdkErrorOnce(chat, msg.lastErrorMessage || msg.result, msg.lastErrorCode);
           } else if (failureDetail) {
-            const shown = String(chat._lastShownSdkErrorText || '').trim();
-            if (!shown || shown !== failureDetail) {
-              chat._sdkRichView.appendMetaNotice(failureDetail);
-            }
+            if (runStatus === 'cancelled') chat._sdkRichView.appendMetaNotice(failureDetail);
+            else appendSdkErrorOnce(chat, failureDetail, msg.lastErrorCode);
           }
-          chat._lastShownSdkErrorText = '';
         } else {
           appendSdkTermChunk(chat, `\r\n\x1b[32m[run finished: ${runStatus}]\x1b[0m\r\n`);
           if (failureDetail) {
@@ -762,6 +766,7 @@ export function createSocketMessageHandler(chat, socket, ctx) {
         const busyState = resolveAgentStateFromMessage(chat._agentState || 'idle', msg);
         if (busyState) setAgentState(chat, busyState);
         if (msg.busy === false) {
+          chat._sdkRichView?.clearRetry?.();
           chat._sdkRichView?.onHarnessIdle?.();
           renderChatTerminalState(chat);
           return;
@@ -771,7 +776,11 @@ export function createSocketMessageHandler(chat, socket, ctx) {
         // Claude and Codex send a message-less frame at every run start: it only
         // flips the state above, so it must not paint an empty "Busy" banner.
         if (chat._sdkRichView) {
-          if (busyMessage) chat._sdkRichView.appendBusy(busyMessage);
+          if (msg.retry) chat._sdkRichView.syncRetry?.(msg.retry);
+          else {
+            chat._sdkRichView.clearRetry?.();
+            if (busyMessage) chat._sdkRichView.appendBusy(busyMessage);
+          }
         } else {
           const label = busyMessage || t('chatUi.sdkBusy');
           appendSdkTermChunk(chat, `\r\n\x1b[33m[SDK] ${label}\x1b[0m\r\n`);
@@ -792,6 +801,7 @@ export function createSocketMessageHandler(chat, socket, ctx) {
           }
         }
         const phase = typeof msg.phase === 'string' ? msg.phase : '';
+        if (phase === 'started') chat._lastShownSdkErrorText = '';
         const idleForMs = Number.isFinite(msg.idleForMs) ? Number(msg.idleForMs) : 0;
         const remainingMs = Number.isFinite(msg.remainingMs) ? Number(msg.remainingMs) : null;
         const timeoutMs = Number.isFinite(msg.timeoutMs) ? Number(msg.timeoutMs) : null;
@@ -918,31 +928,8 @@ export function createSocketMessageHandler(chat, socket, ctx) {
           delete chat._pendingModelChange;
         }
         if (chat._sdkRichView) {
-          if (msg.code === 'run_stuck_auto_recovery') {
-            chat._sdkRichView.appendMetaNotice(
-              msg.message || t('chat.runStuckAutoRecovery')
-            );
-          } else if (msg.code === 'cursor_rate_limit') {
-            chat._sdkRichView.appendError(
-              t('chat.sdkRateLimitError', { detail: msg.message || '' })
-            );
-          } else if (msg.code === 'cursor_auth_error') {
-            chat._sdkRichView.appendError(
-              t('chat.sdkAuthError', { detail: msg.message || '' })
-            );
-          } else if (msg.code === 'qwen_quota' || msg.code === 'qwen_rate_limit') {
-            chat._sdkRichView.appendError(
-              t('chat.qwenQuotaError', { detail: msg.message || '' })
-            );
-          } else if (msg.code === 'qwen_auth') {
-            chat._sdkRichView.appendError(
-              t('chat.qwenAuthError', { detail: msg.message || '' })
-            );
-          } else {
-            const errorText = msg.message || msg.code || 'unknown';
-            chat._lastShownSdkErrorText = String(errorText).trim();
-            chat._sdkRichView.appendError(errorText);
-          }
+          chat._sdkRichView.clearRetry?.();
+          appendSdkErrorOnce(chat, msg.message, msg.code);
         } else {
           appendSdkTermChunk(
             chat,

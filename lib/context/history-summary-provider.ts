@@ -55,6 +55,7 @@ export async function summarizeViaCheapProvider(
     model: options.model,
     signal: options.signal,
     maxOutputTokens: options.maxOutputTokens ?? SUMMARY_MAX_OUTPUT_TOKENS,
+    feature: 'other',
   });
   return typeof text === 'string' ? text : '';
 }

@@ -1,4 +1,4 @@
-const SERVER_AUTHORED_HISTORY_META = new Set(['delegation', 'mailbox', 'relatedChat', 'voiceReply', 'contextNotice']);
+const SERVER_AUTHORED_HISTORY_META = new Set(['delegation', 'mailbox', 'relatedChat', 'voiceReply', 'contextNotice', 'chatWidget', 'todoWidgetAction']);
 
 /** @typedef {Record<string, any>} ReplayChat */
 

@@ -1,0 +1,2 @@
+Host shop-prod
+  ProxyCommand nc -X 5 -x proxy:1080 %h %p

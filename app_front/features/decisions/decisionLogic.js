@@ -31,14 +31,62 @@ function priority(card, now) {
   return Number.isFinite(expiry) && expiry <= now + 60 * 60 * 1000 ? 1 : 2;
 }
 
-export function sortDecisions(cards, now = Date.now()) {
-  return [...cards].sort((a, b) => priority(a, now) - priority(b, now)
-    || Date.parse(a.createdAt || '') - Date.parse(b.createdAt || '')
-    || String(a.id).localeCompare(String(b.id)));
+export const DECISION_SORT_MODE_KEY = 'cretli-decisions-sort-mode';
+export const DECISION_SORT_MODES = /** @type {const} */ (['priority', 'newest', 'oldest']);
+
+/**
+ * Reads the persisted Decisions sort mode ('priority' | 'newest' | 'oldest'), falling back to 'priority'.
+ *
+ * @param {{ getItem?: (key: string) => string | null } | null} [storage]
+ * @returns {'priority' | 'newest' | 'oldest'}
+ */
+export function readDecisionSortMode(storage = typeof localStorage !== 'undefined' ? localStorage : null) {
+  try {
+    const raw = storage?.getItem?.(DECISION_SORT_MODE_KEY);
+    return raw === 'newest' || raw === 'oldest' ? raw : 'priority';
+  } catch {
+    return 'priority';
+  }
 }
 
-export function groupDecisions(cards, now = Date.now()) {
-  const sorted = sortDecisions(cards, now);
+/**
+ * Persists the Decisions sort mode ('priority' | 'newest' | 'oldest').
+ *
+ * @param {string} mode
+ * @param {{ setItem?: (key: string, value: string) => void } | null} [storage]
+ */
+export function saveDecisionSortMode(mode, storage = typeof localStorage !== 'undefined' ? localStorage : null) {
+  try {
+    const value = mode === 'newest' || mode === 'oldest' ? mode : 'priority';
+    storage?.setItem?.(DECISION_SORT_MODE_KEY, value);
+  } catch { /* Private browsing may disable storage. */ }
+}
+
+function parseTimestamp(value) {
+  const ms = Date.parse(value || '');
+  return Number.isFinite(ms) ? ms : null;
+}
+
+export function sortDecisions(cards, now = Date.now(), sortMode = 'priority') {
+  return [...cards].sort((a, b) => {
+    if (sortMode === 'newest' || sortMode === 'oldest') {
+      const aTs = parseTimestamp(a.createdAt);
+      const bTs = parseTimestamp(b.createdAt);
+      if (aTs !== bTs) {
+        if (aTs === null) return 1;
+        if (bTs === null) return -1;
+        return sortMode === 'newest' ? bTs - aTs : aTs - bTs;
+      }
+      return String(a.id).localeCompare(String(b.id));
+    }
+    return priority(a, now) - priority(b, now)
+      || Date.parse(a.createdAt || '') - Date.parse(b.createdAt || '')
+      || String(a.id).localeCompare(String(b.id));
+  });
+}
+
+export function groupDecisions(cards, now = Date.now(), sortMode = 'priority') {
+  const sorted = sortDecisions(cards, now, sortMode);
   const groups = [];
   const byTree = new Map();
   for (const card of sorted) {
@@ -67,6 +115,72 @@ export function groupKeyOfCard(cards, cardId) {
   return group ? group.key : '';
 }
 
+/**
+ * Collects searchable text tokens from a decision card or history item (id, title,
+ * summary, question, rationale, kind, project, linked subject/todo/chat/relation IDs, and options).
+ *
+ * @param {Record<string, any> | null | undefined} card
+ * @returns {string}
+ */
+function decisionSearchHaystack(card) {
+  if (!card || typeof card !== 'object') return '';
+  const parts = [
+    card.id,
+    card.title,
+    card.summary,
+    card.question,
+    card.why,
+    card.kind,
+    card.projectName,
+    card.optionId,
+  ];
+  if (card.subject && typeof card.subject === 'object') {
+    for (const value of Object.values(card.subject)) {
+      if (typeof value === 'string' || typeof value === 'number') parts.push(value);
+    }
+  }
+  if (Array.isArray(card.todos)) {
+    for (const todo of card.todos) {
+      if (!todo || typeof todo !== 'object') continue;
+      parts.push(todo.id, todo.title);
+    }
+  }
+  if (card.relations && typeof card.relations === 'object') {
+    for (const key of ['todoIds', 'supersedes', 'supersededBy']) {
+      if (Array.isArray(card.relations[key])) parts.push(...card.relations[key]);
+    }
+    if (Array.isArray(card.relations.refs)) {
+      for (const ref of card.relations.refs) {
+        if (ref && typeof ref === 'object') parts.push(ref.type, ref.id);
+      }
+    }
+  }
+  if (Array.isArray(card.options)) {
+    for (const option of card.options) {
+      if (option && typeof option === 'object') parts.push(option.id, option.label, option.effect);
+    }
+  }
+  return parts.filter((value) => value !== null && value !== undefined && value !== '').join(' ').toLowerCase();
+}
+
+/**
+ * Free-text search over decision cards or history items. Every whitespace-separated token must
+ * appear (case-insensitively) in the card's id, text fields, options, or linked subject/relation IDs.
+ *
+ * @param {Array<Record<string, any>>} cards
+ * @param {string} query
+ * @returns {Array<Record<string, any>>}
+ */
+export function filterDecisionsBySearch(cards, query) {
+  const list = Array.isArray(cards) ? cards : [];
+  const tokens = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (!tokens.length) return list;
+  return list.filter((card) => {
+    const haystack = decisionSearchHaystack(card);
+    return tokens.every((token) => haystack.includes(token));
+  });
+}
+
 export function attachIntegrationRoots(cards, todos) {
   const byId = new Map((todos || []).map((item) => [item.id, item]));
   const rootId = (id) => {
@@ -87,7 +201,7 @@ export function createDecisionQueue(send, { delay = 5000, setTimer = setTimeout,
   const pending = new Map();
   function enqueue(card, optionId, reason = '', meta = {}) {
     /** @type {any} */
-    const entry = { card, optionId, reason, ...meta };
+    const entry = { card, optionId, reason, enqueuedAt: Date.now(), delay, ...meta };
     entry.timer = setTimer(() => { pending.delete(card.id); void send(entry, false); }, delay);
     pending.set(card.id, entry);
     return entry;
@@ -138,4 +252,146 @@ export function formatDuration(msValue) {
 }
 export function formatPercent(ratio) {
   return Number.isFinite(ratio) ? `${Math.round(ratio * 100)}%` : '–';
+}
+
+/**
+ * Formats a decision's `createdAt` ISO timestamp for compact display on cards (relative + clock time
+ * within 24 hours, short calendar date + time when older) along with a full localized tooltip.
+ *
+ * @param {string | null | undefined} iso
+ * @param {{ now?: number, locale?: string }} [options]
+ * @returns {{ label: string, title: string }}
+ */
+export function formatDecisionTimestamp(iso, { now = Date.now(), locale = 'en' } = {}) {
+  const ts = parseTimestamp(iso);
+  if (ts === null) return { label: '', title: '' };
+  const date = new Date(ts);
+  const nowDate = new Date(now);
+  const loc = locale === 'pl' ? 'pl-PL' : locale || 'en-US';
+  let title = date.toISOString();
+  try {
+    title = new Intl.DateTimeFormat(loc, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+  } catch { /* Fallback to ISO string if Intl options are unsupported. */ }
+  const diffSec = Math.round((ts - now) / 1000);
+  const absSec = Math.abs(diffSec);
+  let clock = '';
+  try {
+    clock = new Intl.DateTimeFormat(loc, { hour: '2-digit', minute: '2-digit' }).format(date);
+  } catch { clock = ''; }
+  if (absSec < 24 * 60 * 60) {
+    let rel = '';
+    try {
+      const rtf = new Intl.RelativeTimeFormat(loc, { numeric: 'auto', style: 'short' });
+      if (absSec < 60) rel = rtf.format(0, 'minute');
+      else if (absSec < 3600) rel = rtf.format(Math.round(diffSec / 60), 'minute');
+      else rel = rtf.format(Math.round(diffSec / 3600), 'hour');
+    } catch { rel = ''; }
+    const label = rel && clock ? `${rel} · ${clock}` : (rel || clock || title);
+    return { label, title };
+  }
+  const sameYear = date.getFullYear() === nowDate.getFullYear();
+  let shortDate = title;
+  try {
+    shortDate = new Intl.DateTimeFormat(loc, {
+      day: 'numeric',
+      month: 'short',
+      ...(sameYear ? {} : { year: 'numeric' }),
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(date);
+  } catch { /* Fallback to title. */ }
+  return { label: shortDate, title };
+}
+
+/**
+ * Returns the originating chat id of a decision card, if any.
+ *
+ * @param {Record<string, any> | null | undefined} card
+ * @returns {string}
+ */
+export function decisionOriginChatId(card) {
+  return String(card?.subject?.chatId || card?.origin?.chatId || '').trim();
+}
+
+/**
+ * Returns a human-readable project/workspace label for a decision card.
+ *
+ * @param {Record<string, any> | null | undefined} card
+ * @returns {string}
+ */
+export function decisionProjectLabel(card) {
+  const name = String(card?.projectName || '').trim();
+  if (name) return name;
+  const folder = String(card?.workspaceFolder || '').replace(/[\\/]+$/, '');
+  if (!folder) return '';
+  const parts = folder.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || '';
+}
+
+/** Option id of the free-text "Other answer" (sent with a non-empty `reason`). */
+export const OTHER_OPTION_ID = '__other__';
+
+/** Kind answered one card at a time in the backlog review mode (`GET /api/decisions?review=1`). */
+export const REVIEW_KIND = 'triage_proposal';
+
+/**
+ * Pending backlog-review cards in a decision list (the count shown on the "Backlog review (N)" shortcuts).
+ *
+ * @param {Array<Record<string, any>>} cards
+ * @returns {number}
+ */
+export function reviewPendingCount(cards) {
+  return (Array.isArray(cards) ? cards : []).filter((card) => card?.kind === REVIEW_KIND && card.status === 'pending').length;
+}
+
+/**
+ * Options of a review card with the recommended one first; the rest keep the producer order.
+ *
+ * @param {Record<string, any>} card
+ * @returns {Array<Record<string, any>>}
+ */
+export function reviewOptions(card) {
+  const options = Array.isArray(card?.options) ? card.options : [];
+  const recommended = options.filter((option) => option.id === card.recommended);
+  return [...recommended, ...options.filter((option) => option.id !== card.recommended)];
+}
+
+/**
+ * i18n key for a failed answer in review mode. The server enforces "one card at a time" (409 when another
+ * client answered first or the card changed) and the daily triage card limit; the UI only explains them.
+ *
+ * @param {number} status HTTP status
+ * @param {string} [code] server error code
+ * @returns {string}
+ */
+export function reviewErrorKey(status, code = '') {
+  if (code === 'TRIAGE_DAILY_LIMIT') return 'decisions.review.dailyLimitReached';
+  if (code === 'DETAILS_REQUIRED') return 'decisions.review.detailsRequired';
+  if (status === 409) return 'decisions.review.conflict';
+  if (status === 403) return 'decisions.review.forbidden';
+  return 'decisions.sendError';
+}
+
+/**
+ * Formats a failed `POST /api/decisions/:id` response into a clear human-readable message,
+ * surfacing the server's error reason/detail instead of hiding it behind a generic fallback.
+ *
+ * @param {number} status
+ * @param {{ code?: string, error?: string, detail?: string } | null | undefined} body
+ * @param {(key: string, params?: Record<string, any>) => string} translate
+ * @returns {string}
+ */
+export function formatDecisionSendError(status, body, translate) {
+  const code = String(body?.code || '');
+  if (status === 409 || code === 'CONFLICT') return translate('decisions.stale');
+  if (status === 404) return translate('decisions.notFound');
+  if (status === 403) return translate('decisions.review.forbidden');
+  if (code === 'DETAILS_REQUIRED') return translate('decisions.controlCard');
+  if (code === 'GESTURE_LIMIT') return translate('decisions.gestureLimit');
+  if (code === 'TRIAGE_DAILY_LIMIT') return translate('decisions.review.dailyLimitReached');
+  const rawError = String(body?.error || '').trim();
+  const rawDetail = String(body?.detail || '').trim();
+  const reason = [rawError, rawDetail].filter(Boolean).join(' — ');
+  if (reason) return translate('decisions.sendErrorReason', { reason });
+  return translate('decisions.sendError');
 }

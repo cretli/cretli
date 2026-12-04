@@ -93,4 +93,16 @@ __resetChatBootListHydrationControllerForTest();
   assert.ok(!ids.includes('arch-b1'), 'B rows replaced by server window');
 }
 
+
+{
+  const existing = [
+    { id: 'stale-folder', archivedAt: '2026-01-01', workspaceFolder: '/work/a' },
+    { id: 'keep-folder', archivedAt: '2026-01-01', workspaceFolder: '/work/b' },
+    { id: 'keep-file', archivedAt: '2026-01-01', workspaceFile: WS_B, workspaceFolder: '/work/a' },
+  ];
+  const next = [{ id: 'new-folder', archivedAt: '2026-01-01', workspaceFolder: '/work/a' }];
+  const merged = mergeRuntimeChatListAfterScopedArchiveLoad(existing, next, WS_A, '/work/a/');
+  assert.deepEqual(merged.map((row) => row.id).sort(), ['keep-file', 'keep-folder', 'new-folder']);
+}
+
 console.log('chat-list-scoped-archive-merge.test.js OK');

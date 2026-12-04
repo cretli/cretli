@@ -99,6 +99,32 @@ export function chooseDirtyWorktreePolicy(paths) {
   });
 }
 
+/** Offer navigation to the active chat or an explicit human override. */
+export function chooseActiveTodoStart(chatId) {
+  return new Promise((resolve) => {
+    const dialog = /** @type {any} */ (document.createElement('cr-dialog'));
+    dialog.heading = t('todo.startAlreadyActiveTitle');
+    const message = document.createElement('p');
+    message.textContent = t('todo.startAlreadyActiveMessage');
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.className = 'chat-link';
+    link.textContent = `${t('todo.openActiveChat')} (${chatId.slice(0, 8)})`;
+    link.addEventListener('click', () => { dialog.remove(); resolve('open'); }, { once: true });
+    dialog.append(message, link);
+    const actions = document.createElement('div');
+    actions.setAttribute('slot', 'actions');
+    const button = document.createElement('cr-bar-button');
+    button.textContent = t('todo.startAnyway');
+    button.addEventListener('click', () => { dialog.remove(); resolve('force'); }, { once: true });
+    actions.appendChild(button);
+    dialog.appendChild(actions);
+    dialog.addEventListener('cr-dialog-close', () => { dialog.remove(); resolve(null); }, { once: true });
+    document.body.appendChild(dialog);
+    dialog.show();
+  });
+}
+
 /**
  * Asks for the optional revisit date and reason of a deferral.
  *

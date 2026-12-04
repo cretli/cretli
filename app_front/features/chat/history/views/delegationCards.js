@@ -12,6 +12,7 @@ import { reviewerSessionLabel } from '../services/sdkEventNormalize.js';
 import { decorateCodeForCopy, renderMarkdownSource } from '../services/markdownEngine.js';
 import { getModelIconSrc } from '../../modelIcon.js';
 import { formatElapsedClock, parseExecutorModel } from './delegationCardHead.js';
+import { crConfirm } from '../../../../lib/crDialogs.js';
 
 /**
  * Delegation history cards and the accept action.
@@ -482,7 +483,7 @@ export function installDelegationCards(rv) {
     btn.disabled = !initial;
     if (initial) showContext(initial);
     else void loadContext();
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
       const pinned = readPinned();
       if (!pinned) {
         // Context never loaded: retry visibly instead of staying silent.
@@ -491,10 +492,8 @@ export function installDelegationCards(rv) {
         return;
       }
       if (btn.disabled) return;
-      if (typeof window !== 'undefined' && typeof window.confirm === 'function'
-        && !window.confirm(t('chat.delegationAcceptConfirm'))) {
-        return;
-      }
+      if (!(await crConfirm(t('chat.delegationAcceptConfirm')))) return;
+      if (btn.disabled) return;
       btn.disabled = true;
       showFeedback('', false);
       void Promise.resolve(hooks.onAcceptDelegation?.(delegationId, pinned)).then((res) => {

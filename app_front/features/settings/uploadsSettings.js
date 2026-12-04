@@ -6,6 +6,7 @@
 
 import { t } from '../../i18n/index.js';
 import { getSettings, patchSettings, getUploadsStats, cleanupUploads } from '../../core/api/index.js';
+import { crConfirm } from '../../lib/crDialogs.js';
 
 const LIMITS = Object.freeze({ videoMaxMb: 5000, retentionDays: 3650 });
 
@@ -110,7 +111,7 @@ export function initUploadsSettings() {
 
   /** @param {boolean} all */
   async function runCleanup(all) {
-    if (all && !window.confirm(t('settings.uploadsDeleteAllConfirm'))) return;
+    if (all && !(await crConfirm(t('settings.uploadsDeleteAllConfirm'), { danger: true }))) return;
     try {
       const json = /** @type {Awaited<ReturnType<typeof cleanupUploads>> & { error?: string, deleted?: number, freedBytes?: number }} */ (await cleanupUploads({ all }));
       if (json && json.ok === false) throw new Error(json.error || 'cleanup_failed');

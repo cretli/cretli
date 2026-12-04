@@ -16,11 +16,20 @@
   <h1>Cretli</h1>
   <div class="row"><span>Paired</span><b id="paired">-</b></div>
   <div class="row"><span>Connected</span><b id="connected">-</b></div>
+  <p id="connection-error" role="status"></p>
   <div class="row"><span>Kill switch</span><b id="killed">-</b></div>
+  <div class="row"><span>Version</span><b id="version">-</b></div>
+  <button id="check-update" disabled>Check for updates</button>
+  <p id="update-state" role="status"></p>
+  <div id="update-details" hidden>
+    <a id="update-download" target="_blank" rel="noopener noreferrer">Download update ZIP</a>
+    <p>Extract over the same installed folder, then click Reload at chrome://extensions.
+      Keep the existing extension installed to preserve pairing.</p>
+  </div>
   <h2 style="font-size:13px">Approved domains</h2>
   <ul id="domains"></ul>
-  <button id="kill">Kill switch: disconnect and forget token</button>
-  <button id="resume" hidden>Re-enable (then pair again in Options)</button>
+  <button id="kill" disabled>Kill switch: disconnect and forget token</button>
+  <button id="resume" hidden disabled>Re-enable (then pair again in Options)</button>
   <button id="options">Options</button>
   <script type="module" src="popup.js"></script>
 </body>

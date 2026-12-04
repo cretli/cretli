@@ -6,6 +6,9 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { resolveAntigravityCli } from './antigravity-config.js';
 import { buildAssistantDeltaEvent, buildToolCallEvent } from '../../lib/agent-harness/event-normalizer.ts';
+import { ANTIGRAVITY_MCP_TOOL_BUDGET_BYTES } from '../../lib/mcp/mcp-budget-tools.js';
+import { isReadOnlyBuiltinMcpToolName, isReviewProtocolMcpToolName } from '../../lib/mcp/mcp-policy.js';
+import { MCP_CRETILI_BRIDGE_RUNTIME, MCP_PLAN_MODE_OPEN_TOOLS, resolveCretliBuiltinToolName } from '../../lib/mcp/mcp-tool-names.js';
 import { readAntigravityCommandNames } from './antigravity-context.js';
 
 /** ACP v1 uses one JSON-RPC object per line on stdio. */
@@ -157,6 +160,11 @@ export function buildAntigravityUsageEvents({ result, usageUpdate = null, model 
   const used = readTokenCount(usageUpdate?.used);
   const window = readTokenCount(usageUpdate?.size);
   const total = used != null && used > 0 ? used : readTokenCount(raw.totalTokens) ?? promptTokens + (output ?? 0);
+  // `session/prompt` sums tokens across every LLM call in the turn, whereas
+  // `usage_update.used` is the final call's context occupancy. When a turn made
+  // multiple calls (`promptTokens > used`), never attach turn-summed input/cache
+  // counters to the single-call occupancy reading.
+  const multiCallTurn = used != null && used > 0 && promptTokens > used;
   const ledgerUsage = {
     inputTokens: input ?? 0,
     outputTokens: output ?? 0,
@@ -170,14 +178,22 @@ export function buildAntigravityUsageEvents({ result, usageUpdate = null, model 
       type: 'context_usage',
       source: 'antigravity-acp',
       model,
-      usage: {
-        inputTokens: promptTokens,
-        outputTokens: output,
-        totalTokens: total,
-        cacheReadTokens: cacheRead,
-        cacheWriteTokens: cacheWrite,
-        ...(ledgerUsage.reasoningTokens != null ? { reasoningTokens: ledgerUsage.reasoningTokens } : {}),
-      },
+      usage: multiCallTurn
+        ? {
+            inputTokens: total,
+            outputTokens: null,
+            totalTokens: total,
+            cacheReadTokens: null,
+            cacheWriteTokens: null,
+          }
+        : {
+            inputTokens: promptTokens,
+            outputTokens: output,
+            totalTokens: total,
+            cacheReadTokens: cacheRead,
+            cacheWriteTokens: cacheWrite,
+            ...(ledgerUsage.reasoningTokens != null ? { reasoningTokens: ledgerUsage.reasoningTokens } : {}),
+          },
       contextWindowTokens: window != null && window > 0 ? window : null,
       observedAt,
       ...(turnId ? { turnId } : {}),
@@ -187,15 +203,65 @@ export function buildAntigravityUsageEvents({ result, usageUpdate = null, model 
   return events;
 }
 
+/**
+ * Antigravity names an MCP tool `mcp_<server>_<tool>` (for the Cretli bridge:
+ * `mcp_cretli_bridge_mcp__cretli_builtincretl__todo_show`). Returns the shared
+ * `mcp__<server>__<tool>` form for a configured server, or '' when the name is
+ * not an MCP tool of one of them. The longest server name wins on overlap.
+ *
+ * @param {unknown} name
+ * @param {string[]} serverNames
+ * @returns {string}
+ */
+export function readAntigravityMcpToolName(name, serverNames) {
+  const value = String(name || '');
+  const server = [...serverNames].sort((a, b) => b.length - a.length)
+    .find((candidate) => candidate && value.startsWith(`mcp_${candidate}_`) && value.length > candidate.length + 5);
+  return server ? `mcp__${server}__${value.slice(server.length + 5)}` : '';
+}
+
+/**
+ * Plan/Ask/review may call a Cretli bridge tool only when it is a builtin read
+ * tool, the review protocol reply, or a plan-open tool. Every other MCP tool
+ * (writes, the `cretli_mcp_call` wrapper, foreign servers) stays denied.
+ *
+ * @param {string} mcpName `mcp__<server>__<tool>`
+ * @returns {boolean}
+ */
+export function isAntigravityReadOnlyMcpTool(mcpName) {
+  if (!mcpName.startsWith(`mcp__${MCP_CRETILI_BRIDGE_RUNTIME}__`)) return false;
+  if (isReadOnlyBuiltinMcpToolName(mcpName) || isReviewProtocolMcpToolName(mcpName)) return true;
+  const builtin = resolveCretliBuiltinToolName(mcpName);
+  return builtin !== null && MCP_PLAN_MODE_OPEN_TOOLS.includes(builtin);
+}
+
 export function acpMcpServers(servers) {
   return Object.entries(servers || {}).map(([name, server]) => {
     if (!server.command) throw new Error('Antigravity MCP requires the managed stdio bridge');
-    return { name, command: server.command, args: server.args || [], env: Object.entries(server.env || {}).map(([name, value]) => ({ name, value: String(value) })) };
+    const env = { ...(server.env || {}) };
+    // Antigravity CLI caps eager MCP tool schemas at ~60 KB smallest-first and
+    // drops larger tools (todo_*, delegation_start, model_pick, browser_open).
+    // Budget the bridge catalog so core tools stay directly callable and any
+    // overflow remains accessible via cretli_mcp_search / cretli_mcp_call.
+    if (name === 'cretli_bridge' && env.CRETLI_MCP_TOOL_BUDGET_BYTES === undefined && process.env.CRETLI_MCP_TOOL_BUDGET_BYTES !== '0') {
+      env.CRETLI_MCP_TOOL_BUDGET_BYTES = String(process.env.CRETLI_MCP_TOOL_BUDGET_BYTES || ANTIGRAVITY_MCP_TOOL_BUDGET_BYTES);
+    }
+    return { name, command: server.command, args: server.args || [], env: Object.entries(env).map(([key, value]) => ({ name: key, value: String(value) })) };
   });
 }
 
-/** A fresh ACP process per turn gives bounded lifetime and reloads MCP policy. */
-export async function runAntigravityPrompt({ cwd, model, sessionId, prompt, mode, assignment, scoutReadOnly, mcpServers, signal, checkPermission, onSession, onEvent, onConfiguration = (_config) => {}, promptImageOptions = {}, turnId = '', onCommands = (_names) => {}, onSessionDropped = async () => {}, connectionFactory = (options) => new AntigravityConnection(options) }) {
+/**
+ * A fresh ACP process per turn gives bounded lifetime and reloads MCP policy.
+ *
+ * Steering: ACP v1 has no steer method, but the Antigravity CLI accepts another
+ * `session/prompt` on a session whose prompt is still running. It answers the
+ * earlier request at once with `end_turn` (no usage) and continues one merged
+ * turn that sees both messages; the last request carries the turn's result.
+ * `onSteerReady` receives a `steer(text)` function while such an injection is
+ * possible and `null` once the turn is finishing; `steer` returns false when
+ * the text was not written, so the caller can queue it as a follow-up.
+ */
+export async function runAntigravityPrompt({ cwd, model, sessionId, prompt, mode, assignment, scoutReadOnly, mcpServers, signal, checkPermission, onSession, onEvent, onConfiguration = (_config) => {}, onUsageUpdate = (_update) => {}, promptImageOptions = {}, turnId = '', onCommands = (_names) => {}, onSessionDropped = async () => {}, onSteerReady = (_steer) => {}, connectionFactory = (options) => new AntigravityConnection(options) }) {
   if (signal?.aborted) throw new Error('Antigravity run cancelled');
   // Scout requires certified enforcement; review has a separate uncertified opt-in.
   if (scoutReadOnly) throw new Error('Antigravity is not certified for read-only scout runs');
@@ -208,7 +274,9 @@ export async function runAntigravityPrompt({ cwd, model, sessionId, prompt, mode
   let replayed = 0;
   let assistantText = '';
   let toolCalls = 0;
+  let steerClosed = false;
   const normalize = createAntigravityEventNormalizer(onEvent);
+  const mcpServerNames = Object.keys(mcpServers || {});
   const connection = connectionFactory({
     cwd,
     onUpdate: (params) => {
@@ -219,13 +287,20 @@ export async function runAntigravityPrompt({ cwd, model, sessionId, prompt, mode
         return;
       }
       if (replaying) {
+        // Keep the initial usage_update (advertises the model context window on session/new and session/load).
+        if (kind === 'usage_update') {
+          usageUpdate = params.update;
+          onUsageUpdate(params.update);
+        }
         // History replay of the resumed session proves it still exists.
         if (sessionId && params.sessionId === sessionId && !['usage_update', 'session_info_update'].includes(kind)) replayed += 1;
         return;
       }
       if (params.sessionId !== activeSession) return;
-      if (kind === 'usage_update') usageUpdate = params.update;
-      else {
+      if (kind === 'usage_update') {
+        usageUpdate = params.update;
+        onUsageUpdate(params.update);
+      } else {
         if (kind === 'agent_message_chunk' && params.update.content?.type === 'text') assistantText += params.update.content.text;
         else if (kind === 'tool_call') toolCalls += 1;
         normalize(params.update);
@@ -239,8 +314,13 @@ export async function runAntigravityPrompt({ cwd, model, sessionId, prompt, mode
       const tool = params.toolCall || {};
       const name = ({ execute: 'run_terminal_command', edit: 'edit_file', delete: 'delete_file', read: 'read_file', search: 'grep', fetch: 'web_fetch' })[tool.kind] || tool.name || 'antigravity_tool';
       let input = tool.rawInput || {};
+      const mcpName = readAntigravityMcpToolName(tool.name, mcpServerNames);
       if (mode === 'plan' || mode === 'ask') {
-        if (review && tool.kind === 'execute') {
+        // Any denied permission ends the whole Antigravity turn and fails every
+        // parallel tool call with it, so read-only Cretli MCP tools must pass.
+        if (mcpName) {
+          if (!isAntigravityReadOnlyMcpTool(mcpName)) return { outcome: { outcome: 'cancelled' } };
+        } else if (review && tool.kind === 'execute') {
           // ACP uses CommandLine; the shared host permission gate expects command.
           const command = readPlanModeShellCommand(input.CommandLine ?? input.command ?? input.commandLine ?? input.cmd);
           if (!command || isMutatingPlanModeShellCommand(command)) return { outcome: { outcome: 'cancelled' } };
@@ -290,10 +370,42 @@ export async function runAntigravityPrompt({ cwd, model, sessionId, prompt, mode
     }
     if (signal?.aborted) throw new Error('Antigravity run cancelled');
     replaying = false;
-    const result = await connection.request('session/prompt', { sessionId: activeSession, prompt: promptBlocks }, 0);
+    const usageModel = String(model && model !== 'default' ? model : configuration?.modelId || '');
+    let current = connection.request('session/prompt', { sessionId: activeSession, prompt: promptBlocks }, 0);
+    // Superseded requests are awaited by the loop below or not at all.
+    current.catch(() => {});
+    const connectionClosed = () => connection.closed === true;
+    onSteerReady((text) => {
+      const trimmed = String(text || '').trim();
+      if (steerClosed || !trimmed || signal?.aborted || connectionClosed()) return false;
+      const next = connection.request('session/prompt', { sessionId: activeSession, prompt: [{ type: 'text', text: trimmed }] }, 0);
+      next.catch(() => {});
+      // `request` closes the connection when the write itself fails.
+      if (connectionClosed()) return false;
+      current = next;
+      return true;
+    });
+    let result;
+    for (;;) {
+      const pending = current;
+      let value;
+      try {
+        value = await pending;
+      } catch (error) {
+        if (pending === current) throw error;
+        continue;
+      }
+      if (pending === current) {
+        // Decided synchronously with the check: a later steer is refused, not lost.
+        steerClosed = true;
+        result = value;
+        break;
+      }
+      // A request that finished on its own before the steer landed still spent tokens.
+      for (const event of buildAntigravityUsageEvents({ result: value, usageUpdate, model: usageModel, turnId })) onEvent(event);
+    }
     if (signal?.aborted || result.stopReason === 'cancelled') throw new Error('Antigravity run cancelled');
     // Usage is reported before an error stop too: those tokens were still spent.
-    const usageModel = String(model && model !== 'default' ? model : configuration?.modelId || '');
     for (const event of buildAntigravityUsageEvents({ result, usageUpdate, model: usageModel, turnId })) onEvent(event);
     if (result.stopReason !== 'end_turn') throw new Error(`Antigravity stopped: ${result.stopReason || 'unknown reason'}`);
     // A quota notice is a provider refusal, not an answer: fail the run so the
@@ -302,6 +414,8 @@ export async function runAntigravityPrompt({ cwd, model, sessionId, prompt, mode
     if (quota) throw new Error(`Antigravity usage limit: ${quota}`);
     return result;
   } finally {
+    steerClosed = true;
+    onSteerReady(null);
     clearTimeout(cancelTimer);
     signal?.removeEventListener('abort', abort);
     connection.close();

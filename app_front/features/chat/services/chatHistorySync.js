@@ -16,7 +16,7 @@ import { appLogger } from '../../../core/logging/logger.js';
 import { createChatListExplicitReloadGuard } from '../chatListExplicitReload.js';
 import { chats, chatRuntime } from '../state/chatRuntimeState.js';
 import { applyWorkspaceWatcherPresence } from '../../sidebar/workspaceAutopilotBadge.js';
-import { ingestAgentPresenceMessage, applyAgentStatesToChats } from '../chatHistorySyncPoll.js';
+import { ingestAgentPresenceMessage, applyAgentStatesToChats, sharedRequestedAt } from '../chatHistorySyncPoll.js';
 import * as api from '../../../core/api/index.js';
 import { renderChatList, renderChatTerminalState, scheduleChatListStateRefresh, updateAwaitingInput } from './chatSidebarState.js';
 import { notifySidebar } from './chatSidebarHooks.js';
@@ -169,7 +169,7 @@ export function applyAgentPresenceFrames(frames) {
     const requestedAt = Date.now();
     void api.getChatAgentStates().then((data) => {
       if (!data?.ok) return;
-      const applied = applyAgentStatesToChats(chats, data.states, { requestedAt });
+      const applied = applyAgentStatesToChats(chats, data.states, { requestedAt: sharedRequestedAt(data, requestedAt) });
       if (applied.changed) scheduleChatListStateRefresh(applied.dirtyIds);
     }).catch(() => {});
   }
@@ -185,7 +185,7 @@ export async function refreshPushInboxAgentStates() {
     const requestedAt = Date.now();
     const data = await api.getChatAgentStates();
     if (!data?.ok) return;
-    const applied = applyAgentStatesToChats(chats, data.states, { requestedAt });
+    const applied = applyAgentStatesToChats(chats, data.states, { requestedAt: sharedRequestedAt(data, requestedAt) });
     if (applied.changed) scheduleChatListStateRefresh(applied.dirtyIds);
   } catch (error) {
     appLogger?.log?.('push-inbox', 'agent-state refresh failed', { error: String(error) });

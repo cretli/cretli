@@ -217,7 +217,7 @@ test('chat.js wires inline advice outside the composer and replayed stream', () 
   assert.match(source, /getChatResumeAdviceScheduler\(\)\.reset\(chat\)/);
   assert.match(source, /syncContextStack\?\.\(\)/);
   const bar = fs.readFileSync(new URL('../app_front/features/sendBar/views/sendBar.js', import.meta.url), 'utf8');
-  assert.match(bar, /addItem;/);
+  assert.match(bar, /contextStackState\.addItem\b/);
 });
 
 test('context stack: empty stack shows with the banner, hides on dismissal, coexists with chip and attachments', () => {

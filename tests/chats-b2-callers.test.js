@@ -211,11 +211,11 @@ describe('B2 read-modify-write on legacy and sqlite', () => {
 describe('B2 mixed phase on the legacy runtime', () => {
   afterEach(async () => {
     setActiveChatsRuntime(null);
-    await saveChatsAsync([]);
+    await saveChatsAsync([], { allowShrink: true });
   });
 
   it('converted async writers and a sync caller share one adapter and lose no write', async () => {
-    await saveChatsAsync([]);
+    await saveChatsAsync([], { allowShrink: true });
     const base = addChat('sess-mixed', 'Mixed', undefined, undefined, undefined, { agentTransport: 'claude' });
     const pending = [];
     for (let i = 0; i < 20; i += 1) {

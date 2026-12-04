@@ -605,6 +605,38 @@ runCase('no response after acceptance stays occupied; confirmed idle with no rev
   assert.equal(getActiveScoutScans(getWorkspaceWatcher(cwd, { dataDir })).length, 0);
 });
 
+runCase('reconcile probes with the stored executor run id, never the request id', () => {
+  // Regression: adapters key run state by the executor run id. Probing with the
+  // request id (the scan id) always read as unknown, so a finished scan held its
+  // profile slot until the stale grace (~10 h).
+  const { cwd, dataDir } = freshWorkspace('probe-run-id');
+  makeWatcher(dataDir, cwd);
+  const now = Date.parse('2026-06-06T10:00:00.000Z');
+  const base = {
+    scoutId: 'p1', status: 'running', launchIssued: true, acceptedAt: '2026-06-06T09:00:00.000Z',
+    expiresAt: '2026-06-06T13:00:00.000Z',
+  };
+  seedRow(dataDir, cwd, {
+    activeScoutScans: [
+      { ...base, scanId: 'with-run', chatId: 'chat-a', requestId: 'with-run', runId: 'run-a' },
+      { ...base, scanId: 'legacy', scoutId: 'p2', chatId: 'chat-b', requestId: 'legacy' },
+    ],
+  });
+  /** @type {Array<{ chatId?: string, runId?: string }>} */
+  const probes = [];
+  const summary = reconcileScoutScans(cwd, {
+    dataDir,
+    now,
+    deps: {
+      probeChatRunLiveness: (input) => { probes.push(input); return { known: true, busy: false }; },
+      listDelegationsForController: () => [],
+    },
+  });
+  assert.deepEqual(probes, [{ chatId: 'chat-a', runId: 'run-a' }, { chatId: 'chat-b', runId: '' }]);
+  assert.equal(summary.released, 2);
+  assert.equal(getActiveScoutScans(getWorkspaceWatcher(cwd, { dataDir })).length, 0);
+});
+
 runCase('stale unknown launched scan releases after grace without refund', () => {
   const { cwd, dataDir } = freshWorkspace('stale-unknown');
   makeWatcher(dataDir, cwd);

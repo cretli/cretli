@@ -1,0 +1,977 @@
+#!/bin/sh
+# Cretli root helper: privileged, read-only inventory for the cretli-audit account.
+#
+# It is reached only through one sudoers entry (see install.sh.tmpl) and
+# validates the verb and every argument itself; it never trusts the
+# cretli-agent wrapper. It reads no environment variables: every program and
+# file location is fixed in the block below. Tests replace only that block.
+# BEGIN BIN
+BIN_APT_GET=/usr/bin/apt-get
+BIN_AWK=/usr/bin/awk
+BIN_DATE=/usr/bin/date
+BIN_DPKG_QUERY=/usr/bin/dpkg-query
+BIN_FAIL2BAN_CLIENT=/usr/bin/fail2ban-client
+BIN_GETENT=/usr/bin/getent
+BIN_HEAD=/usr/bin/head
+BIN_ID=/usr/bin/id
+BIN_JOURNALCTL=/usr/bin/journalctl
+BIN_LAST=/usr/bin/last
+BIN_MKTEMP=/usr/bin/mktemp
+BIN_NFT=/usr/sbin/nft
+BIN_RM=/usr/bin/rm
+BIN_RUNUSER=/usr/sbin/runuser
+BIN_SED=/usr/bin/sed
+BIN_SHA256SUM=/usr/bin/sha256sum
+BIN_SS=/usr/bin/ss
+BIN_SSHD=/usr/sbin/sshd
+BIN_SSH_KEYGEN=/usr/bin/ssh-keygen
+BIN_STAT=/usr/bin/stat
+BIN_TEST=/usr/bin/test
+BIN_TIMEOUT=/usr/bin/timeout
+BIN_SYSTEMCTL=/usr/bin/systemctl
+BIN_UFW=/usr/sbin/ufw
+BIN_UNAME=/usr/bin/uname
+BIN_WC=/usr/bin/wc
+SELF=/usr/local/lib/cretli-agent/root-helper
+OPS_DIR=/var/lib/cretli-agent/ops
+RESTART_UNITS=/etc/cretli-agent/restart-units
+OPS_HELPER=/usr/local/lib/cretli-agent/ops-helper
+SYSROOT=
+# END BIN
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+LC_ALL=C
+export PATH LC_ALL
+IFS=$(printf ' \t\nx')
+IFS=${IFS%x}
+tab=$(printf '\tx')
+tab=${tab%x}
+set -f
+umask 077
+
+# Globals are initialised here so nothing can leak in from the environment.
+tmp=''
+sshd_state=''
+sshd_match=0
+sshd_unknown=0
+audit_jump=absent
+accounts_source=''
+akf=''
+akf_source=''
+unit=''
+src=''
+since=''
+lines=''
+verb=''
+
+# Exact content of the sshd drop-in written by install.sh.tmpl in bastion mode.
+# Keep it byte-identical with AUDIT_JUMP_CONF in install.sh.tmpl.
+AUDIT_JUMP_PATH=/etc/ssh/sshd_config.d/50-cretli-audit.conf
+AUDIT_JUMP_CONF='# cretli-audit-managed: restricts the cretli-audit account to local TCP forwarding.
+Match User cretli-audit
+    AllowTcpForwarding local
+    AllowStreamLocalForwarding no
+    PermitListen none
+    PermitTunnel no
+    X11Forwarding no
+    AllowAgentForwarding no
+    PermitTTY no'
+
+bad() { printf '%s\n' '{"error":"bad-request"}'; exit 2; }
+fail() { printf '{"error":"%s"}\n' "$1"; exit 1; }
+
+# --- Argument validation: shell builtins only, before any program runs. ---
+[ "$#" -ge 1 ] && [ "$#" -le 4 ] || bad
+for word do
+  case "$word" in ''|-*|*[!A-Za-z0-9:._@-]*) bad;; esac
+  [ "${#word}" -le 64 ] || bad
+done
+verb=$1
+case "$verb" in
+  sshd-config|authorized-keys|ports|fail2ban|snapshot) [ "$#" -eq 1 ] || bad;;
+  ops-history) [ "$#" -eq 2 ] || bad
+    case "$2" in ''|*[!0-9]*) bad;; esac
+    [ "${#2}" -le 12 ] || bad
+    since=$2;;
+  journal)
+    [ "$#" -eq 4 ] || bad
+    src=$2; since=$3; lines=$4
+    case "$src" in
+      auth|sshd|fail2ban) unit='';;
+      unit:*) unit=${src#unit:}; case "$unit" in ''|-*|*[!A-Za-z0-9:._@-]*) bad;; esac;;
+      *) bad;;
+    esac
+    case "$since" in
+      *h) n=${since%h}; lim=168;;
+      *d) n=${since%d}; lim=7;;
+      *) bad;;
+    esac
+    case "$n" in ''|0*|*[!0-9]*) bad;; esac
+    [ "${#n}" -le 3 ] && [ "$n" -le "$lim" ] || bad
+    case "$lines" in ''|0*|*[!0-9]*) bad;; esac
+    [ "${#lines}" -le 3 ] && [ "$lines" -le 500 ] || bad;;
+  *) bad;;
+esac
+
+# --- Environment checks. ---
+[ "$("$BIN_ID" -u 2>/dev/null)" = 0 ] || fail denied
+
+# A path is safe when it is root-owned, not a symlink and has no group/world
+# write bit.
+path_safe() {
+  ps_st=$("$BIN_STAT" -c '%u:%a:%F' -- "$1" 2>/dev/null) || return 1
+  ps_owner=${ps_st%%:*}
+  ps_rest=${ps_st#*:}
+  ps_mode=${ps_rest%%:*}
+  ps_kind=${ps_rest#*:}
+  [ "$ps_owner" = 0 ] || return 1
+  [ "$ps_kind" != 'symbolic link' ] || return 1
+  case "$ps_mode" in ''|*[!0-7]*) return 1;; esac
+  ps_other=${ps_mode#"${ps_mode%?}"}
+  ps_group=${ps_mode%?}
+  ps_group=${ps_group#"${ps_group%?}"}
+  case "$ps_group$ps_other" in *[2367]*) return 1;; esac
+  return 0
+}
+
+p=$SELF
+while :; do
+  path_safe "$p" || fail unsafe-path
+  [ "$p" = / ] && break
+  p=${p%/*}
+  [ -n "$p" ] || p=/
+done
+
+tmp=$("$BIN_MKTEMP" -d /tmp/cretli-helper.XXXXXXXXXX 2>/dev/null) || fail tempdir
+trap '"$BIN_RM" -rf -- "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+
+# --- Shared awk snippets. ---
+# jesc: JSON string escape; control and non-ASCII bytes become "?".
+JESC='function jesc(s,  r, i, c, n) {
+  r = ""; n = length(s)
+  for (i = 1; i <= n; i++) {
+    c = substr(s, i, 1)
+    if (c == "\\") r = r "\\\\"
+    else if (c == "\"") r = r "\\\""
+    else if (c < " " || c > "~") r = r "?"
+    else r = r c
+  }
+  return r
+}'
+# net: reduce an IP address to its /24 (IPv4) or /48 (IPv6) network.
+NETAWK='function hexg(g) { g = tolower(g); sub(/^0+/, "", g); return g == "" ? "0" : g }
+function net(ip,  a, n, i, L, R, nl, nr, g, k, parts) {
+  sub(/%.*$/, "", ip); gsub(/[][]/, "", ip)
+  if (ip ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) {
+    split(ip, a, "."); return a[1] "." a[2] "." a[3] ".0/24"
+  }
+  if (ip ~ /^::ffff:[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) { sub(/^::ffff:/, "", ip); return net(ip) }
+  if (ip !~ /^[0-9A-Fa-f:]+$/ || index(ip, ":") == 0) return "unknown"
+  parts = split(ip, a, "::")
+  if (parts > 2) return "unknown"
+  nl = (a[1] == "") ? 0 : split(a[1], L, ":")
+  nr = (parts == 2 && a[2] != "") ? split(a[2], R, ":") : 0
+  if (parts == 1 && nl != 8) return "unknown"
+  k = 0
+  for (i = 1; i <= nl; i++) g[++k] = L[i]
+  for (i = 1; i <= 8 - nl - nr; i++) g[++k] = "0"
+  for (i = 1; i <= nr; i++) g[++k] = R[i]
+  if (k != 8) return "unknown"
+  return hexg(g[1]) ":" hexg(g[2]) ":" hexg(g[3]) "::/48"
+}'
+
+sha_of() { "$BIN_SHA256SUM" < "$1" 2>/dev/null | "$BIN_AWK" '{print $1}'; }
+
+# Run a command as the account that owns a file. Accounts with uid 0 are read
+# as root; every other account goes through runuser so that root never opens
+# a path a user controls. Each call is bounded by timeout.
+as_user() {
+  au_user=$1; au_uid=$2; shift 2
+  if [ "$au_uid" = 0 ]; then
+    "$BIN_TIMEOUT" -k 1 5 "$@"
+  else
+    "$BIN_TIMEOUT" -k 1 5 "$BIN_RUNUSER" -u "$au_user" -- "$@"
+  fi
+}
+
+load_sshd() {
+  [ -n "$sshd_state" ] && return 0
+  if [ ! -x "$BIN_SSHD" ]; then
+    sshd_state=absent
+  elif "$BIN_TIMEOUT" -k 1 20 "$BIN_SSHD" -T </dev/null >"$tmp/sshd-T" 2>/dev/null; then
+    sshd_state=ok
+  else
+    sshd_state=error
+  fi
+  akf=''
+  if [ "$sshd_state" = ok ]; then
+    akf=$("$BIN_AWK" '$1 == "authorizedkeysfile" { v = $2; for (i = 3; i <= NF; i++) v = v " " $i; print v; exit }' "$tmp/sshd-T")
+    akf_source=sshd
+  fi
+  if [ -z "$akf" ]; then
+    # OpenSSH default when sshd -T is unavailable.
+    akf='.ssh/authorized_keys .ssh/authorized_keys2'
+    akf_source=default
+  fi
+  [ "$akf" != none ] || akf=''
+  scan_sshd_files
+}
+
+# Walk sshd_config and every Include (globs expanded, nested Includes
+# followed) to detect Match blocks and hash the configuration files. The
+# drop-in written by the installer is skipped only while it is byte-identical.
+scan_sshd_files() {
+  sshd_match=0; sshd_unknown=0
+  if [ -e "$SYSROOT$AUDIT_JUMP_PATH" ] || [ -L "$SYSROOT$AUDIT_JUMP_PATH" ]; then
+    if [ "$(sha_of "$SYSROOT$AUDIT_JUMP_PATH")" = "$(printf '%s\n' "$AUDIT_JUMP_CONF" | "$BIN_SHA256SUM" | "$BIN_AWK" '{print $1}')" ]; then
+      audit_jump=present
+    else
+      audit_jump=modified
+    fi
+  else
+    audit_jump=absent
+  fi
+  printf '%s\n' /etc/ssh/sshd_config > "$tmp/sshd-queue"
+  : > "$tmp/sshd-files"
+  sf_n=0
+  while :; do
+    sf_n=$((sf_n + 1))
+    if [ "$sf_n" -gt 128 ]; then sshd_unknown=1; break; fi
+    sf_rel=$("$BIN_AWK" -v n="$sf_n" 'NR == n { print; exit }' "$tmp/sshd-queue")
+    [ -n "$sf_rel" ] || break
+    if "$BIN_AWK" -v f="$sf_rel" '$0 == f { found = 1 } END { exit !found }' "$tmp/sshd-files"; then
+      continue
+    fi
+    sf_real=$SYSROOT$sf_rel
+    if [ ! -e "$sf_real" ]; then
+      # The main file must exist; missing Include targets are ignored by sshd.
+      [ "$sf_n" -eq 1 ] && sshd_unknown=1
+      continue
+    fi
+    if [ ! -f "$sf_real" ] || [ ! -r "$sf_real" ]; then sshd_unknown=1; continue; fi
+    if [ "$sf_rel" = "$AUDIT_JUMP_PATH" ] && [ "$audit_jump" = present ]; then continue; fi
+    printf '%s\n' "$sf_rel" >> "$tmp/sshd-files"
+    if "$BIN_AWK" 'tolower($1) == "match" { found = 1 } END { exit !found }' "$sf_real" 2>/dev/null; then
+      sshd_match=1
+    fi
+    "$BIN_AWK" 'tolower($1) == "include" { for (i = 2; i <= NF; i++) print $i }' "$sf_real" > "$tmp/sshd-inc" 2>/dev/null || { sshd_unknown=1; continue; }
+    while read -r sf_pat <&5; do
+      case "$sf_pat" in
+        ''|*[!A-Za-z0-9._/*?@+-]*) sshd_unknown=1; continue;;
+        /*) ;;
+        *) sf_pat=/etc/ssh/$sf_pat;;
+      esac
+      set +f
+      for sf_g in $SYSROOT$sf_pat; do
+        [ -e "$sf_g" ] || continue
+        printf '%s\n' "${sf_g#"$SYSROOT"}" >> "$tmp/sshd-queue"
+      done
+      set -f
+    done 5< "$tmp/sshd-inc"
+  done
+  : > "$tmp/sshd-hashes"
+  while read -r sf_rel <&5; do
+    printf '%s %s\n' "$(sha_of "$SYSROOT$sf_rel")" "$sf_rel" >> "$tmp/sshd-hashes"
+  done 5< "$tmp/sshd-files"
+}
+
+match_json() {
+  if [ "$sshd_unknown" = 1 ]; then printf '"unknown"'
+  elif [ "$sshd_match" = 1 ]; then printf 'true'
+  else printf 'false'; fi
+}
+
+alt_auth_json() {
+  if [ "$sshd_state" != ok ]; then printf '[]'; return; fi
+  "$BIN_AWK" "$JESC"'
+    $1 == "authorizedkeyscommand" || $1 == "authorizedprincipalsfile" || $1 == "authorizedprincipalscommand" || $1 == "trustedusercakeys" {
+      v = $0; sub(/^[^ ]+[ ]*/, "", v)
+      if (v != "" && v != "none") { out = out sep "{\"name\":\"" $1 "\",\"value\":\"" jesc(v) "\"}"; sep = "," }
+    }
+    END { printf "[%s]", out }' "$tmp/sshd-T"
+}
+
+files_hash() { sha_of "$tmp/sshd-hashes"; }
+
+sshd_json() {
+  load_sshd
+  if [ "$sshd_state" != ok ]; then
+    printf '{"status":"%s","matchBlocks":%s,"sshdConfigFilesHash":"%s","auditJumpConfig":"%s"}' \
+      "$sshd_state" "$(match_json)" "$(files_hash)" "$audit_jump"
+    return
+  fi
+  printf '{"status":"ok","fields":'
+  "$BIN_AWK" "$JESC"'
+    function add(k, v) { list[k] = list[k] (list[k] == "" ? "" : ",") "\"" jesc(v) "\"" }
+    $1 == "passwordauthentication" || $1 == "permitrootlogin" || $1 == "pubkeyauthentication" || $1 == "kbdinteractiveauthentication" || $1 == "authorizedkeysfile" {
+      v = $0; sub(/^[^ ]+[ ]*/, "", v); single[$1] = v
+    }
+    $1 == "port" { add("port", $2) }
+    $1 == "allowusers" || $1 == "allowgroups" { for (i = 2; i <= NF; i++) add($1, $i) }
+    END {
+      n = split("passwordauthentication permitrootlogin pubkeyauthentication kbdinteractiveauthentication authorizedkeysfile", keys, " ")
+      printf "{"
+      for (i = 1; i <= n; i++) printf "\"%s\":%s,", keys[i], (keys[i] in single) ? "\"" jesc(single[keys[i]]) "\"" : "null"
+      printf "\"port\":[%s],\"allowusers\":[%s],\"allowgroups\":[%s]}", list["port"], list["allowusers"], list["allowgroups"]
+    }' "$tmp/sshd-T"
+  printf ',"sshdConfigHash":"%s","altAuthSources":%s,"matchBlocks":%s,"sshdConfigFilesHash":"%s","auditJumpConfig":"%s"}' \
+    "$(sha_of "$tmp/sshd-T")" "$(alt_auth_json)" "$(match_json)" "$(files_hash)" "$audit_jump"
+}
+
+load_accounts() {
+  [ -n "$accounts_source" ] && return 0
+  if "$BIN_GETENT" passwd </dev/null > "$tmp/passwd.raw" 2>/dev/null && [ -s "$tmp/passwd.raw" ]; then
+    accounts_source=nss
+  else
+    accounts_source=passwd-only
+    "$BIN_AWK" '1' "$SYSROOT/etc/passwd" > "$tmp/passwd.raw" 2>/dev/null || : > "$tmp/passwd.raw"
+  fi
+  "$BIN_AWK" -F: 'NF >= 7 && !seen[$1]++' "$tmp/passwd.raw" > "$tmp/passwd"
+  "$BIN_AWK" -F: '{ print $1 }' "$tmp/passwd" > "$tmp/usernames"
+}
+
+# Expand one AuthorizedKeysFile token for an account. Sets ex_out; returns 1
+# for tokens other than %u, %h and %%.
+expand_token() {
+  ex_t=$1; ex_out=''
+  while [ -n "$ex_t" ]; do
+    case "$ex_t" in
+      %%*) ex_out="$ex_out%"; ex_t=${ex_t#%%};;
+      %u*) ex_out="$ex_out$2"; ex_t=${ex_t#%u};;
+      %h*) ex_out="$ex_out$3"; ex_t=${ex_t#%h};;
+      %*) return 1;;
+      *) ex_c=${ex_t%"${ex_t#?}"}; ex_out="$ex_out$ex_c"; ex_t=${ex_t#?};;
+    esac
+  done
+  case "$ex_out" in /*) ;; *) ex_out="$3/$ex_out";; esac
+  return 0
+}
+
+# Parse authorized_keys lines into K<TAB>type<TAB>base64<TAB>json records and
+# a final I<TAB>invalid-count record. Key material never leaves the helper.
+PARSE_KEYS="$JESC"'
+function addopt(o,  name, val, eq) {
+  eq = index(o, "=")
+  if (eq) { name = substr(o, 1, eq - 1); val = substr(o, eq + 1) } else { name = o; val = "" }
+  name = tolower(name)
+  if (val ~ /^".*"$/) val = substr(val, 2, length(val) - 2)
+  gsub(/\\"/, "\"", val)
+  if (name == "restrict") { restrict = 1 }
+  else if (name == "command") { hascmd = 1; cmd = val }
+  else if (name == "from") { hasfrom = 1; from = val }
+  else if (name ~ /^[a-z0-9-]+$/) { other = other (other == "" ? "" : ",") "\"" name "\"" }
+  else { other = other (other == "" ? "" : ",") "\"?\"" }
+}
+BEGIN {
+  n = split("ssh-rsa ssh-dss ssh-ed25519 ecdsa-sha2-nistp256 ecdsa-sha2-nistp384 ecdsa-sha2-nistp521 sk-ecdsa-sha2-nistp256@openssh.com sk-ssh-ed25519@openssh.com", t, " ")
+  for (i = 1; i <= n; i++) { types[t[i]] = 1; types[t[i] "-cert-v01@openssh.com"] = 1 }
+  types["ssh-rsa-cert-v01@openssh.com"] = 1
+  bad = 0
+}
+{
+  line = $0
+  sub(/\r$/, "", line)
+  if (line ~ /^[ \t]*$/ || line ~ /^[ \t]*#/) next
+  sub(/^[ \t]+/, "", line)
+  opts = ""
+  split(line, w, /[ \t]+/)
+  if (!(w[1] in types)) {
+    q = 0; m = length(line)
+    for (i = 1; i <= m; i++) {
+      c = substr(line, i, 1)
+      if (c == "\"" && !(i > 1 && substr(line, i - 1, 1) == "\\")) q = !q
+      else if (!q && (c == " " || c == "\t")) break
+    }
+    if (q || i > m) { bad++; next }
+    opts = substr(line, 1, i - 1)
+    line = substr(line, i + 1)
+    sub(/^[ \t]+/, "", line)
+  }
+  nf = split(line, w, /[ \t]+/)
+  type = w[1]; b64 = w[2]
+  if (nf < 2 || !(type in types) || b64 !~ /^[A-Za-z0-9+\/]+=*$/) { bad++; next }
+  comment = ""
+  if (nf >= 3) { comment = line; sub(/^[^ \t]+[ \t]+[^ \t]+[ \t]*/, "", comment) }
+  comment = substr(comment, 1, 64)
+  restrict = 0; hascmd = 0; hasfrom = 0; cmd = ""; from = ""; other = ""
+  if (opts != "") {
+    q = 0; cur = ""; m = length(opts)
+    for (i = 1; i <= m + 1; i++) {
+      c = (i <= m) ? substr(opts, i, 1) : ","
+      if (c == "\"" && !(i > 1 && substr(opts, i - 1, 1) == "\\")) { q = !q; cur = cur c; continue }
+      if (c == "," && !q) { if (cur != "") addopt(cur); cur = ""; continue }
+      cur = cur c
+    }
+  }
+  o = ""
+  if (hascmd) o = o "\"command\":\"" jesc(cmd) "\","
+  if (hasfrom) o = o "\"from\":\"" jesc(from) "\","
+  if (restrict) o = o "\"restrict\":true,"
+  printf "K\t%s\t%s\t\"comment\":\"%s\",\"options\":{%s\"other\":[%s]}\n", type, b64, jesc(comment), o, other
+}
+END { printf "I\t%d\n", bad }'
+
+# Print the JSON entry for one authorized_keys path of one account.
+read_key_file() {
+  rk_user=$1; rk_uid=$2; rk_path=$3; rk_real=$SYSROOT$3
+  case "$rk_path" in
+    /*) ;;
+    *) printf '{"status":"unsupported-path"}'; return;;
+  esac
+  case "$rk_path" in
+    *[!A-Za-z0-9._/@+%\$-]*) printf '{"status":"unsupported-path"}'; return;;
+  esac
+  # Metadata-only pre-check as root: avoids PAM noise for missing files.
+  if [ ! -e "$rk_real" ] && [ ! -L "$rk_real" ]; then
+    printf '{"path":"%s","status":"absent"}' "$rk_path"; return
+  fi
+  as_user "$rk_user" "$rk_uid" "$BIN_TEST" -f "$rk_real" </dev/null >/dev/null 2>&1
+  rk_rc=$?
+  if [ "$rk_rc" = 124 ] || [ "$rk_rc" = 137 ]; then
+    printf '{"path":"%s","status":"timeout"}' "$rk_path"; return
+  fi
+  if [ "$rk_rc" != 0 ]; then
+    as_user "$rk_user" "$rk_uid" "$BIN_TEST" -e "$rk_real" </dev/null >/dev/null 2>&1
+    rk_rc=$?
+    if [ "$rk_rc" = 124 ] || [ "$rk_rc" = 137 ]; then rk_status=timeout
+    elif [ "$rk_rc" = 0 ]; then rk_status=not-regular
+    elif [ -L "$rk_real" ]; then rk_status=absent
+    else rk_status=unreadable; fi
+    printf '{"path":"%s","status":"%s"}' "$rk_path" "$rk_status"; return
+  fi
+  : > "$tmp/raw"
+  as_user "$rk_user" "$rk_uid" "$BIN_HEAD" -c 262145 -- "$rk_real" </dev/null >"$tmp/raw" 2>/dev/null
+  rk_rc=$?
+  if [ "$rk_rc" = 124 ] || [ "$rk_rc" = 137 ]; then
+    : > "$tmp/raw"; printf '{"path":"%s","status":"timeout"}' "$rk_path"; return
+  fi
+  if [ "$rk_rc" != 0 ]; then
+    : > "$tmp/raw"; printf '{"path":"%s","status":"unreadable"}' "$rk_path"; return
+  fi
+  rk_size=$("$BIN_WC" -c < "$tmp/raw")
+  rk_size=${rk_size#"${rk_size%%[! ]*}"}
+  case "$rk_size" in ''|*[!0-9]*) rk_size=0;; esac
+  if [ "$rk_size" -gt 262144 ]; then
+    : > "$tmp/raw"; printf '{"path":"%s","status":"too-large"}' "$rk_path"; return
+  fi
+  "$BIN_AWK" "$PARSE_KEYS" "$tmp/raw" > "$tmp/parsed" 2>/dev/null
+  : > "$tmp/raw"
+  rk_keys=''; rk_invalid=0
+  while IFS=$tab read -r rk_kind rk_a rk_b rk_c <&4; do
+    case "$rk_kind" in
+      I) case "$rk_a" in ''|*[!0-9]*) ;; *) rk_invalid=$((rk_invalid + rk_a));; esac;;
+      K)
+        printf '%s %s\n' "$rk_a" "$rk_b" > "$tmp/key.pub"
+        rk_fp=$("$BIN_SSH_KEYGEN" -l -E sha256 -f "$tmp/key.pub" </dev/null 2>/dev/null | "$BIN_AWK" 'NR == 1 { print $2 }')
+        : > "$tmp/key.pub"
+        case "$rk_fp" in
+          SHA256:*) case "$rk_fp" in *[!A-Za-z0-9+/=:]*) rk_fp='';; esac;;
+          *) rk_fp='';;
+        esac
+        if [ -z "$rk_fp" ]; then rk_invalid=$((rk_invalid + 1)); continue; fi
+        rk_keys="$rk_keys${rk_keys:+,}{\"fingerprint\":\"$rk_fp\",\"type\":\"$rk_a\",$rk_c}";;
+    esac
+  done 4< "$tmp/parsed"
+  : > "$tmp/parsed"
+  printf '{"path":"%s","status":"ok","keys":[%s],"invalidLines":%s}' "$rk_path" "$rk_keys" "$rk_invalid"
+}
+
+authorized_keys_json() {
+  load_sshd
+  load_accounts
+  printf '{"accountsSource":"%s","authorizedKeysFile":"%s","accounts":[' "$accounts_source" "$akf_source"
+  ak_sep=''
+  while IFS=: read -r a_name _ a_uid _ _ a_home a_shell <&3; do
+    case "$a_name" in ''|-*|*[!A-Za-z0-9._@\$-]*) continue;; esac
+    [ "${#a_name}" -le 64 ] || continue
+    case "$a_uid" in ''|*[!0-9]*) continue;; esac
+    case "$a_shell" in *[!A-Za-z0-9._/+-]*) a_shell='?';; esac
+    a_home_ok=1
+    case "$a_home" in /*) ;; *) a_home_ok=0;; esac
+    case "$a_home" in *[!A-Za-z0-9._/@+-]*) a_home_ok=0;; esac
+    printf '%s{"user":"%s","uid":%s,"shell":"%s","files":[' "$ak_sep" "$a_name" "$a_uid" "$a_shell"
+    ak_sep=','
+    af_sep=''
+    for tok in $akf; do
+      printf '%s' "$af_sep"
+      af_sep=','
+      if ! expand_token "$tok" "$a_name" "$a_home"; then
+        printf '{"status":"unsupported-token"}'
+        continue
+      fi
+      if [ "$a_home_ok" = 0 ]; then
+        case "$tok" in
+          /*%h*|[!/]*) printf '{"status":"unsupported-home"}'; continue;;
+        esac
+      fi
+      read_key_file "$a_name" "$a_uid" "$ex_out"
+    done
+    printf ']}'
+  done 3< "$tmp/passwd"
+  printf '],"altAuthSources":%s,"matchBlocks":%s,"sshdConfigFilesHash":"%s","auditJumpConfig":"%s"}' \
+    "$(alt_auth_json)" "$(match_json)" "$(files_hash)" "$audit_jump"
+}
+
+ports_json() {
+  if [ ! -x "$BIN_SS" ]; then printf '{"status":"absent"}'; return; fi
+  if ! "$BIN_TIMEOUT" -k 1 20 "$BIN_SS" -tlnupH </dev/null > "$tmp/ss" 2>/dev/null; then
+    printf '{"status":"error"}'; return
+  fi
+  "$BIN_AWK" "$JESC"'
+    {
+      proto = $1; local = $5; proc = ""
+      if (match($0, /users:\(\("[^"]*"/)) { proc = substr($0, RSTART + 9, RLENGTH - 10) }
+      i = 0; for (j = length(local); j > 0; j--) if (substr(local, j, 1) == ":") { i = j; break }
+      if (!i) next
+      addr = substr(local, 1, i - 1); port = substr(local, i + 1)
+      gsub(/[][]/, "", addr); sub(/%.*$/, "", addr)
+      if (port !~ /^[0-9]+$/) next
+      key = proto "|" addr "|" port "|" proc
+      if (key in seen) next
+      seen[key] = 1
+      out = out sep "{\"proto\":\"" jesc(proto) "\",\"address\":\"" jesc(addr) "\",\"port\":" port ",\"process\":\"" jesc(proc) "\"}"
+      sep = ","
+    }
+    END { printf "{\"status\":\"ok\",\"listening\":[%s]}", out }' "$tmp/ss"
+}
+
+fail2ban_json() {
+  if [ ! -x "$BIN_FAIL2BAN_CLIENT" ]; then printf '{"status":"absent"}'; return; fi
+  if ! "$BIN_TIMEOUT" -k 1 10 "$BIN_FAIL2BAN_CLIENT" status </dev/null > "$tmp/f2b" 2>/dev/null; then
+    printf '{"status":"present","active":false,"jails":[]}'; return
+  fi
+  "$BIN_AWK" -F'\t' '/Jail list:/ { n = split($2, j, /[ ,]+/); for (i = 1; i <= n; i++) if (j[i] ~ /^[A-Za-z0-9._@-]+$/) print j[i] }' "$tmp/f2b" > "$tmp/f2b-jails"
+  printf '{"status":"present","active":true,"jails":['
+  fj_sep=''
+  while read -r fj <&6; do
+    case "$fj" in ''|-*|*[!A-Za-z0-9._@-]*) continue;; esac
+    "$BIN_TIMEOUT" -k 1 10 "$BIN_FAIL2BAN_CLIENT" status "$fj" </dev/null > "$tmp/f2b-jail" 2>/dev/null || : > "$tmp/f2b-jail"
+    "$BIN_AWK" -v name="$fj" -v sep="$fj_sep" '
+      /Currently banned:/ { cb = $NF } /Total banned:/ { tb = $NF } /Currently failed:/ { cf = $NF }
+      END {
+        if (cb !~ /^[0-9]+$/) cb = 0; if (tb !~ /^[0-9]+$/) tb = 0; if (cf !~ /^[0-9]+$/) cf = 0
+        printf "%s{\"name\":\"%s\",\"currentlyBanned\":%d,\"totalBanned\":%d,\"currentlyFailed\":%d}", sep, name, cb, tb, cf
+      }' "$tmp/f2b-jail"
+    fj_sep=','
+  done 6< "$tmp/f2b-jails"
+  printf ']}'
+}
+
+journal_unit_allowed() {
+  ju_file=$SYSROOT/etc/cretli-agent/log-units
+  [ -f "$ju_file" ] || return 1
+  path_safe "$ju_file" || return 1
+  path_safe "$SYSROOT/etc/cretli-agent" || return 1
+  while read -r ju_line; do
+    [ "$ju_line" = "$1" ] && return 0
+  done < "$ju_file"
+  return 1
+}
+
+journal_text() {
+  if [ -n "$unit" ]; then journal_unit_allowed "$unit" || bad; fi
+  if [ ! -x "$BIN_JOURNALCTL" ]; then printf '%s\n' '{"error":"absent"}'; exit 1; fi
+  set -- --no-pager -o short-iso -q "--since=-$since" -n "$lines"
+  case "$src" in
+    sshd) set -- "$@" -u ssh.service -t sshd;;
+    fail2ban) set -- "$@" -u fail2ban.service;;
+    auth) set -- "$@" SYSLOG_FACILITY=4 SYSLOG_FACILITY=10;;
+    unit:*) set -- "$@" -u "$unit";;
+  esac
+  # Names typed for non-existent accounts are often mistyped passwords.
+  "$BIN_TIMEOUT" -k 1 30 "$BIN_JOURNALCTL" "$@" </dev/null 2>/dev/null \
+    | "$BIN_SED" -E 's/([Ii]nvalid user) [^ ]*/\1 <invalid-user>/g'
+}
+
+os_json() {
+  "$BIN_AWK" "$JESC"'
+    BEGIN { FS = "=" }
+    /^[A-Z_]+=/ {
+      k = $1; v = substr($0, length(k) + 2)
+      f = substr(v, 1, 1)
+      if (length(v) >= 2 && (f == "\"" || f == "\047") && substr(v, length(v), 1) == f) v = substr(v, 2, length(v) - 2)
+      val[k] = v
+    }
+    END {
+      printf "{\"id\":\"%s\",\"versionId\":\"%s\",\"prettyName\":\"%s\",\"codename\":\"%s\"}", jesc(val["ID"]), jesc(val["VERSION_ID"]), jesc(val["PRETTY_NAME"]), jesc(val["VERSION_CODENAME"])
+    }' "$SYSROOT/etc/os-release" 2>/dev/null || printf '{"id":"","versionId":"","prettyName":"","codename":""}'
+}
+
+os_id() {
+  "$BIN_AWK" -F= '$1 == "ID" { v = $2; gsub("\"", "", v); gsub("\047", "", v); print v; exit }' "$SYSROOT/etc/os-release" 2>/dev/null
+}
+
+# Package list timestamps are read without refreshing APT or acquiring its locks.
+lists_age_seconds() (
+  la_latest=0
+  la_count=0
+  set +f
+  for la_file in "$SYSROOT/var/lib/apt/periodic/update-success-stamp" "$SYSROOT"/var/lib/apt/lists/*_InRelease "$SYSROOT"/var/lib/apt/lists/*_Release "$SYSROOT"/var/lib/apt/lists/*_Packages*; do
+    [ -f "$la_file" ] && [ ! -L "$la_file" ] || continue
+    la_stamp=$("$BIN_STAT" -c %Y -- "$la_file" 2>/dev/null) || continue
+    case "$la_stamp" in ''|*[!0-9]*) continue;; esac
+    [ "$la_stamp" -le "$la_latest" ] || la_latest=$la_stamp
+    la_count=$((la_count + 1))
+    [ "$la_count" -lt 2000 ] || break
+  done
+  if [ "$la_latest" -eq 0 ]; then printf null; return; fi
+  la_now=$("$BIN_DATE" +%s)
+  la_age=$((la_now - la_latest))
+  [ "$la_age" -ge 0 ] || la_age=0
+  printf '%s' "$la_age"
+)
+
+updates_json() {
+  if [ ! -x "$BIN_APT_GET" ]; then printf '{"status":"absent"}'; return; fi
+  if ! "$BIN_TIMEOUT" -k 5 120 "$BIN_APT_GET" -s -q -o Debug::NoLocking=true dist-upgrade </dev/null > "$tmp/apt" 2>/dev/null; then
+    printf '{"status":"error"}'; return
+  fi
+  "$BIN_AWK" -v lists_age="$(lists_age_seconds)" "$JESC"'
+    $1 == "Inst" {
+      all++; sec = ($0 ~ /-security/ || $0 ~ /Debian-Security/) ? 1 : 0
+      if (sec) secn++
+      if (all <= 500) { out = out sep "{\"name\":\"" jesc($2) "\",\"security\":" (sec ? "true" : "false") "}"; sep = "," }
+    }
+    END { printf "{\"status\":\"ok\",\"all\":%d,\"security\":%d,\"packages\":[%s],\"listsAgeSeconds\":%s}", all, secn, out, lists_age }' "$tmp/apt"
+}
+
+dpkg_version() {
+  [ -x "$BIN_DPKG_QUERY" ] || return 1
+  dv=$("$BIN_DPKG_QUERY" -W -f '${Status}|${Version}' -- "$1" </dev/null 2>/dev/null) || return 1
+  case "$dv" in
+    'install ok installed|'*) dv=${dv#*|};;
+    *) return 1;;
+  esac
+  case "$dv" in ''|*[!A-Za-z0-9.+~:-]*) dv=unknown;; esac
+  printf '%s' "$dv"
+}
+
+unattended_json() {
+  if dpkg_version unattended-upgrades >/dev/null; then
+    uu_enabled=false
+    if "$BIN_AWK" '/^[ \t]*APT::Periodic::Unattended-Upgrade[ \t]+"(1|true|yes)"/ { f = 1 } END { exit !f }' "$SYSROOT/etc/apt/apt.conf.d/20auto-upgrades" 2>/dev/null; then
+      uu_enabled=true
+    fi
+    printf '{"status":"present","enabled":%s}' "$uu_enabled"
+  else
+    printf '{"status":"absent","enabled":false}'
+  fi
+}
+
+users_json() {
+  load_accounts
+  if ! "$BIN_GETENT" group </dev/null > "$tmp/group" 2>/dev/null || [ ! -s "$tmp/group" ]; then
+    "$BIN_AWK" '1' "$SYSROOT/etc/group" > "$tmp/group" 2>/dev/null || : > "$tmp/group"
+  fi
+  "$BIN_AWK" '1' "$SYSROOT/etc/shadow" > "$tmp/shadow" 2>/dev/null || : > "$tmp/shadow"
+  "$BIN_AWK" -F: '
+    FILENAME == ARGV[1] {
+      if ($1 == "sudo" || $1 == "wheel" || $1 == "adm" || $1 == "root") {
+        gid[$3] = $1
+        n = split($4, m, ",")
+        for (i = 1; i <= n; i++) member[m[i] SUBSEP $1] = 1
+      }
+      next
+    }
+    FILENAME == ARGV[2] {
+      p = $2
+      if (p == "") state[$1] = "empty"
+      else if (p ~ /^[!*]/) state[$1] = "locked"
+      else state[$1] = "set"
+      next
+    }
+    {
+      if ($1 !~ /^[A-Za-z0-9._@$-]+$/ || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/) next
+      sh = $7; if (sh !~ /^[A-Za-z0-9._\/+-]*$/) sh = "?"
+      inter = (sh != "" && sh !~ /(nologin|false)$/) ? "true" : "false"
+      gl = ""; gs = ""
+      split("sudo wheel adm root", gn, " ")
+      for (i = 1; i <= 4; i++) {
+        g = gn[i]
+        if (((($1 SUBSEP g) in member)) || (($4 in gid) && gid[$4] == g)) { gl = gl gs "\"" g "\""; gs = "," }
+      }
+      ps = ($1 in state) ? state[$1] : "unknown"
+      printf "%s{\"name\":\"%s\",\"uid\":%d,\"gid\":%d,\"shell\":\"%s\",\"interactiveShell\":%s,\"uid0\":%s,\"privilegedGroups\":[%s],\"passwordState\":\"%s\"}", sep, $1, $3, $4, sh, inter, ($3 == 0 ? "true" : "false"), gl, ps
+      sep = ","
+    }' "$tmp/group" "$tmp/shadow" "$tmp/passwd"
+  : > "$tmp/shadow"
+}
+
+firewall_json() {
+  printf '{"ufw":'
+  if [ -x "$BIN_UFW" ] && "$BIN_TIMEOUT" -k 1 20 "$BIN_UFW" status </dev/null > "$tmp/ufw" 2>/dev/null; then
+    "$BIN_AWK" '
+      /^Status:/ { active = ($2 == "active") }
+      started && NF > 0 { rules++ }
+      /^--/ { started = 1 }
+      END { printf "{\"status\":\"present\",\"active\":%s,\"rules\":%d}", (active ? "true" : "false"), rules }' "$tmp/ufw"
+  elif [ -x "$BIN_UFW" ]; then
+    printf '{"status":"error"}'
+  else
+    printf '{"status":"absent"}'
+  fi
+  printf ',"nftables":'
+  if [ -x "$BIN_NFT" ] && "$BIN_TIMEOUT" -k 1 20 "$BIN_NFT" list ruleset </dev/null > "$tmp/nft" 2>/dev/null; then
+    "$BIN_AWK" '
+      /^[ \t]*table[ \t]/ { tables++ }
+      /^[ \t]*chain[ \t]/ { inchain = 1; next }
+      /^[ \t]*}/ { inchain = 0; next }
+      inchain && NF > 0 && $1 != "type" && $1 != "policy" && $1 !~ /^(comment|counter)$/ { rules++ }
+      END { printf "{\"status\":\"present\",\"active\":%s,\"rules\":%d}", (tables > 0 ? "true" : "false"), rules }' "$tmp/nft"
+  elif [ -x "$BIN_NFT" ]; then
+    printf '{"status":"error"}'
+  else
+    printf '{"status":"absent"}'
+  fi
+  printf '}'
+}
+
+logins_json() {
+  load_accounts
+  printf '{"successful":'
+  if [ -x "$BIN_LAST" ] && "$BIN_TIMEOUT" -k 1 20 "$BIN_LAST" -w -i --time-format iso -n 50 </dev/null > "$tmp/last" 2>/dev/null; then
+    "$BIN_AWK" "$JESC$NETAWK"'
+      FILENAME == ARGV[1] { known[$1] = 1; next }
+      NF >= 4 && $1 != "reboot" && $1 != "shutdown" && $1 != "wtmp" && $4 ~ /^[0-9]+-[0-9]+-[0-9]+T/ {
+        if (!($1 in known)) next
+        if (++count > 20) exit
+        host = $3
+        network = (host == "0.0.0.0" || host == "::" || host == "") ? "local" : net(host)
+        out = out sep "{\"user\":\"" jesc($1) "\",\"time\":\"" jesc($4) "\",\"network\":\"" network "\"}"
+        sep = ","
+      }
+      END { printf "{\"status\":\"ok\",\"entries\":[%s]}", out }' "$tmp/usernames" "$tmp/last"
+  elif [ -x "$BIN_LAST" ]; then
+    printf '{"status":"error","entries":[]}'
+  else
+    printf '{"status":"absent","entries":[]}'
+  fi
+  printf ',"failed24h":'
+  if [ -x "$BIN_JOURNALCTL" ] && "$BIN_TIMEOUT" -k 1 30 "$BIN_JOURNALCTL" --no-pager -q -o cat --since=-24h -n 20000 -t sshd -t sshd-session </dev/null > "$tmp/failed" 2>/dev/null; then
+    # Only networks and names of existing accounts leave the host: names
+    # typed for unknown accounts are often mistyped passwords.
+    "$BIN_AWK" "$JESC$NETAWK"'
+      FILENAME == ARGV[1] { known[$1] = 1; next }
+      function from_ip(start,  j) { for (j = start; j < n; j++) if (w[j] == "from") return w[j + 1]; return "" }
+      function record(kind, user, ip,  k) {
+        k = net(ip)
+        if (k == "unknown") return
+        if (!(k in idx)) { order[++nets] = k; idx[k] = nets }
+        if (kind == "failed") failed[k]++; else invalid[k]++
+        if (user != "" && (user in known) && !((k SUBSEP user) in seenu)) {
+          seenu[k SUBSEP user] = 1
+          users[k] = users[k] (users[k] == "" ? "" : ",") "\"" jesc(user) "\""
+        }
+      }
+      {
+        n = split($0, w, " ")
+        for (i = 1; i <= n; i++) {
+          if (w[i] == "Failed" && w[i + 2] == "for") {
+            if (w[i + 3] == "invalid" && w[i + 4] == "user") record("failed", "", from_ip(i + 5))
+            else record("failed", w[i + 3], from_ip(i + 4))
+            break
+          }
+          if (w[i] == "Invalid" && w[i + 1] == "user") { record("invalid", "", from_ip(i + 2)); break }
+        }
+      }
+      END {
+        for (i = 1; i <= nets && i <= 200; i++) {
+          k = order[i]
+          out = out sep "{\"network\":\"" k "\",\"failed\":" (failed[k] + 0) ",\"invalidUser\":" (invalid[k] + 0) ",\"users\":[" users[k] "]}"
+          sep = ","
+        }
+        printf "{\"status\":\"ok\",\"networks\":[%s]}", out
+      }' "$tmp/usernames" "$tmp/failed"
+  elif [ -x "$BIN_JOURNALCTL" ]; then
+    printf '{"status":"error","networks":[]}'
+  else
+    printf '{"status":"absent","networks":[]}'
+  fi
+  printf '}'
+}
+
+snapshot_json() {
+  case "$(os_id)" in
+    debian|ubuntu) ;;
+    *)
+      printf '{"schemaVersion":2,"status":"unsupported","os":%s,"ops":{"installed":false,"restartUnits":[],"managedKeyFingerprints":[]}}\n' "$(os_json)"
+      return 0;;
+  esac
+  sn_kernel=$("$BIN_UNAME" -r 2>/dev/null) || sn_kernel=''
+  case "$sn_kernel" in *[!A-Za-z0-9._+~-]*) sn_kernel='?';; esac
+  sn_uptime=$("$BIN_AWK" '{ printf "%d", $1 }' "$SYSROOT/proc/uptime" 2>/dev/null)
+  case "$sn_uptime" in ''|*[!0-9]*) sn_uptime=0;; esac
+  sn_reboot=false
+  [ -e "$SYSROOT/run/reboot-required" ] && sn_reboot=true
+  sn_ssh=$(dpkg_version openssh-server) || sn_ssh=''
+  if [ -n "$sn_ssh" ]; then sn_ssh="\"$sn_ssh\""; else sn_ssh=null; fi
+  printf '{"schemaVersion":2,"status":"ok","os":%s' "$(os_json)"
+  printf ',"kernel":"%s","uptimeSeconds":%s,"rebootRequired":%s' "$sn_kernel" "$sn_uptime" "$sn_reboot"
+  printf ',"updates":%s' "$(updates_json)"
+  printf ',"unattendedUpgrades":%s' "$(unattended_json)"
+  printf ',"opensshServerVersion":%s' "$sn_ssh"
+  load_sshd
+  load_accounts
+  printf ',"users":[%s]' "$(users_json)"
+  printf ',"authorizedKeys":'
+  authorized_keys_json
+  printf ',"sshd":'
+  sshd_json
+  printf ',"ports":%s' "$(ports_json)"
+  printf ',"firewall":%s' "$(firewall_json)"
+  printf ',"fail2ban":%s' "$(fail2ban_json)"
+  printf ',"logins":%s' "$(logins_json)"
+  printf ',"ops":%s' "$(ops_info_json)"
+  printf '}\n'
+}
+
+OPS_ACCOUNT=cretli-ops
+
+# Operations (stage 7) are installed when the ops helper and restart-units exist.
+ops_installed() { [ -f "$SYSROOT$OPS_HELPER" ] && [ -f "$SYSROOT$RESTART_UNITS" ]; }
+
+# Fingerprints of the cretli-ops-managed lines in the cretli-ops account's
+# authorized_keys, read as that account (never as root).
+ops_fingerprints() {
+  load_accounts
+  of_entry=$("$BIN_AWK" -F: -v u="$OPS_ACCOUNT" '$1 == u { print $3 ":" $6; exit }' "$tmp/passwd")
+  of_uid=${of_entry%%:*}
+  of_home=${of_entry#*:}
+  case "$of_uid" in ''|0|*[!0-9]*) return 0;; esac
+  case "$of_home" in /*) ;; *) return 0;; esac
+  case "$of_home" in *[!A-Za-z0-9._/-]*|*/../*|*/..) return 0;; esac
+  : > "$tmp/opsak"
+  as_user "$OPS_ACCOUNT" "$of_uid" "$BIN_HEAD" -c 262145 -- "$SYSROOT$of_home/.ssh/authorized_keys" </dev/null > "$tmp/opsak" 2>/dev/null || return 0
+  "$BIN_AWK" 'NF >= 3 && $NF ~ /^cretli-ops-managed:[A-Za-z0-9._-]+$/ { print $(NF - 2), $(NF - 1) }' "$tmp/opsak" > "$tmp/opskeys" 2>/dev/null
+  : > "$tmp/opsak"
+  of_sep=''
+  while read -r of_type of_b64 <&5; do
+    case "$of_type" in ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521|ssh-rsa) ;; *) continue;; esac
+    case "$of_b64" in ''|*[!A-Za-z0-9+/=]*) continue;; esac
+    printf '%s %s\n' "$of_type" "$of_b64" > "$tmp/key.pub"
+    of_fp=$("$BIN_SSH_KEYGEN" -l -E sha256 -f "$tmp/key.pub" </dev/null 2>/dev/null | "$BIN_AWK" 'NR == 1 { print $2 }')
+    : > "$tmp/key.pub"
+    case "$of_fp" in SHA256:*) ;; *) continue;; esac
+    case "$of_fp" in *[!A-Za-z0-9+/=:]*) continue;; esac
+    printf '%s"%s"' "$of_sep" "$of_fp"
+    of_sep=','
+  done 5< "$tmp/opskeys"
+}
+
+ops_info_json() {
+  if ! ops_installed; then
+    printf '{"installed":false,"restartUnits":[],"managedKeyFingerprints":[]}'
+    return
+  fi
+  printf '{"installed":true,"restartUnits":['
+  oi_sep=''
+  oi_count=0
+  : > "$tmp/opsunits"
+  while IFS= read -r oi_name || [ -n "$oi_name" ]; do
+    case "$oi_name" in ''|-*|*[!A-Za-z0-9@._-]*) continue;; esac
+    case "$oi_name" in *.service) ;; *) continue;; esac
+    [ "${#oi_name}" -le 128 ] || continue
+    printf '%s"%s"' "$oi_sep" "$oi_name"
+    printf '%s\n' "$oi_name" >> "$tmp/opsunits"
+    oi_sep=','
+    oi_count=$((oi_count + 1))
+    [ "$oi_count" -lt 200 ] || break
+  done < "$SYSROOT$RESTART_UNITS"
+  printf '],"managedKeyFingerprints":[%s],"unitStates":{' "$(ops_fingerprints)"
+  # One bounded systemctl query for the complete allowlist, never one process per unit.
+  set --
+  while IFS= read -r oi_name; do set -- "$@" "$oi_name"; done < "$tmp/opsunits"
+  : > "$tmp/unitstates"
+  if [ "$#" -gt 0 ]; then
+    "$BIN_TIMEOUT" -k 1 10 "$BIN_SYSTEMCTL" show --property=Id --property=ActiveState -- "$@" </dev/null > "$tmp/unitstates" 2>/dev/null || :
+  fi
+  "$BIN_AWK" -F= '
+    FNR == NR { allowed[$0] = 1; order[++n] = $0; next }
+    $1 == "Id" { id = $2 }
+    $1 == "ActiveState" { state = $2 }
+    /^$/ { if (allowed[id] && state ~ /^(active|inactive|failed|activating|deactivating|reloading)$/) states[id] = state; id = ""; state = "" }
+    END {
+      if (allowed[id] && state ~ /^(active|inactive|failed|activating|deactivating|reloading)$/) states[id] = state
+      for (i = 1; i <= n; i++) { id = order[i]; printf "%s\"%s\":\"%s\"", sep, id, (states[id] ? states[id] : "unknown"); sep = "," }
+    }' "$tmp/opsunits" "$tmp/unitstates"
+  printf '}}' 
+}
+
+# Parse every registry record (one "key":value pair per line, see ops-helper)
+# and print the JSON array of operations started or finished since $since,
+# oldest first, at most the newest 500. Records that do not parse are skipped.
+# Read-only: this verb never writes the registry; for running records it only
+# asks systemd whether the unit still exists (unitActive).
+OPS_HISTORY_AWK='function ok(v, re) { return v ~ re }
+function flush(   id, name, e, k, r) {
+  if (fn == "") return
+  id = f["operationId"]; name = fn; sub(/.*\//, "", name)
+  if (name != id ".json" || length(id) != 36 || id !~ /^[0-9a-fA-F-]+$/ || substr(id, 15, 1) != "4") { split("", f); return }
+  if (!ok(f["instanceId"], "^[A-Za-z0-9._-]+$") || (f["verb"] != "security-upgrade" && f["verb"] != "restart")) { split("", f); return }
+  if (!ok(f["arg"], "^[A-Za-z0-9@._-]*$") || f["state"] !~ /^(running|done|failed|timeout)$/) { split("", f); return }
+  if (!ok(f["reason"], "^[a-z-]*$") || !ok(f["startedAt"], "^[0-9][0-9TZ:-]*$") || !ok(f["finishedAt"], "^[0-9TZ:-]*$")) { split("", f); return }
+  if (f["state"] != "running" && f["startedAt"] < since && f["finishedAt"] < since) { split("", f); return }
+  r = f["result"]
+  if (r == "" || r !~ /^[][{}A-Za-z0-9":,._@+~=-]+$/) r = "null"
+  e = "{\"operationId\":\"" id "\",\"instanceId\":\"" f["instanceId"] "\",\"verb\":\"" f["verb"] "\",\"arg\":\"" f["arg"] "\",\"state\":\"" f["state"] "\""
+  if (f["reason"] != "") e = e ",\"reason\":\"" f["reason"] "\""
+  e = e ",\"startedAt\":\"" f["startedAt"] "\",\"finishedAt\":" (f["finishedAt"] == "" ? "null" : "\"" f["finishedAt"] "\"")
+  e = e ",\"result\":" r ",\"unitActive\":" ((f["state"] == "running" && (id in live)) ? "true" : "false") "}"
+  n++; key[n] = f["startedAt"] "|" id; line[n] = e
+  split("", f)
+}
+BEGIN { m = split(liveids, tmp, " "); for (k = 1; k <= m; k++) live[tmp[k]] = 1 }
+FNR == 1 { flush(); fn = FILENAME }
+{
+  l = $0; sub(/^\{/, "", l)
+  if (substr(l, 1, 1) != "\"") next
+  k = substr(l, 2); k = substr(k, 1, index(k, "\"") - 1)
+  if (k == "" || substr(l, length(k) + 3, 1) != ":") next
+  v = substr(l, length(k) + 4); sub(/,$/, "", v)
+  if (k == "result") { sub(/\}$/, "", v); f[k] = v; next }
+  if (v !~ /^"[^"|]*"$/) next
+  f[k] = substr(v, 2, length(v) - 2)
+}
+END {
+  flush()
+  for (i = 2; i <= n; i++) {
+    kk = key[i]; ll = line[i]
+    for (j = i - 1; j >= 1 && key[j] > kk; j--) { key[j + 1] = key[j]; line[j + 1] = line[j] }
+    key[j + 1] = kk; line[j + 1] = ll
+  }
+  s = (n > 500) ? n - 499 : 1
+  printf "["
+  for (i = s; i <= n; i++) printf "%s%s", (i > s ? "," : ""), line[i]
+  printf "]\n"
+}'
+
+ops_history_json() {
+  if ! ops_installed; then printf '{"installed":false}\n'; return; fi
+  oh_since=$("$BIN_DATE" -u -d "@$since" +%Y-%m-%dT%H:%M:%SZ </dev/null 2>/dev/null) || oh_since=''
+  case "$oh_since" in [0-9]*Z) ;; *) fail bad-since;; esac
+  oh_dir=$SYSROOT$OPS_DIR
+  if [ ! -d "$oh_dir" ]; then printf '[]\n'; return; fi
+  set +f
+  set -- "$oh_dir"/*.json
+  set -f
+  if [ ! -f "$1" ]; then printf '[]\n'; return; fi
+  # unitActive: ask systemd only about records that are still running.
+  oh_live=''
+  for oh_id in $("$BIN_AWK" '/^"state":"running",?$/ { n = FILENAME; sub(/.*\//, "", n); sub(/\.json$/, "", n); print n }' "$@" 2>/dev/null); do
+    case "$oh_id" in ????????-????-4???-[89abAB]???-????????????) ;; *) continue;; esac
+    oh_unit=$("$BIN_SYSTEMCTL" show -p ActiveState --value "cretli-op-$oh_id.service" </dev/null 2>/dev/null) || oh_unit=''
+    case "$oh_unit" in active|activating|deactivating|reloading) oh_live="$oh_live $oh_id";; esac
+  done
+  "$BIN_AWK" -v since="$oh_since" -v liveids="$oh_live" "$OPS_HISTORY_AWK" "$@"
+}
+
+case "$verb" in
+  sshd-config) sshd_json; printf '\n';;
+  authorized-keys) authorized_keys_json; printf '\n';;
+  ports) ports_json; printf '\n';;
+  fail2ban) fail2ban_json; printf '\n';;
+  journal) journal_text;;
+  snapshot) snapshot_json;;
+  ops-history) ops_history_json;;
+esac

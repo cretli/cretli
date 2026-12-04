@@ -67,6 +67,7 @@ async function startServer(scope = {}) {
   app.use(express.json());
   app.use((req, _res, next) => {
     if (req.headers['x-test-widget'] === '1') req.widgetAccess = { installationId: 'w' };
+    if (req.headers['x-test-integration'] === '1') req.mcpIntegration = { id: 'integration' };
     // Per-workspace routes need an explicit scope: the test tab names its folder like the panel does.
     const folder = String(req.headers['x-test-workspace'] || cwd);
     const bodyHasScope = req.body && ['workspaceId', 'workspaceFile', 'workspaceFolder', 'chatId'].some((key) => req.body[key]);
@@ -78,6 +79,7 @@ async function startServer(scope = {}) {
     browserManager: manager,
     dataDir,
     getOwnerSessionId: (req) => String(req.headers['x-test-owner'] || ''),
+    ownerActive: scope.ownerActive,
     loadSettings: () => scope.settings || { workspaces: [] },
   });
   const server = await new Promise((resolve) => {
@@ -169,6 +171,31 @@ test('session lifecycle, workspace isolation and plan-mode guard', async () => {
     const shot = await fetch(`${ctx.base}/api/browser/sessions/${session.browserSessionId}/tabs/${tabId}/screenshot?mode=plan`, { headers: owner });
     assert.equal(shot.status, 200);
     assert.equal((await shot.json()).frame.mimeType, 'image/jpeg');
+  } finally {
+    await ctx.close();
+  }
+});
+
+test('human REST navigation ignores URL and chat-mode restrictions but integration callers cannot opt in', async () => {
+  const ctx = await startServer({ ownerActive: (owner) => owner === 'human' });
+  const headers = { 'x-test-owner': 'human', 'content-type': 'application/json' };
+  try {
+    const created = await fetch(`${ctx.base}/api/browser/sessions`, {
+      method: 'POST', headers, body: JSON.stringify({ mode: 'plan' }),
+    });
+    assert.equal(created.status, 201);
+    const { session } = await created.json();
+    const path = `${ctx.base}/api/browser/sessions/${session.browserSessionId}/tabs/${session.tabs[0].browserTabId}/navigate`;
+    const url = 'http://127.0.0.1:6379/';
+    const manual = await fetch(path, { method: 'POST', headers, body: JSON.stringify({ url, mode: 'plan' }) });
+    assert.equal(manual.status, 200);
+    assert.equal((await manual.json()).state.url, url);
+    const integration = await fetch(path, {
+      method: 'POST', headers: { ...headers, 'x-test-integration': '1' },
+      body: JSON.stringify({ url, mode: 'agent', manualBrowsing: true, source: 'ui' }),
+    });
+    assert.equal(integration.status, 403);
+    assert.equal((await integration.json()).code, 'navigation-blocked');
   } finally {
     await ctx.close();
   }

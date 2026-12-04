@@ -87,6 +87,11 @@ sign-in page. Then:
   `allowSelfOrigin` debug policy, the Browser signs itself in with passwordless
   local login (`/api/auth-status` reports `localLogin: true`), so never ask the
   user for Cretli credentials — just carry on with the page.
+  When the opt-in is off, just call `browser_open` on Cretli's URL anyway (the
+  address is in `deleg_settings` → `ui.url`): while the user has the chat open
+  they get an allow card in the chat (allow in this chat / always in this
+  workspace / deny). Handle `consent-pending` like any other consent prompt; do
+  not tell the user to dig through Settings first.
 - **Any other app:** ask the user to sign in **in the Browser panel of this chat**,
   and continue with the same `browserSessionId` once they confirm.
 - Do not search `.env`, `data/` or any cookie store for credentials or session
@@ -112,6 +117,7 @@ session and does not bypass local-network, DNS, port or redirect checks.
 
 | Error | Meaning | Do |
 |-------|---------|----|
+| `navigation-blocked` naming Cretli's own UI | Self-origin opt-in is off and nobody has the chat open, so no card could be shown. | Ask the user to open this chat and retry, or to enable the Settings switch the error names. |
 | `OUT_OF_SCOPE: No signed-in Cretli user is attached to this chat` | A widget-only chat has no Cretli login session, and the system fallback deliberately does not apply. | Report it; a login in the Cretli UI is the only way to attach a user. |
 | `session-limit` | The per-user Browser session cap is full. | `browser_close` on a session you may access, or ask the user to close one in the panel. |
 | `forbidden-chat` | That session id belongs to a chat outside this fork tree. | Call `browser_open` in this chat. |

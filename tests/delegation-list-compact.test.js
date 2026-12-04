@@ -82,6 +82,7 @@ test('compact DTO preserves identity, execution, verdict and verify gate fields'
       implementDelegationId: stored.verifyResult.implementDelegationId,
       new_failure_count: 1, preexisting_failure_count: 2, flaky_failure_count: 0,
       new_failure_ids: ['a'], preexisting_failure_ids: ['b', 'c'], flaky_failure_ids: [],
+      quarantined_ids: [], quarantined_failed_ids: [], flaky_retry_ids: [], quarantine_expired_ids: [],
       baseline_source: 'base-commit', detail_available: true,
     });
   }

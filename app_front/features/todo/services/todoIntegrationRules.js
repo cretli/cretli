@@ -106,7 +106,8 @@ export function integrationFailureMessage(action, result) {
   if (error.startsWith('target_') || error === 'task_change_link_required' || error === 'full_commit_required') {
     return t('todo.integrationProofInvalid');
   }
-  if (error === 'conflict' || error === 'integration_conflict') return t('todo.integrationConflict');
+  if (error === 'integration_conflict') return t('todo.integrationPatchConflict');
+  if (error === 'conflict') return t('todo.integrationConflict');
   return t('todo.integrationFailed');
 }
 

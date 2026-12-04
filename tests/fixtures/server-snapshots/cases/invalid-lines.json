@@ -1,0 +1,14 @@
+{
+  "description": "invalidLines > 0 in authorized_keys → medium",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "authorizedKeys.accounts[user=alice].files[0].invalidLines",
+      "value": 2
+    }
+  ],
+  "fires": [
+    "authorized-keys-invalid-lines"
+  ]
+}

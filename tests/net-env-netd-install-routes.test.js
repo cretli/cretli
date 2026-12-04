@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,6 +6,7 @@ import path from 'node:path';
 import express from 'express';
 
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-netd-install-'));
+after(() => fs.rmSync(temp, { recursive: true, force: true }));
 process.env.CURSOR_REMOTE_TEST_DATA_DIR = temp;
 const auth = await import('../lib/auth.js');
 const { registerNetEnvRoutes } = await import('../lib/routes/net-env-routes.js');
@@ -98,6 +99,22 @@ test('timeout and other failures map to failed with the last log line', async ()
   assert.equal((await logged.execute('install')).message, 'real reason');
 });
 
+test('broken WSL interop during staging maps to wsl_interop_broken instead of stage_failed', async () => {
+  const installer = createHelperInstaller({
+    isWsl: () => true,
+    run: async () => ({
+      code: 2,
+      stdout: '',
+      stderr: '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe: 1: MZ: not found\n',
+    }),
+  });
+  const res = await installer.execute('reinstall');
+  assert.equal(res.ok, false);
+  assert.equal(res.state, 'failed');
+  assert.equal(res.error, 'wsl_interop_broken');
+  assert.equal(res.message, 'wsl_interop_broken');
+});
+
 test('install-info exposes the installer hash and takes no input', async () => {
   const installer = createHelperInstaller({ isWsl: () => true, getSha: () => 'ab'.repeat(32) });
   await withServer(installer, async (base, headers) => {
@@ -105,5 +122,43 @@ test('install-info exposes the installer hash and takes no input', async () => {
     assert.equal(body.sha256, 'ab'.repeat(32));
     assert.equal(body.supported, true);
   });
-  fs.rmSync(temp, { recursive: true, force: true });
+});
+
+test('install-progress shows the installer steps only while a run is in flight and takes no input', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const stage = async () => ({ ok: true, windowsDir: STAGING, cleanup() {}, readProgress: () => ['[08:30:01] (+0s) Checking administrator rights...'] });
+  const installer = createHelperInstaller({ isWsl: () => true, stage, run: async () => { await gate; return { code: 0 }; } });
+  await withServer(installer, async (base, headers) => {
+    assert.equal((await fetch(`${base}/install-progress`)).status, 401);
+    assert.deepEqual(await (await fetch(`${base}/install-progress`, { headers })).json(), { ok: true, installing: false, lines: [] });
+    const running = installer.execute('install');
+    await new Promise((r) => setTimeout(r, 10));
+    const during = await (await fetch(`${base}/install-progress?path=C:%5Cx`, { headers })).json();
+    assert.equal(during.installing, true);
+    assert.deepEqual(during.lines, ['[08:30:01] (+0s) Checking administrator rights...']);
+    release();
+    await running;
+    assert.deepEqual(await (await fetch(`${base}/install-progress`, { headers })).json(), { ok: true, installing: false, lines: [] });
+  });
+});
+
+test('installed helper scripts are compared with the repository copy (the protocol version stays 1)', async () => {
+  const { compareInstalledScripts, windowsPathToWsl, INSTALLED_FILES } = await import('../lib/port-exposure/helper-installer.js');
+  assert.equal(windowsPathToWsl('C:\\ProgramData\\Cretli\\netd\\cretli-netctl.ps1'), '/mnt/c/ProgramData/Cretli/netd/cretli-netctl.ps1');
+  assert.equal(windowsPathToWsl('relative\\path'), null);
+  const repoDir = path.join(temp, 'repo-scripts');
+  const installedDir = path.join(temp, 'installed-scripts');
+  fs.mkdirSync(repoDir); fs.mkdirSync(installedDir);
+  for (const file of INSTALLED_FILES) {
+    fs.writeFileSync(path.join(repoDir, file), `# ${file}\nline\n`);
+    // The installer writes CRLF and PowerShell may add a BOM: not a difference.
+    fs.writeFileSync(path.join(installedDir, file), `\uFEFF# ${file}\r\nline\r\n`);
+  }
+  assert.deepEqual(compareInstalledScripts({ installedDir, repoDir }), { current: true, outdated: [] });
+  fs.writeFileSync(path.join(installedDir, 'cretli-netd.ps1'), '# old\n');
+  assert.deepEqual(compareInstalledScripts({ installedDir, repoDir }), { current: false, outdated: ['cretli-netd.ps1'] });
+  fs.rmSync(path.join(installedDir, 'cretli-netctl.ps1'));
+  assert.deepEqual(compareInstalledScripts({ installedDir, repoDir }), { current: null, outdated: [] });
+  assert.deepEqual(compareInstalledScripts({ installedDir: null, repoDir }), { current: null, outdated: [] });
 });

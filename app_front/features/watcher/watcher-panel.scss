@@ -487,3 +487,21 @@
     min-height: 2.25rem;
   }
 }
+
+/* Chat `settings` widget, section `watcher`: the same bar inside a chat card, without a second frame. */
+.watcher-chat-embed {
+  display: grid;
+  gap: var(--cr-space-2);
+
+  .todo-watcher-bar {
+    padding: 0;
+    border: 0;
+    background: none;
+  }
+
+  // The widget header already names the section, and the status line already says
+  // "Paused" / "Working on N cycles", so the bar's own head row would only repeat them.
+  .todo-watcher-card-head { display: none; }
+  .todo-watcher-why { max-height: 20rem; overflow: auto; }
+  > .cr-hint[hidden] { display: none; }
+}

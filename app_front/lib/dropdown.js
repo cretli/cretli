@@ -1,6 +1,6 @@
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom';
 
-/** @type {Set<{ forceClose: () => void, isOpen: () => boolean, onDocumentClick: (e: any) => void, onDocumentKeydown: (e: any) => void }>} */
+/** @type {Set<{ forceClose: (reason?: string) => void, isOpen: () => boolean, containsNode?: (node: Node) => boolean, onDocumentClick: (e: any) => void, onDocumentKeydown: (e: any) => void }>} */
 const openDropdownApis = new Set();
 let sharedListenersAttached = false;
 
@@ -69,6 +69,24 @@ export function closeAllOpenDropdowns() {
     }
   }
   return closedCount;
+}
+
+/**
+ * Closes other open dropdowns when a new one opens, so triggers that call
+ * `stopPropagation()` never leave sibling panels stacked on top of each other.
+ * Ancestor panels containing `triggerEl` stay open (nested popovers).
+ */
+function closeOtherOpenDropdowns(exceptApi, triggerEl) {
+  for (const other of Array.from(openDropdownApis)) {
+    if (other === exceptApi) continue;
+    try {
+      if (!other.isOpen?.()) continue;
+      if (triggerEl && other.containsNode?.(triggerEl)) continue;
+      other.forceClose?.('outside');
+    } catch {
+      // Never block opening the requested dropdown.
+    }
+  }
 }
 
 /**
@@ -175,6 +193,7 @@ export function initDropdown(options = {}) {
 
   function openDropdown() {
     if (open) return;
+    closeOtherOpenDropdowns(api, triggerEl);
     open = true;
     floatingEl.hidden = false;
     triggerEl.setAttribute('aria-expanded', 'true');
@@ -196,6 +215,8 @@ export function initDropdown(options = {}) {
 
   function onDocumentClick(event) {
     if (!open) return;
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
+    if (path && (path.includes(floatingEl) || path.includes(triggerEl))) return;
     const target = event.target;
     if (!(target instanceof Node)) return;
     if (floatingEl.contains(target) || triggerEl.contains(target)) return;
@@ -205,6 +226,8 @@ export function initDropdown(options = {}) {
   function onDocumentKeydown(event) {
     if (!open) return;
     if (event.key !== 'Escape') return;
+    // The menu consumes Escape before an enclosing drawer handles the same key.
+    event.preventDefault?.();
     close('escape');
   }
 
@@ -260,6 +283,7 @@ export function initDropdown(options = {}) {
   }
 
   function onTriggerKeydown(event) {
+    if (options.triggerKeyboardNavigation === false) return;
     if (event.key !== 'ArrowDown') return;
     event.preventDefault();
     if (!open) openDropdown();
@@ -276,6 +300,7 @@ export function initDropdown(options = {}) {
     open: openDropdown,
     close,
     forceClose,
+    containsNode: (node) => !!(node && floatingEl.contains(node)),
     onDocumentClick,
     onDocumentKeydown,
     toggle,

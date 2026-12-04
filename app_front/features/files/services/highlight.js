@@ -59,6 +59,11 @@ export function isMarkdownFilePath(filePath) {
   return normalized.endsWith('.md') || normalized.endsWith('.markdown');
 }
 
+export function isStructuredPreviewPath(filePath) {
+  if (!filePath || typeof filePath !== 'string') return false;
+  return /\.(?:csv|tsv|json|jsonc|geojson|jsonl|ndjson)$/i.test(filePath);
+}
+
 /**
  * Highlights file content into lines of balanced HTML (escaped when the
  * language is unknown or highlighting fails).

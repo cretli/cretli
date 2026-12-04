@@ -6,6 +6,7 @@ import { addChatAsync } from '../lib/persist/chats-persist.js';
 import {
   applyDelegationWorkflowPatch,
   fingerprintDelegationWorkflowPatch,
+  getDelegationWorkflow,
   inspectDelegationWorkflowStart,
   isDelegationWorkflowDeadlinePassed,
   resolveDelegationWorkflowRow,
@@ -108,6 +109,64 @@ const parentId = crypto.randomUUID();
   const blocked = await inspectDelegationWorkflowStart({ parentChatId: parentId });
   assert.equal(blocked.ok, false);
   assert.equal(blocked.code, 'workflow_stopped');
+}
+
+{
+  const parentChatId = crypto.randomUUID();
+  const firstFail = applyDelegationWorkflowPatch({
+    parentChatId,
+    role: 'review',
+    lastVerdict: 'FAIL',
+    findingsText: 'finding carried into fix',
+    materialRevision: 'same-revision',
+    idempotencyKey: 'review-fail-before-fix',
+  });
+  const fixing = applyDelegationWorkflowPatch({
+    parentChatId,
+    role: 'fix',
+    round: 2,
+    materialRevision: 'same-revision',
+    idempotencyKey: 'fix-carries-verdict',
+  });
+  assert.equal(firstFail.consecutiveSameFail, 1);
+  assert.equal(fixing.consecutiveSameFail, 1);
+  assert.equal(fixing.stopReason, '');
+  assert.equal(fixing.reviewEventCount, 1);
+  assert.equal(fixing.lastVerdict, 'FAIL');
+  assert.equal(getDelegationWorkflow(parentChatId).lastVerdict, 'FAIL');
+  const replayFix = applyDelegationWorkflowPatch({
+    parentChatId,
+    role: 'fix',
+    round: 2,
+    materialRevision: 'same-revision',
+    idempotencyKey: 'fix-carries-verdict',
+  });
+  assert.equal(replayFix.replayed, true);
+  assert.equal(replayFix.lastVerdict, 'FAIL');
+}
+
+for (const role of ['fix', 'implement']) {
+  const parentChatId = crypto.randomUUID();
+  const firstFail = applyDelegationWorkflowPatch({
+    parentChatId,
+    role: 'review',
+    lastVerdict: 'FAIL',
+    findingsText: `finding carried into ${role}`,
+    materialRevision: 'revision-X',
+    idempotencyKey: `review-fail-before-${role}`,
+  });
+  const transition = applyDelegationWorkflowPatch({
+    parentChatId,
+    role,
+    round: 2,
+    lastVerdict: 'FAIL',
+    materialRevision: 'revision-X',
+    idempotencyKey: `${role}-explicit-fail-same-material`,
+  });
+  assert.equal(firstFail.consecutiveSameFail, 1);
+  assert.equal(transition.consecutiveSameFail, 1);
+  assert.equal(transition.stopReason, '');
+  assert.equal(transition.reviewEventCount, 1);
 }
 
 {
@@ -257,6 +316,25 @@ const parentId = crypto.randomUUID();
   });
   assert.equal(first.consecutiveSameFail, 1);
   assert.equal(first.lastReviewMaterialRevision, 'src-1');
+  const fixing = applyDelegationWorkflowPatch({
+    parentChatId,
+    role: 'implement',
+    materialRevision: 'src-1',
+    idempotencyKey: 'implement-after-fail',
+  });
+  assert.equal(fixing.consecutiveSameFail, 1);
+  assert.equal(fixing.stopReason, '');
+  assert.equal(fixing.reviewEventCount, 1);
+  assert.equal(fixing.lastVerdict, 'FAIL');
+  assert.equal(getDelegationWorkflow(parentChatId).lastVerdict, 'FAIL');
+  const replayImplement = applyDelegationWorkflowPatch({
+    parentChatId,
+    role: 'implement',
+    materialRevision: 'src-1',
+    idempotencyKey: 'implement-after-fail',
+  });
+  assert.equal(replayImplement.replayed, true);
+  assert.equal(replayImplement.lastVerdict, 'FAIL');
   const bumped = applyDelegationWorkflowPatch({
     parentChatId,
     materialRevision: 'src-2',

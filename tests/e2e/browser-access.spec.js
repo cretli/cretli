@@ -41,15 +41,46 @@ for (const width of [390, 1440]) {
     await expect(panel).toContainText('Checkout preview');
     fail = false;
     await page.screenshot({ path: `test-results/browser-access-${width}.png` });
-    await allow.click();
+    await panel.getByRole('button', { name: /Allow for this chat session|Zezwól na całą sesję czatu/ }).click();
     await expect(panel).toContainText('Docs preview');
     await expect(panel).toContainText('https://example.com');
     await panel.getByRole('button', { name: /^(Deny|Odmów)$/ }).click();
     await expect(panel).toHaveCount(0);
     expect(answers).toEqual([
-      { chatId: 'background-chat', decision: 'allow' },
+      { chatId: 'background-chat', decision: 'session' },
       { chatId: 'other-chat', decision: 'deny' },
     ]);
     await expect(page.locator('#settings-panel')).toBeVisible();
   });
 }
+
+for (const width of [390, 1440]) {
+  test(`scope and duration choice, grant list and revoke (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    let prompts = [{ id: 'chrome-2', chatId: 'bg', chatTitle: 'Billing', kind: 'chrome', actor: 'chat', workspaceLabel: 'acme',
+      scopes: ['run', 'chat', 'workspace'], persistentAvailable: false }];
+    let grants = [{ id: 'g1', scope: 'workspace', duration: 'h1', actor: 'chat', workspaceLabel: 'acme', expiresAt: Date.now() + 3600_000, useCount: 2 }];
+    const answers = [];
+    const revoked = [];
+    await page.route('**/api/browser/requests', (route) => route.fulfill({ json: { ok: true, prompts } }));
+    await page.route(/\/api\/browser\/access\/grants(\?.*)?$/, (route) => route.fulfill({ json: { ok: true, killed: false, grants, audit: [] } }));
+    await page.route('**/api/browser/access/grants/g1', (route) => { revoked.push(route.request().method()); grants = []; return route.fulfill({ json: { ok: true } }); });
+    await page.route('**/api/browser/access/chrome-2', (route) => { answers.push(route.request().postDataJSON()); prompts = []; return route.fulfill({ json: { ok: true } }); });
+    await ensureMockNewChatEnvironment(page);
+    const panel = page.locator('cr-browser-access-dialog cr-dialog');
+    await expect(panel).toContainText('acme', { timeout: 12_000 });
+    await expect(panel).toContainText(/cannot restrict which sites|nie ogranicza/);
+    const box = await panel.getByRole('dialog').boundingBox();
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    await panel.getByRole('button', { name: /Allow with these settings|Zezwól z tymi ustawieniami/ }).click();
+    await expect(panel).toHaveCount(0);
+    expect(answers).toEqual([{ chatId: 'bg', decision: 'grant', scope: 'run', duration: 'login' }]);
+    // The manager lives in a Settings tab that may be collapsed in the tree; drive it through its own DOM.
+    const manager = page.locator('cr-chrome-access-manager');
+    await manager.evaluate((el) => el.refresh());
+    await expect(manager).toContainText('acme');
+    await manager.evaluate((el) => el.shadowRoot.querySelector('li cr-bar-button').click());
+    await expect.poll(() => revoked).toEqual(['DELETE']);
+  });
+}
+

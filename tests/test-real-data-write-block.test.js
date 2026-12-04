@@ -16,9 +16,30 @@ test('a test-process write into the (fake) real data dir throws', () => {
   assert.throws(() => assertDataWriteAllowed(target, { projectRoot: root, env: { NODE_TEST_CONTEXT: 'child' } }), { code: 'CRETLI_TEST_REAL_DATA_WRITE' });
   assert.throws(() => assertDataWriteAllowed(target, { projectRoot: root, env: { CRETLI_TEST: '1' } }), { code: 'CRETLI_TEST_REAL_DATA_WRITE' });
   // Not a test process, or a path outside the real data dir: allowed.
-  assert.doesNotThrow(() => assertDataWriteAllowed(target, { projectRoot: root, env: {} }));
+  assert.doesNotThrow(() => assertDataWriteAllowed(target, { projectRoot: root, env: {}, argv: ['node', 'server.js'] }));
   assert.doesNotThrow(() => assertDataWriteAllowed(path.join(root, 'data-other', 'x.json'), { projectRoot: root, env: { CRETLI_TEST: '1' } }));
   assert.doesNotThrow(() => assertDataWriteAllowed(path.join(root, 'tmp.json'), { projectRoot: root, env: { CRETLI_TEST: '1' } }));
+});
+
+test('standalone test entries are blocked without environment markers', () => {
+  const root = makeTempDir('cretli-standalone-guard-');
+  const target = path.join(root, 'data', 'chats.json');
+  for (const entry of ['example.test.js', 'example.test.mjs', 'example.test.cjs', 'example.test.ts']) {
+    assert.throws(() => assertDataWriteAllowed(target, { projectRoot: root, env: {}, argv: ['node', entry] }), {
+      code: 'CRETLI_TEST_REAL_DATA_WRITE',
+    });
+  }
+  const script = path.join(root, 'standalone.test.mjs');
+  const runtimeUrl = new URL('../lib/runtime-paths.js', import.meta.url).href;
+  fs.writeFileSync(script, `import { resolveDataPath } from ${JSON.stringify(runtimeUrl)}; resolveDataPath('chats.json');`);
+  const env = { ...process.env, NODE_TEST_CONTEXT: '', CRETLI_TEST: '', CRETLI_DATA_DIR: '', CURSOR_REMOTE_DATA_DIR: '' };
+  const blocked = spawnSync(process.execPath, [script], { env, encoding: 'utf8' });
+  assert.notEqual(blocked.status, 0);
+  assert.match(blocked.stderr, /CRETLI_TEST_REAL_DATA_WRITE/);
+  const isolated = spawnSync(process.execPath, [script], {
+    env: { ...env, CRETLI_DATA_DIR: makeTempDir('cretli-standalone-data-') }, encoding: 'utf8',
+  });
+  assert.equal(isolated.status, 0, isolated.stderr);
 });
 
 test('resolving the real project data dir throws under a test process', () => {

@@ -1,0 +1,27 @@
+{
+  "description": "Failed logins > 10× the 7-day median → info",
+  "history": [
+    {
+      "at": "2026-11-17T00:00:00.000Z",
+      "ops": []
+    },
+    {
+      "at": "2026-11-18T00:00:00.000Z",
+      "ops": []
+    }
+  ],
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "logins.failed24h.networks[0].failed",
+      "value": 100
+    }
+  ],
+  "fires": [
+    "failed-login-spike"
+  ],
+  "severity": {
+    "failed-login-spike": "info"
+  }
+}

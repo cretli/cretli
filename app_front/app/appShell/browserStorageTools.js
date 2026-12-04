@@ -20,6 +20,7 @@ import {
   readStorageEstimate,
   readStoragePersistence,
 } from './storageStats.js';
+import { crConfirm } from '../../lib/crDialogs.js';
 
 function renderBrowserStorageCharts(container, charts, onAction) {
   if (!container) return;
@@ -207,7 +208,7 @@ export function initBrowserStorageTools() {
   };
 
   const runClearAction = async (confirmText, clearFn) => {
-    if (!window.confirm(confirmText)) return;
+    if (!(await crConfirm(confirmText, { danger: true }))) return;
     setActionsDisabled(true);
     setStatus(t('common.removing'));
     try {
@@ -284,11 +285,12 @@ export function initBrowserSelfOriginSetting() {
   const insecureTls = /** @type {HTMLInputElement | null} */ (document.getElementById('browser-policy-insecure-tls'));
   const externalBrowser = /** @type {HTMLInputElement | null} */ (document.getElementById('browser-policy-external-browser'));
   const claudeChrome = /** @type {HTMLInputElement | null} */ (document.getElementById('browser-policy-claude-chrome'));
+  const cretliChromeExt = /** @type {HTMLInputElement | null} */ (document.getElementById('browser-policy-cretli-chrome-ext'));
   const originsInput = /** @type {HTMLTextAreaElement | null} */ (document.getElementById('browser-policy-allowed-origins'));
   const saveBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('browser-policy-self-origin-save'));
   const status = document.getElementById('browser-policy-self-origin-status');
   const workspaceHint = document.getElementById('browser-policy-workspace');
-  if (!checkbox || !privateNetwork || !insecureTls || !externalBrowser || !claudeChrome || !originsInput || !saveBtn || !status) return;
+  if (!checkbox || !privateNetwork || !insecureTls || !externalBrowser || !claudeChrome || !cretliChromeExt || !originsInput || !saveBtn || !status) return;
 
   // The policy is per workspace; name the one being edited so it is never
   // mistaken for the policy of another tab or of the global selection.
@@ -314,9 +316,7 @@ export function initBrowserSelfOriginSetting() {
       const name = document.createElement('span');
       name.textContent = browserPolicyWorkspaceLabel(folder);
       name.title = folder;
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'chat-settings-btn-secondary';
+      const remove = /** @type {any} */ (document.createElement('cr-bar-button'));
       remove.textContent = t('settings.browserPolicyOverrideRemove');
       remove.title = t('settings.browserPolicyOverrideRemoveTitle', { folder: browserPolicyWorkspaceLabel(folder) });
       remove.addEventListener('click', async () => {
@@ -346,6 +346,7 @@ export function initBrowserSelfOriginSetting() {
     insecureTls.checked = result?.policy?.allowInsecureTls === true;
     externalBrowser.checked = result?.policy?.allowExternalBrowser === true;
     claudeChrome.checked = result?.policy?.allowClaudeChrome === true;
+    cretliChromeExt.checked = result?.policy?.allowCretliChromeExtension === true;
     originsInput.value = Array.isArray(result?.policy?.allowedOrigins)
       ? result.policy.allowedOrigins.join('\n')
       : '';
@@ -374,6 +375,7 @@ export function initBrowserSelfOriginSetting() {
         allowInsecureTls: insecureTls.checked,
         allowExternalBrowser: externalBrowser.checked,
         allowClaudeChrome: claudeChrome.checked,
+        allowCretliChromeExtension: cretliChromeExt.checked,
         allowedOrigins: origins,
       });
       // Show what the server actually stored (normalized, deduplicated).
@@ -391,6 +393,15 @@ export function initBrowserSelfOriginSetting() {
   initBrowserCdpSetting();
 }
 
+function buildBrowserDefaultModeOptions() {
+  return [
+    { value: '', label: t('settings.browserDefaultModeUnset') },
+    { value: 'builtin', label: t('settings.browserDefaultModeBuiltin') },
+    { value: 'external', label: t('settings.browserDefaultModeExternal') },
+    { value: 'auto', label: t('settings.browserDefaultModeAuto') },
+  ];
+}
+
 /**
  * External Chrome endpoint form: loads the stored address, then checks and
  * saves it. The server swaps the Browser driver in place, so the status line
@@ -398,16 +409,17 @@ export function initBrowserSelfOriginSetting() {
  */
 function initBrowserCdpSetting() {
   const statusLine = document.getElementById('browser-external-status');
-  const urlInput = /** @type {HTMLInputElement | null} */ (document.getElementById('browser-cdp-url'));
-  const allowlistInput = /** @type {HTMLInputElement | null} */ (document.getElementById('browser-cdp-allowlist'));
-  const saveBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('browser-cdp-save'));
+  const urlInput = /** @type {any} */ (document.getElementById('browser-cdp-url'));
+  const allowlistInput = /** @type {any} */ (document.getElementById('browser-cdp-allowlist'));
+  const saveBtn = /** @type {any} */ (document.getElementById('browser-cdp-save'));
   const status = document.getElementById('browser-cdp-status');
   const envLocked = document.getElementById('browser-cdp-env-locked');
-  const nativeNetwork = /** @type {HTMLInputElement | null} */ (document.getElementById('browser-cdp-native-network'));
-  const calmPaceMode = /** @type {HTMLInputElement | null} */ (document.getElementById('browser-calm-pace-mode'));
-  const maxSessions = /** @type {HTMLInputElement | null} */ (document.getElementById('browser-cdp-max-sessions'));
-  const defaultMode = /** @type {HTMLSelectElement | null} */ (document.getElementById('browser-default-mode'));
+  const nativeNetwork = /** @type {any} */ (document.getElementById('browser-cdp-native-network'));
+  const calmPaceMode = /** @type {any} */ (document.getElementById('browser-calm-pace-mode'));
+  const maxSessions = /** @type {any} */ (document.getElementById('browser-cdp-max-sessions'));
+  const defaultMode = /** @type {any} */ (document.getElementById('browser-default-mode'));
   const defaultModeLocked = document.getElementById('browser-default-mode-env-locked');
+  if (defaultMode) defaultMode.options = buildBrowserDefaultModeOptions();
   if (!urlInput || !allowlistInput || !saveBtn || !status) {
     void renderBrowserRuntimeStatus(statusLine);
     return;
@@ -425,6 +437,7 @@ function initBrowserCdpSetting() {
     urlInput.disabled = locked;
     allowlistInput.disabled = locked;
     if (defaultMode) {
+      defaultMode.options = buildBrowserDefaultModeOptions();
       // Shows the stored Settings value; an unset one means the implicit default.
       defaultMode.value = config.defaultModeLocked ? String(config.defaultMode || '') : String(config.settingsDefaultMode || '');
       defaultMode.disabled = config.defaultModeLocked === true;
@@ -455,14 +468,17 @@ function initBrowserCdpSetting() {
     saveBtn.disabled = true;
     setStatus(t('settings.browserCdpChecking'));
     try {
+      const urlVal = String(urlInput.getLiveValue?.() ?? urlInput.value ?? '').trim();
+      const allowlistVal = String(allowlistInput.getLiveValue?.() ?? allowlistInput.value ?? '').trim();
       const body = urlInput.disabled ? {} : {
-        cdpUrl: urlInput.value.trim(),
-        cdpAllowlist: allowlistInput.value.trim(),
+        cdpUrl: urlVal,
+        cdpAllowlist: allowlistVal,
       };
       if (nativeNetwork) body.nativeNetwork = nativeNetwork.checked;
       if (calmPaceMode) body.calmPaceMode = calmPaceMode.checked;
       if (defaultMode && !defaultMode.disabled) body.defaultMode = defaultMode.value;
-      if (maxSessions && maxSessions.value.trim()) body.maxSessions = Number(maxSessions.value);
+      const maxSessionsVal = maxSessions ? String(maxSessions.getLiveValue?.() ?? maxSessions.value ?? '').trim() : '';
+      if (maxSessionsVal) body.maxSessions = Number(maxSessionsVal);
       const payload = await api.putBrowserRuntimeConfig(body);
       if (!payload?.ok) {
         setStatus(errorMessage(payload), 'error');

@@ -1,0 +1,21 @@
+{
+  "description": "Successful login to an account that never logged in → high",
+  "previous": [],
+  "current": [
+    {
+      "op": "push",
+      "path": "logins.successful.entries",
+      "value": {
+        "user": "svc",
+        "time": "2026-11-19T10:00:00+00:00",
+        "network": "203.0.113.0/24"
+      }
+    }
+  ],
+  "fires": [
+    "login-new-account"
+  ],
+  "notFires": [
+    "login-new-network"
+  ]
+}

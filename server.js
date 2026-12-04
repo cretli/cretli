@@ -1,3 +1,4 @@
+import { parsePlayJson } from './lib/android/play/body.js';
 /**
  * Cretli server: HTTP + WebSocket (PTY terminal + agent chat).
  * Terminal = shell in the workspace. Chat = agent harnesses / OpenRouter / Cursor SDK
@@ -18,6 +19,7 @@ import { publishSupervisorAlert } from './lib/notifications/supervisor-producer.
 import { createServerStallWatchdog } from './lib/server-health/server-stall-watchdog.js';
 import { peekChatsAsync } from './lib/persist/chats-persist.js';
 import { addTodo, listTodos } from './lib/persist/todos-store.js';
+import { closeTodosService, openTodosService } from './lib/persist/todos-runtime.js';
 import { publishNotification } from './lib/notifications/notification-store.ts';
 import express from 'express';
 import compression from 'compression';
@@ -28,6 +30,10 @@ import { resolveServerTransport, exitOnTlsFailure } from './lib/server-tls.js';
 import { FleetRegistry } from './lib/fleet/registry.js';
 import { FleetPoller } from './lib/fleet/poller.js';
 import { registerFleetRoutes } from './lib/routes/fleet-routes.js';
+import { registerProjectsRoutes } from './lib/routes/projects-routes.js';
+import { registerServersRoutes } from './lib/routes/servers-routes.js';
+import { createTaskLauncher } from './lib/apps/task-launcher.js';
+import { getProjectStore } from './lib/projects/service.js';
 import { registerTlsSettingsRoutes } from './lib/routes/tls-settings-routes.js';
 import { readFileSync, existsSync, mkdirSync } from 'fs';
 import { WebSocketServer } from 'ws';
@@ -89,11 +95,13 @@ import { createWorkspaceContext, isTaskRunInScope } from './lib/workspace-contex
 import { createClientDebugLog } from './lib/client-debug-log.js';
 import { buildInteractivePtyEnv as buildPtyEnv } from './lib/pty-env.js';
 import { registerAppRoutes, registerDevAndUpdateRoutes } from './lib/register-app-routes.js';
+import { registerApkRoutes } from './lib/apk/routes.js';
 import { createFastRestartRunner } from './lib/restart-fast-runtime.js';
 import { markDeferredBootFailed, bootDelegationRuntime, shutdownDelegationRuntime, installDelegationTestAdapters, beginDelegationShutdown, recordShutdownIntent, flushChatStateForShutdown } from './lib/delegation-runtime-boot.js';
 import { settleDelegationHistoryTasks } from './lib/delegation-service.js';
 import { resolveShutdownIntentReason } from './lib/recovery/recovery-shutdown.ts';
-import { beginServerShutdown, resolveRestartScheduled } from './lib/update-gate.js';
+import { beginServerShutdown, isServerShuttingDown, resolveRestartScheduled } from './lib/update-gate.js';
+import { markServerReady, markServerStopping } from './lib/server-lifecycle.js';
 import { isSupervised } from './lib/server-restart-policy.js';
 import { createFatalProcessEventHandler } from './lib/process-fatal.js';
 import {
@@ -130,11 +138,11 @@ import { BrowserSessionManager } from './lib/browser/session-manager.js';
 import { assertBrowserSingleInstance } from './lib/browser/multi-instance.js';
 import { createRespawnController, resolveLifecycleLimits } from './lib/browser/lifecycle.js';
 import { purgeBrowserScreenshotRoot } from './lib/browser/screenshot-file.js';
-import { addAllowedOrigin, resolveBrowserPolicy } from './lib/browser/policy-store.js';
+import { addAllowedOrigin, enableSelfOrigin, resolveBrowserPolicy } from './lib/browser/policy-store.js';
 import { createNavigationConsentRegistry } from './lib/browser/navigation-consent.js';
 import { notifyBrowserNavigationConsent } from './lib/agent-needs-input-push.js';
 import { setBrowserConsentPending } from './lib/agent-presence-hooks.js';
-import { broadcastBrowserConsentChanged } from './lib/chat-list-updates.js';
+import { broadcastBrowserConsentChanged, broadcastServerLifecycle } from './lib/chat-list-updates.js';
 import { configureBrowserAgentRuntime } from './lib/browser/agent-tools.js';
 import { configureChatMedia } from './lib/chat-media.js';
 import { createServerDiagnostics } from './lib/server-diagnostics.js';
@@ -385,6 +393,7 @@ app.use(compression({
 // Keep JSON parsing for state-changing/API requests only.
 app.use((req, res, next) => {
   if (req.method === 'GET' || req.method === 'HEAD') return next();
+  if (String(req.path || '').toLowerCase().startsWith('/api/devices/android/play/')) return parsePlayJson(req, res, next);
   return express.json({ limit: '8mb' })(req, res, next);
 });
 app.use((req, res, next) => {
@@ -414,6 +423,7 @@ app.use((req, res, next) => {
 
 installWidgetSecurityHeaders(app, { useHttps });
 app.use(handleWidgetCorsPreflight);
+registerApkRoutes(app);
 app.use(requireAuth);
 app.use(applyWidgetCorsResponse);
 installWidgetApiGate(app);
@@ -422,6 +432,13 @@ const fleetRegistry = new FleetRegistry();
 const fleetPoller = new FleetPoller(fleetRegistry);
 registerFleetRoutes(app, { registry: fleetRegistry, poller: fleetPoller });
 fleetPoller.start();
+registerProjectsRoutes(app, {
+  store: getProjectStore(),
+  // "Connect" runs `ssh -F <generated file> -- <alias>` as a task run; the route pins the run scope itself.
+  launchTask: createTaskLauncher({ taskRuns, buildInteractivePtyEnv, randomSessionId }),
+});
+// Server audit (stage 4b): audit key, installer packages, manual refresh and snapshots.
+registerServersRoutes(app, { projectStore: getProjectStore() });
 server.once('close', () => fleetPoller.stop());
 
 registerPublicPages(app, {
@@ -475,7 +492,24 @@ await ensureClaudeTranscriptRetention();
 // configured, the external CDP driver. The manager holds both; each session
 // picks its own mode.
 const browserRuntime = await detectBrowserRuntime({ env: buildBrowserRuntimeEnv(process.env, loadSettings()) });
-const browserExternalRuntime = await detectExternalRuntime({ env: buildBrowserRuntimeEnv(process.env, loadSettings()) });
+// The external CDP probe can take seconds (an unreachable Chrome on the Windows host): it runs in the background and
+// the manager gets its driver when it settles, instead of holding back the HTTP listener.
+const browserExternalDetection = detectExternalRuntime({ env: buildBrowserRuntimeEnv(process.env, loadSettings()) })
+  .catch((err) => ({ available: false, status: 'browser-unavailable', mode: 'external-cdp', connected: false, reason: err?.message || String(err), driver: null }));
+const browserExternalRuntime = String(buildBrowserRuntimeEnv(process.env, loadSettings())?.CRETLI_BROWSER_CDP_URL || '').trim()
+  ? {
+    available: false,
+    status: 'browser-unavailable',
+    mode: 'external-cdp',
+    connected: false,
+    reason: 'External CDP browser detection is still running.',
+    driver: null,
+    version: null,
+    executablePath: null,
+    sandboxWarning: null,
+    networkBoundary: browserRuntime.networkBoundary,
+  }
+  : null;
 const browserCdpConfig = resolveBrowserCdpConfig(process.env, loadSettings());
 if (!browserRuntime.available) {
   console.error(`[cretli] Browser module ${browserRuntime.status}: ${browserRuntime.reason}`);
@@ -484,9 +518,6 @@ if (!browserRuntime.available) {
 }
 if (browserRuntime.available && browserRuntime.staleWarning) {
   console.error(`[cretli] Browser module warning: ${browserRuntime.staleWarning}`);
-}
-if (browserExternalRuntime && !browserExternalRuntime.available) {
-  console.error(`[cretli] Browser external CDP ${browserExternalRuntime.status}: ${browserExternalRuntime.reason}`);
 }
 // Browser must never be able to reach Cretli itself, including through a
 // TLS-terminating reverse proxy whose public origin is configured explicitly.
@@ -539,6 +570,7 @@ const browserRespawnController = createRespawnController({
 // Chat prompt for agent navigations outside the workspace allowlist.
 const browserNavigationConsent = createNavigationConsentRegistry({
   persistOrigin: (workspaceKey, origin) => addAllowedOrigin(dataDir, workspaceKey, origin, loadSettings()),
+  persistSelfOrigin: (workspaceKey) => enableSelfOrigin(dataDir, workspaceKey, loadSettings()),
   onChange: ({ chatId }) => {
     setBrowserConsentPending(chatId, browserNavigationConsent.list(chatId).length > 0);
     broadcastBrowserConsentChanged({ chatId });
@@ -553,6 +585,7 @@ const browserManager = new BrowserSessionManager({
   drivers: { builtin: browserRuntime.driver, external: browserExternalRuntime?.driver || null },
   driverStatuses: { builtin: browserRuntime, ...(browserExternalRuntime ? { external: browserExternalRuntime } : {}) },
   defaultMode: browserCdpConfig.explicitDefaultMode || null,
+  detectExternalRuntime: () => detectExternalRuntime({ env: buildBrowserRuntimeEnv(process.env, loadSettings()) }),
   dataDir,
   resolvePolicy: (workspaceKey) => resolveBrowserPolicy(dataDir, workspaceKey, loadSettings()),
   blockedPorts: readInternalBrowserPorts(),
@@ -588,6 +621,15 @@ try {
 }
 // Drop persisted storageState entries past their TTL before serving any session.
 browserManager.sweepStorageState();
+void browserExternalDetection.then((detected) => {
+  if (detected && !detected.available) {
+    console.error(`[cretli] Browser external CDP ${detected.status}: ${detected.reason}`);
+  }
+  // A newer configuration (or an on-demand re-detection) since boot wins over this startup result.
+  if (browserExternalRuntime && browserManager.driverStatuses.external === browserExternalRuntime) {
+    browserManager.setExternalDriver(detected);
+  }
+});
 // Make the browser_* agent tools available to SDK runs for this process. Without
 // this the SDK room builder sees no runtime and (fail-closed) exposes no tools.
 configureBrowserAgentRuntime({ manager: browserManager, consent: browserNavigationConsent });
@@ -641,6 +683,10 @@ registerAppRoutes(app, {
   setLastTerminalSessionId: (sessionId) => { lastTerminalSessionId = sessionId; },
 });
 
+// While shutting down every response closes its connection, so no keep-alive socket outlives this process.
+server.prependListener('request', (_req, res) => {
+  if (isServerShuttingDown() && !res.headersSent) res.setHeader('Connection', 'close');
+});
 const wss = new WebSocketServer({ server });
 const wsRouterCtx = {
   frontHotFallbackEnabled: FRONT_HOT_FALLBACK_ENABLED,
@@ -711,6 +757,18 @@ try {
   process.exit(1);
 }
 bootPhase('offline-restore-recovery');
+// The ONE todos backend of this process, selected by `todos-backend.json` only (lib/persist/todos-runtime.js).
+// No marker (production today) keeps the legacy JSON documents and starts nothing. A `sqlite` marker needs its
+// existing, bound store file: a missing or corrupt file refuses to boot instead of opening an empty store or
+// falling back to JSON. Awaited before the listener and any background worker can touch a todo.
+try {
+  const todosBackend = await openTodosService({ dataDir, controlDir: restoreControlDir });
+  if (todosBackend.backendKind !== 'legacy') console.log(`Cretli: todos backend ${todosBackend.backendKind}`);
+} catch (err) {
+  console.error(`Cretli: cannot open the todos backend (${err?.code || 'error'}): ${err?.message || err}`);
+  process.exit(1);
+}
+bootPhase('todos-backend-open');
 // The ONE history backend of this process is opened before any caller can read or write history. Legacy files are
 // the default; the control marker (and nothing else) selects another backend, and any inconsistency refuses to boot.
 // The open (the SQLite store runs an O(size) integrity check in its worker thread) is STARTED here but not awaited:
@@ -756,6 +814,7 @@ async function runDeferredBoot() {
   await installDelegationTestAdapters();
   await bootDelegationRuntime({ shouldSkipAutomaticWork: /** @type {any} */ (restoreGate).shouldSkipAutomaticWork });
   bootPhase('delegation-runtime-boot-done');
+  markServerReady();
 }
 const stallWatchdog = createServerStallWatchdog({
   repoRoot: __dirname,
@@ -766,6 +825,46 @@ const stallWatchdog = createServerStallWatchdog({
   recordDiagnostic: (event, details) => serverDiagnostics.record(event, details),
 });
 let delegationShutdownStarted = false;
+/** @type {{ close: () => void } | null} extra-bind listeners from listenOnHosts */
+let listenHandle = null;
+
+/**
+ * Stop taking new HTTP/WebSocket connections and end the open ones cleanly, so
+ * clients see a closed socket (and reconnect to the next instance) instead of a
+ * request hanging on a process that no longer answers. Idempotent.
+ * @param {string} signal
+ */
+function stopAcceptingConnections(signal) {
+  try {
+    server.close();
+    listenHandle?.close();
+    server.closeIdleConnections?.();
+  } catch (err) {
+    console.error(`[cretli] ${signal}: listener close error: ${err?.message || err}`);
+  }
+  for (const client of wss.clients) {
+    try { client.close(1012, 'server restart'); } catch { /* already closing */ }
+  }
+}
+
+/**
+ * @template T
+ * @param {string} signal
+ * @param {string} name
+ * @param {() => Promise<T>} run
+ * @returns {Promise<T | undefined>}
+ */
+async function timedShutdownStep(signal, name, run) {
+  const startedAt = Date.now();
+  try {
+    return await run();
+  } catch (err) {
+    console.error(`[cretli] ${signal}: ${name} error: ${err?.message || err}`);
+    return undefined;
+  } finally {
+    serverDiagnostics.record('shutdown-step', { signal, step: name, ms: Date.now() - startedAt });
+  }
+}
 
 /**
  * @param {string} signal
@@ -798,6 +897,14 @@ async function shutdownDelegationAndExit(signal, options = {}) {
     restartScheduled: resolveRestartScheduled(),
   });
   if (shutdownIntentReason) recordShutdownIntent({ signal, reason: shutdownIntentReason });
+  // Tell open UIs right away; they show the restart status and poll for the next instance.
+  if (markServerStopping({ planned: shutdownIntentReason === 'planned_restart' })) {
+    try {
+      broadcastServerLifecycle({ state: 'stopping', planned: shutdownIntentReason === 'planned_restart', serverInstanceToken: SERVER_INSTANCE_TOKEN });
+    } catch (err) {
+      console.error(`[cretli] ${signal}: lifecycle broadcast error: ${err?.message || err}`);
+    }
+  }
   const lifecyclePhaseOne = beginProcessLifecycleStop(processLifecycleProviders, { signal });
   // Phase 1 for every other owned child: adopt SDK-managed harness CLI
   // descendants first, then SIGTERM the whole registry synchronously. The
@@ -835,44 +942,56 @@ async function shutdownDelegationAndExit(signal, options = {}) {
     console.error(`[cretli] ${signal}: child-process shutdown incomplete; ${childResult.remaining.length} process(es) survived SIGKILL`);
   }
 
-  try {
-    const { disposeAllConnections } = await import('./lib/mcp/mcp-runtime.js');
-    await disposeAllConnections();
-  } catch (err) {
-    console.error(`[cretli] ${signal}: MCP connection shutdown error: ${err?.message || err}`);
-  }
+  // Provider children are gone: nothing needs this listener any more.
+  stopAcceptingConnections(signal);
 
-  // Browser sessions are ephemeral: close Chromium before exiting.
-  try {
-    browserManager.stopSweep();
-    await browserManager.closeAll(`shutdown:${signal}`);
-    // Sweep any Chromium that outlived its closed session.
-    await browserManager.startupSweep();
-  } catch (err) {
-    console.error(`[cretli] ${signal}: browser shutdown error: ${err?.message || err}`);
-  }
-  try {
-    await flushChatStateForShutdown({ timeoutMs: 3000 });
-  } catch (err) {
-    console.error(`[cretli] ${signal}: chat state flush error: ${err?.message || err}`);
-  }
+  // MCP connections and browser sessions are independent of the chat/delegation/history
+  // persistence chain, so both run at once instead of one after another.
   let result = { ok: false, timedOut: true };
-  try {
-    result = await shutdownDelegationRuntime({ timeoutMs: 8000 });
-  } catch (err) {
-    console.error(`[cretli] ${signal}: delegation shutdown error: ${err?.message || err}`);
-  }
-  // Last: records still buffered in harness rooms get one bounded commit attempt, then the history backend closes
-  // (pending commands that did not commit stay in its durable pending journal and are replayed at the next start).
   let historyFlush = { ok: true, pending: 0 };
-  try {
-    await settleDelegationHistoryTasks();
-    historyFlush = await flushAllBufferedHistory({ timeoutMs: 5000 });
-    await closeChatHistoryService();
-  } catch (err) {
-    console.error(`[cretli] ${signal}: history shutdown error: ${err?.message || err}`);
-  }
+  // Worst event-loop stall during the teardown: separates a slow step from a main thread blocked by synchronous work.
+  let lagMaxMs = 0;
+  let lagLastAt = Date.now();
+  const lagTimer = setInterval(() => {
+    const at = Date.now();
+    lagMaxMs = Math.max(lagMaxMs, at - lagLastAt - 100);
+    lagLastAt = at;
+  }, 100);
+  lagTimer.unref?.();
+  await Promise.all([
+    timedShutdownStep(signal, 'mcp-dispose', async () => {
+      const { disposeAllConnections } = await import('./lib/mcp/mcp-runtime.js');
+      await disposeAllConnections();
+    }),
+    // Browser sessions are ephemeral: close Chromium before exiting.
+    timedShutdownStep(signal, 'browser-close', async () => {
+      browserManager.stopSweep();
+      await browserManager.closeAll(`shutdown:${signal}`);
+      // Sweep any Chromium that outlived its closed session.
+      await browserManager.startupSweep();
+    }),
+    (async () => {
+      await timedShutdownStep(signal, 'chat-state-flush', () => flushChatStateForShutdown({ timeoutMs: 3000 }));
+      const delegationResult = await timedShutdownStep(signal, 'delegation-runtime', () => shutdownDelegationRuntime({ timeoutMs: 8000 }));
+      if (delegationResult) result = delegationResult;
+      // Last: records still buffered in harness rooms get one bounded commit attempt, then the history backend closes
+      // (pending commands that did not commit stay in its durable pending journal and are replayed at the next start).
+      await timedShutdownStep(signal, 'history-close', async () => {
+        await settleDelegationHistoryTasks();
+        historyFlush = await flushAllBufferedHistory({ timeoutMs: 5000 });
+        await closeChatHistoryService();
+      });
+    })(),
+  ]);
+  clearInterval(lagTimer);
+  serverDiagnostics.record('shutdown-step', { signal, step: 'event-loop-max-lag', ms: lagMaxMs });
   if (!historyFlush.ok) console.error(`[cretli] ${signal}: ${historyFlush.pending} history record(s) were not committed before exit`);
+  // After every todo writer above (delegations, history tasks) has drained: close the todos worker cleanly.
+  try {
+    await closeTodosService();
+  } catch (err) {
+    console.error(`[cretli] ${signal}: todos backend close error: ${err?.message || err}`);
+  }
   const code = forcedExitCode !== null ? forcedExitCode : (result.ok ? 0 : 1);
   console.error(`[cretli] ${signal}: delegation shutdown ${result.ok ? 'complete' : 'timed out'}`);
   // Prove this process ended through the graceful path. A SIGKILL never reaches
@@ -974,7 +1093,14 @@ try {
 } catch (err) {
   console.warn('[cretli] post-integrate block release failed:', err?.message || err);
 }
-listenOnHosts(server, {
+try {
+  // Periodic removal of finished todo worktrees (CRETLI_WORKTREE_JANITOR=0|dry-run).
+  const { startWorktreeJanitor } = await import('./lib/worktree-janitor.js');
+  startWorktreeJanitor({ dataDir });
+} catch (err) {
+  console.warn('[cretli] worktree janitor start failed:', err?.message || err);
+}
+listenHandle = listenOnHosts(server, {
   hosts: BIND_HOSTS,
   port: PORT,
   onError: (host, err) => {

@@ -254,6 +254,16 @@ function Write-NetdAudit {
     } catch { }
 }
 
+function Get-NetdErrorSummary {
+    # One audit-safe line: the exception type, the script line and a clipped message.
+    param($ErrorRecord)
+    $type = $ErrorRecord.Exception.GetType().Name
+    $line = $ErrorRecord.InvocationInfo.ScriptLineNumber
+    $message = ([string]$ErrorRecord.Exception.Message) -replace '[\r\n]+', ' '
+    if ($message.Length -gt 160) { $message = $message.Substring(0, 160) }
+    return ('{0}@{1}: {2}' -f $type, $line, $message)
+}
+
 function Read-NetdConfig {
     $cfg = Get-Content -Raw -Path $script:ConfigPath | ConvertFrom-Json
     if ($cfg.distro -notmatch '^[A-Za-z0-9._-]{1,64}$') { throw 'invalid distro in config' }
@@ -284,13 +294,13 @@ function Test-NetdRateLimit {
     return $true
 }
 
-function Get-NetdWslIp {
+function Get-NetdWslIpOnce {
     # Returns @{ code; ip }. Runs wsl.exe as the signed-in user; the distro comes from the config.
-    param($Config)
+    param($Config, [int]$TimeoutMs)
     # wsl.exe takes quotes around the name literally (WSL_E_DISTRO_NOT_FOUND); Read-NetdConfig restricts it to safe characters.
     $cmd = '"{0}\System32\wsl.exe" -d {1} hostname -I' -f $env:SystemRoot, $Config.distro
     $out = ''
-    $status = [NetdNative]::RunInUserSession($cmd, $Config.userSid, 8000, [ref]$out)
+    $status = [NetdNative]::RunInUserSession($cmd, $Config.userSid, $TimeoutMs, [ref]$out)
     if ($status -eq 1 -or $status -eq 2) { return @{ code = 'no_user_session'; ip = $null } }
     if ($status -ne 0) { return @{ code = 'wsl_unavailable'; ip = $null } }
     foreach ($token in ($out -split '\s+')) {
@@ -300,6 +310,47 @@ function Get-NetdWslIp {
         }
     }
     return @{ code = 'wsl_unavailable'; ip = $null }
+}
+
+function Test-NetdInWslSubnet {
+    # True when $Ip lies inside the IPv4 subnet of a Windows "vEthernet (WSL...)" adapter, i.e. it
+    # can only be the WSL VM. Keeps a remembered target from ever pointing a portproxy elsewhere.
+    param([string]$Ip)
+    $parsed = $null
+    if (-not [System.Net.IPAddress]::TryParse($Ip, [ref]$parsed) -or $parsed.AddressFamily -ne 'InterNetwork') { return $false }
+    $target = [BitConverter]::ToUInt32(($parsed.GetAddressBytes()[3..0]), 0)
+    foreach ($a in @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceAlias -like 'vEthernet (WSL*' })) {
+        $prefix = [int]$a.PrefixLength
+        if ($prefix -lt 8 -or $prefix -gt 30) { continue }
+        $hostAddr = [System.Net.IPAddress]::Parse([string]$a.IPAddress)
+        $base = [BitConverter]::ToUInt32(($hostAddr.GetAddressBytes()[3..0]), 0)
+        $mask = [uint32]([math]::Pow(2, 32) - [math]::Pow(2, 32 - $prefix))
+        if ((($target -band $mask) -eq ($base -band $mask)) -and $target -ne $base) { return $true }
+    }
+    return $false
+}
+
+function Get-NetdWslIp {
+    # Returns @{ code; ip }. wsl.exe started from a service sometimes stalls on its vsock
+    # (UtilAcceptVsock timeouts), so it is tried twice. When both attempts fail, the target the
+    # state file already uses is kept if it still lies in the WSL adapter's subnet: the address
+    # only changes when WSL restarts, and reconcile rewrites the rules once wsl.exe answers again.
+    param($Config)
+    $result = $null
+    foreach ($timeout in @(6000, 9000)) {
+        $result = Get-NetdWslIpOnce -Config $Config -TimeoutMs $timeout
+        if (-not $result.code -or $result.code -eq 'no_user_session') { return $result }
+    }
+    $state = Read-NetdState
+    foreach ($entry in @($state.rules)) {
+        if (-not (Test-NetdEntryHasField $entry 'proxy')) { continue }
+        $known = [string]$entry.proxy.connectAddress
+        if (Test-NetdInWslSubnet -Ip $known) {
+            Write-NetdAudit -Op 'wsl-ip' -Port '-' -Result 'fallback_known_target'
+            return @{ code = $null; ip = $known }
+        }
+    }
+    return $result
 }
 
 function Get-NetdPortproxy {
@@ -552,7 +603,8 @@ function Handle-NetdConnection {
         Write-NetdAudit -Op $op -Port $port -Result $(if ($result.ok) { 'ok' } else { $result.code })
     } catch {
         $reply = @{ v = 1; id = $id; ok = $false; code = 'internal' }
-        Write-NetdAudit -Op $op -Port $port -Result 'internal'
+        # The reply stays a bare code; the audit line keeps the cause, which a bare 'internal' used to hide.
+        Write-NetdAudit -Op $op -Port $port -Result ('internal ' + (Get-NetdErrorSummary $_))
     } finally {
         if ($reply) { [NetdNative]::WriteLine($Pipe, ($reply | ConvertTo-Json -Compress -Depth 6)) | Out-Null }
         [NetdNative]::FlushFileBuffers($Pipe) | Out-Null
@@ -590,7 +642,7 @@ function Start-NetdServer {
             # Retry quickly while nobody is signed in so rules heal soon after logon.
             $tickMs = if ($code -eq 'no_user_session') { $script:ReconcileRetryMs } else { $script:ReconcileIntervalMs }
             if ($code -and $code -ne 'no_user_session') { Write-NetdAudit -Op 'reconcile' -Port '-' -Result $code }
-        } catch { Write-NetdAudit -Op 'reconcile' -Port '-' -Result 'internal' }
+        } catch { Write-NetdAudit -Op 'reconcile' -Port '-' -Result ('internal ' + (Get-NetdErrorSummary $_)) }
     }
 }
 

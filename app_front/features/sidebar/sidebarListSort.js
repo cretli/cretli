@@ -8,39 +8,65 @@
  */
 
 import { readStorageValueWithAlias, writeStorageValueWithAlias } from '../../lib/storageKeyAlias.js';
+import { isChatArchived, readForkParentChatId } from '../../../lib/chat-tree.js';
+import { sortChatsByOpened } from './sidebarOpenedOrder.js';
 import { filterChatsToLive } from './sidebarOnlyActiveFilter.js';
 
+export const SIDEBAR_SORT_MODE_ALL_KEY = 'cretli-sidebar-sort-mode-all';
 export const SIDEBAR_SORT_MODE_KEY = 'cretli-sidebar-sort-mode';
 export const SIDEBAR_FAVORITES_FIRST_KEY = 'cretli-sidebar-favorites-first';
 export const SIDEBAR_ONLY_FAVORITES_KEY = 'cretli-sidebar-only-favorites';
 
-/** @typedef {'created' | 'updated' | 'title'} SidebarSortMode */
-export const SIDEBAR_SORT_MODES = /** @type {const} */ (['created', 'updated', 'title']);
+/** @typedef {'opened' | 'created' | 'updated' | 'title'} SidebarSortMode */
+export const SIDEBAR_SORT_MODES = /** @type {const} */ (['opened', 'created', 'updated', 'title']);
 export const DEFAULT_SIDEBAR_SORT_MODE = 'created';
 
 /**
  * @param {unknown} value
+ * @param {SidebarSortMode} [fallback]
  * @returns {SidebarSortMode}
  */
-export function normalizeSidebarSortMode(value) {
+export function normalizeSidebarSortMode(value, fallback = DEFAULT_SIDEBAR_SORT_MODE) {
   return SIDEBAR_SORT_MODES.includes(/** @type {any} */ (value))
     ? /** @type {SidebarSortMode} */ (value)
-    : DEFAULT_SIDEBAR_SORT_MODE;
+    : fallback;
 }
 
-/** @returns {SidebarSortMode} */
-export function readSidebarSortMode() {
-  if (typeof localStorage === 'undefined') return DEFAULT_SIDEBAR_SORT_MODE;
+/**
+ * Both chat layouts (grouped and flat) share one sort order. The former flat
+ * view kept its own key; a user last on that view keeps its order once.
+ * @param {string} [_viewMode] kept for callers; the order no longer depends on it
+ */
+export function defaultSidebarSortModeForView(_viewMode) {
+  return DEFAULT_SIDEBAR_SORT_MODE;
+}
+
+const SIDEBAR_SORT_MERGED_KEY = 'cretli-sidebar-sort-merged';
+
+function migrateFlatViewSortOnce() {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    if (localStorage.getItem(SIDEBAR_SORT_MERGED_KEY) === '1') return;
+    localStorage.setItem(SIDEBAR_SORT_MERGED_KEY, '1');
+    if (localStorage.getItem('cretli-sidebar-view-mode') !== 'all') return;
+    const flat = readStorageValueWithAlias(localStorage, SIDEBAR_SORT_MODE_ALL_KEY, '') || 'opened';
+    writeStorageValueWithAlias(localStorage, SIDEBAR_SORT_MODE_KEY, normalizeSidebarSortMode(flat));
+  } catch (_) {}
+}
+
+/** @param {string} [_viewMode] */
+export function readSidebarSortMode(_viewMode) {
+  migrateFlatViewSortOnce();
   try {
     return normalizeSidebarSortMode(readStorageValueWithAlias(localStorage, SIDEBAR_SORT_MODE_KEY, ''));
-  } catch (_) {
-    return DEFAULT_SIDEBAR_SORT_MODE;
-  }
+  } catch (_) { return DEFAULT_SIDEBAR_SORT_MODE; }
 }
 
-/** @param {string} mode */
-export function writeSidebarSortMode(mode) {
-  if (typeof localStorage === 'undefined') return;
+/**
+ * @param {string} mode
+ * @param {string} [_viewMode] kept for callers; one order serves both layouts
+ */
+export function writeSidebarSortMode(mode, _viewMode) {
   try {
     writeStorageValueWithAlias(localStorage, SIDEBAR_SORT_MODE_KEY, normalizeSidebarSortMode(mode));
   } catch (_) {}
@@ -96,6 +122,26 @@ function chatChangedMs(chat) {
   return Math.max(parseMs(chat?.updatedAt), parseMs(chat?.createdAt));
 }
 
+/** Propagate live descendants to every ancestor; visited ids also guard malformed cycles. */
+export function computeEffectiveUpdatedMsById(chats) {
+  const live = chats.filter((chat) => !isChatArchived(chat));
+  const byId = new Map(live.map((chat) => [chat.id, chat]));
+  const result = new Map(live.map((chat) => [chat.id, chatChangedMs(chat)]));
+  for (const chat of live) {
+    const value = chatChangedMs(chat);
+    const visited = new Set([chat.id]);
+    let parent = byId.get(readForkParentChatId(chat));
+    while (parent && !visited.has(parent.id)) {
+      visited.add(parent.id);
+      // A previously propagated maximum already covers the remaining chain.
+      if ((result.get(parent.id) || 0) >= value) break;
+      result.set(parent.id, value);
+      parent = byId.get(readForkParentChatId(parent));
+    }
+  }
+  return result;
+}
+
 /**
  * Favorites first, then the chosen mode; ties keep the input order.
  *
@@ -106,9 +152,11 @@ function chatChangedMs(chat) {
  */
 export function sortChatsForSidebar(chats, mode, isFavorite = () => false) {
   if (!Array.isArray(chats) || !chats.length) return [];
+  if (mode === 'opened') return sortChatsByOpened(chats, isFavorite);
+  const effective = mode === 'updated' ? computeEffectiveUpdatedMsById(chats) : new Map();
   /** @type {(chat: any) => any} */
   const key = (chat) => {
-    if (mode === 'updated') return chatChangedMs(chat);
+    if (mode === 'updated') return effective.get(chat.id) ?? chatChangedMs(chat);
     if (mode === 'title') return String(chat?.title || '');
     return parseMs(chat?.createdAt);
   };

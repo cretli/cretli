@@ -724,7 +724,10 @@ describe('schema migrations', () => {
     const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all().map((r) => r.name);
     assert.deepEqual(tables, [
       'chat_details', 'chat_history_dedupe', 'chat_history_epochs', 'chat_history_event_extra', 'chat_history_events', 'chat_history_meta',
-      'chat_history_producers', 'chat_history_stage', 'chat_history_stage_fragment', 'chat_history_state', 'chat_scope_counts', 'chat_store_meta', 'chats', 'command_receipts', 'decision_meta', 'decisions', 'initiative_create_keys', 'initiative_events', 'initiative_links', 'initiative_meta', 'initiative_relations', 'initiative_research', 'initiative_todo_intents', 'initiative_workspace_meta', 'initiatives', 'schema_version', 'storage_dataset_binding', 'storage_fencing', 'todo_docs', 'todos',
+      'chat_history_producers', 'chat_history_stage', 'chat_history_stage_fragment', 'chat_history_state', 'chat_scope_counts', 'chat_store_meta', 'chats', 'command_receipts', 'decision_meta', 'decisions', 'initiative_create_keys', 'initiative_events', 'initiative_links', 'initiative_meta', 'initiative_relations', 'initiative_research', 'initiative_todo_intents', 'initiative_workspace_meta', 'initiatives', 'schema_version', 'storage_dataset_binding', 'storage_fencing',
+      // Schema v11 row-level todos (lib/storage/schema/0011-todo-rows.js); todo_fts_* are FTS5 shadow tables.
+      'todo', 'todo_blob', 'todo_bulk_job', 'todo_chat_link', 'todo_docs', 'todo_fts', 'todo_fts_config', 'todo_fts_data', 'todo_fts_docsize',
+      'todo_fts_idx', 'todo_idempotency', 'todo_int_target', 'todo_material_ref', 'todo_published_job', 'todos', 'workspace_counts', 'workspace_meta',
     ]);
   });
 

@@ -42,7 +42,7 @@ function createFakeResponse() {
  */
 async function callRoute(method, path, input) {
   const app = createFakeApp();
-  registerUsageRoutes(app, { dataDir: input.dataDir, readCodexPlanLimits: async () => ({ available: false, reason: 'api-key' }) });
+  registerUsageRoutes(app, { dataDir: input.dataDir, planLimitRefreshers: [], readCodexPlanLimits: async () => ({ available: false, reason: 'api-key' }) });
   const handler = app.routes.get(`${method} ${path}`);
   assert.ok(handler, `${method} ${path} must be registered`);
   const res = createFakeResponse();
@@ -351,7 +351,7 @@ test('plan state awaits Codex quota reads and exposes metadata', async () => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'cretli-plan-codex-api-'));
   const codex = { available: true, resetCreditsAvailable: 1, credits: { balance: '0' } };
   let called = false;
-  registerUsageRoutes(app, { dataDir, readCodexPlanLimits: async (options) => {
+  registerUsageRoutes(app, { dataDir, planLimitRefreshers: [], readCodexPlanLimits: async (options) => {
     assert.equal(options.dataDir, dataDir);
     await Promise.resolve();
     called = true;
@@ -361,6 +361,23 @@ test('plan state awaits Codex quota reads and exposes metadata', async () => {
   await app.routes.get('GET /api/usage/plan-limits')({}, res);
   assert.equal(called, true);
   assert.deepEqual(res.body.codex, codex);
+});
+
+
+test('plan state runs plan-limit refreshers before reading stored windows', async () => {
+  const app = createFakeApp();
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'cretli-plan-refresh-api-'));
+  registerUsageRoutes(app, {
+    dataDir,
+    readCodexPlanLimits: async () => ({ available: false, reason: 'api-key' }),
+    planLimitRefreshers: [async (options) => {
+      noteHarnessPlanLimit({ harness: 'qwen', rateLimitType: 'seven_day', utilization: 13, dataDir: options.dataDir });
+    }],
+  });
+  const res = createFakeResponse();
+  await app.routes.get('GET /api/usage/plan-limits')({}, res);
+  const row = res.body.planLimits.find((r) => r.harness === 'qwen');
+  assert.equal(row.remainingPercent, 87);
 });
 
 

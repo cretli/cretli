@@ -3,6 +3,8 @@
  */
 import { chatHost } from '../services/chatHost.js';
 import { mountChatMobileOverscrollActions } from './chatMobileActions.js';
+import { createChatComposerStatus } from '../chatComposerStatus.js';
+import { closeExtraBar } from '../../sendBar/sendBarContextPicker.js';
 import { createChatSendHandlers } from '../services/chatSendHandlers.js';
 import { buildChatRichViewOptions } from '../services/chatRichViewOptions.js';
 import { hydrateOpenedChat } from '../services/chatOpenHydration.js';
@@ -10,9 +12,8 @@ import { setChatStatus } from '../../connection/connectionStatus.js';
 import * as api from '../../../core/api/index.js';
 import { getHostPagePickLabel } from '../../../embed/widgetHostPagePick.js';
 import { t } from '../../../i18n/index.js';
-import '../../browser/browserConsentCard.js';
-import '../../apps/exposeConsentCard.js';
-import '../../devices/runConsentCard.js';
+import '../widgets/consent/cr-pending-actions-bar.js';
+import { mountNativeSubagentPreview } from '../../native-subagents/mountNativeSubagentPreview.js';
 import { createSdkRichView } from '../../../lib/sdk-rich-view.js';
 import { createSendBar } from '../../sendBar/index.js';
 import { clearPushPreview } from '../../pwa/pushInbox.js';
@@ -83,7 +84,15 @@ export function openTerminal(chat) {
     renderPersistedLocalChatBlockedPane(chat);
     return;
   }
-  const pane = document.createElement('div');
+  if (chat._nativePreviewOnly) {
+    mountNativeSubagentPreview(chat, document.getElementById('chat-tabs'));
+    return;
+  }
+  const pane = /** @type {HTMLDivElement & {
+   * _sendBar?: any,
+   * _mobileActions?: ReturnType<typeof mountChatMobileOverscrollActions>,
+   * _composerStatus?: ReturnType<typeof createChatComposerStatus>,
+   * }} */ (document.createElement('div'));
   pane.className = 'chat-tab-pane';
   pane.dataset.chatId = chat.id;
   const launchDiv = document.createElement('div');
@@ -117,13 +126,17 @@ export function openTerminal(chat) {
   const container = document.createElement('div');
   viewportWrap.appendChild(container);
   viewportWrap.appendChild(chat._todoBanner.root);
-  mountChatMobileOverscrollActions({ chat, pane, container, viewportWrap });
+  pane._mobileActions = mountChatMobileOverscrollActions({ chat, pane, container, viewportWrap });
   pane.appendChild(viewportWrap);
+  // Read-only native subagent group/viewer: a sibling of the transcript container, never inside the parent's answer stream.
+  const nativeSubagents = document.createElement('cr-native-subagents-panel');
+  nativeSubagents.setAttribute('chat-id', chat.id);
+  pane.appendChild(nativeSubagents);
   const { chatOnSend } = createChatSendHandlers(chat);
 
   const sendBar = createSendBar({
     placeholder: t('chat.commandPlaceholder'),
-    showToggleExtra: true,
+    showToggleExtra: false,
     getExtraBarWrap: () => document.getElementById('chat-extra-bar-wrap'),
     showArrows: false,
     // Stop lives in chat settings (next to Delete chat), not on the send bar.
@@ -166,6 +179,11 @@ export function openTerminal(chat) {
     ],
   });
   pane._sendBar = sendBar;
+  pane._composerStatus = createChatComposerStatus(() => {
+    closeExtraBar();
+    pane._mobileActions.toggle();
+  });
+  sendBar.root.querySelector('.send-keys-wrap').prepend(pane._composerStatus.root);
   const resumeAdviceHost = document.createElement('div');
   resumeAdviceHost.className = 'chat-resume-advice-host';
   resumeAdviceHost.hidden = true;
@@ -174,18 +192,12 @@ export function openTerminal(chat) {
   archiveNoticeHost.className = 'chat-resume-advice-host chat-archive-notice-host';
   archiveNoticeHost.hidden = true;
   chat._archiveNoticeHost = archiveNoticeHost;
-  const browserConsent = document.createElement('cr-browser-consent');
-  browserConsent.setAttribute('chat-id', chat.id);
-  browserConsent.hidden = true;
-  pane.appendChild(browserConsent);
-  const exposeConsent = document.createElement('cr-expose-consent');
-  exposeConsent.setAttribute('chat-id', chat.id);
-  exposeConsent.hidden = true;
-  pane.appendChild(exposeConsent);
-  const runConsent = document.createElement('cr-device-run-consent');
-  runConsent.setAttribute('chat-id', chat.id);
-  runConsent.hidden = true;
-  pane.appendChild(runConsent);
+  // Consent prompts are `consent` widgets inside the chat history; above the send bar there is
+  // only a shortcut to live ones that are scrolled out of view.
+  const pendingActions = document.createElement('cr-pending-actions-bar');
+  pendingActions.setAttribute('chat-id', chat.id);
+  pendingActions.hidden = true;
+  pane.appendChild(pendingActions);
   pane.appendChild(sendBar.root);
   // First idle focus of the composer; the throttle in checkChatResumeAdvice avoids repeats.
   pane.addEventListener('focusin', (event) => {

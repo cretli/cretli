@@ -118,6 +118,7 @@ export type TodoItem = Todo & {
   claimedByChatId?: string;
   claimedAt?: string;
   claimLeaseUntil?: string;
+  track?: 'quick' | 'standard' | 'sensitive';
   reviewerPair?: TodoReviewerPair;
   watcherPhases?: TodoWatcherPhases;
 };

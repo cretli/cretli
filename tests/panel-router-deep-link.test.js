@@ -3,6 +3,33 @@ import test from 'node:test';
 
 const originalWindow = globalThis.window;
 
+test('Todo remains routable but opens in the sidebar without replacing the main panel', async () => {
+  const { createPanelRouter } = await import('../app_front/app/appShell/panelRouter.js');
+  const { MAIN_PANELS, RESTORABLE_PANELS } = await import('../app_front/app/appShell/panelRegistry.js');
+  assert.equal(MAIN_PANELS.includes('todo'), false);
+  assert.equal(RESTORABLE_PANELS.includes('todo'), true);
+  const originalDocument = globalThis.document;
+  const previousWindow = globalThis.window;
+  const events = [];
+  const activePanels = [];
+  let todoActive = false;
+  globalThis.window = { dispatchEvent: (event) => events.push(event.type) };
+  globalThis.document = {
+    querySelector: () => ({ id: 'chat-panel' }),
+    getElementById: (id) => id === 'todo-panel' ? { classList: { add: () => { todoActive = true; } } } : null,
+  };
+  try {
+    const router = createPanelRouter({ appModes: { main: { allowedPanels: RESTORABLE_PANELS } }, setActivePanel: (id) => activePanels.push(id) });
+    router.showPanel('todo');
+    assert.deepEqual(activePanels, []);
+    assert.equal(todoActive, true);
+    assert.deepEqual(events, ['cr-todo-browse']);
+  } finally {
+    globalThis.document = originalDocument;
+    globalThis.window = previousWindow;
+  }
+});
+
 function setLocation(pathname, search) {
   globalThis.window = { location: { pathname, search } };
 }

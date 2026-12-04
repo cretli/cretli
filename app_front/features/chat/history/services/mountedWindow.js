@@ -202,7 +202,12 @@ export function installMountedWindow(rv) {
     }
     const parked = parkMountedCardRecords(identityLists, rv.mountedHistoryRecordRegistry)
       .map(cloneHistoryRecordForParking);
-    const anchor = rv.viewportController.captureAnchor();
+    // Following the live end: dropping head cards keeps the view at the bottom (the
+    // scroll offset clamps to the new end and the resize observer re-pins it), so
+    // skip the per-card geometry reads that forced a layout on every streamed card.
+    const followingTail = edge === 'head' && rv.stickToBottom === true
+      && rv.viewportController.state.following === true;
+    const anchor = followingTail ? null : rv.viewportController.captureAnchor();
     for (const el of slice) {
       releaseEvictedMountedCard(el, rv.mountedViewResourceLedger, rv.mountedDomNodeRegistry);
     }
@@ -215,7 +220,7 @@ export function installMountedWindow(rv) {
       rv.clearSegmentPointers();
       resetSdkStreamState(chat);
     }
-    rv.viewportController.restoreAnchor(anchor);
+    if (anchor) rv.viewportController.restoreAnchor(anchor);
     purgeDisconnectedRunMaps();
     rv.refreshDuplicateMailboxReports();
     return parked;

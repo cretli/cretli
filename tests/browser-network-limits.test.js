@@ -115,12 +115,14 @@ test('configured upstream proxy is a separate channel Playwright route policy ca
   assert.equal(CHROMIUM_BASE_ARGS.some((arg) => /proxy/i.test(arg)), false);
 });
 
-test('WebSocket handshakes are not visible to Playwright route (default-deny resolver + always-blocked list only)', async () => {
-  // context.route() never receives the WebSocket upgrade request, so a
-  // page-initiated WebSocket cannot be judged by route policy — only by resolver
-  // rules, the always-blocked list, and scheme blocks on panel navigations.
+test('resolver default-deny is optional for shared sessions; agent address and scheme blocks remain', async () => {
+  // Shared manual/agent sessions need ordinary DNS. Dedicated WebSocket routes
+  // enforce agent policy independently; the live tests cover their handshakes.
   const { rules } = await buildHostResolverRules({ policy: {} });
   assert.deepEqual(rules, [HOST_RESOLVER_DENY_RULE]);
+  const shared = await buildHostResolverRules({ policy: {}, defaultDeny: false });
+  assert.deepEqual(shared.rules, []);
+  assert.equal(shared.defaultDeny, false);
 
   assert.ok(ALWAYS_BLOCKED_ADDRESSES.has('169.254.169.254'));
   assert.ok(ALWAYS_BLOCKED_ADDRESSES.has('fd00:ec2::254'));

@@ -564,21 +564,22 @@ body:has(#settings-panel.active) #settings-panel.panel {
 .settings-workspace-card {
   display: flex;
   flex-direction: column;
-  gap: var(--cr-space-1);
+  gap: 0;
   border: 1px solid var(--cr-border);
-  border-radius: 2px;
-  padding: var(--cr-space-2);
+  border-radius: var(--cr-radius-md);
+  padding: 0;
   background: var(--cr-surface);
 
   &.is-disabled {
     .settings-workspace-card-header,
     .settings-workspace-card-path,
+    .settings-workspace-card-title,
     .settings-workspace-card-toggle {
       color: var(--cr-text-muted);
     }
 
-    .settings-workspace-card-toggle {
-      font-weight: 500;
+    .settings-workspace-appearance-badge {
+      opacity: 0.55;
     }
   }
 
@@ -590,8 +591,80 @@ body:has(#settings-panel.active) #settings-panel.panel {
   .settings-workspace-card-header {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: var(--cr-space-2);
+    padding: var(--cr-space-2) var(--cr-space-3);
+    min-width: 0;
+  }
+
+  .settings-workspace-card-summary {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--cr-space-2);
+    padding: 0.15rem 0;
+    border: 0;
+    background: transparent;
+    color: var(--cr-text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+
+    &:focus-visible {
+      outline: 1px solid var(--cr-field-focus-border);
+      outline-offset: 2px;
+      border-radius: var(--cr-radius-sm);
+    }
+  }
+
+  .settings-workspace-card-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+    font-size: var(--cr-font-size-md);
+  }
+
+  .settings-workspace-card-count {
+    flex: 0 0 auto;
+    white-space: nowrap;
+
+    &[hidden] {
+      display: none;
+    }
+  }
+
+  .settings-workspace-card-chevron {
+    flex: 0 0 auto;
+    font-size: var(--cr-font-size-legacy-11);
+    color: var(--cr-text-muted);
+    transition: transform var(--cr-transition);
+  }
+
+  &.is-expanded .settings-workspace-card-chevron {
+    transform: rotate(90deg);
+  }
+
+  .settings-workspace-card-body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cr-space-3);
+    padding: var(--cr-space-3);
+    border-top: 1px solid var(--cr-border);
+
+    &[hidden] {
+      display: none;
+    }
+  }
+
+  .settings-workspace-card-meta {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cr-space-2);
+    padding-top: var(--cr-space-2);
+    border-top: 1px solid var(--cr-border-subtle);
   }
 
   .settings-workspace-card-actions {
@@ -608,7 +681,7 @@ body:has(#settings-panel.active) #settings-panel.panel {
     width: 1.75rem;
     height: 1.75rem;
     border: 1px solid var(--cr-border);
-    border-radius: 2px;
+    border-radius: var(--cr-radius-sm);
     background: var(--cr-surface-2);
     color: var(--cr-text-muted);
     cursor: pointer;
@@ -624,31 +697,24 @@ body:has(#settings-panel.active) #settings-panel.panel {
   }
 
   .settings-workspace-card-toggle {
+    flex: 0 0 auto;
     font-weight: 600;
     color: var(--cr-text);
   }
 
   .settings-workspace-card-path {
-    font-size: var(--cr-font-size-legacy-078);
+    font-size: var(--cr-font-size-xs);
     color: var(--cr-text-muted);
     word-break: break-all;
   }
 
   .settings-workspace-file-missing {
-    font-size: var(--cr-font-size-legacy-078);
+    font-size: var(--cr-font-size-xs);
     color: var(--cr-error);
-    border: 1px solid var(--cr-error-border, var(--cr-color-rgba-244-135-113-0-35));
-    background: var(--cr-error-bg, var(--cr-color-rgba-244-135-113-0-1));
+    border: 1px solid var(--cr-error-border);
+    background: var(--cr-error-bg);
     padding: var(--cr-space-1) var(--cr-space-2);
-    border-radius: var(--cr-radius-sm, 4px);
-  }
-
-  .settings-workspace-card-tools {
-    flex-wrap: wrap;
-  }
-
-  .settings-workspace-card-tools cr-bar-button {
-    font-size: var(--cr-font-size-legacy-078);
+    border-radius: var(--cr-radius-sm);
   }
 
   .settings-workspace-card-folder,
@@ -661,14 +727,95 @@ body:has(#settings-panel.active) #settings-panel.panel {
   }
 }
 
+.settings-workspace-appearance-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border-radius: var(--cr-radius-sm);
+  border: 1px solid var(--cr-border-strong);
+  background: var(--cr-surface-2);
+  color: var(--cr-text-muted);
+  font-size: var(--cr-font-size-legacy-095);
+  line-height: 1;
+
+  &.has-color {
+    border-color: var(--ws-accent);
+    background: color-mix(in srgb, var(--ws-accent) 18%, var(--cr-surface-2));
+    color: var(--ws-accent);
+  }
+
+  &.has-image {
+    overflow: hidden;
+    border-color: transparent;
+    background: transparent;
+  }
+}
+
+.settings-workspace-icon-image-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--cr-space-2);
+  margin-top: var(--cr-space-2);
+}
+
+.settings-workspace-icon-image-hint {
+  font-size: var(--cr-font-size-sm);
+  color: var(--cr-text-muted);
+}
+
+.settings-workspace-icon-image-error {
+  font-size: var(--cr-font-size-sm);
+  color: var(--cr-error);
+}
+
+.settings-workspace-appearance-trigger {
+  cursor: pointer;
+  transition: border-color var(--cr-transition), transform 80ms ease;
+
+  &:hover {
+    border-color: var(--cr-accent);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--cr-accent);
+    outline-offset: 2px;
+  }
+}
+
+.settings-workspace-appearance-modal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-3);
+}
+
+.settings-workspace-appearance-preview {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  padding: var(--cr-space-2) var(--cr-space-3);
+  border: 1px solid var(--cr-border);
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-surface-inset);
+}
+
+.settings-workspace-appearance-name {
+  font-size: var(--cr-font-size-md);
+  font-weight: 600;
+  color: var(--cr-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .settings-workspace-toolbar {
   display: flex;
   flex-direction: column;
-  gap: var(--cr-space-1);
-}
-
-.settings-workspace-toolbar-hint {
-  margin: 0 0 var(--cr-space-1) 0;
+  gap: var(--cr-space-2);
 }
 
 .settings-workspace-browse-btn,
@@ -681,11 +828,6 @@ body:has(#settings-panel.active) #settings-panel.panel {
   height: var(--cr-control-height, var(--cr-toolbar-control-height, 1.75rem));
   min-width: var(--cr-control-height, var(--cr-toolbar-control-height, 1.75rem));
   flex: 0 0 auto;
-}
-
-.settings-workspace-scan-toggle {
-  font-size: var(--cr-font-size-sm);
-  color: var(--cr-text-muted);
 }
 
 .settings-app-update {
@@ -801,6 +943,50 @@ body:has(#settings-panel.active) #settings-panel.panel {
   flex-direction: row;
   align-items: center;
   gap: var(--cr-space-1);
+}
+
+/* Header "+": a long press opens the quick menu, so the native callout/selection must not. */
+.header-new-chat-btn {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.header-new-chat-menu {
+  .chat-list-panel {
+    min-width: 15rem;
+  }
+
+  .header-new-chat-icon {
+    flex-shrink: 0;
+    width: 1.1rem;
+    height: 1.1rem;
+    font-size: var(--cr-font-size-legacy-11);
+    color: var(--cr-text-muted);
+  }
+
+  .header-new-chat-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .header-new-chat-title,
+  .header-new-chat-meta {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .header-new-chat-meta {
+    color: var(--cr-text-muted);
+    font-size: var(--cr-font-size-xs);
+  }
+
+  .header-new-chat-more {
+    border-top: 1px solid var(--cr-overlay-panel-border);
+  }
 }
 
 .header-workspace-popover {

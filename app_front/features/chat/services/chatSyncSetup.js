@@ -71,8 +71,8 @@ export function initChatSyncServices({ chatView, getChatController }) {
       chatController.patchChatTitle(chatId, title, titleSource) === true
     ),
     // Read markers: one row is patched, then only its sidebar chip is repainted.
-    onReadPatched: (chatId, lastFinishedAt, lastSeenAt, autoArchivePostponedAt) => {
-      if (chatController.patchChatReadState(chatId, lastFinishedAt, lastSeenAt, autoArchivePostponedAt) !== true) return false;
+    onReadPatched: (chatId, lastFinishedAt, lastSeenAt, autoArchivePostponedAt, lastPromptAt) => {
+      if (chatController.patchChatReadState(chatId, lastFinishedAt, lastSeenAt, autoArchivePostponedAt, lastPromptAt) !== true) return false;
       scheduleChatListStateRefresh([chatId]);
       if (chatId === chatRuntime.activeChatId) markChatSeenIfUnread(chatId);
       return true;

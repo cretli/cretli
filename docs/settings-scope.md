@@ -27,8 +27,6 @@ stale default). Cascade: **none** unless the row says otherwise (D4).
 | External Chrome endpoint, default mode, limits (App → Browser) | Global | `settings.json` / env | n/a | n/a | none |
 | Workspace Watcher policy (Settings → Workspace Watcher) | Folder | watcher store | workspace folder | `getWatcherWorkspaceFolder` | none |
 | Workspace tab: registry list and cards (Settings → Workspace) | Per item | workspace registry | registry workspace id | each card is one workspace | none |
-| Workspace tab: Additional Cursor sources (Settings → Workspace) | Global | `settings.json` | n/a | n/a | none |
-| Workspace tab: active workspace info (Settings → Workspace) | Workspace | registry entry | registry file path or `cretli:ws:<uuid>` | tab's view context | none |
 | Chat defaults, rules and agents, archive, titles, uploads, recovery (Settings → Chat) | Global | `settings.json` | n/a | n/a | none |
 | Usage (Settings → Usage) | Global | `settings.json` / usage ledger | n/a | n/a | none |
 | Connection: LAN, certificates, network (Settings → Connection) | Global | `settings.json` / `data/` certificates | n/a | n/a | none |
@@ -49,6 +47,9 @@ stale default). Cascade: **none** unless the row says otherwise (D4).
 | Account (password, login, sessions) | Global | auth store behind `/api/login`, `/api/auth-status` | n/a | n/a | none |
 | Interface, voice, notifications, terminal, appearance | Global (per device for local UI prefs) | `settings.json` / `localStorage` | n/a | n/a | none |
 | Sidebar layout | Global | `sidebar-layout.json` | n/a | n/a | none |
+| Projects | Global | `data/projects.json` (`lib/projects/store.js`, see `docs/projects.md`) | project id; each project lists its own `workspaceFolders` | none: the Projects panel edits one global registry; MCP `project_list` / `project_show` filter by the calling chat's folder | none |
+| Server audit: `serverAudit.fromAddresses`, audit key, package state (Projects → Keys → Server audit) | Global | `data/server-audit.json` (`lib/servers/audit-key-store.js`, see `docs/servers.md`); the key pair itself in `~/.ssh/cretli-audit-<instanceId>[-<n>]` | n/a; packages keyed by server identity `hostname:port` | none: one global setting and key per Cretli instance | none |
+| Server snapshots | Global | `data/server-snapshots/` (`<hostId>/<ISO>.json`, 60 per host, `lib/servers/snapshot-store.js`) | registry host id | none: the host card reads its own host id | none |
 
 ## Decisions
 

@@ -61,6 +61,17 @@ export interface SubscriptionPayment {
   confirmedAt: string;
 }
 
+/**
+ * One benefit bundled with a plan, e.g. a monthly API credit grant
+ * (`credit` per billing cycle, optionally landing in a ledger wallet
+ * `accountId`) or a plain perk with only a label.
+ */
+export interface SubscriptionInclude {
+  label: string;
+  credit: SubscriptionMoney | null;
+  accountId: string | null;
+}
+
 export interface Subscription {
   id: string;
   label: string | null;
@@ -72,6 +83,7 @@ export interface Subscription {
   cycle: SubscriptionCycle;
   endsAt: string | null;
   limit: SubscriptionLimit | null;
+  includes?: SubscriptionInclude[];
   source: string | null;
   attachmentRef: string | null;
   state: string;
@@ -115,6 +127,7 @@ export interface SubscriptionInput {
   anchorDate?: unknown;
   endsAt?: unknown;
   limit?: unknown;
+  includes?: unknown;
   source?: unknown;
   attachmentRef?: unknown;
   payments?: unknown;
@@ -219,6 +232,17 @@ function firstOccurrenceIndexOnOrAfter(anchor: string, interval: SubscriptionInt
   return n;
 }
 
+/**
+ * Start (payment date) of the billing cycle that contains `day`, or null
+ * before the first payment.
+ */
+export function currentCycleStart(anchor: string, interval: SubscriptionInterval, day: string): string | null {
+  if (!parseDay(anchor) || !parseDay(day) || day < anchor) return null;
+  const n = firstOccurrenceIndexOnOrAfter(anchor, interval, day);
+  const occurrence = cycleOccurrence(anchor, interval, n);
+  return occurrence === day ? occurrence : cycleOccurrence(anchor, interval, n - 1);
+}
+
 /** Whether `day` is exactly one of the cycle's payment dates. */
 export function isCycleDate(anchor: string, interval: SubscriptionInterval, day: string): boolean {
   if (!parseDay(day) || formatDay(parseDay(anchor) as CalendarDay) > day) return false;
@@ -311,7 +335,23 @@ function manualLimit(rawInput: unknown): SubscriptionLimit | null {
   };
 }
 
-type SubscriptionFields = Pick<Subscription, 'label' | 'provider' | 'plan' | 'billingAccountId' | 'harness' | 'price' | 'cycle' | 'endsAt' | 'limit' | 'source' | 'attachmentRef'>;
+const INCLUDES_MAX = 12;
+
+/** Validates the bundled benefits list; `null`/absent means none. */
+function includesList(raw: unknown): SubscriptionInclude[] {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > INCLUDES_MAX) throw new LedgerError('includes_invalid');
+  return raw.map((item) => {
+    const row = (item || {}) as { label?: unknown; credit?: unknown; accountId?: unknown; account_id?: unknown };
+    return {
+      label: text(row.label, { required: true, field: 'includes_label' }) as string,
+      credit: row.credit === undefined || row.credit === null ? null : money(row.credit, 'includes_credit'),
+      accountId: text(row.accountId ?? row.account_id, { field: 'includes_account_id' }),
+    };
+  });
+}
+
+type SubscriptionFields = Pick<Subscription, 'label' | 'provider' | 'plan' | 'billingAccountId' | 'harness' | 'price' | 'cycle' | 'endsAt' | 'limit' | 'includes' | 'source' | 'attachmentRef'>;
 
 function buildFields(input: SubscriptionInput, existing: Subscription | null = null): SubscriptionFields {
   const merged: SubscriptionInput = { ...(existing || {}), ...input };
@@ -330,6 +370,7 @@ function buildFields(input: SubscriptionInput, existing: Subscription | null = n
     cycle: { interval: interval as SubscriptionInterval, anchorDate: anchorDate as string },
     endsAt: day(merged.endsAt, 'ends_at'),
     limit: manualLimit(merged.limit),
+    includes: includesList(merged.includes),
     source: text(merged.source, { required: true, field: 'source' }),
     attachmentRef: text(merged.attachmentRef, { field: 'attachment_ref' }),
   };

@@ -109,6 +109,8 @@ const findingsReport = '```findings-json\n' + JSON.stringify({ findings: [
   { id: 'F1', priority: 'P1', summary: 'First' },
   { id: 'F2', priority: 'P2', summary: 'Second' },
   { id: 'F3', priority: 'P2', summary: 'Third' },
+  { id: 'F4', priority: 'P1', status: 'FIXED', summary: 'Closed earlier' },
+  { id: 'F5', priority: 'P1', status: 'OUT_OF_SCOPE', summary: 'Elsewhere' },
 ] }) + '\n```\nTASK: review\nVERDICT: FAIL';
 const summaryJob = makeJob('completed', { patch: {
   report: findingsReport,

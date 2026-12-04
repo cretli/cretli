@@ -220,26 +220,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-.chat-context-series-ranges {
-  display: flex;
-  gap: var(--cr-space-1);
-  margin: var(--cr-space-1) 0;
-}
-
-.chat-context-series-range {
-  padding: 0.1rem var(--cr-space-2);
-  background: transparent;
-  color: var(--cr-text-muted);
-  border: 1px solid var(--cr-border-strong);
-  border-radius: var(--cr-radius-sm);
-  font-size: var(--cr-font-size-legacy-075);
-  cursor: pointer;
-
-  &[aria-pressed='true'] {
-    color: var(--cr-text);
-    border-color: var(--cr-accent);
-  }
-}
+.chat-context-series-ranges { display: inline-block; margin: var(--cr-space-1) 0; max-width: 100%; }
 
 .chat-context-series-wrap {
   position: relative;

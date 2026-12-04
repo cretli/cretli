@@ -139,6 +139,7 @@ function makePanel() {
       }
     },
     document: {
+      dispatchEvent() {},
       getElementById: (id) => {
         if (id === 'todo-panel') return { classList: { contains: () => true } };
         if (id === 'header-workspace-trigger') return { dataset: { workspaceFile: '', workspaceFolder: folder } };
@@ -205,6 +206,8 @@ function makePanel() {
     createListSkeleton: () => ({}),
     createEmptyState: () => ({}),
     createSpan: () => ({ append() {}, setAttribute() {} }),
+    resetTodoDecorCache: () => {},
+    paintTodoDaySeparators: () => {},
     refreshWatcherPanel: async () => {},
     t: (key) => key,
     list, hint, status,

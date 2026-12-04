@@ -80,12 +80,14 @@ test('queued runner: integration mode and failures never touch the cache; result
   assert.equal(first.dataDir, '/tmp/not-removed');
   assert.match(first.output, /==> a\nout a/);
   assert.deepEqual(first.results.map((r) => [r.id, r.ok]), [['a', true], ['c', false]]);
+  // A pool failure gets exactly one isolated retry; the row keeps its first-run ok.
+  assert.deepEqual(first.results.map((r) => [r.id, r.retried === true, r.retryOk === true]), [['a', false, false], ['c', true, false]]);
   calls.length = 0;
   await runner({ ids: ['a', 'c'], projectRoot: root });
-  assert.deepEqual(calls, ['c'], 'the passing test is cached, the failing one re-runs');
+  assert.deepEqual(calls, ['c', 'c'], 'the passing test is cached, the failing one re-runs (plus its one retry)');
   calls.length = 0;
   await runner({ ids: ['a', 'c'], projectRoot: root, mode: 'integration' });
-  assert.deepEqual(calls.sort(), ['a', 'c'], 'integration runs everything fresh');
+  assert.deepEqual(calls.sort(), ['a', 'c', 'c'], 'integration runs everything fresh');
   queue.close();
 });
 

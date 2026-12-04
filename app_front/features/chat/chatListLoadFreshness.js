@@ -28,6 +28,7 @@ export const CHAT_LIST_FULL_INDEX_FRESH_MS = 30_000;
  * @property {string} preferChatId
  * @property {string} pinnedTo
  * @property {string} archiveWorkspace
+ * @property {string} [archiveWorkspaceFolder]
  * @property {boolean} skipCache
  */
 
@@ -41,11 +42,13 @@ export const CHAT_LIST_FULL_INDEX_FRESH_MS = 30_000;
  */
 
 /**
- * @param {object} [query]
+ * @param {Partial<ChatListLoadQueryNormalized>} [query]
  * @returns {ChatListLoadQueryNormalized}
  */
 export function normalizeChatListLoadQuery(query = {}) {
+  const folder = normalizeChatWorkspaceScopeForListLoad(query.archiveWorkspaceFolder);
   return {
+    ...(folder ? { archiveWorkspaceFolder: folder } : {}),
     skipAutoSelect: query.skipAutoSelect === true,
     skipIfInFlight: query.skipIfInFlight === true,
     forceRefresh: query.forceRefresh === true,
@@ -78,6 +81,8 @@ export function buildChatListLoadScopeKey(normalized) {
   if (normalized.pinnedTo) return `pinned:${normalized.pinnedTo}`;
   if (normalized.includeArchived) {
     const workspaceKey = normalizeChatWorkspaceScopeForListLoad(normalized.archiveWorkspace);
+    const folder = normalizeChatWorkspaceScopeForListLoad(normalized.archiveWorkspaceFolder);
+    if (folder) return `full:${workspaceKey}\n${folder}`;
     if (workspaceKey) return `full:${workspaceKey}`;
     return 'full';
   }

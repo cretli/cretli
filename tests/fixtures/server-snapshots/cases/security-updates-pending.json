@@ -1,0 +1,32 @@
+{
+  "description": "Security updates pending for more than 7 days → high",
+  "history": [
+    {
+      "at": "2026-11-10T00:00:00.000Z",
+      "ops": [
+        {
+          "op": "set",
+          "path": "updates.security",
+          "value": 2
+        }
+      ]
+    }
+  ],
+  "previous": [
+    {
+      "op": "set",
+      "path": "updates.security",
+      "value": 2
+    }
+  ],
+  "current": [
+    {
+      "op": "set",
+      "path": "updates.security",
+      "value": 2
+    }
+  ],
+  "fires": [
+    "security-updates-pending"
+  ]
+}

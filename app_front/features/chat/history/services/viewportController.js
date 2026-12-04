@@ -11,6 +11,10 @@ export function createViewportController(rv) {
   const state = { following: true, readingAnchor: null, lastProgrammaticTop: mount.scrollTop };
   let lastObservedTop = mount.scrollTop;
   let disposed = false;
+  // A scroll event that no observe() has consumed yet; only then does a snapshot need fresh geometry.
+  let scrollUnobserved = false;
+  const markScroll = () => { scrollUnobserved = true; };
+  mount.addEventListener('scroll', markScroll, { passive: true });
   const listeners = [];
 
   const visible = () => !disposed && !rv.viewDestroyed && mount.clientHeight > 0;
@@ -60,6 +64,7 @@ export function createViewportController(rv) {
   }
   function observe(captureReading = true) {
     if (!visible() || rv.suppressScrollStickUpdate) return;
+    scrollUnobserved = false;
     const top = mount.scrollTop;
     const moved = Math.abs(top - lastObservedTop) >= GEOMETRY_EPSILON_PX;
     if (state.following || moved) state.following = nextStickToBottom({
@@ -85,7 +90,10 @@ export function createViewportController(rv) {
     } else restoreAnchor();
   }
   const snapshot = () => {
-    if (visible()) observe();
+    // Scroll events, resize and child observers keep the state current. Reading geometry here
+    // only matters for a scroll not observed yet; otherwise it would force a full layout of a
+    // pane that is about to be hidden (chat switch).
+    if (scrollUnobserved && visible()) observe();
     // Chat snapshots outlive mounted panes; never retain detached cards through them.
     const readingAnchor = state.readingAnchor ? {
       scrollTop: state.readingAnchor.scrollTop,
@@ -133,6 +141,7 @@ export function createViewportController(rv) {
     dispose() {
       disposed = true;
       for (const type of listeners) mount.removeEventListener(type, intent);
+      mount.removeEventListener('scroll', markScroll);
       state.readingAnchor = null;
       rv.viewportReplaySnapshot = null;
       rv.pendingViewportAnchor = null;

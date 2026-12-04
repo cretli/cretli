@@ -1,0 +1,14 @@
+{
+  "description": "No active firewall → medium",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "firewall.nftables.active",
+      "value": false
+    }
+  ],
+  "fires": [
+    "firewall-inactive"
+  ]
+}

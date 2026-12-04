@@ -7,7 +7,7 @@ import { createChromeAccessRegistry } from '../lib/browser/chrome-access.js';
 import { createNavigationConsentRegistry } from '../lib/browser/navigation-consent.js';
 import { registerBrowserRoutes } from '../lib/browser/routes.js';
 import { addChatAsync } from '../lib/persist/chats-persist.js';
-import { createSession, getSessionIdFromRequest, requireAuth, setPassword, getCsrfTokenForSessionToken } from '../lib/auth.js';
+import { createSession, getSessionIdFromRequest, requireAuth, setPassword, getCsrfTokenForSessionToken, getHumanIdentity } from '../lib/auth.js';
 
 setPassword('browser-access-test');
 const human = createSession();
@@ -75,4 +75,68 @@ test('duplicate requests share one card, and silence or a changed run never gran
   current = false;
   assert.deepEqual(registry.list(), []);
   assert.equal((await third).decision, 'timeout');
+});
+
+test('human can approve a chat session through REST; the grant stays scoped and is revoked explicitly', async () => {
+  const waiting = access.request('session-run', chat.id, () => true, 'chat-workspace-scope');
+  const prompt = access.list().find((row) => row.chatId === chat.id);
+  for (const token of [preview, agent]) {
+    assert.equal((await request(`/api/browser/access/${prompt.id}`, token, { chatId: chat.id, decision: 'session' })).status, 403);
+  }
+  assert.equal((await request(`/api/browser/access/${prompt.id}`, human, { chatId: chat.id, decision: 'session' })).status, 200);
+  assert.equal((await waiting).decision, 'allow');
+  assert.equal(access.get('another-run', 'chat-workspace-scope').ownerSessionId, human.split('.')[0]);
+  assert.equal(access.get('another-run', 'other-chat-workspace'), null);
+  access.revoke('another-run', 'chat-workspace-scope');
+  assert.equal(access.get('another-run', 'chat-workspace-scope'), null);
+});
+
+test('grant management REST is human-only, scope/duration are validated, persistence fails closed', async () => {
+  const waiting = access.request('rest-scope', chat.id, () => true, { chat: 'rc', workspace: 'rw' }, { actor: 'chat', actorId: chat.id });
+  const prompt = (await request('/api/browser/requests')).body.prompts.find((row) => row.id && row.scopes?.includes('workspace'));
+  assert.deepEqual(prompt.scopes, ['run', 'chat', 'workspace']);
+  assert.equal(prompt.persistentAvailable, false);
+  const answer = (token, body) => request(`/api/browser/access/${prompt.id}`, token, { chatId: chat.id, ...body });
+  assert.equal((await answer(human, { decision: 'grant', scope: 'tree', duration: 'h1' })).status, 400);
+  assert.equal((await answer(human, { decision: 'grant', scope: 'workspace', duration: 'until-revoked' })).body.code, 'persistent-identity-unavailable');
+  assert.equal((await answer(agent, { decision: 'grant', scope: 'workspace', duration: 'h1' })).status, 403);
+  assert.equal((await answer(human, { decision: 'grant', scope: 'workspace', duration: 'h1' })).status, 200);
+  assert.equal((await waiting).decision, 'allow');
+  for (const token of [preview, agent]) {
+    assert.equal((await request('/api/browser/access/grants', token)).status, 403);
+    assert.equal((await request('/api/browser/access/revoke-all', token, { x: 1 })).status, 403);
+    assert.equal((await request('/api/browser/access/kill', token, { killed: true })).status, 403);
+  }
+  const listing = (await request('/api/browser/access/grants')).body;
+  // Run approvals from earlier steps are listed too; the workspace grant is the one under test.
+  const workspaceGrants = listing.grants.filter((grant) => grant.scope === 'workspace');
+  assert.equal(workspaceGrants.length, 1);
+  assert.ok(!JSON.stringify(listing).includes('ownerSessionId'));
+  const revoke = await fetch(`${base}/api/browser/access/grants/${workspaceGrants[0].id}`, { method: 'DELETE',
+    headers: { cookie: `cr_session=${encodeURIComponent(human)}`, 'x-cretli-csrf': getCsrfTokenForSessionToken(human) } });
+  assert.equal(revoke.status, 200);
+  assert.equal((await request('/api/browser/access/grants')).body.grants.filter((grant) => grant.scope === 'workspace').length, 0);
+  // The kill switch is checked on its own and wipes whatever grants exist.
+  assert.equal((await request('/api/browser/access/kill', human, { killed: 'yes' })).status, 400);
+  assert.equal((await request('/api/browser/access/kill', human, { killed: true })).body.killed, true);
+  assert.equal((await request('/api/browser/access/grants')).body.killed, true);
+  await request('/api/browser/access/kill', human, { killed: false });
+});
+
+test('host auth supplies a stable human identity only for human logins, so persistent grants work through the real path', async () => {
+  const id = (token) => getHumanIdentity(token.split('.')[0]);
+  const other = createSession();
+  assert.match(id(human), /^[0-9a-f]{32}$/);
+  assert.equal(id(human), id(other), 'same owner across logins');
+  for (const token of [preview, agent]) assert.equal(id(token), '');
+  assert.equal(getHumanIdentity(''), '');
+  assert.equal(getHumanIdentity('unknown-session'), '');
+  const registry = createChromeAccessRegistry({ onChange: () => {}, humanIdentity: getHumanIdentity });
+  const waiting = registry.request('persist', chat.id, () => true, { workspace: 'ws-persist' });
+  const [prompt] = registry.list();
+  assert.equal(prompt.persistentAvailable, true);
+  assert.equal(registry.resolve(prompt.id, 'grant', chat.id, preview.split('.')[0], { scope: 'workspace', duration: 'until-revoked' }).code, 'persistent-identity-unavailable');
+  assert.equal(registry.resolve(prompt.id, 'grant', chat.id, human.split('.')[0], { scope: 'workspace', duration: 'until-revoked' }).ok, true);
+  await waiting;
+  assert.equal(registry.get('x', { workspace: 'ws-persist' }).identity, id(human));
 });

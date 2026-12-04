@@ -5,6 +5,7 @@ import '../../../../components/ui/cr-bar-button.js';
 import { t } from '../../../../i18n/index.js';
 import { preloadMarkdown, renderMarkdownHtml } from '../../../../lib/render-markdown.js';
 import { bindWorkspaceFileLinks } from './workspaceFileLinks.js';
+import { openSdkImageLightbox } from './inlineImages.js';
 
 /** A chat-scoped preview never changes the global Files panel workspace. */
 /** @param {string} chatId @param {string} path */
@@ -14,13 +15,18 @@ export async function openWorkspaceFilePreview(chatId, path) {
   dialog.heading = path;
   dialog.closable = true;
   dialog.closeLabel = t('common.close');
-  dialog.style.setProperty('--cr-dialog-max-width', '64rem');
+  dialog.style.setProperty('--cr-dialog-max-width', '74rem');
   const content = document.createElement('div');
   content.className = 'files-preview-markdown';
-  Object.assign(content.style, { maxHeight: '70dvh', overflow: 'auto', overflowWrap: 'anywhere' });
+  Object.assign(content.style, { maxHeight: '75dvh', overflow: 'auto', overflowWrap: 'anywhere' });
   content.textContent = t('files.loading');
   dialog.append(content);
-  dialog.addEventListener('cr-dialog-close', () => dialog.remove());
+  /** @type {any} */
+  let previewEl = null;
+  dialog.addEventListener('cr-dialog-close', () => {
+    if (previewEl && typeof previewEl.stopMedia === 'function') previewEl.stopMedia();
+    dialog.remove();
+  });
   document.body.append(dialog);
   dialog.show();
   await loadPreview();
@@ -48,6 +54,20 @@ export async function openWorkspaceFilePreview(chatId, path) {
       }
       if (!response.ok || !data.ok) throw new Error(data.error || t('files.readError'));
       dialog.heading = data.path;
+      if (data.mediaType) {
+        const mediaQuery = new URLSearchParams({ path });
+        if (allowOutsideWorkspace) mediaQuery.set('allowOutsideWorkspace', '1');
+        const mediaUrl = `/api/chats/${encodeURIComponent(chatId)}/files/media?${mediaQuery}`;
+        mediaQuery.set('download', '1');
+        const downloadUrl = `/api/chats/${encodeURIComponent(chatId)}/files/media?${mediaQuery}`;
+        await mountRichPreview({
+          filePath: data.path,
+          mediaType: data.mediaType,
+          mediaUrl,
+          downloadUrl,
+        });
+        return;
+      }
       if (/\.(?:md|markdown)$/i.test(data.path)) {
         await preloadMarkdown();
         if (!dialog.isConnected) return;
@@ -61,6 +81,11 @@ export async function openWorkspaceFilePreview(chatId, path) {
           if (href && !/^(?:[a-z][a-z\d+.-]*:|\/|[?#])/i.test(href)) link.setAttribute('href', directory + href);
         }
         bindWorkspaceFileLinks(content, chatId);
+      } else if (typeof customElements !== 'undefined') {
+        await mountRichPreview({
+          filePath: data.path,
+          content: data.content,
+        });
       } else {
         const pre = document.createElement('pre');
         pre.textContent = data.content;
@@ -69,5 +94,19 @@ export async function openWorkspaceFilePreview(chatId, path) {
     } catch (error) {
       if (dialog.isConnected) content.textContent = error.message || t('files.readError');
     }
+  }
+
+  async function mountRichPreview(props) {
+    if (typeof customElements !== 'undefined') {
+      await import('../../../../lib/filePreview/cr-file-preview.js');
+    }
+    if (!dialog.isConnected) return;
+    content.className = 'cr-file-preview-dialog-body';
+    Object.assign(content.style, { maxHeight: '', overflow: '', overflowWrap: '' });
+    const el = /** @type {any} */ (document.createElement('cr-file-preview'));
+    Object.assign(el, props);
+    if (typeof openSdkImageLightbox === 'function') el.onOpenImage = openSdkImageLightbox;
+    previewEl = el;
+    content.replaceChildren(el);
   }
 }

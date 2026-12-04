@@ -6,7 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
-import { createAutoBackup, lastSqliteBackupAt, pruneAutoBackups } from '../lib/backup/auto-backup.js';
+import { createAutoBackup, lastSqliteBackupAt, pruneAutoBackups, startAutoBackupService, getAutoBackupStatus, requestAutoBackup } from '../lib/backup/auto-backup.js';
 import { guardJsonShrink } from '../lib/backup/shrink-guard.js';
 import { ISOLATED_DATA_DIR } from './helpers/isolated-data-dir.js';
 
@@ -124,4 +124,39 @@ test('the last SQLite backup time is read back from the manifests after a restar
     await createAutoBackup({ dataDir, includeSqlite: true, now: at });
     assert.equal(lastSqliteBackupAt(dataDir), at.getTime());
   } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('a missing or failed SQLite copy never advances the last complete database backup time', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-backup-sqlite-incomplete-'));
+  try {
+    const db = new DatabaseSync(path.join(dataDir, 'recovery.sqlite'));
+    db.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY)'); db.close();
+    const at = new Date(Date.now() - 3600_000);
+    const first = await createAutoBackup({ dataDir, includeSqlite: true, now: at });
+    fs.writeFileSync(path.join(dataDir, 'delegations.sqlite'), 'invalid sqlite');
+    await createAutoBackup({ dataDir, includeSqlite: true });
+    assert.equal(lastSqliteBackupAt(dataDir), at.getTime(), 'a partial snapshot does not advance the date');
+    fs.rmSync(path.join(first.path, 'recovery.sqlite'));
+    assert.equal(lastSqliteBackupAt(dataDir), 0, 'a pruned payload does not count');
+  } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
+});
+
+test('the manual action shares the hourly job and exposes its running state', async () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'auto-backup-service-'));
+  let scheduled;
+  const service = startAutoBackupService({
+    dataDir, setTimeoutFn: () => ({ unref() {} }),
+    setIntervalFn: (fn) => { scheduled = fn; return { unref() {} }; },
+  });
+  try {
+    assert.equal(getAutoBackupStatus().available, true);
+    assert.equal(requestAutoBackup(), true);
+    assert.equal(getAutoBackupStatus().running, true);
+    await scheduled();
+    for (let n = 0; getAutoBackupStatus().running && n < 100; n += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(getAutoBackupStatus().running, false);
+    assert.ok(getAutoBackupStatus().lastSuccessAt);
+    assert.equal(fs.readdirSync(path.join(dataDir, 'backups/auto')).length, 1);
+  } finally { service.stop(); fs.rmSync(dataDir, { recursive: true, force: true }); }
+  assert.equal(requestAutoBackup(), false);
 });

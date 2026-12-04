@@ -153,14 +153,93 @@ state, optional harness for limits, optional manual limit note.
   `deepseek` estimate in `usage-rates.js` is a flagged estimate and OpenRouter
   prices are not a substitute. Rates stay unknown until such a source is cited.
 
+## Summary view
+
+`GET /api/credit-ledger/summary` (MCP `billing_summary`, the top of
+Settings → Usage → Billing) answers "what do we pay, what do we have left":
+
+- **Subscriptions:** every active or past-due subscription with its price,
+  next planned payment and bundled benefits (`includes`: `{ label, credit?,
+  accountId? }`, e.g. a monthly API credit). Totals are per currency, monthly and
+  yearly kept apart, plus the included credit per billing cycle.
+- **Wallets:** every ledger account with its balance (latest snapshot, else the
+  booked posted credit) and the posted grants/top-ups with an `expiresAt` in the
+  future. A snapshot with series `grant:<transaction id>` records one grant's own
+  remaining balance (providers such as OpenAI list it per grant) and is used as
+  is (`remainingSource: reading`); such snapshots are not wallet balances and are
+  skipped by forecasts and alerts. For grants without a reading the rest of the
+  balance is an **estimate**: the credit that expires first is assumed to be
+  consumed first. The spending order differs per provider (OpenAI spent an older
+  grant first), so record per-grant readings where the provider shows them.
+  `expiringSoon` sums the remainder expiring within 30 days.
+- **Plan limits:** each subscription row carries `planWindows`, the stored quota
+  windows of the harness it powers (`harness`: `claude`, `codex`, `antigravity`):
+  `rateLimitType`, `remainingPercent`, `resetsAt`, `stale`. Expired windows are
+  left out. The data is the same as Settings → Usage → Limits, so money, credit
+  and quota read as one "packages" view.
+- **Admin API cost since the reading:** with an Admin API key and a linked
+  wallet (Billing → "Admin API costs"; `ANTHROPIC_ADMIN_KEY` /
+  `OPENAI_ADMIN_KEY` also work), Cretli fetches the organisation cost since the
+  latest balance reading hourly (`/v1/organizations/cost_report`,
+  `/v1/organization/costs`) into `usage/provider-costs.json`. Both APIs only
+  report whole UTC days: later days count in full, and the reading day's cost is
+  pro-rated by the time after the reading (marked `approximate`, shown with
+  `~`). The wallet then shows `projectedBalance` = reading − cost. A newer reading than the fetched cost window shows `stale_reading`
+  until the next fetch. The key is stored in settings and never returned by the
+  API; links are machine-local (`billingCostLinks`).
+- **Billing pages:** provider pages for manual checks (plan usage, invoices,
+  API credit, grants, cost) are kept in one map,
+  `app_front/features/settings/harnessBillingLinks.js`. They are shown on each
+  harness Keys tab and under each subscription row with a `harness`.
+- Amounts are never converted between currencies.
+
+## Grant expiry alerts
+
+Every 5 minutes the usage maintenance loop checks the summary. When a grant has
+7 days or 2 days left and at least 5% of it is still remaining (reading or
+estimate), Cretli publishes one warning notification and a push per grant and
+stage (`grant-expiry:<transaction id>:<stage>d`). The sent stages are kept in
+`usage/grant-expiry-alert-state.json`. A failed publish is retried on the next
+tick.
+
+## Plan credit reminders
+
+A subscription `includes` entry with a `credit` and an `accountId` says the plan
+puts that credit into a ledger wallet every cycle. Every 5 minutes the usage
+maintenance loop checks the current cycle of each active plan: when no posted
+grant or top-up was booked on that wallet from 3 days before the renewal on,
+and the renewal was at least 3 days ago, Cretli sends one warning notification
+and push per subscription, credit and cycle (`included-credit:<sub>:<index>:<cycle start>`;
+state in `usage/included-credit-reminder-state.json`). Amounts are not compared,
+because providers book the credit in the wallet currency.
+
+The Google Developer Program credit bundled with Google AI Pro/Ultra must be
+applied to a billing account by hand on the Developer Program benefits page;
+for plans with `harness: antigravity` (or provider `google`) the reminder says
+so and names that page. For other providers it asks to record the grant.
+
+## Payment and key reminders
+
+- **Unconfirmed renewal:** when a renewal of an active plan is still not
+  confirmed (`subscription_payment`) 3 days after its due date, or a plan is
+  marked `past_due`, Cretli sends one warning per subscription and due date. A
+  failed provider charge shows up this way. Due dates before the first run of
+  the check are skipped (`activeFrom` in
+  `usage/subscription-payment-reminder-state.json`).
+- **Admin key expiry:** providers do not return an admin key's expiry through
+  the API, so the Admin API costs dialog takes it as an optional date
+  (`billingCostKeyExpiry`, machine-local). Cretli warns 14 days, 3 days and on
+  the day. Saving a new key without a date clears the old one.
+
 ## Interfaces
 
 - HTTP (owner only; widget/MCP callers get `403` on forecast/links):
-  `GET /api/credit-ledger`, `.../forecast`, `.../harness-links`,
+  `GET /api/credit-ledger`, `.../forecast`, `.../summary`, `.../harness-links`,
+  `GET|PUT .../provider-costs` (Admin API key and wallet link per provider),
   `.../deepseek-balance`, `POST .../deepseek-balance/refresh`, and
   `POST|PUT|DELETE` for accounts, transactions and snapshots; `.../subscriptions`
   (GET, POST, PUT `/:id`, POST `/:id/state`, POST `/:id/payments`).
-- MCP: `billing_list`, `billing_show`, `billing_forecast` (read, allowed in plan/review),
+- MCP: `billing_list`, `billing_show`, `billing_forecast`, `billing_summary` (read, allowed in plan/review),
   `billing_create`, `billing_update` (also `kind=subscription`/`subscription_payment`; mutating; denied in plan mode and for
   delegation children).
 

@@ -1,3 +1,4 @@
+import { getMobileBridge } from '../../core/mobileBridge.js';
 /**
  * In-app vibration and sound signals for the OPEN app.
  *
@@ -948,6 +949,7 @@ export async function refreshInAppSignalDeviceSettings(store) {
  * @param {{ eventType?: unknown, eventId?: unknown, chatId?: string, notificationScope?: 'chat' | 'subchat', foreground?: boolean, source?: string }} input
  */
 export function noteLiveInAppSignal(input = {}) {
+  if (getMobileBridge()) return { emit: false, vibrate: false, sound: false, reason: 'native-android' };
   if (!defaultController) return { emit: false, vibrate: false, sound: false, reason: 'not-initialized' };
   try {
     const payload = { ...input };
@@ -966,6 +968,7 @@ export function noteLiveInAppSignal(input = {}) {
  * @returns {{ emit: boolean, sound: boolean, reason: string, ids: string[] }}
  */
 export function noteNotificationCenterSignal(input = {}) {
+  if (getMobileBridge()) return { emit: false, sound: false, reason: 'native-android', ids: [] };
   if (!defaultController) return { emit: false, sound: false, reason: 'not-initialized', ids: [] };
   try {
     return defaultController.handleNotificationItems(input);

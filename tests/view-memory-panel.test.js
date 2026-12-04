@@ -132,6 +132,8 @@ function makeTodoPanelHarness() {
       getElementById: (id) => byId[id] || null,
       createElement: (tag) => makeElement(tag),
       querySelector: (selector) => (selector === '#todo-panel .todo-scroll' ? scrollEl : null),
+      // todoListRender announces repainted rows with a `cr-todo-state-changed` event.
+      dispatchEvent: () => true,
     },
     getTodoWorkspaceFolder: () => '/a',
     todoWorkspaceMatches: (candidate, active = '/a') => candidate === active,
@@ -161,6 +163,9 @@ function makeTodoPanelHarness() {
     createListSkeleton: () => ({}),
     createEmptyState: () => ({}),
     createSpan: () => ({ append() {}, setAttribute() {} }),
+    resetTodoDecorCache: () => {},
+    paintTodoDaySeparators: () => {},
+    todoSubtreeProgress: () => null,
     setIfChanged: (el, key, value) => { if (el.dataset[key] !== value) el.dataset[key] = value; },
     setTextIfChanged: (el, text) => { if (el.textContent !== text) el.textContent = text; },
     paintTodoStatusIcon: () => {}, paintTodoReviewBadge: () => {}, paintTodoStageStepper: () => {}, paintTodoRowClose: () => {},

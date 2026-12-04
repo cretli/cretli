@@ -6,10 +6,13 @@ import { workspaceWatcherPresenceRevision } from '../workspaceAutopilotBadge.js'
 import { workspaceWatcherRuntimeRevision } from '../workspaceWatcherToggle.js';
 import { readChatOrder } from '../sidebarChatOrder.js';
 import { readSidebarFavoritesFirstFlag, readSidebarOnlyFavoritesFlag, readSidebarSortMode } from '../sidebarListSort.js';
-import { readSidebarOnlyActiveWorkspaceFlag, readSidebarOnlyLiveChatsFlag } from '../sidebarOnlyActiveFilter.js';
+import { readSidebarHideArchiveFlag, readSidebarOnlyActiveWorkspaceFlag, readSidebarOnlyLiveChatsFlag } from '../sidebarOnlyActiveFilter.js';
+import { readSidebarHideWatcherChatsFlag } from '../sidebarWatcherChat.js';
+import { readSidebarHideDelegationSubchatsFlag, readSidebarHideSubagentsFlag } from '../sidebarHideSubagents.js';
 import { readWorkspaceOrder } from '../sidebarWorkspaceOrder.js';
-import { readPinActiveWorkspaceFlag, normalizePath } from '../state/sidebarPersistence.js';
+import { readViewMode, readHiddenWorkspacesSet, readPinActiveWorkspaceFlag, normalizePath } from '../state/sidebarPersistence.js';
 import { archiveWindowChatIds } from '../sidebarArchiveVirtualizer.js';
+import { localDayKey } from '../sidebarDateSeparators.js';
 
 /**
  * @param {Record<string, any>} ctx shared sidebar closure: deps, state and sibling modules
@@ -28,6 +31,22 @@ export function createSidebarSignature(ctx) {
   const isSearchActive = (...args) => ctx.isSearchActive(...args);
   const activeWorktreeFilterId = (...args) => ctx.activeWorktreeFilterId(...args);
   const archivedCountForWorkspace = (...args) => ctx.archivedCountForWorkspace(...args);
+
+  /**
+   * Day separators of a list: their buckets and positions change the rendered
+   * rows even when the chat order does not (a chat crossing midnight).
+   *
+   * @param {any} workspace
+   * @param {any[]} items
+   * @param {any[]} live
+   * @returns {string}
+   */
+  function dateSeparatorSignature(workspace, items, live) {
+    if (typeof ctx.planWorkspaceDateSeparators !== 'function') return '';
+    const plan = ctx.planWorkspaceDateSeparators(workspace, items, live);
+    if (!plan.size) return '';
+    return localDayKey(Date.now()) + '>' + [...plan].map(([index, bucket]) => index + '=' + bucket).join(',');
+  }
 
   /**
    * The chat ids the list currently renders (per-workspace cap + open archive
@@ -192,6 +211,7 @@ export function createSidebarSignature(ctx) {
       archiveMembershipSig,
       rows,
       groups,
+      serializeList ? dateSeparatorSignature(workspace, capped.items, live) : '',
     ].join('#');
   }
 
@@ -216,8 +236,9 @@ export function createSidebarSignature(ctx) {
       const structureSig = wsList
         .map((workspace) => {
           const sidebarKey = workspace.sidebarKey || workspace.workspaceFile || '';
-          const { live } = workspaceModel(workspace);
+          const { live, grouped } = workspaceModel(workspace);
           return [
+            dateSeparatorSignature(workspace, grouped.items, live),
             sidebarKey,
             workspace.name || '',
             (workspace.color || '') + (workspace.icon || ''),
@@ -239,6 +260,7 @@ export function createSidebarSignature(ctx) {
                     c.forkParentChatId || '',
                     c.todoId ? 'D' : '',
                     c.onWorktree ? 'W' : '',
+                    c.pickPurpose || '',
                     c.widgetPinnedUrl || '',
                   ].join(':'),
               )
@@ -272,16 +294,26 @@ export function createSidebarSignature(ctx) {
         (readPinActiveWorkspaceFlag() ? '1' : '0') +
         '||' +
         '||' +
-        (readSidebarOnlyActiveWorkspaceFlag() ? '1' : '0') +
+        // The workspace picker scope applies to every view (clones share one workspace file).
+        (readSidebarOnlyActiveWorkspaceFlag() ? '1@' + normalizePath(getActiveWorkspaceFolder?.() || '') : '0') +
         '||' +
         (readSidebarOnlyLiveChatsFlag() ? '1' : '0') +
         '||' +
         (readSidebarOnlyFavoritesFlag() ? '1' : '0') +
         '||' +
-        readSidebarSortMode() +
+        (readSidebarHideWatcherChatsFlag() ? '1' : '0') +
+        '||' +
+        (readSidebarHideSubagentsFlag() ? '1' : '0') +
+        (readSidebarHideDelegationSubchatsFlag() ? '1' : '0') +
+        '||' +
+        (readSidebarHideArchiveFlag() ? '1' : '0') +
+        '||' +
+        readSidebarSortMode(readViewMode()) +
         (readSidebarFavoritesFirstFlag() ? '' : '-nofav') +
         '||' +
-        activeWorktreeFilterId();
+        activeWorktreeFilterId() +
+        '||' +
+        [...readHiddenWorkspacesSet()].sort().join('|');
       const watcherSig = String(workspaceWatcherPresenceRevision());
       // The master start gate is server-wide state, not part of the presence
       // frame, so its revision is tracked separately to repaint the header switch.

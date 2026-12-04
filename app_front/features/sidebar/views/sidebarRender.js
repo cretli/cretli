@@ -4,17 +4,19 @@ import { probeSync } from '../../../lib/perfProbe.js';
 import { chatListRows } from '../../../state/index.js';
 import { getCurrentLang, t } from '../../../i18n/index.js';
 import { setRenderedSidebarChatIds, getRenderedSidebarChatIds } from '../sidebarVisibleChats.js';
-import { dropWorkspacesWithoutLiveChats, filterWorkspacesByActiveWorkspace, readSidebarOnlyActiveWorkspaceFlag } from '../sidebarOnlyActiveFilter.js';
+import { dropWorkspacesWithoutLiveChats, filterHiddenWorkspaces, filterWorkspacesByActiveWorkspace, readSidebarOnlyActiveWorkspaceFlag } from '../sidebarOnlyActiveFilter.js';
 import { readWorkspaceOrder } from '../sidebarWorkspaceOrder.js';
 import { sortSidebarWorkspaces } from '../sidebarWorkspaceSort.js';
-import { readPinActiveWorkspaceFlag, readViewMode } from '../state/sidebarPersistence.js';
+import { readHiddenWorkspacesSet, readPinActiveWorkspaceFlag, readViewMode } from '../state/sidebarPersistence.js';
 import { isUiFreezeTraceActive } from '../../../lib/uiFreezeTrace.js';
 import { getUiFreezeCounters } from '../../../lib/uiFreezeCounters.js';
 import { diffSignatureSegments, getUiFreezeMetrics, monoNow } from '../sidebarRenderMetrics.js';
 import { captureSidebarFocusInfo, restoreSidebarFocus } from '../sidebarArchiveSidebarFocus.js';
 import { createSidebarWorkspaceHostElement, hydrateSidebarWorkspaceHosts, requestSidebarWorkspaceUpdate, waitForSidebarLitHostsCommit } from '../sidebarWorkspaceMount.js';
+import { captureSidebarFlipSnapshot, playSidebarFlipAnimation } from '../sidebarRowFlipAnimation.js';
 import { ensureChatListRovingTabindex } from './sidebarBodyKeyboard.js';
 import { planWorkspaceRebuild } from './sidebarRebuildPlan.js';
+import { flattenChatsTree } from '../../../../lib/chat-tree.js';
 
 /**
  * @param {Record<string, any>} ctx shared sidebar closure: deps, state and sibling modules
@@ -49,7 +51,8 @@ export function createSidebarRender(ctx) {
     // a swipe follows an inline transform on this aside. Coalesce a deferred
     // render onto the next animation frame once the gesture releases; otherwise
     // a change that arrived mid-drag would be dropped and the DOM left stale.
-    if (state.workspaceDrag.isDragging() || state.chatDrag.isDragging() || state.swipe.isSwiping()) {
+    if (state.workspaceDrag.isDragging() || state.chatDrag.isDragging() || state.swipe.isSwiping()
+      || state.chatSwipeArchive?.isInteracting?.() === true) {
       updateScheduler.schedule();
       return;
     }
@@ -80,7 +83,11 @@ export function createSidebarRender(ctx) {
    */
 
   function renderPassBody(body) {
+    const prevLiveFilterKey = state.lastLiveFilterKey;
+    const prevViewMode = state.lastFlipViewMode;
+    const currentViewMode = readViewMode();
     state.lastLiveFilterKey = liveFilterKey();
+    state.lastFlipViewMode = currentViewMode;
     const trace = isUiFreezeTraceActive();
     const metrics = trace ? getUiFreezeMetrics() : null;
     const sigParts = trace ? {} : null;
@@ -138,6 +145,7 @@ export function createSidebarRender(ctx) {
       return;
     }
 
+    state.chatNavigationIds = [];
     const wsList = listWorkspaces();
     const activeWorkspaceFile = getActiveWorkspaceFile();
     const activeWorkspaceFolder = getActiveWorkspaceFolder();
@@ -153,6 +161,8 @@ export function createSidebarRender(ctx) {
       body.querySelector('.sidebar-empty')?.remove();
       applyPinnedSection(body, activeChatId);
       ctx.applyOperatorSection?.(body, activeChatId);
+      state.chatNavigationIds = [...body.querySelectorAll('[data-pinned-chat-id]')]
+        .map((row) => row.getAttribute('data-pinned-chat-id')).filter(Boolean);
       wireBodyEvents();
       if (metrics) {
         metrics.recordSidebarRender({ changed: true, changedSegments, sigMs, innerMs: 0, rows: 0, rebuilt: true });
@@ -231,7 +241,11 @@ export function createSidebarRender(ctx) {
       && (chatsByKey.get(workspace.sidebarKey || workspace.workspaceFile || '') || [])
         .some((chat) => chain.has(chat?.id)))
       || (liveFilterOn && workspaceModel(workspace).live.length > 0);
-    const activeFilter = filterWorkspacesByActiveWorkspace(ordered, {
+    const hiddenFilter = filterHiddenWorkspaces(ordered, {
+      hiddenKeys: readHiddenWorkspacesSet(),
+      enabled: !searching && readViewMode() !== 'all',
+    });
+    const activeFilter = filterWorkspacesByActiveWorkspace(hiddenFilter.workspaces, {
       activeWorkspaceFolder,
       searching,
       // The flat view has one virtual workspace that never matches the active folder.
@@ -253,6 +267,16 @@ export function createSidebarRender(ctx) {
       },
     );
 
+    // Use the same scoped, filtered and ordered trees as the sidebar, without
+    // requiring the drawer or its workspace groups to be expanded or mounted.
+    state.chatNavigationIds = [...new Set(visibleWorkspaces.flatMap((workspace) => {
+      const model = workspaceModel(workspace);
+      const key = workspace.sidebarKey || workspace.workspaceFile || '';
+      const archive = (searching || ctx.isArchiveSectionOpen?.(key)) && !workspace.isAllChats
+        ? flattenChatsTree(model.archived) : [];
+      return [...model.tree, ...archive].map((item) => item.chat?.id).filter(Boolean);
+    }))];
+
     if (!visibleWorkspaces.length) {
       renderedWorkspaceNodes.clear();
       state.lastPinnedSectionHtml = '';
@@ -262,7 +286,9 @@ export function createSidebarRender(ctx) {
       // so this branch keeps meaning "the search found nothing".
       const noResults = document.createElement('div');
       noResults.className = 'sidebar-empty';
-      noResults.textContent = t('sidebar.noSearchResults');
+      noResults.textContent = !searching && hiddenFilter.hiddenCount > 0
+        ? t('workspace.allHiddenHint')
+        : t('sidebar.noSearchResults');
       body.replaceChildren(noResults);
       if (metrics) {
         metrics.recordSidebarRender({
@@ -278,6 +304,11 @@ export function createSidebarRender(ctx) {
     }
 
     const innerStart = trace ? monoNow() : 0;
+    const flipEligible = !searching
+      && prevLiveFilterKey === state.lastLiveFilterKey
+      && prevViewMode === currentViewMode
+      && renderedWorkspaceNodes.size > 0;
+    const flipSnapshot = flipEligible ? captureSidebarFlipSnapshot(body) : null;
     reconcileWorkspaceNodes(body, visibleWorkspaces, {
       activeWorkspaceFile,
       activeWorkspaceFolder,
@@ -285,6 +316,7 @@ export function createSidebarRender(ctx) {
       structureByKey,
       chatsByKey,
     });
+    if (flipSnapshot) scheduleSidebarFlipPlay(body, flipSnapshot, scrollTop);
     applyPinnedSection(body, activeChatId);
     ctx.applyOperatorSection?.(body, activeChatId);
     applyOnlyActiveHint(body, activeFilter);
@@ -416,6 +448,35 @@ export function createSidebarRender(ctx) {
   }
 
   /**
+   * Play FLIP row animations in the microtask right after Lit commits updated
+   * workspace/row DOM — strictly before the browser paints the frame, avoiding
+   * a 1-frame jump.
+   *
+   * @param {Element} body
+   * @param {import('../sidebarRowFlipAnimation.js').SidebarFlipSnapshot} snapshot
+   * @param {number} scrollTop
+   */
+  function scheduleSidebarFlipPlay(body, snapshot, scrollTop) {
+    state.flipGeneration = (state.flipGeneration || 0) + 1;
+    const gen = state.flipGeneration;
+    void (async () => {
+      const wsWaits = [...body.querySelectorAll('cr-sidebar-workspace')]
+        .map((el) => /** @type {any} */ (el).updateComplete)
+        .filter(Boolean);
+      if (wsWaits.length) await Promise.all(wsWaits);
+      const childWaits = [...body.querySelectorAll('cr-sidebar-chat-row, cr-sidebar-subchat-group, cr-sidebar-archive-group')]
+        .map((el) => /** @type {any} */ (el).updateComplete)
+        .filter(Boolean);
+      if (childWaits.length) await Promise.all(childWaits);
+      if (gen !== state.flipGeneration || body.isConnected === false) return;
+      if (typeof body.scrollTop === 'number' && body.scrollTop !== scrollTop) {
+        body.scrollTop = scrollTop;
+      }
+      playSidebarFlipAnimation(body, snapshot);
+    })();
+  }
+
+  /**
    * Re-focus after Lit commits (unsafeHTML runs in a microtask).
    *
    * @param {Element} body
@@ -423,7 +484,8 @@ export function createSidebarRender(ctx) {
    * @param {number} scrollTop
    */
   function scheduleSidebarFocusAndScrollRestore(body, info, scrollTop) {
-    if (!info && !(typeof scrollTop === 'number' && scrollTop > 0)) return;
+    // Zero is a viewport position too: the archive may auto-reveal the active
+    // row while Lit moves it out of the live list.
     void (async () => {
       await waitForSidebarLitHostsCommit(body);
       if (typeof body.scrollTop === 'number' && body.scrollTop !== scrollTop) {

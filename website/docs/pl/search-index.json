@@ -337,6 +337,10 @@
         "text": "Jak wybierany jest recenzent"
       },
       {
+        "id": "praca-z-jednym-silnikiem",
+        "text": "Praca z jednym silnikiem"
+      },
+      {
         "id": "limity-pod-twoją-kontrolą",
         "text": "Limity pod Twoją kontrolą"
       }

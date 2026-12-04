@@ -11,7 +11,7 @@ process.env.CRETLI_DATA_DIR = dataDir;
 
 await useChatsBackendFromEnv();
 const { addChatAsync, applyAutoTitleAsync, deleteChatAsync, inferChatTitleSource, loadChatsAsync, setChatTitleLockedAsync, updateChatAsync } = await import('../lib/persist/chats-persist.js');
-const { getChatTitleHistory, MAX_TITLE_HISTORY } = await import(
+const { appendChatTitleHistory, getChatTitleHistory, MAX_TITLE_HISTORY, setChatTitleHistorySeq } = await import(
   '../lib/persist/chat-title-history-persist.js'
 );
 const { __clearChatListUpdateClientsForTest, subscribeChatListUpdates } = await import(
@@ -125,6 +125,43 @@ try {
   // unknown chat / empty title
   assert.equal((await applyAutoTitleAsync('nope', 'x')).skipped, 'not_found');
   assert.equal((await applyAutoTitleAsync(fresh.id, '  ')).skipped, 'empty');
+
+  // summary field on auto-title + summary-only entries (including empty title) + setChatTitleHistorySeq skips summary entries
+  const withSum = await addChatAsync('sess-sum', 'Claude chat 77', undefined, undefined, undefined, {});
+  const sumRes = await applyAutoTitleAsync(withSum.id, 'UI: unified analysis', {
+    reason: 'quick_replies',
+    summary: 'Combined quick replies with auto-title updates.',
+  });
+  assert.equal(sumRes.applied, true);
+  let sumHist = getChatTitleHistory(withSum.id);
+  assert.equal(sumHist.length, 1);
+  assert.equal(sumHist[0].summary, 'Combined quick replies with auto-title updates.');
+  assert.equal(sumHist[0].reason, 'quick_replies');
+
+  assert.equal(appendChatTitleHistory(withSum.id, {
+    title: '',
+    source: 'auto',
+    reason: 'quick_replies',
+    kind: 'summary',
+    summary: 'Added unit tests for summary history.',
+    seq: 12,
+  }), true);
+  // duplicate seq for summary-only entry is rejected
+  assert.equal(appendChatTitleHistory(withSum.id, {
+    title: '',
+    source: 'auto',
+    reason: 'quick_replies',
+    kind: 'summary',
+    summary: 'Different wording same seq.',
+    seq: 12,
+  }), false);
+  // setChatTitleHistorySeq skips summary entries and annotates the title entry
+  assert.equal(setChatTitleHistorySeq(withSum.id, 'UI: unified analysis', 9), true);
+  sumHist = getChatTitleHistory(withSum.id);
+  assert.equal(sumHist.length, 2);
+  assert.equal(sumHist[0].seq, 9);
+  assert.equal(sumHist[1].kind, 'summary');
+  assert.equal(sumHist[1].seq, 12);
 
   // history cap
   const capped = await addChatAsync('sess-c', 'Qwen chat 1', undefined, undefined, undefined, {});

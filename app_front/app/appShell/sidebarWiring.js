@@ -26,6 +26,7 @@ import {
 } from '../../features/chat/index.js';
 import { deriveWorkspaceKey } from '../../features/chat/chatMetadataIdbSchema.js';
 import { createSidebarView } from '../../features/sidebar/sidebarView.js';
+import { initSidebarContentMode } from '../../features/sidebar/sidebarContentMode.js';
 import {
   configureSidebarLayoutSync,
   publishSidebarLayout,
@@ -34,6 +35,7 @@ import { t } from '../../i18n/index.js';
 import { wouldCreateChatParentCycle } from '../../../lib/chat-tree.js';
 import { getActiveWorkspaceFileFromHeader, getActiveWorkspaceFolderFromHeader } from './headerLookups.js';
 import { getSharedSpaNavigation } from './spaNavigationBridge.js';
+import { crAlert, crConfirm } from '../../lib/crDialogs.js';
 
 /**
  * @param {{
@@ -99,10 +101,8 @@ export function createSidebarWiring({ getWorkspacesList, switchWorkspace, getSid
     onArchiveSettled: async (chatIds, { parentId } = {}) => {
       const count = Array.isArray(chatIds) ? chatIds.length : 0;
       if (!count) return false;
-      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
-        const message = t('sidebar.archiveSettledConfirm', { count: String(count) });
-        if (!window.confirm(message)) return false;
-      }
+      const message = t('sidebar.archiveSettledConfirm', { count: String(count) });
+      if (!(await crConfirm(message))) return false;
       let result = null;
       try {
         result = await requestArchiveSettledChats(chatIds);
@@ -110,9 +110,7 @@ export function createSidebarWiring({ getWorkspacesList, switchWorkspace, getSid
         result = null;
       }
       if (!result?.ok) {
-        if (typeof window !== 'undefined' && typeof window.alert === 'function') {
-          window.alert(t('sidebar.archiveSettledFailed'));
-        }
+        void crAlert(t('sidebar.archiveSettledFailed'));
         // Returning false keeps the group expanded so the user can retry instead of
         // the sidebar pretending the archive succeeded.
         return false;
@@ -126,10 +124,11 @@ export function createSidebarWiring({ getWorkspacesList, switchWorkspace, getSid
       () => switchWorkspace(workspaceFile, folder),
     ),
     adoptSearchHit: adoptArchiveCatalogChat,
-    requestLoadArchivedChats: (workspaceFile) => loadChatsFromServer({
+    requestLoadArchivedChats: (workspaceFile, workspaceFolder) => loadChatsFromServer({
       includeArchived: true,
       skipAutoSelect: true,
       archiveWorkspace: typeof workspaceFile === 'string' ? workspaceFile : '',
+      archiveWorkspaceFolder: typeof workspaceFolder === 'string' ? workspaceFolder : '',
     }),
     expandWorkspaceChatsForSearch: (workspace, list) => {
       const sidebarKey = workspace.sidebarKey || workspace.workspaceFile || '';
@@ -175,5 +174,5 @@ export function createSidebarWiring({ getWorkspacesList, switchWorkspace, getSid
     publishSidebarLayout({ favoriteChatIds: ids });
   });
 
-  return sidebarView;
+  return { ...sidebarView, init() { sidebarView.init(); initSidebarContentMode(sidebarView); } };
 }

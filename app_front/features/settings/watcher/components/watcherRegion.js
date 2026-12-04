@@ -26,12 +26,12 @@ export class WatcherRegion extends SignalWatcher(LitElement) {
     this.setAttribute('data-watcher-region', '');
   }
 
-  /** Markup of the region, built from store reads. @returns {string} */
+  /** Markup of the region, built from store reads. @returns {string | import('lit').TemplateResult} */
   renderHtml() {
     return '';
   }
 
-  /** Imperative follow-up after the DOM was replaced (listeners, countdowns). */
+  /** Imperative follow-up after the region updates (listeners, countdowns). */
   afterRender() {}
 
   /** Panel root that hosts this region. @returns {HTMLElement} */
@@ -41,7 +41,10 @@ export class WatcherRegion extends SignalWatcher(LitElement) {
 
   render() {
     if (this.trackLanguage) void ws.langRev;
-    return probeSync(`watcher.region.${this.localName}`, () => html`${watcherFragment(this.renderHtml())}`);
+    return probeSync(`watcher.region.${this.localName}`, () => {
+      const output = this.renderHtml();
+      return typeof output === 'string' ? html`${watcherFragment(output)}` : output;
+    });
   }
 
   updated() {
@@ -53,7 +56,7 @@ export class WatcherRegion extends SignalWatcher(LitElement) {
  * Register one region element.
  *
  * @param {string} tag
- * @param {(region: WatcherRegion) => string} renderHtml
+ * @param {(region: WatcherRegion) => string | import('lit').TemplateResult} renderHtml
  * @param {{ afterRender?: (region: WatcherRegion) => void, trackLanguage?: boolean }} [options]
  * @returns {typeof WatcherRegion}
  */

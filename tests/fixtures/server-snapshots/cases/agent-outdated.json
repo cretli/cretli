@@ -1,0 +1,11 @@
+{
+  "description": "cretli-agent schema older than the supported minimum → medium",
+  "previous": [],
+  "current": [],
+  "context": {
+    "minAgentSchemaVersion": 2
+  },
+  "fires": [
+    "agent-outdated"
+  ]
+}

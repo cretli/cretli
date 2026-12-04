@@ -287,7 +287,7 @@ function invokeRoute(routes, url, req) {
   const src = fs.readFileSync(centerPath, 'utf8');
   assert.match(src, /data-mailbox-id=/);
   const clickFn = src.slice(src.indexOf('async function onListClick'));
-  const confirmAt = clickFn.indexOf('if (!confirmImpl(confirmMessage(act, row))) return;');
+  const confirmAt = clickFn.indexOf('if (!(await confirmImpl(confirmMessage(act, row)))) return;');
   const postAt = clickFn.indexOf('postDelegationRetryDelivery');
   assert.equal(confirmAt >= 0 && postAt > confirmAt, true);
 }

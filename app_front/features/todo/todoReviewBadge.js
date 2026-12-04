@@ -185,21 +185,25 @@ export function resolvePairPendingHintKey(snapshot) {
 /**
  * Reviewer rows a person may accept manually from the task panel: a usable PASS
  * attempt of a round that did not pass automatically (`pending`, e.g. the pair
- * gate or a missing verdict, or `failed`). The newest PASS is flagged `latest`.
- * Passed/manual/stale/unknown rounds offer nothing: a stale screen would only
- * earn a 409 (`docs/todo-review-contract.md` §7.3).
+ * gate or a missing verdict, `failed`, or `unknown`, e.g. a sibling attempt
+ * without a verdict next to a usable PASS). In an `unknown` round only rows the
+ * server marked `usable` are offered. The newest PASS is flagged `latest`.
+ * Passed/manual/stale rounds offer nothing: a stale screen would only earn a
+ * 409 (`docs/todo-review-contract.md` §7.3, §7.3a). The server still decides:
+ * only the authenticated human UI channel produces `manual` (§7.2).
  *
  * @param {object | null | undefined} snapshot subject snapshot
  * @returns {Array<{ delegationId: string, attemptId: string, latest: boolean }>}
  */
 export function resolveManualAcceptTargets(snapshot) {
   const state = asText(/** @type {any} */ (snapshot)?.state);
-  if (state !== 'pending' && state !== 'failed') return [];
+  if (state !== 'pending' && state !== 'failed' && state !== 'unknown') return [];
   const rawReviewers = /** @type {any} */ (snapshot)?.reviewers;
   const reviewers = Array.isArray(rawReviewers) ? rawReviewers : [];
   const rows = reviewers
     .filter((row) => row && typeof row === 'object'
       && asText(row.verdict) === 'PASS'
+      && (state !== 'unknown' || row.usable === true)
       && asText(row.delegationId)
       && asText(row.attemptId))
     .map((row) => ({

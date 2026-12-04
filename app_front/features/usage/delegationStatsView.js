@@ -45,6 +45,73 @@ const ROLE_LABEL_KEYS = Object.freeze({
 });
 
 /**
+ * One row of `GET /api/delegation-stats` `list` (snake_case, as served).
+ * @typedef {{
+ *   harness?: string,
+ *   model?: string,
+ *   role?: string,
+ *   n?: number,
+ *   pass_rate?: number | null,
+ *   infra_fail_rate?: number | null,
+ *   median_min?: number | null,
+ *   p95_min?: number | null,
+ *   quality?: number | null,
+ *   verdict_fail_rate?: number | null,
+ *   useful_rate?: number | null,
+ *   rating_avg?: number | null,
+ *   rating_n?: number,
+ *   last_used_at?: string,
+ * }} DelegationStatsApiRow
+ */
+
+/**
+ * Normalized view row built by `normalizeDelegationStatsRow`.
+ * @typedef {{
+ *   harness: string,
+ *   model: string,
+ *   role: string,
+ *   n: number,
+ *   passRate: number | null,
+ *   infraFailRate: number | null,
+ *   medianMin: number | null,
+ *   p95Min: number | null,
+ *   quality: number | null,
+ *   verdictFailRate: number | null,
+ *   usefulRate: number | null,
+ *   ratingAvg: number | null,
+ *   ratingN: number,
+ *   lastUsedAt: string,
+ * }} DelegationStatsRow
+ */
+
+/**
+ * One leaf of the parent-loop summary (`payload.loop.leaves`).
+ * @typedef {{
+ *   leafId?: string,
+ *   rounds?: number,
+ *   verdicts?: string[],
+ *   stopReason?: string,
+ *   roles?: Record<string, Array<{ model?: string }>>,
+ *   verify?: { passed?: boolean, required?: boolean, recorded?: boolean } | null,
+ *   cost?: { costKnown?: boolean, costUsd?: number | null, wallTimeMs?: number | null } | null,
+ * }} DelegationLoopLeaf
+ */
+
+/**
+ * `GET /api/delegation-stats` payload.
+ * @typedef {{
+ *   ok?: boolean,
+ *   list?: DelegationStatsApiRow[],
+ *   unused_14d?: string[],
+ *   unused_14d_error?: boolean,
+ *   window_ms?: number,
+ *   generated_at?: string,
+ *   min_jobs?: number,
+ *   loop?: { leaves?: DelegationLoopLeaf[] } | null,
+ * }} DelegationStatsPayload
+ */
+
+/**
  * @param {string} role
  * @returns {string} i18n key, or '' for an unknown role.
  */
@@ -65,8 +132,8 @@ function finiteOrNull(value) {
 /**
  * One API row -> typed view row. Invalid/missing identity is dropped.
  *
- * @param {object} row
- * @returns {object|null}
+ * @param {DelegationStatsApiRow | null | undefined} row
+ * @returns {DelegationStatsRow | null}
  */
 export function normalizeDelegationStatsRow(row) {
   const harness = String(row?.harness || '').trim();
@@ -95,14 +162,14 @@ export function normalizeDelegationStatsRow(row) {
 /**
  * Normalize + sort the API `list` (most jobs first, then stable identity).
  *
- * @param {object} payload
- * @returns {object[]}
+ * @param {DelegationStatsPayload | null | undefined} payload
+ * @returns {DelegationStatsRow[]}
  */
 export function delegationStatsRows(payload) {
   const list = Array.isArray(payload?.list) ? payload.list : [];
   return list
     .map(normalizeDelegationStatsRow)
-    .filter(Boolean)
+    .filter((row) => row !== null)
     .sort((left, right) => (right.n - left.n)
       || left.role.localeCompare(right.role)
       || left.harness.localeCompare(right.harness)
@@ -112,7 +179,7 @@ export function delegationStatsRows(payload) {
 /**
  * Resolve the section view state from a settled fetch result.
  *
- * @param {unknown} payload
+ * @param {DelegationStatsPayload | null | undefined} payload
  * @returns {'ready'|'empty'|'error'}
  */
 export function delegationStatsViewState(payload) {
@@ -121,7 +188,7 @@ export function delegationStatsViewState(payload) {
 }
 
 /**
- * @param {object} payload
+ * @param {DelegationStatsPayload | null | undefined} payload
  * @returns {string[]}
  */
 export function delegationStatsUnused(payload) {
@@ -138,7 +205,7 @@ export function delegationStatsUnused(payload) {
  * lookup failed; rendering `[]` as success would falsely claim every enabled
  * harness had recent traffic.
  *
- * @param {unknown} payload
+ * @param {DelegationStatsPayload | null | undefined} payload
  * @returns {'ready'|'error'}
  */
 export function delegationStatsUnusedState(payload) {
@@ -210,6 +277,23 @@ export function formatDelegationLastUsed(iso) {
 }
 
 /**
+ * ISO instant → short local date + time; the raw value when unparsable.
+ *
+ * @param {string} iso
+ * @param {string} lang
+ * @returns {string}
+ */
+function formatLocalMoment(iso, lang) {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  try {
+    return new Intl.DateTimeFormat(lang === 'pl' ? 'pl-PL' : 'en-US', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(ms));
+  } catch {
+    return iso;
+  }
+}
+
+/**
  * @param {number} windowMs
  * @returns {number|null}
  */
@@ -248,7 +332,7 @@ function roleCell(role, t) {
 }
 
 /**
- * @param {object[]} rows
+ * @param {DelegationStatsRow[]} rows
  * @param {(key: string, params?: object) => string} t
  * @param {string} [lang]
  */
@@ -267,27 +351,85 @@ export function renderDelegationStatsRowsView(rows, t, lang = 'en') {
     </tr>`);
 }
 
+/** Card group order: the busiest roles first. */
+const CARD_ROLE_ORDER = Object.freeze(['implement', 'review', 'plan']);
+
 /**
- * Narrow-screen card layout (<600px), mirroring the KPI table cards.
+ * Tone of a pass rate (0..1): green from 85%, amber from 70%, red below.
  *
- * @param {object[]} rows
- * @param {(key: string, params?: object) => string} t
- * @param {string} [lang]
+ * @param {number|null} rate
+ * @returns {'ok'|'warn'|'error'|'muted'}
  */
-export function renderDelegationStatsCardsView(rows, t, lang = 'en') {
-  return rows.map((row) => html`<article class="settings-usage-card">
-      <h5 class="settings-usage-card-title">${row.harness} · ${row.model}</h5>
-      <dl class="settings-usage-card-stats">
-        <div><dt>${t('delegationStats.colRole')}</dt><dd>${roleCell(row.role, t)}</dd></div>
-        <div><dt>${t('delegationStats.colN')}</dt><dd>${formatInteger(row.n, lang)}</dd></div>
-        <div><dt>${t('delegationStats.colPassRate')}</dt><dd>${formatDelegationRate(row.passRate, lang)}</dd></div>
-        <div><dt>${t('delegationStats.colInfraFail')}</dt><dd>${formatDelegationRate(row.infraFailRate, lang)}</dd></div>
+export function delegationPassTone(rate) {
+  if (rate == null) return 'muted';
+  if (rate >= 0.85) return 'ok';
+  if (rate >= 0.7) return 'warn';
+  return 'error';
+}
+
+/**
+ * Tone of an infrastructure failure rate (0..1): quiet below 5%.
+ *
+ * @param {number|null} rate
+ * @returns {'error'|'warn'|''}
+ */
+function infraTone(rate) {
+  if (rate == null) return '';
+  if (rate >= 0.15) return 'error';
+  if (rate >= 0.05) return 'warn';
+  return '';
+}
+
+/**
+ * One model × role card: identity, the pass rate as the headline with a meter,
+ * then the secondary numbers in a compact grid.
+ *
+ * @param {DelegationStatsRow} row
+ * @param {(key: string, params?: object) => string} t
+ * @param {string} lang
+ */
+function renderDelegationStatsCard(row, t, lang) {
+  const pass = row.passRate;
+  const passTone = delegationPassTone(pass);
+  const infra = infraTone(row.infraFailRate);
+  return html`<article class="settings-usage-card usage-deleg-card">
+      <header class="usage-deleg-head">
+        <h6 class="usage-deleg-model">${row.model}</h6>
+        <span class="settings-usage-tag">${row.harness}</span>
+      </header>
+      <div class="usage-deleg-pass">
+        <span class="usage-deleg-pass-value" data-tone=${passTone}>${formatDelegationRate(pass, lang)}</span>
+        <span class="usage-deleg-pass-label">${t('delegationStats.colPassRate')}</span>
+        <span class="usage-deleg-n">${t('delegationStats.jobsCount', { n: formatInteger(row.n, lang) })}</span>
+      </div>
+      ${pass == null ? '' : html`<cr-meter value=${Math.round(pass * 1000) / 10} tone=${passTone} label=${t('delegationStats.colPassRate')}></cr-meter>`}
+      <dl class="settings-usage-card-stats usage-deleg-stats">
+        <div><dt>${t('delegationStats.colInfraFail')}</dt><dd data-tone=${infra}>${formatDelegationRate(row.infraFailRate, lang)}</dd></div>
         <div><dt>${t('delegationStats.colMedian')}</dt><dd>${formatDelegationMinutes(row.medianMin, lang, t)}</dd></div>
         <div><dt>${t('delegationStats.colQuality')}</dt><dd>${formatDelegationQuality(row.quality)}</dd></div>
         <div><dt>${t('delegationStats.colRating')}</dt><dd>${formatDelegationRating(row.ratingAvg, row.ratingN, lang)}</dd></div>
         <div><dt>${t('delegationStats.colLastUsed')}</dt><dd>${formatDelegationLastUsed(row.lastUsedAt)}</dd></div>
       </dl>
-    </article>`);
+    </article>`;
+}
+
+/**
+ * Narrow-screen card layout (<600px), grouped by role so the role is read once
+ * per section instead of on every card.
+ *
+ * @param {DelegationStatsRow[]} rows
+ * @param {(key: string, params?: object) => string} t
+ * @param {string} [lang]
+ */
+export function renderDelegationStatsCardsView(rows, t, lang = 'en') {
+  const roles = [...CARD_ROLE_ORDER, ...DELEGATION_STATS_ROLES.filter((role) => !CARD_ROLE_ORDER.includes(role))];
+  return roles
+    .map((role) => ({ role, items: rows.filter((row) => row.role === role) }))
+    .filter((group) => group.items.length > 0)
+    .map((group) => html`<section class="usage-deleg-group">
+      <h5 class="usage-group-title">${roleCell(group.role, t)}<span class="usage-group-count">${group.items.length}</span></h5>
+      <div class="usage-deleg-grid">${group.items.map((row) => renderDelegationStatsCard(row, t, lang))}</div>
+    </section>`);
 }
 
 /**
@@ -308,24 +450,28 @@ export function renderDelegationUnusedView(unused, t, state = 'ready') {
 /**
  * Window + generated_at + min_jobs line.
  *
- * @param {object} payload
+ * With `lang` the generation time is shown in the local zone instead of the
+ * raw ISO instant.
+ *
+ * @param {DelegationStatsPayload | null | undefined} payload
  * @param {(key: string, params?: object) => string} t
+ * @param {string} [lang]
  * @returns {string}
  */
-export function delegationStatsMetaText(payload, t) {
+export function delegationStatsMetaText(payload, t, lang) {
   const parts = [];
   const days = delegationStatsWindowDays(payload?.window_ms);
   if (days != null) parts.push(t('delegationStats.metaWindow', { days: String(days) }));
   const generatedAt = String(payload?.generated_at || '').trim();
-  if (generatedAt) parts.push(t('delegationStats.metaGenerated', { at: generatedAt }));
+  if (generatedAt) parts.push(t('delegationStats.metaGenerated', { at: lang ? formatLocalMoment(generatedAt, lang) : generatedAt }));
   const minJobs = Number(payload?.min_jobs);
   if (Number.isFinite(minJobs)) parts.push(t('delegationStats.metaMinJobs', { n: String(minJobs) }));
   return parts.join(' · ');
 }
 
 /**
- * @param {object} payload
- * @returns {object[]}
+ * @param {DelegationStatsPayload | null | undefined} payload
+ * @returns {DelegationLoopLeaf[]}
  */
 export function delegationLoopLeaves(payload) {
   const list = payload?.loop?.leaves;
@@ -333,7 +479,7 @@ export function delegationLoopLeaves(payload) {
 }
 
 /**
- * @param {object} payload
+ * @param {DelegationStatsPayload | null | undefined} payload
  * @returns {'ready'|'empty'|'error'}
  */
 export function delegationLoopViewState(payload) {
@@ -342,7 +488,7 @@ export function delegationLoopViewState(payload) {
 }
 
 /**
- * @param {object} leaf
+ * @param {DelegationLoopLeaf | null | undefined} leaf
  * @returns {string}
  */
 export function formatDelegationLoopLeafLabel(leaf) {
@@ -351,7 +497,7 @@ export function formatDelegationLoopLeafLabel(leaf) {
 }
 
 /**
- * @param {object} leaf
+ * @param {DelegationLoopLeaf | null | undefined} leaf
  * @returns {string}
  */
 export function summarizeDelegationLoopModels(leaf) {
@@ -368,7 +514,7 @@ export function summarizeDelegationLoopModels(leaf) {
 }
 
 /**
- * @param {object} leaf
+ * @param {DelegationLoopLeaf | null | undefined} leaf
  * @param {(key: string) => string} t
  * @returns {string}
  */
@@ -393,8 +539,8 @@ export function formatDelegationLoopWallMinutes(wallTimeMs, lang = 'en', tr) {
 }
 
 /**
- * @param {object} leaf
- * @param {string} [lang]
+ * @param {DelegationLoopLeaf | null | undefined} leaf
+ * @param {string} [_lang]
  * @returns {string}
  */
 export function formatDelegationLoopCost(leaf, _lang = 'en') {
@@ -421,7 +567,7 @@ export function renderDelegationLoopHeadView(t) {
 }
 
 /**
- * @param {object[]} leaves
+ * @param {DelegationLoopLeaf[]} leaves
  * @param {(key: string, params?: object) => string} t
  * @param {string} [lang]
  */
@@ -443,7 +589,7 @@ export function renderDelegationLoopRowsView(leaves, t, lang = 'en') {
 }
 
 /**
- * @param {object[]} leaves
+ * @param {DelegationLoopLeaf[]} leaves
  * @param {(key: string, params?: object) => string} t
  * @param {string} [lang]
  */

@@ -275,14 +275,25 @@ export function parseDelegationHistoryPayload(payload) {
 }
 
 /**
- * @param {object} parentChat
- * @param {{
+ * Values for a manual delegation start (plan build or a single message).
+ * @typedef {{
  *   title: string,
  *   harness: string,
  *   model: string,
  *   extraInstructions?: string,
  *   planRevision?: number,
- * }} values
+ *   sourceKind?: string,
+ *   historySeq?: number,
+ *   createdAt?: string,
+ *   textSnapshot?: string,
+ *   contentHash?: string,
+ *   executionMode?: string,
+ * }} DelegationStartValues
+ */
+
+/**
+ * @param {{ id?: string, sdkMode?: string }} parentChat
+ * @param {DelegationStartValues} values
  */
 export async function startDelegationFromParent(parentChat, values) {
   if (!parentChat?.id) {

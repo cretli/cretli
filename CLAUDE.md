@@ -58,6 +58,29 @@ Odczyt nie zmienia statusu — status zmieniaj świadomie przez `todo_update`.
 w workspace wywołującego chatu. Nie mieszaj tego z `cretli-ref chat=<uuid> seq=<n>`
 (ten ładuje `chat_event`).
 
+### Widget todo zamiast pytania tekstem
+
+Gdy pytasz użytkownika, które todo wziąć dalej, albo potrzebna jest jego akcja
+na todo (zatwierdzenie planu, start, potwierdzenie zamknięcia), pokaż widget:
+
+```
+widget_show({ type: "todo", props: { todo_ids: ["<id>", ...], mode: "list" } })
+```
+
+Linię `cretli-widget id=<id>` z wyniku wklej w odpowiedzi dosłownie, w osobnej
+linii, poza blokiem kodu — UI wyrenderuje z niej kartę na żywo. `mode`: `card`
+(jedno todo), `list`, `tree`. Narzędzie bywa odroczone: załaduj je przez
+`ToolSearch` (`select:...widget_show`), zanim zapytasz tekstem.
+
+## Decyzje człowieka w czacie
+
+Gdy pracę blokuje decyzja człowieka, pokaż ją w czacie jako widżet, zamiast
+tylko opisywać: utwórz kartę przez `decision_request` (albo weź `decision.id`
+z wyniku `watcher_report` z `needs_human`) i wywołaj
+`widget_show { type: "decision", props: { decision_id } }`. Człowiek rozstrzyga
+ją w czacie; ta sama karta jest w panelu Decyzje. `todo_show` podaje kartę,
+która trzyma liść, w polu `pending_decision` (`docs/decision-cards.md`).
+
 ## Podgląd strony — wbudowana przeglądarka Cretli
 
 Do otwarcia, obejrzenia, zrzutu albo debugowania strony (uruchomionej aplikacji
@@ -74,9 +97,12 @@ mcp__cretli_bridge__mcp__cretli_builtincretl__browser_dom / browser_console / br
   którą użytkownik już otworzył w panelu; `browser_screenshot` zwraca ścieżkę pliku.
 - Nie uruchamiaj własnego Playwrighta/Chromium do podglądu i nie szukaj portu
   debugowania ani innego profilu przeglądarki.
-- Gdy strona pokazuje logowanie: własny origin Cretli (dostępny tylko przy
-  włączonej opcji debugowania `allowSelfOrigin`) loguje się sam przez logowanie
-  lokalne bez hasła — nie pytaj użytkownika o dane Cretli; w każdym innym
+- Własny UI Cretli: po prostu wywołaj `browser_open` na jego adresie
+  (`deleg_settings` → `ui.url`). Gdy opcja `allowSelfOrigin` jest wyłączona,
+  użytkownik dostaje w czacie kartę zgody (w tym czacie / zawsze w workspace /
+  odmów) — nie odsyłaj go najpierw do Ustawień.
+- Gdy strona pokazuje logowanie: własny origin Cretli (po zgodzie) loguje się
+  sam przez logowanie lokalne bez hasła — nie pytaj użytkownika o dane Cretli; w każdym innym
   przypadku poproś użytkownika o zalogowanie się w panelu Browser tego chatu. Nie
   szukaj haseł, ciasteczek ani tokenów w `.env` i `data/`.
 - Błąd `browser_*` mówi, co ma zrobić użytkownik (otworzyć chat w UI, zwolnić
@@ -128,3 +154,21 @@ agenta. Domyślnie `maxParallel = 1`, więc cykle są sekwencyjne.
 - Powiadomienia wynikają z faktycznego stanu w kodzie: `idle_with_work` raz na
   epizod (observe), `blocked` raz na todo, `stopped` raz na zmianę `stopReason`,
   `plan_approval` raz na todo; `observe`/`off` nie startują agentów.
+
+## Todo plans and tracks
+
+When the user says “save as a todo”, save a meaningful body and a draft through
+`todo_update` with `patch.plan.markdown`. Propose `track` on creation:
+`quick` for small work, `standard` by default, `sensitive` for approval/security
+or other high-risk work. Effective track is the maximum along the ancestor chain;
+feedback-derived work is always sensitive. Agents may raise it, but only humans
+may lower it, including by moving a subtree.
+
+Quick work gets a draft directly; standard work uses a planner. Sensitive work
+uses plan refinement when the review phase is enabled and requires two independent
+code review PASSes per leaf plus a final root code review. `review=false` disables
+plan review only; code review belongs to `implement`.
+
+Textual approval in chat never opens the plan gate. Show the todo tree widget
+with its human approval action, and finish a saved-todo response with the returned
+`cretli-widget id=` marker. Never set `plan.approvedAt` from an agent tool.

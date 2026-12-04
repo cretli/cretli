@@ -18,6 +18,52 @@ export function resolveContextNoticeText(payload, translate = t) {
 }
 
 /**
+ * Widget id of a server-authored `meta/chatWidget` payload (`{"widgetId":"…"}`), or ''.
+ * @param {unknown} payload
+ * @returns {string}
+ */
+export function parseChatWidgetRecordPayload(payload) {
+  if (typeof payload !== 'string' || !payload) return '';
+  try {
+    const id = JSON.parse(payload)?.widgetId;
+    return typeof id === 'string' && /^[A-Za-z0-9-]{1,128}$/.test(id) ? id : '';
+  } catch {
+    return '';
+  }
+}
+
+const TODO_WIDGET_ACTION_KEYS = {
+  approve: 'chatWidgets.todo.record.approve',
+  approveAndRun: 'chatWidgets.todo.record.approveAndRun',
+  approveAnyway: 'chatWidgets.todo.record.approveAnyway',
+  run: 'chatWidgets.todo.record.run',
+  buildPlan: 'chatWidgets.todo.record.buildPlan',
+  reviewPlan: 'chatWidgets.todo.record.reviewPlan',
+  moreRound: 'chatWidgets.todo.record.moreRound',
+  track: 'chatWidgets.todo.record.track',
+};
+
+/**
+ * One-line text of a `meta/todoWidgetAction` note (`{ todoId, action, targetChatId?, track? }`),
+ * or '' when the payload is not a known action.
+ * @param {unknown} payload
+ * @param {(key: string, params?: Record<string, string>) => string} [translate]
+ * @returns {string}
+ */
+export function resolveTodoWidgetActionText(payload, translate = t) {
+  if (typeof payload !== 'string' || !payload) return '';
+  let info;
+  try { info = JSON.parse(payload); } catch { return ''; }
+  const todoId = typeof info?.todoId === 'string' ? info.todoId.trim() : '';
+  const key = TODO_WIDGET_ACTION_KEYS[/** @type {keyof typeof TODO_WIDGET_ACTION_KEYS} */ (String(info?.action || ''))];
+  if (!todoId || !key) return '';
+  const targetChatId = typeof info?.targetChatId === 'string' ? info.targetChatId.trim() : '';
+  const track = typeof info?.track === 'string' ? info.track.trim() : '';
+  const text = translate(key, { todo: todoId.slice(0, 8), track: track ? translate(`chatWidgets.todo.track.${track}`) : '' });
+  return targetChatId ? `${text} ${translate('chatWidgets.todo.record.inChat', { chat: targetChatId.slice(0, 8) })}` : text;
+}
+
+/**
  * Ordered apply of live events and persisted history records.
  *
  * @param {any} rv Shared view scope created by `createSdkRichView`.
@@ -27,6 +73,28 @@ export function installHistoryApply(rv) {
   rv.flushPendingAssistantMarkdown = flushPendingAssistantMarkdown;
   rv.runViewApplyWithOrder = runViewApplyWithOrder;
   rv.applyHistoryRecord = applyHistoryRecord;
+
+  /**
+   * Server-created widget (a consent card while a tool waits): one `<cr-chat-widget>` per widget id.
+   * A host already in the view (an earlier replay of the record, or a `cretli-widget id=` marker
+   * of the same instance) is kept; the record never adds a second card.
+   * @param {string} payload
+   * @param {string} createdAt
+   */
+  function renderChatWidgetRecord(payload, createdAt) {
+    const widgetId = parseChatWidgetRecordPayload(payload);
+    const chatId = String(chat?.id || '');
+    if (!widgetId || !chatId || !rv.stream) return;
+    if (rv.stream.querySelector(`cr-chat-widget[data-widget-id="${widgetId}"]`)) return;
+    rv.lineMeta('sdk-rich-line--widget', '', createdAt);
+    const line = rv.lastStreamChild;
+    const content = line instanceof HTMLElement ? line.querySelector('.sdk-rich-line__content') : null;
+    if (!(content instanceof HTMLElement)) return;
+    const host = document.createElement('cr-chat-widget');
+    host.setAttribute('data-widget-id', widgetId);
+    host.setAttribute('data-chat-id', chatId);
+    content.appendChild(host);
+  }
 
   /**
    * Recovered earlier seqs must not reuse the live tail's assistant/thinking pointers.
@@ -403,6 +471,11 @@ export function installHistoryApply(rv) {
       rv.renderRelatedChatCard(payload, createdAt);
     } else if (variant === 'voiceReply') {
       // The spoken summary renders no block, and hydrating a chat never speaks it.
+    } else if (variant === 'chatWidget') {
+      renderChatWidgetRecord(payload, createdAt);
+    } else if (variant === 'todoWidgetAction') {
+      const text = resolveTodoWidgetActionText(payload);
+      if (text) rv.lineMeta('sdk-rich-line--notice sdk-rich-line--todo-action', escapeHtml(text), createdAt);
     }
     });
     } finally {

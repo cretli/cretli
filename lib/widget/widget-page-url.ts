@@ -49,7 +49,7 @@ function readChatRecencyStamp(chat: PinnedChat | null | undefined): number {
  * @param chats
  * @param pageUrl
  */
-export function findChatPinnedToPageUrl(chats: PinnedChat[], pageUrl: string): PinnedChat | null {
+export function findChatPinnedToPageUrl(chats: readonly PinnedChat[], pageUrl: string): PinnedChat | null {
   if (!Array.isArray(chats) || !pageUrl) return null;
   let linked: PinnedChat | null = null;
   let linkedAt = Number.NEGATIVE_INFINITY;

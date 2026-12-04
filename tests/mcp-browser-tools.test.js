@@ -849,6 +849,21 @@ test('an operator-mode external client drives browser_* through the system owner
   assert.equal(opened.isError, false, opened.content[0].text);
   const created = manager.calls.find((call) => call.method === 'createSession');
   assert.equal(created.input.ownerSessionId, BROWSER_SYSTEM_OWNER_ID);
+  // The owner cannot see this system-owner session, and the result says so.
+  assert.equal(opened.structuredContent.privateSession, true);
+  assert.match(opened.structuredContent.note, /owner cannot see it/);
+  assert.match(opened.content[0].text, /"privateSession":true/);
+});
+
+test('browser_open from a chat carries no private-session flag', async () => {
+  const chat = newChat();
+  rememberBrowserChatOwner(chat.id, OWNER);
+  const handlers = createCretliMcpToolHandlers({}, {
+    chatId: chat.id, workspaceFolder: workspace, workspaceFile: '', harness: '', mode: 'agent',
+  });
+  const opened = await handlers.browser_open({ url: 'https://example.test/chat' });
+  assert.equal(opened.isError, false, opened.content[0].text);
+  assert.equal(opened.structuredContent.privateSession, undefined);
 });
 
 test('a chat-less client without the operator flag stays denied', async () => {

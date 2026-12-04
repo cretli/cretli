@@ -2,9 +2,6 @@
  * Harness of the todos SQLite backend tests: a real storage worker host over a temporary store file,
  * the real todos handlers, the real facade backend. Nothing here touches `data/`.
  */
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { bootstrapHistoryStore } from '../../lib/storage/dataset-binding.js';
 import { createStorageWorkerHost } from '../../lib/storage/worker-host.js';
@@ -15,6 +12,12 @@ import { TODOS_HANDLERS_PATH } from '../../lib/persist/todos-runtime.js';
 import { TODOS_SQLITE_FILE } from '../../lib/persist/todos-backend-marker.js';
 
 export const TODOS_GENERATION = 'todos-gen-1';
+/**
+ * Skip reason for facade tests that need whole-document semantics (document reads, legacy load-time
+ * normalization, the overlay's operation receipts): the SQLite backend is row-level since phase 2a and
+ * refuses them; those callers move to the TodoRepository in phase 3a (todo 3617e90e).
+ */
+export const ROW_BACKEND_DOCUMENT_SKIP = 'row-level SQLite backend serves no whole documents (phase 2a); facade document semantics move to the TodoRepository in phase 3a (todo 3617e90e)';
 export const FAULT_HANDLERS = fileURLToPath(new URL('./storage-todos-handlers.js', import.meta.url));
 
 /**
@@ -29,16 +32,14 @@ export async function openSqliteTodosBackend(options) {
   await host.start();
   const rawStore = createTodosStore({ host, datasetGeneration: TODOS_GENERATION });
   const store = options.wrapStore ? options.wrapStore(rawStore) : rawStore;
-  const scratchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'todos-overlay-'));
   const backend = createSqliteTodosBackend({
-    store, dataDir: options.dataDir, scratchDir, afterCommitHook: options.afterCommitHook, nudge: /** @type {any} */ (options.nudge),
+    store, dataDir: options.dataDir, afterCommitHook: options.afterCommitHook, nudge: /** @type {any} */ (options.nudge),
   });
   return {
     host, store, backend,
     close: async () => {
       backend.close();
       await host.close({ timeoutMs: 1000 }).catch(() => {});
-      fs.rmSync(scratchDir, { recursive: true, force: true });
     },
   };
 }

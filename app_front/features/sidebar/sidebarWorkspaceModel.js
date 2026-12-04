@@ -2,7 +2,7 @@
  * Stable list keys and Lit host markup for sidebar workspaces (stage 6.4).
  */
 
-/** @typedef {'chat' | 'subchat-group' | 'archive' | 'more' | 'empty'} SidebarListEntryKind */
+/** @typedef {'chat' | 'native-subagents' | 'subchat-group' | 'archive' | 'more' | 'empty' | 'date-separator'} SidebarListEntryKind */
 
 /**
  * @typedef {object} SidebarListEntry
@@ -10,8 +10,11 @@
  * @property {string} key Stable repeat key (chat.id, group parent id, workspace-scoped sentinel)
  * @property {string} [chatId]
  * @property {string} [parentId]
+ * @property {number} [level]
+ * @property {boolean} [hasSubchats]
  * @property {string} [sidebarKey]
  * @property {number} [hiddenCount]
+ * @property {string} [label] Day separator text
  */
 
 /**

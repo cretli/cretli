@@ -10,23 +10,27 @@
 import { installPerfProbe } from '../../lib/perfProbe.js';
 import { sharedState } from '../../state/index.js';
 import { readChatOrder } from './sidebarChatOrder.js';
-import { SIDEBAR_FAVORITES_FIRST_KEY, SIDEBAR_ONLY_FAVORITES_KEY, SIDEBAR_SORT_MODE_KEY } from './sidebarListSort.js';
-import { isChatInActiveUse, readSidebarOnlyLiveChatsFlag, readSidebarOnlyWorktreeFlag, SIDEBAR_ONLY_ACTIVE_WORKSPACE_KEY, SIDEBAR_ONLY_LIVE_CHATS_KEY } from './sidebarOnlyActiveFilter.js';
+import { SIDEBAR_FAVORITES_FIRST_KEY, SIDEBAR_ONLY_FAVORITES_KEY, SIDEBAR_SORT_MODE_KEY, SIDEBAR_SORT_MODE_ALL_KEY } from './sidebarListSort.js';
+import { isChatInActiveUse, readSidebarOnlyActiveWorkspaceFlag, readSidebarOnlyLiveChatsFlag, readSidebarOnlyWorktreeFlag, readSidebarRecentUseWindowMinutes, SIDEBAR_ONLY_ACTIVE_WORKSPACE_KEY, SIDEBAR_ONLY_LIVE_CHATS_KEY, SIDEBAR_RECENT_USE_WINDOW_KEY, SIDEBAR_HIDE_ARCHIVE_KEY } from './sidebarOnlyActiveFilter.js';
+import { SIDEBAR_HIDE_WATCHER_CHATS_KEY } from './sidebarWatcherChat.js';
+import { SIDEBAR_HIDE_DELEGATION_SUBCHATS_KEY, SIDEBAR_HIDE_SUBAGENTS_KEY } from './sidebarHideSubagents.js';
 import {
   refreshWorkspaceWatcherRuntimeControl,
 } from './workspaceWatcherToggle.js';
 import { createRafDebouncer } from '../chat/chatListStateRefresh.js';
-import { hasLiveHarnessWork } from '../chat/chatStatusMeta.js';
+import { hasLiveHarnessWork, resolveFinishedReadMeta } from '../chat/chatStatusMeta.js';
 import { getChatActivityAt } from '../chat/chatStore.js';
 import { t } from '../../i18n/index.js';
 import { ALL_CHATS_KEY } from './sidebarWorkspaceMarker.js';
-import { haptic } from '../../lib/haptics.js';
+import '../../components/ui/cr-segmented-control.js';
 import { getUiFreezeCounters } from '../../lib/uiFreezeCounters.js';
 import { createSidebarSearchService } from './services/sidebarSearchService.js';
 import {
+  SIDEBAR_HIDDEN_WORKSPACES_KEY,
   readOpenFlag,
   readViewMode,
   writeViewMode,
+  readViewTab,
   invalidateViewModeCache,
   readPinFlag,
   normalizePath,
@@ -133,6 +137,8 @@ export function createSidebarView(deps) {
     /** HTML of the last pinned watcher section, so it is only reshuffled on change. */
     lastPinnedSectionHtml: '',
     searchQuery: '',
+    /** Ordered filtered chat ids, independent of row caps and the drawer's visibility. */
+    chatNavigationIds: [],
     workspaceDrag: { isDragging: () => false },
     chatDrag: { isDragging: () => false },
     swipe: { isSwiping: () => false, abort() {} },
@@ -180,12 +186,22 @@ export function createSidebarView(deps) {
     notifySidebarSearchActive,
     readSidebarOnlyWorktreeFlag,
     readSidebarOnlyLiveChatsFlag,
-    isChatLive: (chat) => isChatInActiveUse(chat, { isLive: hasLiveHarnessWork, getActivityAt: getChatActivityAt }),
-    orderedChats: (list) => ctx.orderedChats(list),
+    isChatLive: (chat) => isChatInActiveUse(chat, {
+      isLive: hasLiveHarnessWork,
+      getActivityAt: getChatActivityAt,
+      // Delegation children are rarely opened by hand: their unread results would
+      // pin every finished subchat forever. Their parent chain keeps them nested.
+      isUnread: (row) => !row?.delegationParentChatId && !row?.delegationRootChatId
+        && resolveFinishedReadMeta(row)?.tone === 'finished',
+      windowMs: readSidebarRecentUseWindowMinutes() * 60_000,
+    }),
+    orderedChats: (list, viewMode) => ctx.orderedChats(list, viewMode),
     getArchivedCounts,
     normalizePath,
     isFavorite: (id) => chatFavorites.isFavorite(id),
     readChatOrder,
+    getActiveWorkspaceFolder,
+    readSidebarOnlyActiveWorkspaceFlag,
   });
   ctx.searchService = searchService;
 
@@ -292,7 +308,7 @@ export function createSidebarView(deps) {
     // The list filters are per browser: another tab flipping one must repaint
     // here too (best-effort; fires only for cross-tab writes).
     window.addEventListener('storage', (event) => {
-      const listKeys = [SIDEBAR_ONLY_ACTIVE_WORKSPACE_KEY, SIDEBAR_ONLY_LIVE_CHATS_KEY, SIDEBAR_ONLY_FAVORITES_KEY, SIDEBAR_SORT_MODE_KEY, SIDEBAR_FAVORITES_FIRST_KEY];
+      const listKeys = [SIDEBAR_HIDE_ARCHIVE_KEY, SIDEBAR_SORT_MODE_ALL_KEY, SIDEBAR_ONLY_ACTIVE_WORKSPACE_KEY, SIDEBAR_ONLY_LIVE_CHATS_KEY, SIDEBAR_RECENT_USE_WINDOW_KEY, SIDEBAR_ONLY_FAVORITES_KEY, SIDEBAR_HIDE_WATCHER_CHATS_KEY, SIDEBAR_HIDE_SUBAGENTS_KEY, SIDEBAR_HIDE_DELEGATION_SUBCHATS_KEY, SIDEBAR_SORT_MODE_KEY, SIDEBAR_FAVORITES_FIRST_KEY, SIDEBAR_HIDDEN_WORKSPACES_KEY];
       if (!listKeys.includes(event?.key)) return;
       forceRerender();
     });
@@ -302,119 +318,25 @@ export function createSidebarView(deps) {
     render();
   }
 
-  /** Segmented control under the search row: Workspaces | All | Agents. */
+  /** Workspace filtering uses the shared segmented control. */
   function initViewModeSwitch() {
-    const group = typeof document !== 'undefined' ? document.getElementById('sidebar-view-modes') : null;
+    const group = /** @type {import('../../components/ui/cr-segmented-control.js').CrSegmentedControl | null} */ (document.getElementById('sidebar-view-modes'));
     if (!group) return;
-    const thumb = /** @type {HTMLElement | null} */ (group.querySelector('.sidebar-view-modes-thumb'));
-    /** Slide the highlight under the active button (CSS animates the transform). */
-    const moveThumb = () => {
-      const active = /** @type {HTMLElement | null} */ (group.querySelector('[data-view-mode].is-active'));
-      if (!thumb || !active || !active.offsetWidth) return;
-      group.style.setProperty('--thumb-x', active.offsetLeft + 'px');
-      group.style.setProperty('--thumb-w', active.offsetWidth + 'px');
-    };
     const paint = () => {
-      const mode = readViewMode();
-      document.getElementById('app-sidebar')?.setAttribute('data-view-mode', mode);
-      group.querySelectorAll('[data-view-mode]').forEach((btn) => {
-        const active = btn.getAttribute('data-view-mode') === mode;
-        btn.classList.toggle('is-active', active);
-        btn.setAttribute('aria-pressed', active ? 'true' : 'false');
-      });
-      moveThumb();
+      group.value = readViewTab();
+      document.getElementById('app-sidebar')?.setAttribute('data-view-mode', readViewMode());
     };
+    ctx.paintViewModeSwitch = paint;
     paint();
-    // The drawer starts hidden (zero widths) and labels change with the language:
-    // re-measure on any size change; enable the slide only after the first placement.
-    if (typeof ResizeObserver === 'function') {
-      new ResizeObserver(() => {
-        moveThumb();
-        if (group.style.getPropertyValue('--thumb-w')) requestAnimationFrame(() => group.classList.add('is-ready'));
-      }).observe(group);
-    }
-    /** @param {string} next */
-    const setMode = (next) => {
-      if (!next || next === readViewMode()) return;
-      haptic('tick');
+    group.addEventListener('cr-segmented-change', (event) => {
+      const next = /** @type {CustomEvent} */ (event).detail.value;
+      if (next === readViewTab()) return;
       writeViewMode(next);
       paint();
       forceRerender();
-    };
-    let swiped = false;
-    group.addEventListener('click', (event) => {
-      // The click that ends a swipe must not re-select the button under the finger.
-      if (swiped) return;
-      const btn = event.target instanceof Element ? event.target.closest('[data-view-mode]') : null;
-      if (btn) setMode(btn.getAttribute('data-view-mode') || '');
-    });
-    /** Step to the neighbouring mode (-1 previous, +1 next); stops at the ends. */
-    const stepMode = (delta) => {
-      const order = ['workspaces', 'all', 'agents'];
-      const at = order.indexOf(readViewMode());
-      const next = order[Math.min(order.length - 1, Math.max(0, at + delta))];
-      setMode(next);
-    };
-    // Dragging over the switch: the highlight follows the finger, a tick fires each time it
-    // moves over another option, and the option under it is chosen on release.
-    /** @type {{ id: number, x: number, y: number, baseX: number, over: string, active: boolean } | null} */
-    let drag = null;
-    const buttons = () => /** @type {HTMLElement[]} */ (Array.from(group.querySelectorAll('[data-view-mode]')));
-    /** Option under the thumb centre. */
-    const optionAt = (centre) => {
-      const list = buttons();
-      return list.find((btn) => centre < btn.offsetLeft + btn.offsetWidth) || list[list.length - 1];
-    };
-    group.addEventListener('pointerdown', (event) => {
-      const active = /** @type {HTMLElement | null} */ (group.querySelector('[data-view-mode].is-active'));
-      if (!active) return;
-      drag = { id: event.pointerId, x: event.clientX, y: event.clientY, baseX: active.offsetLeft, over: readViewMode(), active: false };
-      swiped = false;
-    });
-    group.addEventListener('pointermove', (event) => {
-      if (!drag || event.pointerId !== drag.id) return;
-      const dx = event.clientX - drag.x;
-      if (!drag.active) {
-        if (Math.abs(dx) < 6 || Math.abs(dx) < Math.abs(event.clientY - drag.y)) return;
-        drag.active = true;
-        group.classList.add('is-thumb-dragging');
-        try { group.setPointerCapture(event.pointerId); } catch (_) { /* optional */ }
-      }
-      const list = buttons();
-      const first = list[0];
-      const last = list[list.length - 1];
-      const width = list.find((btn) => btn.classList.contains('is-active'))?.offsetWidth || first.offsetWidth;
-      const x = Math.min(last.offsetLeft, Math.max(first.offsetLeft, drag.baseX + dx));
-      group.style.setProperty('--thumb-x', x + 'px');
-      const over = optionAt(x + width / 2).getAttribute('data-view-mode') || '';
-      if (over !== drag.over) {
-        drag.over = over;
-        haptic('tick');
-      }
-    });
-    const endDrag = (commit) => {
-      const current = drag;
-      drag = null;
-      if (!current || !current.active) return;
-      group.classList.remove('is-thumb-dragging');
-      swiped = true;
-      setTimeout(() => { swiped = false; }, 0);
-      if (commit && current.over !== readViewMode()) {
-        writeViewMode(current.over);
-        paint();
-        forceRerender();
-      } else {
-        moveThumb();
-      }
-    };
-    group.addEventListener('pointerup', () => endDrag(true));
-    group.addEventListener('pointercancel', () => endDrag(false));
-    group.addEventListener('keydown', (event) => {
-      if (event.key === 'ArrowRight') { event.preventDefault(); stepMode(1); }
-      else if (event.key === 'ArrowLeft') { event.preventDefault(); stepMode(-1); }
     });
     window.addEventListener('storage', (event) => {
-      if (event.key && event.key.includes('sidebar-view-mode')) {
+      if (event.key && (event.key.includes('sidebar-view-mode') || event.key.includes('sidebar-group-by-workspace'))) {
         invalidateViewModeCache();
         paint();
         forceRerender();
@@ -440,6 +362,12 @@ export function createSidebarView(deps) {
     toggle: toggleSidebar,
     isOpen: () => state.open,
     isPinned: () => state.pinned,
+    refreshLayout: ctx.applyDockLayout,
+    getSearchQuery: () => state.searchQuery,
+    getChatNavigationIds: () => {
+      render();
+      return [...state.chatNavigationIds];
+    },
     render,
     forceRerender,
     // Coalesced "something changed" entry point — at most one render per frame.

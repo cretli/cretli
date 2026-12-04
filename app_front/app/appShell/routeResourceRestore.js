@@ -109,7 +109,7 @@ export function resolveRunRouteRestore(input = {}) {
  * @param {{
  *   replaceCanonical: (url: string) => void,
  *   showResourceNotice?: (messageKey: string, detail?: string) => void,
- *   restoreChat?: (chatId: string) => void | Promise<void>,
+ *   restoreChat?: (chatId: string, subagentId?: string) => void | Promise<void>,
  *   restoreTodo?: (todoId: string) => void | Promise<void>,
  *   restoreFilesPath?: (path: string) => void | Promise<void>,
  *   restoreTerminalSession?: (sessionId: string) => void | Promise<void>,
@@ -142,7 +142,7 @@ export function createRouteResourceRestorer(deps = {}) {
     if (!route || !isCurrentGeneration(token)) return;
     const panel = trimmed(route.panel);
     if (panel === 'chat' && route.query?.chat && deps.restoreChat) {
-      await deps.restoreChat(trimmed(route.query.chat));
+      await deps.restoreChat(trimmed(route.query.chat), trimmed(route.query.subagent));
       return;
     }
     if (panel === 'todo' && route.query?.todo && deps.restoreTodo) {

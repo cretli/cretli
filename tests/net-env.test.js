@@ -1,8 +1,9 @@
+import './helpers/isolated-data-dir.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import { createNetEnvService, createCachedProcOwners, execute, resolveProcOwners } from '../lib/net-env/index.js';
-import { parseSs, parsePortproxy, parseWslConfig, parseNetworkingMode } from '../lib/net-env/parsers.js';
+import { parseSs, parsePortproxy, parseWslConfig, parseNetworkingMode, parseExcludedPortRanges, findExcludedRange, parseNetworkProfiles } from '../lib/net-env/parsers.js';
 
 const ss = `LISTEN 0 511 0.0.0.0:3011 0.0.0.0:* users:(("node",pid=42,fd=10))
 LISTEN 0 128 127.0.0.1:9222 0.0.0.0:*
@@ -54,7 +55,8 @@ test('NAT fixture covers every issue class and safe, actionable metadata', async
   assert.match(recommendation.description, /Docker/);
   assert.match(recommendation.command, /Set-NetFirewallHyperVVMSetting/);
   assert.match(recommendation.command, /New-NetFirewallHyperVRule/);
-  assert.ok(svc.calls.every((c) => c.options.timeout === 1500));
+  // The network category query is the one slow call: it has its own, longer bound.
+  assert.ok(svc.calls.every((c) => c.options.timeout === (c.file === 'powershell.exe' ? 8000 : 1500)));
   assert.deepEqual(svc.calls.find((c) => c.file === 'wslpath').args, ['-u', 'C:\\Users\\example\\.wslconfig']);
 });
 
@@ -66,7 +68,7 @@ test('mirrored mode avoids NAT forwarding and restart recommendations', async ()
 });
 
 test('missing interop yields partial report, without false missing-rule warnings', async () => {
-  const svc = service({ executor: async (file) => {
+  const svc = service({ checkBinfmtInterop: async () => true, executor: async (file) => {
     if (file === 'netsh.exe') throw Object.assign(new Error('missing'), { code: 'ENOENT' });
     return { ss, wslinfo: 'nat', hostname: '192.0.2.2' }[file];
   } });
@@ -75,6 +77,44 @@ test('missing interop yields partial report, without false missing-rule warnings
   assert.equal(report.availability.interop, false);
   assert.ok(report.reasons.some((r) => r.source === 'interop' && r.code === 'ENOENT'));
   assert.ok(!report.issues.some((i) => i.code === 'missing-proxy'));
+  assert.ok(!report.issues.some((i) => i.code === 'wsl-interop-broken'));
+});
+
+test('broken WSL binfmt_misc interop emits wsl-interop-broken with persistent repair command, unlike a timeout', async () => {
+  const peFallback = service({ executor: async (file) => {
+    if (file === 'netsh.exe') throw Object.assign(new Error('exec failed'), { code: 2, stderr: '/mnt/c/Windows/System32/netsh.exe: 1: MZ: not found\n' });
+    return { ss, wslinfo: 'nat', hostname: '192.0.2.2' }[file];
+  } });
+  const r1 = await peFallback.getReport();
+  assert.ok(r1.reasons.some((r) => r.source === 'interop' && r.code === 'WSL_INTEROP_BROKEN'));
+  const issue1 = r1.issues.find((i) => i.code === 'wsl-interop-broken');
+  assert.ok(issue1);
+  assert.equal(issue1.level, 'error');
+  assert.match(issue1.command, /\/proc\/sys\/fs\/binfmt_misc\/register/);
+  assert.match(issue1.command, /\/etc\/binfmt\.d\/WSLInterop\.conf/);
+
+  const missingBinfmt = service({ checkBinfmtInterop: async () => false, executor: async (file) => {
+    if (file === 'netsh.exe') throw Object.assign(new Error('failed'), { code: 1 });
+    return { ss, wslinfo: 'nat', hostname: '192.0.2.2' }[file];
+  } });
+  const r2 = await missingBinfmt.getReport();
+  assert.ok(r2.issues.some((i) => i.code === 'wsl-interop-broken'));
+
+  const timedOut = service({ timeout: 25, checkBinfmtInterop: async () => false, executor: async (file) => file === 'netsh.exe' ? new Promise(() => {}) : ({ ss, wslinfo: 'nat', hostname: '192.0.2.2' }[file]) });
+  const r3 = await timedOut.getReport();
+  assert.ok(r3.reasons.some((r) => r.source === 'interop' && r.code === 'ETIMEDOUT'));
+  assert.ok(!r3.issues.some((i) => i.code === 'wsl-interop-broken'));
+});
+
+test('checkWslBinfmtInterop classifies enabled, missing, disabled and unavailable binfmt_misc', async () => {
+  const { checkWslBinfmtInterop } = await import('../lib/net-env/index.js');
+  const fakeFs = (files) => ({ readFile: async (p) => { if (p in files) return files[p]; throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); } });
+  assert.equal(await checkWslBinfmtInterop(fakeFs({})), null);
+  assert.equal(await checkWslBinfmtInterop(fakeFs({ '/proc/sys/fs/binfmt_misc/status': 'disabled\n' })), false);
+  assert.equal(await checkWslBinfmtInterop(fakeFs({ '/proc/sys/fs/binfmt_misc/status': 'enabled\n' })), false);
+  assert.equal(await checkWslBinfmtInterop(fakeFs({ '/proc/sys/fs/binfmt_misc/status': 'enabled\n', '/proc/sys/fs/binfmt_misc/WSLInterop': 'disabled\n' })), false);
+  assert.equal(await checkWslBinfmtInterop(fakeFs({ '/proc/sys/fs/binfmt_misc/status': 'enabled\n', '/proc/sys/fs/binfmt_misc/WSLInterop': 'enabled\ninterpreter /init\n' })), true);
+  assert.equal(await checkWslBinfmtInterop(fakeFs({ '/proc/sys/fs/binfmt_misc/status': 'enabled\n', '/proc/sys/fs/binfmt_misc/WSLInterop-late': 'enabled\ninterpreter /init\n' })), true);
 });
 
 test('hung injected interop call is bounded by timeout', async () => {
@@ -214,4 +254,102 @@ test('/proc owner walk yields during large scans and preserves last matching own
   assert.equal(listeners[0].pid, 42);
   assert.equal(visited.length, 129);
   assert.equal(yielded, true);
+});
+
+test('parseExcludedPortRanges reads netsh excludedportrange output, including administered rows', () => {
+  const text = [
+    'Protocol tcp Port Exclusion Ranges', '', 'Start Port    End Port      ', '----------    --------      ',
+    '      5357        5357      ', '      9844        9943      ', '     50000       50059     *', '', '* - Administered port exclusions.', '',
+  ].join('\r\n');
+  const ranges = parseExcludedPortRanges(text);
+  assert.deepEqual(ranges, [
+    { start: 5357, end: 5357, administered: false },
+    { start: 9844, end: 9943, administered: false },
+    { start: 50000, end: 50059, administered: true },
+  ]);
+  assert.deepEqual(findExcludedRange(9876, ranges), { start: 9844, end: 9943, administered: false });
+  assert.equal(findExcludedRange(3999, ranges), null);
+  assert.deepEqual(parseExcludedPortRanges('garbage\n70000 70010\n10 5'), []);
+});
+
+test('WSL report: excluded port ranges come from netsh, and a failing call leaves the list empty (fail-open)', async () => {
+  const excluded = 'Start Port    End Port\n----------    --------\n      9844        9943\n';
+  const ok = service({ executor: async (file, args) => {
+    if (file === 'netsh.exe') return args.includes('excludedportrange') ? excluded : rules;
+    return { ss, wslinfo: 'nat', hostname: '192.0.2.2' }[file];
+  } });
+  const report = await ok.getReport();
+  assert.equal(report.availability.excludedPorts, true);
+  assert.deepEqual(report.excludedPorts, [{ start: 9844, end: 9943, administered: false }]);
+
+  const failing = service({ executor: async (file, args) => {
+    if (file === 'netsh.exe' && args.includes('excludedportrange')) throw Object.assign(new Error('denied'), { code: 'EACCES' });
+    return { ss, wslinfo: 'nat', hostname: '192.0.2.2', 'netsh.exe': rules }[file];
+  } });
+  const partial = await failing.getReport();
+  assert.equal(partial.availability.excludedPorts, false);
+  assert.deepEqual(partial.excludedPorts, []);
+  assert.ok(partial.reasons.some((r) => r.source === 'excludedPorts'));
+});
+
+test('parseNetworkProfiles keeps IPv4 rows with a known category', () => {
+  assert.deepEqual(parseNetworkProfiles('192.0.2.10|Public|Ethernet 3\r\n10.5.0.2|Private|VPN|x\r\n::1|Public|lo\r\n192.0.2.11|Odd|Wi-Fi\r\n'), [
+    { address: '192.0.2.10', category: 'Public', interfaceAlias: 'Ethernet 3' },
+    { address: '10.5.0.2', category: 'Private', interfaceAlias: 'VPN|x' },
+  ]);
+});
+
+const profileRows = "192.0.2.10|Public|Wi-Fi 'home'\n198.51.100.7|Private|Ethernet";
+const profileExecutor = async (file) => ({ ss, wslinfo: 'nat', hostname: '192.0.2.2',
+  'powershell.exe': profileRows, 'netsh.exe': rules, 'cmd.exe': '%USERPROFILE%' }[file]);
+
+test('a Public Windows network on the LAN host is a warning with a quoted Private command', async () => {
+  const report = await service({ getHost: () => '192.0.2.10', executor: profileExecutor }).getReport();
+  assert.deepEqual(report.lanProfile, { category: 'Public', interfaceAlias: "Wi-Fi 'home'" });
+  const issue = report.issues.find((i) => i.code === 'lan-profile-public');
+  assert.equal(issue.level, 'warning');
+  assert.equal(issue.command, "Set-NetConnectionProfile -InterfaceAlias 'Wi-Fi ''home''' -NetworkCategory Private");
+  const privateHost = await service({ getHost: () => '198.51.100.7', executor: profileExecutor }).getReport();
+  assert.equal(privateHost.lanProfile.category, 'Private');
+  assert.ok(!privateHost.issues.some((i) => i.code === 'lan-profile-public'));
+});
+
+test('network categories are cached and a failed query marks the report partial without an issue', async () => {
+  let t = 0;
+  let queries = 0;
+  const svc = service({ getHost: () => '192.0.2.10', now: () => t, ttl: 1, profileTtl: 1000, executor: async (file) => {
+    if (file === 'powershell.exe') { queries += 1; throw Object.assign(new Error('slow'), { code: 'ETIMEDOUT' }); }
+    return { ss, wslinfo: 'nat', hostname: '192.0.2.2', 'netsh.exe': rules, 'cmd.exe': '%USERPROFILE%' }[file];
+  } });
+  const first = await svc.getReport();
+  assert.equal(first.availability.lanProfile, false);
+  assert.ok(first.reasons.some((r) => r.source === 'lanProfile'));
+  assert.equal(first.lanProfile, null);
+  assert.ok(!first.issues.some((i) => i.code === 'lan-profile-public'));
+  t = 10;
+  await svc.getReport({ refresh: true });
+  assert.equal(queries, 1, 'within profileTtl the query is not repeated');
+});
+
+test('a Public category is re-read after 20 s and awaited, so a switch to Private shows at once', async () => {
+  let t = 0;
+  let category = 'Public';
+  const svc = service({ getHost: () => '192.0.2.10', now: () => t, ttl: 1, executor: async (file) => ({ ss, wslinfo: 'nat', hostname: '192.0.2.2',
+    'powershell.exe': `192.0.2.10|${category}|Wi-Fi`, 'netsh.exe': rules, 'cmd.exe': '%USERPROFILE%' }[file]) });
+  assert.equal((await svc.getReport()).lanProfile.category, 'Public');
+  category = 'Private';
+  t = 10_000;
+  assert.equal((await svc.getReport({ refresh: true })).lanProfile.category, 'Public', 'trusted for 20 s');
+  t = 21_000;
+  assert.equal((await svc.getReport({ refresh: true })).lanProfile.category, 'Private');
+});
+
+test('a dual-stack `*` listener counts as a wildcard: no dead-proxy, and missing-proxy still applies', async () => {
+  const star = 'LISTEN 0 511 *:4173 *:* users:(("node",pid=7,fd=20))\nLISTEN 0 511 *:5000 *:*';
+  const proxy = `${rules}\n0.0.0.0         4173        192.0.2.2       4173`;
+  const report = await service({ executor: async (file) => ({ ss: star, wslinfo: 'nat', hostname: '192.0.2.2', 'netsh.exe': proxy, 'cmd.exe': '%USERPROFILE%' }[file]) }).getReport();
+  assert.equal(report.listeners[0].address, '*');
+  assert.ok(!report.issues.some((i) => i.code === 'dead-proxy' && /port 4173/.test(i.description)));
+  assert.ok(report.issues.some((i) => i.code === 'missing-proxy' && /Port 5000/.test(i.description)));
+  assert.ok(!report.issues.some((i) => i.code === 'missing-proxy' && /Port 4173/.test(i.description)));
 });

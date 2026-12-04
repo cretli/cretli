@@ -182,6 +182,36 @@ const serverRow = (overrides = {}) => ({
   }
 }
 
+// Read frames retain fields omitted by older servers and persist explicit clears.
+{
+  const h = createHarness();
+  try {
+    h.respond([serverRow({ lastPromptAt: 'previous-prompt', autoArchivePostponedAt: 'previous-postponement' })]);
+    await h.load();
+    const row = h.chats.find((chat) => chat.id === 'chat-a');
+    const renders = h.state.renders;
+    const writes = h.storage._writeCount(BOOT_CACHE_KEY);
+    assert.equal(h.controller.patchChatReadState(' chat-a ', 'finished', 'seen'), true);
+    assert.equal(row.lastFinishedAt, 'finished');
+    assert.equal(row.lastSeenAt, 'seen');
+    assert.equal(row.lastPromptAt, 'previous-prompt');
+    assert.equal(row.autoArchivePostponedAt, 'previous-postponement');
+    assert.equal(h.controller.patchChatReadState('chat-a', '', '', '', 'new-prompt'), true);
+    assert.equal(row.lastPromptAt, 'new-prompt');
+    for (const field of ['lastFinishedAt', 'lastSeenAt', 'autoArchivePostponedAt']) assert.equal(Object.hasOwn(row, field), false);
+    assert.equal(h.controller.patchChatReadState('chat-a', '', '', undefined, ''), true);
+    assert.equal(Object.hasOwn(row, 'lastPromptAt'), false);
+    assert.equal(h.state.renders, renders, 'read patches leave repainting to the caller');
+    assert.equal(h.storage._writeCount(BOOT_CACHE_KEY), writes, 'read-only metadata does not rewrite an identical boot snapshot');
+    const savedWrites = h.storage._writeCount(BOOT_CACHE_KEY);
+    assert.equal(h.controller.patchChatReadState('missing', 'finished', 'seen'), false);
+    assert.equal(h.controller.patchChatReadState('', 'finished', 'seen'), false);
+    assert.equal(h.storage._writeCount(BOOT_CACHE_KEY), savedWrites, 'unknown rows do not rewrite the cache');
+  } finally {
+    h.restore();
+  }
+}
+
 // --- wiring lock: the browser entry point must consume the frame content -------------
 // `app_front/features/chat/views/chatPanel.js` runs only in a browser, so its wiring is asserted by source scan.
 // Without this the pure module and the controller would stay correct but disconnected.

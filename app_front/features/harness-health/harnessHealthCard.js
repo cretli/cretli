@@ -27,6 +27,7 @@ import {
   HARNESS_HEALTH_CACHE_TTL_MS,
   createHarnessHealthCache,
 } from './harnessHealthCache.js';
+import { crConfirm } from '../../lib/crDialogs.js';
 
 export { HARNESS_HEALTH_CACHE_TTL_MS };
 
@@ -239,9 +240,7 @@ async function reloadCard(record, force) {
  */
 async function unlockHarness(record, model) {
   const label = record.label || record.harnessId;
-  if (typeof window !== 'undefined' && !window.confirm(t('harnessHealth.unlockConfirm', { harness: label }))) {
-    return;
-  }
+  if (!(await crConfirm(t('harnessHealth.unlockConfirm', { harness: label })))) return;
   setNotice(record, t('harnessHealth.unlocking'));
   const button = record.card.querySelector('[data-action="unlock"]');
   if (button instanceof HTMLButtonElement) button.disabled = true;

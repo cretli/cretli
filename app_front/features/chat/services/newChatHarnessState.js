@@ -20,6 +20,7 @@ import {
   listEnabledLocalChatHarnessOptions,
   resolveNewChatHarnessUiState,
 } from '../newChatHarnessStatus.js';
+import { createNewChatHarnessPersist } from '../newChatHarnessPersist.js';
 import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 import { newChatModalState } from '../state/newChatModalState.js';
 import { chatHost } from './chatHost.js';
@@ -72,7 +73,73 @@ export function readHarnessReady(harness) {
  */
 export function setNewChatHarnessReadyCache(harness, ready) {
   if (localChatHarnessIds.has(harness)) return;
-  harnessReadyCache.set(normalizeHarnessUiId(harness, 'sdk'), ready);
+  const id = normalizeHarnessUiId(harness, 'sdk');
+  harnessReadyCache.set(id, ready);
+  // `null` means "not checked"; only a real answer changes the persisted snapshot.
+  // SDK readiness is persisted with its status payload (`persistNewChatSdkStatus`); here it can
+  // only be revoked.
+  if (ready === null || ready === undefined || (id === 'sdk' && ready === true)) return;
+  newChatHarnessPersist.writeReadiness(id, ready === true);
+}
+
+/**
+ * Persist the SDK status payload: it carries both readiness and the SDK model list.
+ * @param {unknown} status
+ */
+export function persistNewChatSdkStatus(status) {
+  const r = /** @type {any} */ (status);
+  newChatHarnessPersist.writeReadiness('sdk', !!(r && r.ok && r.ready), r && r.ok && r.ready ? r : undefined);
+}
+
+/** Survives page reloads so the modal opens with the last known models instead of waiting. */
+export const newChatHarnessPersist = createNewChatHarnessPersist();
+
+let newChatPersistHydrated = false;
+
+/**
+ * The enabled-model list comes from current Settings; a persisted copy could re-enable or hide
+ * models the user changed since, so a restored payload contributes the catalog only.
+ * @param {unknown} payload
+ */
+function withoutEnabledModels(payload) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const { chatEnabledModels: _ignored, ...rest } = /** @type {any} */ (payload);
+  return rest;
+}
+
+/**
+ * Restore persisted readiness and catalogs once per page, before the first render of the
+ * new-chat modal or toolbar picker. Restored catalogs are stale and revalidated in the
+ * background; restored readiness only ever says "ready" (failures are never persisted).
+ */
+export function hydrateNewChatHarnessCache() {
+  if (newChatPersistHydrated) return;
+  const modelApi = chatRuntime.chatModelSelectApi;
+  if (!modelApi) return;
+  newChatPersistHydrated = true;
+  for (const id of newChatHarnessPersist.harnesses()) {
+    const entry = newChatHarnessPersist.read(id);
+    if (!entry) continue;
+    if (entry.ready === true && !harnessReadyCache.has(id)) harnessReadyCache.set(id, true);
+    if (id === 'sdk') {
+      if (entry.sdkStatus) modelApi.applyAvailableModelsFromSdkStatus(withoutEnabledModels(entry.sdkStatus));
+      continue;
+    }
+    if (entry.catalog && !newChatCatalogCache.get(id)) {
+      newChatCatalogCache.seedStale(id, entry.catalog);
+      modelApi.applyAvailableModels(id, withoutEnabledModels(entry.catalog));
+    }
+  }
+}
+
+/**
+ * Whether the harness was confirmed ready recently enough that opening the modal does not
+ * need to re-check it.
+ * @param {string} harness
+ */
+export function isNewChatHarnessStatusFresh(harness) {
+  const id = normalizeHarnessUiId(harness, 'sdk');
+  return harnessReadyCache.get(id) === true && newChatHarnessPersist.isFresh(id);
 }
 
 /**
@@ -82,7 +149,10 @@ export function setNewChatHarnessReadyCache(harness, ready) {
  */
 export const newChatHarnessStatusTracker = createNewChatHarnessStatusTracker();
 
-export const newChatCatalogCache = createNewChatCatalogCache();
+export const newChatCatalogCache = createNewChatCatalogCache({
+  onStore: (harness, data) => newChatHarnessPersist.writeCatalog(harness, data),
+  onClear: (harness) => newChatHarnessPersist.clear(harness),
+});
 
 const newChatHarnessErrors = new Map();
 
@@ -258,10 +328,15 @@ export function syncNewChatAgentModelPicker() {
 
 /** Warm grouped catalogs lazily, with a small concurrency bound and existing request deduplication. */
 export async function loadNewChatModelCatalogs({ fromToolbar = false } = {}) {
+  hydrateNewChatHarnessCache();
   const sequence = ++newChatModalState.newChatModelCatalogLoadSequence;
   const select = document.getElementById('chat-new-harness-select');
   const queue = Array.from(select?.options || [], (option) => option.value)
-    .filter((id) => !localChatHarnessIds.has(id) && (
+    .filter((id) => !localChatHarnessIds.has(id)
+      // Confirmed ready recently (possibly before a reload) with its models already on screen.
+      && !(isNewChatHarnessStatusFresh(id)
+        && chatRuntime.chatModelSelectApi.getModelOptionsForHarness(id, { includeDisabled: true }).length > 0)
+      && (
       !newChatModelCatalogChecked.has(id) || getNewChatHarnessReadiness(id) !== true
       || chatRuntime.chatModelSelectApi.getModelOptionsForHarness(id, { includeDisabled: true }).length === 0
     ));

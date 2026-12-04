@@ -1,0 +1,23 @@
+{
+  "description": "2 failures (rate-limited ignored) → nothing",
+  "previous": [],
+  "current": [],
+  "collectorHistory": [
+    {
+      "result": "timeout"
+    },
+    {
+      "result": "ok"
+    },
+    {
+      "result": "timeout"
+    },
+    {
+      "result": "rate-limited"
+    },
+    {
+      "result": "timeout"
+    }
+  ],
+  "exact": []
+}

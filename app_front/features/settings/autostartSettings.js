@@ -3,6 +3,7 @@ import { autostartActivationMessage } from './autostartActivation.js';
 import { t } from '../../i18n/index.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 import '../../components/ui/index.js';
+import './autostart-settings.scss';
 
 let data, pending, busy = false, message = '';
 function paint() {
@@ -10,10 +11,12 @@ function paint() {
     if (!(root instanceof HTMLElement)) return;
     render(html`
     <div class="cr-card">
-      <h3 class="cr-section-title">${t('settings.autostartTitle')}</h3>
-      <cr-bar-button ?disabled=${busy} @click=${refreshAutostartSettings}>${t('settings.autostartRefresh')}</cr-bar-button>
+      <div class="autostart-settings-heading">
+        <h3 class="cr-section-title">${t('settings.autostartTitle')}</h3>
+        <cr-bar-button ?disabled=${busy} @click=${refreshAutostartSettings}>${t('settings.autostartRefresh')}</cr-bar-button>
+      </div>
       ${data ? html`
-        <p>${t(data.managedExternally
+        <p class="autostart-settings-status">${t(data.managedExternally
           ? data.externalEnabled === true ? 'settings.autostartSystemEnabled' : data.externalEnabled === false ? 'settings.autostartSystemDisabled' : 'settings.autostartSystemUnknown'
           : data.supported ? data.installed ? 'settings.autostartInstalled' : 'settings.autostartMissing' : 'settings.autostartUnsupported')}</p>
         ${data.managedExternally ? html`<p class="cr-hint">${t('settings.autostartSystemHint')}</p>` : nothing}

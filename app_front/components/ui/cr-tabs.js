@@ -1,11 +1,25 @@
 import { LitElement } from 'lit';
+import './cr-segmented-control.js';
 
 /** Shared accessible tablist primitive. Child buttons remain in light DOM. */
 export class CrTabs extends LitElement {
   static properties = {
     storageKey: { attribute: 'storage-key' },
     workspaceKey: { attribute: 'workspace-key' },
+    variant: { type: String, reflect: true },
+    scrollable: { type: Boolean, reflect: true },
   };
+
+  /** @type {import('./cr-segmented-control.js').CrSegmentedControl | null} */
+  _segments = null;
+
+  constructor() {
+    super();
+    this.variant = '';
+    this.scrollable = false;
+    this.storageKey = '';
+    this.workspaceKey = '';
+  }
 
   createRenderRoot() {
     return this;
@@ -16,16 +30,34 @@ export class CrTabs extends LitElement {
     this.setAttribute('role', 'tablist');
     this.addEventListener('click', this._onClick);
     this.addEventListener('keydown', this._onKeyDown);
+    if (this.variant === 'segmented') {
+      this._segments = /** @type {import('./cr-segmented-control.js').CrSegmentedControl | null} */ (this.querySelector(':scope > cr-segmented-control'));
+      if (!this._segments) {
+        this._segments = /** @type {import('./cr-segmented-control.js').CrSegmentedControl} */ (document.createElement('cr-segmented-control'));
+        this._segments.setAttribute('compact', '');
+        this._segments.setAttribute('role', 'presentation');
+        for (const tab of this._allTabs) {
+          tab.value = tab.dataset.tab || tab.dataset.todoTab || '';
+          this._setSegmentLabel(tab, tab.textContent || '');
+          this._segments.append(tab);
+        }
+        this.append(this._segments);
+      }
+      this._segments.scrollable = this.scrollable;
+      this.addEventListener('cr-segmented-change', this._onSegmentChange);
+    }
     this._restore();
   }
 
   disconnectedCallback() {
     this.removeEventListener('click', this._onClick);
     this.removeEventListener('keydown', this._onKeyDown);
+    this.removeEventListener('cr-segmented-change', this._onSegmentChange);
     super.disconnectedCallback();
   }
 
   updated(changed) {
+    if (this._segments) this._segments.scrollable = this.scrollable;
     // The workspace key is assigned after connectedCallback: re-read the saved
     // tab for the new key, otherwise the initial selection is never restored.
     if (changed?.has('workspaceKey') || changed?.has('storageKey')) this._restore();
@@ -41,19 +73,50 @@ export class CrTabs extends LitElement {
    * @returns {boolean} true when the visible/selected state changed
    */
   setCount(value, count, label, hideZero = true) {
-    const tab = [...this.querySelectorAll('[data-tab]')].find((el) => el.dataset.tab === value);
+    const tab = this._allTabs.find((el) => el.dataset.tab === value);
     if (!tab) return false;
     const n = Math.max(0, Number(count) || 0);
-    tab.textContent = n ? `${label} (${n})` : label;
+    if (this.variant === 'segmented') {
+      this._setSegmentLabel(tab, label);
+      let badge = /** @type {HTMLElement | null} */ (tab.querySelector('.cr-tab-count'));
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'cr-tab-count';
+        badge.setAttribute('aria-hidden', 'true');
+        tab.append(badge);
+      }
+      badge.textContent = String(n);
+      badge.hidden = n === 0;
+      tab.setAttribute('aria-label', n ? `${label}: ${n}` : label);
+    } else tab.textContent = n ? `${label} (${n})` : label;
     const hidden = hideZero && n === 0;
     const changed = tab.hidden !== hidden;
     tab.hidden = hidden;
     return changed;
   }
 
-  get _tabs() {
-    return [...this.querySelectorAll('[role="tab"], button.cr-tab')].filter((tab) => !tab.hidden);
+  /** Preserve translated labels while live count updates leave their badges intact. */
+  _setSegmentLabel(tab, label) {
+    let text = tab.querySelector('.cr-tab-label');
+    if (!text) {
+      text = document.createElement('span');
+      text.className = 'cr-tab-label';
+      const key = tab.getAttribute('data-i18n');
+      if (key) {
+        text.setAttribute('data-i18n', key);
+        tab.removeAttribute('data-i18n');
+      }
+      tab.replaceChildren(text);
+    }
+    text.textContent = label;
+    tab.title = label;
   }
+
+  get _tabs() {
+    return this._allTabs.filter((tab) => !tab.hidden);
+  }
+
+  get _allTabs() { return /** @type {HTMLButtonElement[]} */ ([...this.querySelectorAll('[role="tab"], button.cr-tab')]); }
 
   _key() {
     return `${this.storageKey || 'cretli-tabs'}:${this.workspaceKey || 'default'}`;
@@ -89,6 +152,7 @@ export class CrTabs extends LitElement {
       item.classList.toggle('active', active);
     });
     const value = tab.dataset.tab || tab.dataset.todoTab || '';
+    if (this._segments) this._segments.value = value;
     if (persist) try { localStorage.setItem(this._key(), value); } catch { /* Storage is optional. */ }
     if (emit) this.dispatchEvent(new CustomEvent('cr-tabs-change', {
       bubbles: true, composed: true, detail: { value, tab },
@@ -96,11 +160,13 @@ export class CrTabs extends LitElement {
   }
 
   _onClick = (event) => {
+    if (this._segments) return;
     const tab = event.target instanceof Element ? event.target.closest('[role="tab"], button.cr-tab') : null;
     if (tab && this._tabs.includes(tab)) this.select(tab);
   };
 
   _onKeyDown = (event) => {
+    if (this._segments) return;
     const tabs = this._tabs;
     const current = event.target instanceof Element ? event.target.closest('[role="tab"], button.cr-tab') : null;
     const index = tabs.indexOf(current);
@@ -110,6 +176,12 @@ export class CrTabs extends LitElement {
       : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
     this.select(tabs[next]);
     tabs[next].focus();
+  };
+
+  _onSegmentChange = (event) => {
+    if (event.target !== this._segments) return;
+    event.stopPropagation();
+    this.select(this._tabs.find((tab) => tab.value === event.detail.value));
   };
 }
 

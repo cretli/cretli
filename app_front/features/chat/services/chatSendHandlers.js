@@ -8,6 +8,7 @@ import { isChatArchived } from '../../../../lib/chat-tree.js';
 import { AUTO_TITLE_PROMPT } from '../../../config.js';
 import { formatHostPagePickContextBlock } from '../../../embed/widgetHostPagePick.js';
 import { t } from '../../../i18n/index.js';
+import { cretliApiFetch } from '../../../lib/cretliApiRequest.js';
 import { consumeSelectedSkillIds } from '../../sendBar/sendBarContextPicker.js';
 import { sendSequenceToTerminalState } from '../../terminal/services/inputDispatch.js';
 import { parseDelegationCommand } from '../chatDelegations.js';
@@ -26,6 +27,35 @@ import { consumePendingInheritedPrompt } from './sdkHistoryQueue.js';
 import { getChatSpeaker } from '../../voice/chatSpeaker.js';
 import { prepareVoiceReplyPayload } from '../../voice/voiceReplyMarker.js';
 import { getReadMode } from '../../voice/voicePrefs.js';
+
+/**
+ * Field diagnostics for a send refused because the agent socket is not open: phones
+ * have no DevTools, so the reconnect outcome goes to the server client-debug log
+ * (reason "send-no-socket").
+ * @param {any} chat
+ * @param {number | null} readyStateBefore
+ * @param {unknown} outcome
+ */
+function traceSendWithoutSocket(chat, readyStateBefore, outcome) {
+  try {
+    const line = JSON.stringify({
+      at: new Date().toISOString(),
+      chatId: chat?.id || null,
+      readyStateBefore,
+      readyStateAfter: chat?.ws ? chat.ws.readyState : null,
+      outcome: typeof outcome === 'string' ? outcome : null,
+      connectionStatus: chat?._connectionStatus || null,
+      visibility: typeof document !== 'undefined' ? document.visibilityState : null,
+      online: typeof navigator !== 'undefined' ? navigator.onLine : null,
+    });
+    void cretliApiFetch(`${window.location.origin || ''}/api/client-debug-log`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cr-debug-log': '1' },
+      body: JSON.stringify({ reason: 'send-no-socket', ua: navigator.userAgent || '', lines: [line] }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {}
+}
 
 /**
  * Build the composer send callback for one chat pane.
@@ -81,7 +111,9 @@ export function createChatSendHandlers(chat) {
       return true;
     }
     if (!chat.ws || chat.ws.readyState !== WebSocket.OPEN) {
-      chatHost.ensureChatConnection(chat);
+      const readyStateBefore = chat.ws ? chat.ws.readyState : null;
+      const outcome = chatHost.ensureChatConnection(chat, { userInitiated: true });
+      traceSendWithoutSocket(chat, readyStateBefore, outcome);
       chat._sdkRichView?.appendMetaNotice?.(t('chat.agentConnectionLostResend'));
       return false;
     }

@@ -1,0 +1,14 @@
+{
+  "description": "unattended-upgrades disabled → medium",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "unattendedUpgrades.enabled",
+      "value": false
+    }
+  ],
+  "fires": [
+    "unattended-upgrades-inactive"
+  ]
+}

@@ -1,0 +1,310 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cretli.invalid/schemas/server-agent/snapshot.schema.json",
+  "title": "Cretli server audit snapshot (root-helper snapshot, schemaVersion 1 or 2)",
+  "type": "object",
+  "required": ["schemaVersion", "status", "os"],
+  "properties": {
+    "schemaVersion": { "enum": [1, 2] },
+    "ops": {
+      "type": "object",
+      "required": ["installed", "restartUnits", "managedKeyFingerprints"],
+      "additionalProperties": false,
+      "properties": {
+        "installed": { "type": "boolean" },
+        "restartUnits": { "type": "array", "items": { "type": "string", "pattern": "^[A-Za-z0-9@._-]+\\.service$" } },
+        "unitStates": { "type": "object", "propertyNames": { "pattern": "^[A-Za-z0-9@._-]+\\.service$" }, "additionalProperties": { "enum": ["active", "inactive", "failed", "activating", "deactivating", "reloading", "unknown"] } },
+        "managedKeyFingerprints": { "type": "array", "items": { "type": "string", "pattern": "^SHA256:[A-Za-z0-9+/=]+$" } }
+      }
+    },
+    "status": { "enum": ["ok", "unsupported"] },
+    "os": {
+      "type": "object",
+      "required": ["id", "versionId", "prettyName", "codename"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "versionId": { "type": "string" },
+        "prettyName": { "type": "string" },
+        "codename": { "type": "string" }
+      }
+    },
+    "kernel": { "type": "string" },
+    "uptimeSeconds": { "type": "integer", "minimum": 0 },
+    "rebootRequired": { "type": "boolean" },
+    "updates": {
+      "type": "object",
+      "required": ["status"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["ok", "absent", "error"] },
+        "listsAgeSeconds": { "type": ["integer", "null"], "minimum": 0 },
+        "all": { "type": "integer", "minimum": 0 },
+        "security": { "type": "integer", "minimum": 0 },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "security"],
+            "additionalProperties": false,
+            "properties": { "name": { "type": "string" }, "security": { "type": "boolean" } }
+          }
+        }
+      }
+    },
+    "unattendedUpgrades": {
+      "type": "object",
+      "required": ["status", "enabled"],
+      "additionalProperties": false,
+      "properties": { "status": { "enum": ["present", "absent"] }, "enabled": { "type": "boolean" } }
+    },
+    "opensshServerVersion": { "type": ["string", "null"] },
+    "users": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "uid", "gid", "shell", "interactiveShell", "uid0", "privilegedGroups", "passwordState"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "uid": { "type": "integer", "minimum": 0 },
+          "gid": { "type": "integer", "minimum": 0 },
+          "shell": { "type": "string" },
+          "interactiveShell": { "type": "boolean" },
+          "uid0": { "type": "boolean" },
+          "privilegedGroups": { "type": "array", "items": { "enum": ["sudo", "wheel", "adm", "root"] } },
+          "passwordState": { "enum": ["locked", "set", "empty", "unknown"] }
+        }
+      }
+    },
+    "authorizedKeys": { "$ref": "#/$defs/authorizedKeys" },
+    "sshd": {
+      "type": "object",
+      "required": ["status", "matchBlocks", "sshdConfigFilesHash", "auditJumpConfig"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["ok", "absent", "error"] },
+        "fields": {
+          "type": "object",
+          "required": ["passwordauthentication", "permitrootlogin", "pubkeyauthentication", "kbdinteractiveauthentication", "authorizedkeysfile", "port", "allowusers", "allowgroups"],
+          "additionalProperties": false,
+          "properties": {
+            "passwordauthentication": { "type": ["string", "null"] },
+            "permitrootlogin": { "type": ["string", "null"] },
+            "pubkeyauthentication": { "type": ["string", "null"] },
+            "kbdinteractiveauthentication": { "type": ["string", "null"] },
+            "authorizedkeysfile": { "type": ["string", "null"] },
+            "port": { "type": "array", "items": { "type": "string" } },
+            "allowusers": { "type": "array", "items": { "type": "string" } },
+            "allowgroups": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "sshdConfigHash": { "$ref": "#/$defs/sha256" },
+        "altAuthSources": { "$ref": "#/$defs/altAuthSources" },
+        "matchBlocks": { "$ref": "#/$defs/matchBlocks" },
+        "sshdConfigFilesHash": { "$ref": "#/$defs/sha256" },
+        "auditJumpConfig": { "$ref": "#/$defs/auditJumpConfig" }
+      }
+    },
+    "ports": {
+      "type": "object",
+      "required": ["status"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["ok", "absent", "error"] },
+        "listening": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["proto", "address", "port", "process"],
+            "additionalProperties": false,
+            "properties": {
+              "proto": { "type": "string" },
+              "address": { "type": "string" },
+              "port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+              "process": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "firewall": {
+      "type": "object",
+      "required": ["ufw", "nftables"],
+      "additionalProperties": false,
+      "properties": {
+        "ufw": { "$ref": "#/$defs/firewallTool" },
+        "nftables": { "$ref": "#/$defs/firewallTool" }
+      }
+    },
+    "fail2ban": {
+      "type": "object",
+      "required": ["status"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["present", "absent"] },
+        "active": { "type": "boolean" },
+        "jails": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "currentlyBanned", "totalBanned", "currentlyFailed"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string" },
+              "currentlyBanned": { "type": "integer", "minimum": 0 },
+              "totalBanned": { "type": "integer", "minimum": 0 },
+              "currentlyFailed": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "logins": {
+      "type": "object",
+      "required": ["successful", "failed24h"],
+      "additionalProperties": false,
+      "properties": {
+        "successful": {
+          "type": "object",
+          "required": ["status", "entries"],
+          "additionalProperties": false,
+          "properties": {
+            "status": { "enum": ["ok", "absent", "error"] },
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["user", "time", "network"],
+                "additionalProperties": false,
+                "properties": {
+                  "user": { "type": "string" },
+                  "time": { "type": "string" },
+                  "network": { "$ref": "#/$defs/network" }
+                }
+              }
+            }
+          }
+        },
+        "failed24h": {
+          "type": "object",
+          "required": ["status", "networks"],
+          "additionalProperties": false,
+          "properties": {
+            "status": { "enum": ["ok", "absent", "error"] },
+            "networks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["network", "failed", "invalidUser", "users"],
+                "additionalProperties": false,
+                "properties": {
+                  "network": { "$ref": "#/$defs/network" },
+                  "failed": { "type": "integer", "minimum": 0 },
+                  "invalidUser": { "type": "integer", "minimum": 0 },
+                  "users": { "type": "array", "items": { "type": "string" } }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "additionalProperties": false,
+  "if": { "properties": { "status": { "const": "ok" } } },
+  "then": {
+    "required": ["kernel", "uptimeSeconds", "rebootRequired", "updates", "unattendedUpgrades", "opensshServerVersion", "users", "authorizedKeys", "sshd", "ports", "firewall", "fail2ban", "logins"]
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "network": { "type": "string", "pattern": "^(local|[0-9]+\\.[0-9]+\\.[0-9]+\\.0/24|[0-9a-f]+:[0-9a-f]+:[0-9a-f]+::/48)$" },
+    "matchBlocks": { "enum": [true, false, "unknown"] },
+    "auditJumpConfig": { "enum": ["present", "absent", "modified"] },
+    "altAuthSources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "value"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "enum": ["authorizedkeyscommand", "authorizedprincipalsfile", "authorizedprincipalscommand", "trustedusercakeys"] },
+          "value": { "type": "string" }
+        }
+      }
+    },
+    "firewallTool": {
+      "type": "object",
+      "required": ["status"],
+      "additionalProperties": false,
+      "properties": {
+        "status": { "enum": ["present", "absent", "error"] },
+        "active": { "type": "boolean" },
+        "rules": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "authorizedKeys": {
+      "type": "object",
+      "required": ["accountsSource", "authorizedKeysFile", "accounts", "altAuthSources", "matchBlocks", "sshdConfigFilesHash", "auditJumpConfig"],
+      "additionalProperties": false,
+      "properties": {
+        "accountsSource": { "enum": ["nss", "passwd-only"] },
+        "authorizedKeysFile": { "enum": ["sshd", "default"] },
+        "altAuthSources": { "$ref": "#/$defs/altAuthSources" },
+        "matchBlocks": { "$ref": "#/$defs/matchBlocks" },
+        "sshdConfigFilesHash": { "$ref": "#/$defs/sha256" },
+        "auditJumpConfig": { "$ref": "#/$defs/auditJumpConfig" },
+        "accounts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["user", "uid", "shell", "files"],
+            "additionalProperties": false,
+            "properties": {
+              "user": { "type": "string" },
+              "uid": { "type": "integer", "minimum": 0 },
+              "shell": { "type": "string" },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["status"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "path": { "type": "string" },
+                    "status": { "enum": ["ok", "absent", "not-regular", "unreadable", "too-large", "timeout", "unsupported-token", "unsupported-home", "unsupported-path"] },
+                    "invalidLines": { "type": "integer", "minimum": 0 },
+                    "keys": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["fingerprint", "type", "comment", "options"],
+                        "additionalProperties": false,
+                        "properties": {
+                          "fingerprint": { "type": "string", "pattern": "^SHA256:[A-Za-z0-9+/=]+$" },
+                          "type": { "type": "string" },
+                          "comment": { "type": "string", "maxLength": 64 },
+                          "options": {
+                            "type": "object",
+                            "required": ["other"],
+                            "additionalProperties": false,
+                            "properties": {
+                              "command": { "type": "string" },
+                              "from": { "type": "string" },
+                              "restrict": { "const": true },
+                              "other": { "type": "array", "items": { "type": "string" } }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

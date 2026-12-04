@@ -10,6 +10,7 @@ import {
   normalizeWorkspaceSidebarConfig,
   resolveWorkspaceItemKey,
 } from './workspaceHelpers.js';
+import { attachSidebarWorkspaceMenu, paintSidebarWorkspaceMarker, renderWorkspacePopoverList } from './workspacePopoverMenu.js';
 import { readChatLocalBootCacheForColdStart } from '../../features/chat/chatLocalBootSync.js';
 import {
   VIEW_CONTEXT_STATUS,
@@ -24,6 +25,7 @@ import { probeSync, probeStart, probeEnd } from '../../lib/perfProbe.js';
 export function createWorkspaceContext(deps = {}) {
   const {
     api,
+    getChats = () => [],
     refreshTasksList = () => {},
     refreshChatListForWorkspace = () => {},
     ensureFilesPanelInitialized = () => {},
@@ -34,6 +36,7 @@ export function createWorkspaceContext(deps = {}) {
     refreshTodoList = () => {},
     refreshBrowserPanel = () => {},
     onWorkspaceLabelChanged = () => {},
+    onSidebarVisibilityChanged = () => {},
   } = deps;
 
   let workspacesList = [];
@@ -42,6 +45,12 @@ export function createWorkspaceContext(deps = {}) {
   let headerRevision = 0;
   let selectionRevision = 0;
   let workspaceWriteQueue = Promise.resolve();
+  /** @type {import('../../features/sidebar/cr-workspace-menu.js').CrWorkspaceMenu | null} */
+  let sidebarWorkspaceMenu = null;
+  /** @type {{ workspaceFile: string, sidebarKey: string, name: string, appearance: any } | null} */
+  let sidebarMarkerState = null;
+
+  const paintSidebarScopeMarker = () => paintSidebarWorkspaceMarker(sidebarMarkerState);
 
   /**
    * Chat conflict notice action: open the chat in its own workspace. This is a
@@ -592,8 +601,16 @@ export function createWorkspaceContext(deps = {}) {
     } else {
       labelEl.textContent = folderName ? `${workspaceName} • ${folderName}` : workspaceName || '—';
     }
+    sidebarMarkerState = {
+      workspaceFile,
+      sidebarKey,
+      name: labelEl.textContent || '',
+      appearance: workspaceItem || {},
+    };
+    paintSidebarScopeMarker();
     onWorkspaceLabelChanged();
     if (changed) {
+      sidebarWorkspaceMenu?.close();
       headerRevision += 1;
       window.dispatchEvent(new CustomEvent('cretli-active-workspace-changed', {
         detail: { workspaceFile: workspaceFile || '', workspaceFolder: workspaceFolder || '' },
@@ -790,50 +807,12 @@ export function createWorkspaceContext(deps = {}) {
   }
 
   function renderWorkspacePopoverItems(activeWorkspaceFile) {
-    const itemsEl = document.getElementById('header-workspace-items');
-    if (!itemsEl) return;
-    itemsEl.innerHTML = '';
-
-    const expanded = buildExpandedWorkspacesList();
-    if (!expanded.length) {
-      const empty = document.createElement('li');
-      empty.className = 'chat-list-item chat-list-item-header';
-      empty.textContent = t('workspace.none');
-      itemsEl.appendChild(empty);
-      return;
-    }
-
-    const activeNorm = normalizePath(activeWorkspaceFile);
-    expanded.forEach((workspaceItem) => {
-      const li = document.createElement('li');
-      li.className = 'chat-list-item';
-      const itemKey = resolveWorkspaceItemKey(workspaceItem);
-      const isActive = activeNorm && itemKey === activeNorm;
-      if (isActive) li.classList.add('is-active');
-      li.setAttribute('role', 'option');
-      li.setAttribute('tabindex', '-1');
-      li.dataset.workspaceFile = workspaceItem.workspaceFile || workspaceItem.id || '';
-
-      const title = document.createElement('span');
-      title.className = 'chat-list-item-title';
-      title.textContent = workspaceItem.name || workspaceItem.workspaceFile || '(workspace)';
-      li.appendChild(title);
-
-      const hint = document.createElement('span');
-      hint.className = 'header-workspace-popover-count';
-      const enabledCount = (workspaceItem.folders || []).filter((folder) => folder.enabled !== false).length;
-      hint.textContent = enabledCount
-        ? t(enabledCount === 1 ? 'workspace.folderCountOne' : 'workspace.folderCountMany', { count: enabledCount })
-        : '';
-      li.appendChild(hint);
-
-      li.addEventListener('click', () => {
-        const folder = resolveFolderForWorkspaceSelection(workspaceItem.sidebarKey || itemKey);
-        void switchWorkspace(workspaceItem.workspaceFile || workspaceItem.id || '', folder);
-        workspacePopoverApi?.close?.();
-      });
-
-      itemsEl.appendChild(li);
+    renderWorkspacePopoverList({
+      activeWorkspaceFile,
+      expanded: buildExpandedWorkspacesList(),
+      resolveFolderForWorkspaceSelection: (sidebarKey) => resolveFolderForWorkspaceSelection(sidebarKey),
+      switchWorkspace: (workspaceFile, workspaceFolder) => switchWorkspace(workspaceFile, workspaceFolder),
+      closePopover: () => workspacePopoverApi?.close?.(),
     });
   }
 
@@ -860,6 +839,26 @@ export function createWorkspaceContext(deps = {}) {
     const trigger = document.getElementById('header-workspace-trigger');
     const popover = document.getElementById('header-workspace-popover');
     if (!trigger || !popover) return Promise.resolve();
+
+    const selectableWorkspaces = () => buildExpandedWorkspacesList().filter((item) => item.fileExists !== false
+      && item.folders?.some((folder) => folder.enabled !== false && folder.exists !== false));
+    const sidebarMarker = document.getElementById('sidebar-active-workspace');
+    if (sidebarMarker) {
+      sidebarWorkspaceMenu = attachSidebarWorkspaceMenu({
+        sidebarMarker,
+        trigger,
+        selectableWorkspaces,
+        getChats,
+        resolveFolderForWorkspaceSelection: (sidebarKey) => resolveFolderForWorkspaceSelection(sidebarKey),
+        findSidebarKeyByWorkspaceContext,
+        switchWorkspace: (workspaceFile, workspaceFolder) => switchWorkspace(workspaceFile, workspaceFolder),
+        onSidebarVisibilityChanged,
+        onScopeChanged: () => {
+          paintSidebarScopeMarker();
+          onSidebarVisibilityChanged();
+        },
+      });
+    }
 
     workspacePopoverApi = initDropdown({
       triggerEl: trigger,

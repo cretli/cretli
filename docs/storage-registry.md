@@ -75,12 +75,21 @@ snapshot until quiesced or registered (see DATA-08 / BACKUP-02).
 | `package.json` engines (A2) | ≥ 22.16 |
 
 `store.todos` describes the **target** SQLite layout (`todos.sqlite` + `todos-backend.json`, ADR
-[storage-todos-worker-decision.md](storage-todos-worker-decision.md) section 5). Production is not switched:
-with no `todos-backend.json` marker the server keeps reading and writing `todos/<key>.json`, which is why
-`todos/*.json` is listed under `retainedPaths`. The adapter names match the implementation:
+[storage-todos-worker-decision.md](storage-todos-worker-decision.md) section 5). Production is not switched.
+The server opens the backend the marker selects at startup (`openTodosService` in `lib/persist/todos-runtime.js`),
+and with no `todos-backend.json` marker it keeps reading and writing `todos/<key>.json`. That is why
+`todos/*.json` stays in `managedPaths` next to the SQLite paths. The registry-driven backups copy every managed
+path that exists:
+`todos.sqlite` with its `todos.sqlite-wal` and `todos.sqlite-shm` (the snapshot adapter reads only a cleanly
+closed store, so a server shutdown checkpoints the WAL first), the marker, `todos-rollback-state.json` (the
+legacy-rollback runtime's ledger, written before a `legacy-rollback` marker and required to start under it), and
+`todo-material/**`. Not registered, because they are transient: the `todos-rollback-state.lock` lockfile, the
+migration staging directory `todos-migration.partial/` (it is removed or discarded on the next run), and the
+`todos.pre-rollback-<ms>/` copy that `rollback-activate` keeps of the previous `todos/` (operator-owned). The
+rehearsal command never writes into the data dir. The adapter names match the implementation:
 `lib/persist/todos-backend-sqlite.js` (backend), `lib/persist/todos-backend-marker.js` (marker),
-`lib/persist/todos-runtime.js` (selection), `lib/storage/todos-migration.js` and
-`scripts/migrate-todos-to-sqlite.js` (migration and rollback). See
+`lib/persist/todos-runtime.js` (selection and the server service), `lib/storage/todos-migration.js` and
+`scripts/migrate-todos-to-sqlite.js` (migration, rehearsal and rollback). See
 [storage-contract.md](storage-contract.md#todos-sqlite-backend-marker-migration-rollback).
 
 Runtime app state (`store.apps-state`, `apps-state.json`) is a small JSON store written by `lib/apps/`; see `docs/apps-and-ports.md`.

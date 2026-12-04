@@ -64,6 +64,9 @@ import {
 } from './codex-review-guard-resume.ts';
 import { CODEX_SERVER_SHUTDOWN_MESSAGE, formatCodexExecFailure } from './codex-exec-error.ts';
 import { buildCodexGuardEvents } from './codex-guard-events.ts';
+import { resolveDataPath } from '../runtime-paths.js';
+import { createCodexNativeSubagentSink } from './codex-native-subagents.ts';
+import { getNativeSubagentService } from '../native-subagents/index.js';
 import { buildCodexCompactionEvent, watchCodexContextUsage } from './codex-context-usage.ts';
 import { advanceRoomContextEpoch } from '../usage/context-restarts.ts';
 import { ensureCodexHomeDir } from './codex-home.ts';
@@ -198,6 +201,34 @@ function emitCodexCompaction(room: any, observedAt: string | null): boolean {
   advanceRoomContextEpoch(room, 'compaction');
   broadcastRoom(room, { type: 'sdkEvent', event });
   return true;
+}
+
+/** Sequential, failure-isolated live ingest of native subagent events for one parent chat. */
+function openNativeSubagentSink(room: any): ReturnType<typeof createCodexNativeSubagentSink> | null {
+  if (!room.chatId) return null;
+  try {
+    const chatId = room.chatId;
+    const service = getNativeSubagentService({ dataDir: resolveDataPath() });
+    return createCodexNativeSubagentSink(
+      (events) => service.ingest(chatId, events),
+      (error) => console.warn('[codex] native subagent ingest failed', (error as { code?: string })?.code || 'error'),
+      async () => (await service.list(chatId, {}, { identityMappings: true })).subagents,
+    );
+  } catch (error) {
+    console.warn('[codex] native subagent capture failed', (error as { code?: string })?.code || 'error');
+    return null;
+  }
+}
+
+/** After a turn: recover what the live stream missed (and the whole SDK-fallback path) from thread history. */
+function scheduleNativeSubagentImport(room: any, sink: { flush(): Promise<unknown> } | null): void {
+  if (!room.chatId || !room.codexThreadId) return;
+  const timer = setTimeout(() => {
+    void Promise.resolve(sink?.flush())
+      .then(() => getNativeSubagentService({ dataDir: resolveDataPath() }).importHistory(room.chatId, 'codex'))
+      .catch((error: unknown) => console.warn('[codex] native subagent import failed', (error as { code?: string })?.code || 'error'));
+  }, 1500);
+  timer.unref?.();
 }
 
 /** Exported for tests: the production handler for SDK and app-server thread events. */
@@ -397,6 +428,7 @@ function bindCodexPromptRunner(room: any, chat: object | null): void {
     let status = 'completed';
     let errorMessage = '';
     let mcpGateErrorCode = '';
+    let nativeSink: ReturnType<typeof createCodexNativeSubagentSink> | null = null;
     const abort = new AbortController();
     room._abort = abort;
     let contextWatcher: ReturnType<typeof watchCodexContextUsage> | undefined;
@@ -515,6 +547,8 @@ function bindCodexPromptRunner(room: any, chat: object | null): void {
           onResumeMissing: () => dropMissingCodexThread(room),
         });
         handleThreadEvent(room, { type: 'thread.started', thread_id: threadId });
+        nativeSink = openNativeSubagentSink(room);
+        nativeSink?.setRoot(threadId, client.sessionId);
         // Raw diagnostics for missing bridge tools (e.g. todo_show) in read-only review sessions; names only, no secrets.
         console.info(`[codex-ws] thread ${threadId} started; configured MCP servers: ${room._codexMcpToolNames || '(none)'}`);
         let toolSearchCalls = 0;
@@ -528,6 +562,8 @@ function bindCodexPromptRunner(room: any, chat: object | null): void {
             }
             return room._codexSteering.observe(notification);
           },
+          // Native subagent threads report on this connection; they never reach handleThreadEvent.
+          observeAll: nativeSink ? (notification) => nativeSink!.push(notification) : undefined,
           onCompaction: () => emitCodexCompaction(room, new Date().toISOString()),
           // Native token usage becomes the SDK `turn.completed` usage, so it reaches the same ledger path.
           onEvent: (event) => {
@@ -571,6 +607,9 @@ function bindCodexPromptRunner(room: any, chat: object | null): void {
     } finally {
       contextWatcher?.stop();
       room._appServer?.close();
+      // Closing observation cannot prove whether an unfinished native child stopped.
+      nativeSink?.finish('app-server-closed');
+      scheduleNativeSubagentImport(room, nativeSink);
       await Promise.allSettled(room._codexSteerRequests || []);
       room._appServer = null;
       room._codexSteering = null;

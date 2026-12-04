@@ -14,14 +14,19 @@ import os from 'node:os';
 import path from 'node:path';
 import { noteHarnessCacheState } from '../lib/usage/cache-state.ts';
 import { getDocsService } from '../lib/docs/docs-service.js';
-import { addChatAsync } from '../lib/persist/chats-persist.js';
+import { addChatAsync, loadChatsAsync } from '../lib/persist/chats-persist.js';
 import { getChatByIdAsync, updateChatAsync } from '../lib/persist/chats-persist.js';
 import { resolveExternalMcpPolicy } from '../lib/mcp/mcp-config.js';
 import { saveSettings } from '../lib/persist/settings.js';
 import { addTodo, linkTodoChat, loadTodosData, updateTodo, writeTodoReview } from '../lib/persist/todos-legacy-adapter.js';
 import { FEEDBACK_ROOT_MARKER } from '../lib/feedback-marker.js';
 import { registerTodosRoutes } from '../lib/routes/todos-routes.js';
+import { getWorkspaceWatcher, upsertWorkspaceWatcher } from '../lib/persist/workspace-watchers-persist.js';
+import { storeWorkspaceWatcherScopeRequest } from '../lib/workspace-watcher-cycle-close.js';
+import { isWorkspaceWatcherTodoInBlockedBackoff } from '../lib/workspace-watcher-guardrails.js';
+import { parseScopeRequest } from '../lib/todo-parallel-scope.js';
 import { removeIsolatedDataDir } from './helpers/isolated-data-dir.js';
+import { getDelegationWorkflow, upsertDelegationWorkflow } from '../lib/persist/delegation-workflows-persist.js';
 import { useChatsBackendFromEnv, registerChatsBackendTeardown } from './helpers/chats-backends.js';
 
 await useChatsBackendFromEnv();
@@ -168,6 +173,7 @@ runCase(
     assert.match(started.body.initialPrompt, /read .*todo-execution-prompt\.js/);
     assert.match(started.body.initialPrompt, /Continue automatically/);
     assert.doesNotMatch(started.body.initialPrompt, /Start by preparing a plan/);
+    assert.match(started.body.initialDisplayText, /^Todo start · todo: /);
     assert.equal(loadTodosData(dataDir, cwd).items.find((row) => row.id === first.id).status, 'ready');
   })
 );
@@ -588,6 +594,22 @@ runCase(
   })
 );
 
+runCase('PATCH rejects a plan over the markdown limit instead of truncating it', withApp(async (invoke) => {
+  const todo = addTodo(dataDir, cwd, { title: 'Long plan', status: 'idea' }).item;
+  const tooLong = 'x'.repeat(32001);
+  const rejected = await invoke('PATCH', '/api/todos/:id', { params: { id: todo.id }, body: { plan: { markdown: tooLong } } });
+  assert.equal(rejected.status, 400);
+  assert.equal(rejected.body.code, 'VALIDATION');
+  assert.equal(rejected.body.length, 32001);
+  assert.equal(rejected.body.maxPlanLen, 32000);
+  assert.match(rejected.body.error, /32001 chars; the limit is 32000/);
+  const stored = loadTodosData(dataDir, cwd).items.find((row) => row.id === todo.id);
+  assert.equal(stored.plan, undefined, 'a rejected plan is not saved');
+  const atLimit = await invoke('PATCH', '/api/todos/:id', { params: { id: todo.id }, body: { plan: { markdown: 'y'.repeat(32000) } } });
+  assert.equal(atLimit.status, 200);
+  assert.equal(loadTodosData(dataDir, cwd).items.find((row) => row.id === todo.id).plan.markdown.length, 32000);
+}));
+
 runCase('tree API: reject premature completion and later starts, roll up parents and reopen ancestors', withApp(async (invoke) => {
   const root = addTodo(dataDir, cwd, { title: 'Sequential tree', status: 'ready' }).item;
   const first = addTodo(dataDir, cwd, { title: 'First branch', status: 'ready', parentId: root.id }).item;
@@ -779,8 +801,31 @@ runCase(
     assert.equal(full.body.ok, true);
     assert.match(full.body.initialPrompt, /CURRENT PHASE: execution/);
     assert.doesNotMatch(full.body.initialPrompt, /cretli-todo-refine-loop|ready for human approval/);
+    const duplicateFull = await invoke('POST', '/api/todos/:id/start-agent', {
+      params: { id: leaf.item.id },
+      body: { agentTransport: 'claude', mode: 'full', workspaceFile, workspaceFolder: cwd },
+    });
+    assert.equal(duplicateFull.status, 409);
+    assert.equal(duplicateFull.body.code, 'TODO_START_ACTIVE');
   })
 );
+
+runCase('parallel same-mode starts reserve atomically and only create one chat', withApp(async (invoke) => {
+  const todo = addTodo(dataDir, cwd, { title: 'Concurrent plan reservation', status: 'idea' }).item;
+  const body = { mode: 'plan', agentTransport: 'claude', workspaceFile, workspaceFolder: cwd };
+  const [a, b] = await Promise.all([
+    invoke('POST', '/api/todos/:id/start-agent', { params: { id: todo.id }, body }),
+    invoke('POST', '/api/todos/:id/start-agent', { params: { id: todo.id }, body }),
+  ]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+  const rejected = a.status === 409 ? a : b;
+  assert.equal(rejected.body.code, 'TODO_START_ACTIVE');
+  assert.ok(rejected.body.chatId);
+  const winner = a.status === 200 ? a : b;
+  const chat = await getChatByIdAsync(winner.body.chat.id);
+  assert.ok(chat);
+  assert.equal((await loadChatsAsync()).filter((row) => row.id === winner.body.chat.id).length, 1);
+}));
 
 runCase(
   'start-agent other modes never get the full orchestrator prompt',
@@ -802,6 +847,69 @@ runCase('GET /api/todos serves an ETag and 304s a fresh conditional request', wi
   assert.ok(first.headers.etag);
   const again = await invoke('GET', '/api/todos', { fresh: true });
   assert.equal(again.status, 304);
+}));
+
+runCase('todo activeStart read model expires dead chats and clears after plan verdict', withApp(async (invoke) => {
+  const todo = addTodo(dataDir, cwd, { title: 'Active start read model' }).item;
+  const oldChat = await addChatAsync(randomUUID(), 'Old refine chat', workspaceFile, cwd, undefined, { todoId: todo.id });
+  await updateTodo(dataDir, cwd, todo.id, { activeStart: { mode: 'refine', chatId: oldChat.id, startedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString() } });
+  const app = makeApp({ probeChatRunLiveness: () => ({ known: false, busy: false, reason: 'chat_missing' }) });
+  const expired = await app.invoke('GET', '/api/todos');
+  assert.equal(expired.body.items.find((row) => row.id === todo.id).activeStart, undefined);
+  const liveChat = await addChatAsync(randomUUID(), 'Live refine chat', workspaceFile, cwd, undefined, { todoId: todo.id });
+  await updateTodo(dataDir, cwd, todo.id, { activeStart: { mode: 'refine', chatId: liveChat.id, startedAt: new Date().toISOString() } });
+  const liveApp = makeApp({ probeChatRunLiveness: () => ({ known: true, busy: true, reason: 'busy' }) });
+  const live = await liveApp.invoke('GET', '/api/todos');
+  assert.equal(live.body.items.find((row) => row.id === todo.id).activeStart.chatId, liveChat.id);
+  await writeTodoReview(dataDir, cwd, todo.id, { plan: { state: 'passed' } });
+  assert.equal(loadTodosData(dataDir, cwd).items.find((row) => row.id === todo.id).activeStart, undefined);
+  const after = await liveApp.invoke('GET', '/api/todos');
+  assert.equal(after.body.items.find((row) => row.id === todo.id).activeStart, undefined);
+}));
+
+runCase('refine started after an older verdict remains locked; force is human-session only', withApp(async (invoke) => {
+  const todo = addTodo(dataDir, cwd, { title: 'Refine after old verdict', status: 'ready', plan: { markdown: '# Draft' } }).item;
+  await writeTodoReview(dataDir, cwd, todo.id, { plan: { state: 'passed' } });
+  const start = await invoke('POST', '/api/todos/:id/start-agent', {
+    params: { id: todo.id }, body: { mode: 'refine', agentTransport: 'claude', workspaceFile, workspaceFolder: cwd },
+  });
+  assert.equal(start.body.ok, true);
+  for (const caller of [
+    { mcpIntegration: { chatId: 'agent' } },
+    { widgetAccess: true },
+    { mcpIntegration: { chatId: 'operator' } },
+  ]) {
+    const denied = await invoke('POST', '/api/todos/:id/start-agent', {
+      ...caller, params: { id: todo.id }, body: { mode: 'refine', force: true, agentTransport: 'claude', workspaceFile, workspaceFolder: cwd },
+    });
+    assert.equal(denied.status, 409);
+    assert.equal(denied.body.code, 'TODO_START_ACTIVE');
+  }
+  const human = await invoke('POST', '/api/todos/:id/start-agent', {
+    params: { id: todo.id }, body: { mode: 'refine', force: true, agentTransport: 'claude', workspaceFile, workspaceFolder: cwd },
+  });
+  assert.equal(human.body.ok, true);
+  assert.notEqual(human.body.chat.id, start.body.chat.id);
+}));
+
+runCase('todo activeStart clears durably on approval and lifecycle status changes', withApp(async () => {
+  const approvalTodo = addTodo(dataDir, cwd, { title: 'Active start approval', plan: { markdown: '# Draft' } }).item;
+  const chat = await addChatAsync(randomUUID(), 'Active plan chat', workspaceFile, cwd, undefined, { todoId: approvalTodo.id });
+  await updateTodo(dataDir, cwd, approvalTodo.id, { activeStart: { mode: 'plan', chatId: chat.id, startedAt: new Date().toISOString() } });
+  await updateTodo(dataDir, cwd, approvalTodo.id, { plan: { approvedAt: new Date().toISOString() } });
+  assert.equal(loadTodosData(dataDir, cwd).items.find((row) => row.id === approvalTodo.id).activeStart, undefined);
+
+  const statusTodo = addTodo(dataDir, cwd, { title: 'Active start status' }).item;
+  await updateTodo(dataDir, cwd, statusTodo.id, { activeStart: { mode: 'refine', chatId: chat.id, startedAt: new Date().toISOString() } });
+  await updateTodo(dataDir, cwd, statusTodo.id, { status: 'doing' });
+  assert.equal(loadTodosData(dataDir, cwd).items.find((row) => row.id === statusTodo.id).activeStart, undefined);
+
+  const fullTodo = addTodo(dataDir, cwd, { title: 'Full start status' }).item;
+  await updateTodo(dataDir, cwd, fullTodo.id, { activeStart: { mode: 'full', chatId: chat.id, startedAt: new Date().toISOString() } });
+  await updateTodo(dataDir, cwd, fullTodo.id, { status: 'doing' });
+  assert.equal(loadTodosData(dataDir, cwd).items.find((row) => row.id === fullTodo.id).activeStart.mode, 'full');
+  await updateTodo(dataDir, cwd, fullTodo.id, { status: 'deferred' });
+  assert.equal(loadTodosData(dataDir, cwd).items.find((row) => row.id === fullTodo.id).activeStart, undefined);
 }));
 
 runCase('REST deferred status: snake_case aliases, review gate passes, no jump to ready-only shortcuts', withApp(async (invoke) => {
@@ -1028,6 +1136,151 @@ runCase('todo start route delivers only linked Docs metadata to the agent prompt
   } finally { svc.agentContext = originalContext; }
 }, { probeChatRunLiveness: () => ({ known: true, busy: false, reason: 'idle' }) }));
 
+
+runCase(
+  'scope-request accept/reject via REST: backoff is lifted, the leaf is claimable again, stale revision conflicts',
+  withApp(async (invoke) => {
+    const body = 'Do it.\n\n## Leaf scope\n- `lib/a.js`\n';
+    const seed = async (title) => {
+      const todo = addTodo(dataDir, cwd, { title, status: 'idea', body }).item;
+      await storeWorkspaceWatcherScopeRequest({ dataDir, workspaceFolder: cwd, todoId: todo.id, files: ['lib/b.js'], reason: 'needs b' });
+      upsertWorkspaceWatcher(cwd, {
+        mode: 'observe',
+        blockedBackoff: { [todo.id]: { count: 2, until: '2099-01-01T00:00:00.000Z' } },
+        failures: { [todo.id]: 2 },
+      }, { dataDir });
+      return todo;
+    };
+    const accepted = await seed('scope accept');
+    const list = await invoke('GET', '/api/todos', { query: { workspaceFolder: cwd } });
+    assert.deepEqual(list.body.items.find((i) => i.id === accepted.id)?.scopeRequest?.files, ['lib/b.js']);
+    const stale = await invoke('POST', '/api/todos/:id/scope-request/accept', {
+      params: { id: accepted.id }, query: { workspaceFolder: cwd }, body: { workspaceFolder: cwd, expectedUpdatedAt: 'stale' },
+    });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.body.code, 'CONFLICT');
+    const ok = await invoke('POST', '/api/todos/:id/scope-request/accept', {
+      params: { id: accepted.id }, query: { workspaceFolder: cwd }, body: { workspaceFolder: cwd },
+    });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    const row = getWorkspaceWatcher(cwd, { dataDir });
+    assert.equal(row.blockedBackoff[accepted.id], undefined);
+    assert.equal(isWorkspaceWatcherTodoInBlockedBackoff(row.blockedBackoff, accepted.id, Date.now()), false);
+    const after = (await invoke('GET', '/api/todos', { query: { workspaceFolder: cwd } })).body.items.find((i) => i.id === accepted.id);
+    assert.equal(after.scopeRequest, undefined);
+    assert.equal(after.status, 'ready');
+
+    const rejected = await seed('scope reject');
+    const no = await invoke('POST', '/api/todos/:id/scope-request/reject', {
+      params: { id: rejected.id }, query: { workspaceFolder: cwd }, body: { workspaceFolder: cwd, reason: 'no' },
+    });
+    assert.equal(no.status, 200, JSON.stringify(no.body));
+    const rejectedItem = (await invoke('GET', '/api/todos', { query: { workspaceFolder: cwd } })).body.items.find((i) => i.id === rejected.id);
+    assert.equal(rejectedItem.scopeRequest, undefined);
+    assert.equal(parseScopeRequest(rejectedItem.body ?? ''), null);
+    assert.ok(getWorkspaceWatcher(cwd, { dataDir }).blockedBackoff[rejected.id], 'reject keeps the backoff');
+  }),
+);
+
+runCase('plan draft start preserves status and feedback still forces refinement', withApp(async (invoke) => {
+  const plain = addTodo(dataDir, cwd, { title: 'Plan draft route', status: 'idea' }).item;
+  const started = await invoke('POST', '/api/todos/:id/start-agent', {
+    params: { id: plain.id }, body: { mode: 'plan', agentTransport: 'claude', workspaceFile, workspaceFolder: cwd },
+  });
+  assert.equal(started.body.ok, true);
+  assert.match(started.body.initialPrompt, /Save only patch.plan.markdown/);
+  assert.doesNotMatch(started.body.initialPrompt, /cretli-todo-refine-loop|delegation_start/);
+  assert.equal(started.body.planReviewerSession, undefined);
+  const saved = loadTodosData(dataDir, cwd).items.find((row) => row.id === plain.id);
+  assert.equal(saved.status, 'idea');
+  assert.equal(saved.chatId, undefined);
+    assert.equal(saved.plan?.approvedAt, undefined);
+    assert.deepEqual(saved.activeStart?.mode, 'plan', JSON.stringify({ stored: saved.activeStart, response: started.body.items?.find((row) => row.id === plain.id)?.activeStart, chat: await getChatByIdAsync(started.body.chat.id) }));
+    assert.equal(saved.activeStart?.chatId, started.body.chat.id);
+    const duplicate = await invoke('POST', '/api/todos/:id/start-agent', {
+      params: { id: plain.id }, body: { mode: 'plan', agentTransport: 'claude', workspaceFile, workspaceFolder: cwd },
+    });
+    assert.equal(duplicate.status, 409);
+    assert.equal(duplicate.body.code, 'TODO_START_ACTIVE');
+    assert.equal(duplicate.body.chatId, started.body.chat.id);
+    const forced = await invoke('POST', '/api/todos/:id/start-agent', {
+      params: { id: plain.id }, body: { mode: 'plan', force: true, agentTransport: 'claude', workspaceFile, workspaceFolder: cwd },
+    });
+    assert.equal(forced.body.ok, true);
+    assert.notEqual(forced.body.chat.id, started.body.chat.id);
+  const root = addTodo(dataDir, cwd, { title: 'Feedback draft root', body: FEEDBACK_ROOT_MARKER }).item;
+  const feedback = addTodo(dataDir, cwd, { title: 'Feedback draft child', parentId: root.id }).item;
+  const refined = await invoke('POST', '/api/todos/:id/start-agent', {
+    params: { id: feedback.id }, body: { mode: 'plan', agentTransport: 'claude', workspaceFile, workspaceFolder: cwd },
+  });
+  assert.equal(refined.body.ok, true);
+  assert.match(refined.body.initialPrompt, /cretli-todo-refine-loop/);
+}));
+
+runCase('REST humans may lower tracks; MCP tokens cannot lower or reparent', withApp(async (invoke) => {
+  const root = addTodo(dataDir, cwd, { title: 'Sensitive REST root', track: 'sensitive' }).item;
+  const leaf = addTodo(dataDir, cwd, { title: 'REST track child', parentId: root.id, track: 'quick' }).item;
+  const standard = addTodo(dataDir, cwd, { title: 'Standard REST root', track: 'standard' }).item;
+  const tokenMove = await invoke('PATCH', '/api/todos/:id', {
+    params: { id: leaf.id }, mcpIntegration: { chatId: 'agent' },
+    body: { parentId: standard.id, expectedUpdatedAt: leaf.updatedAt },
+  });
+  assert.equal(tokenMove.status, 403);
+  assert.equal(tokenMove.body.code, 'track_downgrade_human_only');
+  assert.equal(loadTodosData(dataDir, cwd).items.find((row) => row.id === leaf.id).parentId, root.id);
+  const humanMove = await invoke('PATCH', '/api/todos/:id', {
+    params: { id: leaf.id }, body: { parentId: standard.id, expectedUpdatedAt: leaf.updatedAt },
+  });
+  assert.equal(humanMove.body.ok, true);
+  const tokenLower = await invoke('PATCH', '/api/todos/:id', {
+    params: { id: root.id }, mcpIntegration: { chatId: 'agent' }, body: { track: 'quick', expectedUpdatedAt: root.updatedAt },
+  });
+  assert.equal(tokenLower.body.code, 'track_downgrade_human_only');
+  const humanLower = await invoke('PATCH', '/api/todos/:id', {
+    params: { id: root.id }, body: { track: 'quick', expectedUpdatedAt: root.updatedAt },
+  });
+  assert.equal(humanLower.body.ok, true);
+  assert.equal(humanLower.body.item.track, 'quick');
+}));
+
+runCase(
+  'workflow-state reports a round cap and refine resumeRounds lifts it; without it the stop stays',
+  withApp(async (invoke) => {
+    const todo = addTodo(dataDir, cwd, { title: 'Capped plan', status: 'idea' }).item;
+    await updateTodo(dataDir, cwd, todo.id, { plan: { markdown: '# Plan' } });
+    upsertDelegationWorkflow({ parentChatId: 'refine-chat-cap', leafId: todo.id, round: 4, maxRounds: 4, stopReason: 'rounds_exhausted_soft' });
+    upsertDelegationWorkflow({ parentChatId: 'refine-chat-same', leafId: todo.id, round: 2, maxRounds: 4, stopReason: 'same_findings' });
+    const state = await invoke('GET', '/api/todos/:id/workflow-state', { params: { id: todo.id } });
+    assert.equal(state.status, 200);
+    assert.equal(state.body.workflow.roundCap, true);
+    const agent = await invoke('GET', '/api/todos/:id/workflow-state', { params: { id: todo.id }, mcpIntegration: { chatId: 'agent' } });
+    assert.equal(agent.status, 403);
+
+    const plain = await invoke('POST', '/api/todos/:id/start-agent', {
+      params: { id: todo.id },
+      body: { agentTransport: 'claude', mode: 'refine', workspaceFile, workspaceFolder: cwd },
+    });
+    assert.equal(plain.body.ok, true);
+    assert.equal(plain.body.resumedRounds, undefined);
+    assert.doesNotMatch(plain.body.initialPrompt, /one more refine round/);
+    assert.equal(getDelegationWorkflow('refine-chat-cap', todo.id).stopReason, 'rounds_exhausted_soft', 'without resumeRounds the round cap stays');
+    assert.equal(getDelegationWorkflow('refine-chat-same', todo.id).stopReason, 'same_findings');
+
+    const resumed = await invoke('POST', '/api/todos/:id/start-agent', {
+      params: { id: todo.id },
+      body: { agentTransport: 'claude', mode: 'refine', resumeRounds: true, force: true, workspaceFile, workspaceFolder: cwd },
+    });
+    assert.equal(resumed.body.ok, true);
+    assert.match(resumed.body.initialPrompt, /one more refine round/);
+    assert.deepEqual(resumed.body.resumedRounds.map((row) => row.stopReason).sort(), ['rounds_exhausted_soft', 'same_findings']);
+    const cap = getDelegationWorkflow('refine-chat-cap', todo.id);
+    assert.equal(cap.stopReason, '', 'resume_rounds lifts the round cap');
+    assert.ok(cap.maxRounds > cap.round, 'one more round is granted');
+    assert.equal(getDelegationWorkflow('refine-chat-same', todo.id).stopReason, '');
+    const after = await invoke('GET', '/api/todos/:id/workflow-state', { params: { id: todo.id } });
+    assert.equal(after.body.workflow.roundCap, false);
+  })
+);
 
 await Promise.all(pending).then(() => {
   rmSync(cwd, { recursive: true, force: true });

@@ -100,6 +100,75 @@ never applies or merges a worktree. `confirm` is the same
 explicit human attestation as in the UI, so an agent may call it only when the
 operator asked for it and the change was verified in the target branch.
 
+Bulk settle: instead of `todo_id`, `todo_ids` (1 to 50 ids or prefixes) with
+action `no_code` (one shared `reason`) or `confirm` (one shared `proof`) applies
+the action to each id independently, sequentially and through the same service
+call as a single `todo_integration` (integration lock, CAS, stored trace). One
+refusal never stops the others; the result lists `{ todo_id, ok, reason,
+message, current_updated_at? }` per id plus `ok_count` / `failed_count`. The CAS
+revision of an id is `expected_updated_at_by_id[id]` when given (for example the
+`updated_at` values of one `todo_list` page), otherwise the revision read for
+that id during the call. The operator twin is `operator_todo_integrated` with
+`todo_ids` and `action: confirm | no_code` (see `docs/mcp/SETUP.md`).
+
+Target of an attestation: integration of a node that sits under an ancestor with
+a live worktree is normally recorded on that ancestor (the worktree owner). While
+that owner is still open (not `done`, a tree in progress), `no_code` and an
+explicit `confirm` proof (full SHAs + `change_ref` + `change_attested`, or
+`proof.commit`) for a `done` node apply to the node itself: its own result is
+not the open tree's (a feedback report implemented by a follow-up leaf elsewhere,
+a stage without code). The one-click `proof.simple` keeps the owner target and
+its guard that the owner worktree `HEAD` is on the branch, so it refuses with
+`target_commit_not_on_branch` (detail: the owner id) instead of attesting a tree
+whose result still sits in its worktree.
+
+### Target repository in a multi-folder workspace
+
+A todo is stored under one folder (its storage folder), but its code may live in
+another Git repository of the same workspace (a `.code-workspace` file with
+several folders). `confirm` verifies Git in the storage folder unless the
+caller names the repository:
+
+- `repo_folder` (MCP top-level or `proof.repo_folder`; REST `repoFolder`): an
+  absolute path or a folder name (the `.code-workspace` `name`, else the folder
+  basename). It must resolve exactly to a folder of the caller's workspace: the
+  storage folder, the folders of the workspace file named by the chat/request
+  scope (`workspaceFile` / `workspaceId`), or the sidebar folders of that
+  registered workspace; without a named workspace (the operator client) the
+  single registered workspace holding the storage folder is used. A parent,
+  subdirectory, `..` path or symlink leading elsewhere is refused
+  (`repo_folder_not_in_workspace`, `repo_folder_invalid`; a name shared by two
+  folders is `repo_folder_ambiguous`; a non-Git folder is `repo_not_git`). There
+  is no fallback to the storage repository.
+- `proof.simple` then reads branch and `HEAD` of that repository;
+  `proof.commit` and the explicit proof verify `git branch --contains` /
+  `merge-base --is-ancestor` there. Squash and cherry-pick rules are unchanged.
+- `proofs: [{ repo_folder, ...proof }]` (1 to 8 entries, instead of `proof`)
+  attests work spanning several repositories. Each entry is verified in its own
+  repository; a repository named twice is `repo_proof_duplicate`. Every entry
+  must pass before the single CAS write; one failure writes nothing.
+- Refusals of a repository-scoped confirm carry `detail` naming the repository
+  (`repo "engine" (proofs[1])`) and `repoFolder` (REST/in-process result).
+- A live worktree of the todo is bound to the entry of its own repository (same
+  Git common dir); the other entries are separate operator attestations. When
+  no entry belongs to the worktree's repository the confirm is refused
+  (`repository_mismatch`).
+- The bulk form (`todo_ids`) shares `repo_folder` / `proofs` with every id, and
+  `operator_todo_integrated` accepts `repo_folder` with `commit` or
+  `proofs: [{ repo_folder, commit }]`.
+
+The evidence of a repository-scoped confirm keeps the primary (first) entry in
+the usual top-level fields and adds `repositories: [{ folder, path, name, id,
+targetBranch, targetCommit, sourceCommit, changeRef, verification,
+branchVerified }]`. `folder` is the workspace folder label, `path` is relative
+to the workspace file directory (or the storage folder), `name` is the
+repository top-level basename and `id` is a short SHA-256 of the Git common
+dir (a linked worktree shares it). No absolute path is stored. The identity is
+computed by the server, never taken from the client. A malformed
+`repositories` list makes the evidence stale. A confirm without a selector
+stores no `repositories` field (legacy shape), and legacy evidence stays
+readable as before.
+
 ## 3. Freshness and transitions
 
 Evidence is current only while its task material/generation and target identity
@@ -139,8 +208,20 @@ Transitions preserve current behavior unless explicitly extended here:
   target HEAD is a baseline failure. Type errors may move within the leaf only
   when their total does not grow and no path outside the leaf grows. Strict
   typecheck, size ratchet and eslint failures block publication.
-- A successful worker commits only the leaf paths and regenerated baselines,
-  preserving unrelated staged and unstaged files. Dirty paths in that scope
+- Optional post-integration step (Watcher policy `integration`, off by
+  default; see docs/workspace-watcher.md "Post-integration step"): workspace
+  `generatedPaths` are dropped from the patch before it is applied (one matcher
+  shared with the post-step filter, so a conflict only in a generated file
+  does not refuse); after the
+  gates a changelog fragment is merged into the changelog and
+  `postIntegrateCommand` runs in the candidate. Their changes enter the commit
+  only inside `generatedPaths`; anything else refuses with
+  `post_integrate_command_unexpected_change`, a failing command with
+  `post_integrate_command_failed`. A configured `commitMessage.template`
+  replaces the `Auto integrate TODO <id>` subject and adds a `Cretli-Todo: <id>`
+  trailer; without it the message is unchanged.
+- A successful worker commits only the leaf paths, regenerated baselines and
+  post-step generated files, preserving unrelated staged and unstaged files. Dirty paths in that scope
   cause refusal. Target ref publication uses the previous HEAD as a CAS guard.
   The worker confirms the resulting commit through the existing proof verifier
   with source `auto_integrator`, patch hash and cycle id, setting `integrated`
@@ -170,9 +251,34 @@ Each node reports its own proof independently. A parent/container is:
 | No required leaf has proof | Unconfirmed or awaiting integration if a result is ready |
 | Any required leaf is rejected or conflicted | Preserve that condition in details and counts; do not hide it behind a full-integrated label |
 
+"The same target" compares the branch for a legacy proof and the sorted set of
+(repository `id`, branch) pairs for a repository-scoped proof: `main` in two
+independent repositories is not one target, a legacy proof never matches a
+repository-scoped one, and different repository sets read `partial`. Followers
+(below) use the same comparison.
+
 Leaves explicitly marked by a human as requiring no code change are excluded
 from the required code-change denominator but remain counted in tree details;
-the mark is tied to the current material fingerprint and requires a reason.
+the mark is tied to the current material fingerprint and requires a reason. A
+container whose every leaf is such a no-code result reads `no_code_changes`.
+
+A container never matches the `unconfirmed` filter on its own: its state follows
+its children, which are listed themselves (the Todo panel still shows it as the
+ancestor of a matching child). It still matches `partial`, `awaiting`,
+`rejected`, `conflict`, `integrated` and `no_code_changes`.
+
+### Integrated via follow-ups
+
+A `done` todo that is the `sourceTodoId` of follow-up todos (typically a
+feedback report whose change a Watcher leaf implemented) reads `integrated` with
+`integratedVia: [<follower ids>]` when at least one follower is integrated and
+every follower that carries code is integrated (no-code followers do not count).
+The derivation happens at read time only; the source keeps its stored record and
+no evidence of its own (`hasCurrentEvidence: false`, `targetBranch` is the
+followers' common branch). It never applies to an open source or one whose own
+result awaits integration, was rejected or conflicts. Chains (a follower that is
+itself settled via its followers) and follower containers (by their aggregate)
+count, and a leaf settled this way counts for its ancestors' aggregate.
 `done` children do not prove their parent's integration. Proof for one destination
 does not aggregate with proof for another destination. Sequential sibling
 blocking continues to use the existing TODO status contract and is not changed
@@ -185,6 +291,16 @@ server-computed integration summary, including project-mode todos. The UI shows
 execution status, review state and integration summary separately. The filter
 offers All, Unconfirmed, Awaiting integration and Integrated, and its search
 surface keeps partial, rejected and conflict records discoverable.
+
+A repository-scoped proof adds `repositories` (folder, path, name, id,
+targetBranch, targetCommit) and `repoFolder` (comma-separated folder labels) to
+the summary; with several repositories the top-level `targetBranch`,
+`targetCommit` and `sourceCommit` are empty instead of picking one. MCP
+`todo_show` prints `repos=<folder>:<branch>@<commit>`, `todo_list` rows carry
+`integration_repo_folder` and the text line `[integration integrated in
+<folder>]`; the Todo card integration line lists each repository with branch
+and commit. The lean REST list keeps only `state`/`detail`; `GET
+/api/todos/:id` carries the full summary.
 
 The worktree execution, recovery, watcher claim, and sequential dependency
 guards in [todo-worktree-contract.md](todo-worktree-contract.md) remain binding.

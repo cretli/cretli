@@ -1,0 +1,19 @@
+{
+  "description": "Grant removed → info",
+  "previous": [],
+  "current": [
+    {
+      "op": "remove",
+      "path": "authorizedKeys.accounts[user=alice].files[0].keys[1]"
+    }
+  ],
+  "fires": [
+    "grant-removed"
+  ],
+  "notFires": [
+    "grant-new"
+  ],
+  "severity": {
+    "grant-removed": "info"
+  }
+}

@@ -37,6 +37,7 @@ export interface WorktreeIntegrationMeta {
 }
 
 export interface WorktreeRecord {
+  operationGeneration?: string;
   version: number;
   todoId: string;
   workspaceFolder: string;
@@ -65,6 +66,18 @@ export interface WorktreeRecord {
   treeTodoId: string;
   /** Branch of the tree worktree the leaf is merged back into after PASS. */
   treeBranch: string;
+  /** A server-started merge of the target in progress in this worktree (absent when none). */
+  pendingTargetMerge?: WorktreeTargetMerge | null;
+  /** needs_human reports about a target merge already turned back into the automatic path. */
+  targetMergeHumanSkips?: number;
+}
+
+export interface WorktreeTargetMerge {
+  target: string;
+  fromBase: string;
+  conflicts: string[];
+  subject: string;
+  startedAt: string;
 }
 
 function readString(value: unknown): string {
@@ -103,6 +116,20 @@ function readLastError(value: unknown): WorktreeRecordError | null {
   return { code: code || 'WORKTREE_ERROR', message, at: at || new Date(0).toISOString() };
 }
 
+function readTargetMerge(value: unknown): WorktreeTargetMerge | null {
+  if (!value || typeof value !== 'object') return null;
+  const source = value as Record<string, unknown>;
+  const target = readString(source.target);
+  if (!target) return null;
+  return {
+    target,
+    fromBase: readString(source.fromBase),
+    conflicts: readUniqueStrings(source.conflicts),
+    subject: readString(source.subject),
+    startedAt: readTimestamp(source.startedAt) || new Date(0).toISOString(),
+  };
+}
+
 function readIntegrationMeta(value: unknown): WorktreeIntegrationMeta | null {
   if (!value || typeof value !== 'object') return null;
   const source = value as Record<string, unknown>;
@@ -137,6 +164,7 @@ export function normalizeWorktreeRecord(raw: unknown): WorktreeRecord | null {
     }
   }
   return {
+    ...(readString(source.operationGeneration) ? { operationGeneration: readString(source.operationGeneration) } : {}),
     version: WORKTREE_RECORD_VERSION,
     todoId,
     workspaceFolder,
@@ -163,6 +191,9 @@ export function normalizeWorktreeRecord(raw: unknown): WorktreeRecord | null {
     lastError: readLastError(source.lastError),
     treeTodoId: readString(source.treeTodoId),
     treeBranch: readString(source.treeBranch),
+    // Optional: only present while set, so records without a merge keep their shape.
+    ...(readTargetMerge(source.pendingTargetMerge) ? { pendingTargetMerge: readTargetMerge(source.pendingTargetMerge) } : {}),
+    ...(Number(source.targetMergeHumanSkips) > 0 ? { targetMergeHumanSkips: Math.floor(Number(source.targetMergeHumanSkips)) } : {}),
   };
 }
 

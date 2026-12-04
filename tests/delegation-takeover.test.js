@@ -136,6 +136,28 @@ for (const phase of ['started', 'rows', 'workflows', 'mailbox', 'todo', 'done'])
   assert.equal(loadDelegationTakeovers().length, before);
 }
 {
+  // A stamp from a Watcher orchestrator chat whose cycle is gone is stale: it
+  // no longer blocks the takeover and is cleared with the source stamp.
+  const f = await fixture();
+  const deadWatcher = await addChatAsync(randomUUID(), 'Dead watcher cycle', null, workspace, 'test', { agentTransport: 'testfake', sdkMode: 'agent', pickPurpose: 'watcher-orchestrator' });
+  const leaf = addTodo(workspace, workspace, { title: 'Dead watcher stamp', parentId: f.todo.id, orchestratorChatId: deadWatcher.id }).item;
+  const result = await service.orchestrationTakeover(f.input);
+  assert.equal(result.ok, true);
+  assert.equal(getTodoById(workspace, workspace, leaf.id).orchestratorChatId || '', '');
+  assert.equal(getTodoById(workspace, workspace, f.todo.id).orchestratorChatId, f.to.id);
+}
+{
+  // A Watcher orchestrator chat that still owns an active cycle keeps blocking.
+  const f = await fixture();
+  const liveWatcher = await addChatAsync(randomUUID(), 'Live watcher cycle', null, workspace, 'test', { agentTransport: 'testfake', sdkMode: 'agent', pickPurpose: 'watcher-orchestrator' });
+  const leaf = addTodo(workspace, workspace, { title: 'Live watcher stamp', parentId: f.todo.id, orchestratorChatId: liveWatcher.id }).item;
+  upsertWorkspaceWatcher(workspace, { activeCycles: [{ cycleId: randomUUID(), chatId: liveWatcher.id, todoIds: [randomUUID()], startedAt: new Date().toISOString() }] });
+  const refused = await service.orchestrationTakeover(f.input);
+  assert.equal(refused.code, 'takeover_local_owner');
+  assert.equal(getTodoById(workspace, workspace, leaf.id).orchestratorChatId, liveWatcher.id);
+  upsertWorkspaceWatcher(workspace, { activeCycles: [], activeCycle: null });
+}
+{
   const f = await fixture();
   await startChatRun({ chatId: f.from.id, prompt: 'Live source', mode: 'agent', requestId: randomUUID(), deps: {} });
   assert.equal((await service.orchestrationTakeover(f.input)).code, 'takeover_source_live');

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Test APK only: deterministic input provider for real ContentResolver reads. -->
+        <provider android:name="com.cretli.mobile.IncomingTestProvider"
+            android:authorities="com.cretli.mobile.test.incoming" android:exported="true" />
+    </application>
+</manifest>

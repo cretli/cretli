@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 export const WORKTREE_RESULT_VERSION = 1;
 const RESULT_STRING_MAX = 400;
 const RESULT_MAX_CHANGED_FILES = 2000;
+const RESULT_DERIVED_MAX_IDS = 200;
 
 export interface WorktreeResultChangedFile {
   path: string;
@@ -41,6 +42,13 @@ export interface WorktreeResultReview {
   reviewerCount: number;
   independence: string;
   stateReason: string;
+  /**
+   * Present only when the review was not produced by this cycle's own
+   * delegations but derived from other todos' reviews (a shared-tree root
+   * derives it from its leaves' passed reviews). Absent on every other result,
+   * so existing result hashes are unchanged.
+   */
+  derivedFrom?: { kind: string; leafIds: string[] };
 }
 
 export interface WorktreeResultBody {
@@ -110,6 +118,21 @@ function normalizeDiffStat(raw: unknown): WorktreeResultDiffStat {
 }
 
 /**
+ * Optional derived-review marker. Returns an empty object (no key) when absent
+ * or malformed, so a normal result keeps its exact shape and hash.
+ */
+function normalizeDerivedFrom(raw: unknown): { derivedFrom?: { kind: string; leafIds: string[] } } {
+  if (!raw || typeof raw !== 'object') return {};
+  const source = raw as Record<string, unknown>;
+  const kind = readString(source.kind).slice(0, 64);
+  if (!kind) return {};
+  const leafIds = Array.isArray(source.leafIds)
+    ? source.leafIds.map(readString).filter(Boolean).slice(0, RESULT_DERIVED_MAX_IDS)
+    : [];
+  return { derivedFrom: { kind, leafIds } };
+}
+
+/**
  * Canonical payload that feeds `resultHash`. Timestamps and the patch location
  * are excluded so a repeated report of the same work hashes identically.
  */
@@ -171,6 +194,7 @@ export function normalizeWorktreeResult(raw: unknown): WorktreeResult | null {
           : 0,
         independence: readString((source.review as Record<string, unknown>).independence),
         stateReason: readString((source.review as Record<string, unknown>).stateReason),
+        ...normalizeDerivedFrom((source.review as Record<string, unknown>).derivedFrom),
       }
       : {
         outcome: '',

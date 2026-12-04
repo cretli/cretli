@@ -1,34 +1,76 @@
 /* Settings → App → Notifications */
 .settings-notifications {
+  .settings-notifications-master {
+    margin-top: var(--cr-space-2);
+
+    #pwa-push-state {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+
+      &:empty {
+        display: none;
+      }
+
+      &::before {
+        content: '';
+        width: 0.45rem;
+        height: 0.45rem;
+        border-radius: 999px;
+        flex: 0 0 auto;
+        background: var(--cr-text-muted);
+      }
+
+      &[data-state='active'] {
+        color: var(--cr-success);
+
+        &::before {
+          background: var(--cr-success);
+        }
+      }
+    }
+  }
+
   .settings-subgroup {
     margin: var(--cr-space-3) 0 0;
-    padding: var(--cr-space-2) 0 0;
-    border: 0;
-    border-top: 1px solid var(--cr-border);
     min-width: 0;
   }
 
   .settings-subgroup-title {
     padding: 0;
-    margin: 0 0 var(--cr-space-1);
+    margin: 0;
     font-size: var(--cr-font-size-md);
     font-weight: 600;
     color: var(--cr-text);
   }
 
-  .settings-notifications-toggle {
-    margin-top: var(--cr-space-2);
+  .settings-notifications-checks-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: var(--cr-space-2) var(--cr-space-3);
   }
 
-  cr-checkbox {
-    display: flex;
-    margin-top: var(--cr-space-1);
+  .settings-notifications-check-list {
+    padding-top: var(--cr-space-2);
+    border-top: 1px solid var(--cr-border-subtle, var(--cr-border));
   }
 
-  .settings-notifications-vibrate,
-  .settings-notifications-volume {
-    margin-top: var(--cr-space-2);
+  .settings-notifications-inline-checks {
+    flex-wrap: wrap;
+    gap: var(--cr-space-2) var(--cr-space-4);
+  }
 
+  .settings-notifications-time-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--cr-space-3);
+
+    input[type='time'] {
+      width: 100%;
+    }
+  }
+
+  .settings-notifications-vibrate {
     cr-bar-select {
       width: 100%;
       max-width: none;
@@ -38,12 +80,14 @@
   .settings-notifications-volume-row {
     display: flex;
     align-items: center;
-    gap: var(--cr-space-2);
+    gap: var(--cr-space-3);
+    min-height: var(--cr-control-height);
 
     input[type='range'] {
       flex: 1 1 auto;
       min-width: 0;
       accent-color: var(--cr-accent);
+      cursor: pointer;
     }
   }
 
@@ -52,29 +96,25 @@
     min-width: 2.75rem;
     text-align: end;
     font-size: var(--cr-font-size-sm);
+    font-variant-numeric: tabular-nums;
     color: var(--cr-text-muted);
   }
 
   .settings-notifications-actions {
     flex-wrap: wrap;
+    align-items: center;
     gap: var(--cr-space-2);
-    margin-top: var(--cr-space-1);
-
-    cr-bar-button {
-      flex: 1 1 auto;
-      min-width: 9rem;
-    }
   }
 
-  .settings-notifications-test {
+  .settings-notifications-notes {
     margin-top: var(--cr-space-3);
-  }
-}
+    display: flex;
+    flex-direction: column;
+    gap: var(--cr-space-1);
 
-@media (max-width: 540px) {
-  .settings-notifications .settings-notifications-actions cr-bar-button {
-    flex: 1 1 100%;
-    width: 100%;
+    p {
+      margin: 0;
+    }
   }
 }
 
@@ -669,7 +709,7 @@ body.theme-light {
 // Built-in Browser policy: one card, fields stacked so long labels never
 // squeeze the save button or wrap the checkboxes into narrow columns on mobile.
 .browser-policy-card {
-  gap: var(--cr-space-2);
+  gap: var(--cr-space-3);
   padding: var(--cr-space-3);
   margin-bottom: var(--cr-space-4);
 
@@ -680,6 +720,13 @@ body.theme-light {
   textarea {
     font-family: var(--cr-font-mono);
   }
+}
+
+.browser-external-config {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-3);
+  width: 100%;
 }
 
 .browser-policy-workspace {
@@ -697,6 +744,8 @@ body.theme-light {
   display: flex;
   flex-direction: column;
   gap: var(--cr-space-2, 8px);
+  padding-bottom: var(--cr-space-3);
+  border-bottom: 1px solid var(--cr-border-subtle, var(--cr-border));
 
   &[hidden] {
     display: none;

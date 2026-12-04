@@ -806,3 +806,31 @@ test('takeover treats ESRCH as already gone per PID and still starts; other erro
   });
   assert.equal((await denied.service.takeover('my-app', { pids: [4242] })).error, 'takeover-failed');
 });
+
+test('an external app port with expectCommand flags a different listener process', () => {
+  const app = { exposure: 'lan', start: { external: true }, ports: [{ port: 3020, bind: '*', role: 'web', expectCommand: 'node' }] };
+  const owner = { rootPid: null };
+  const ok = monitor.classifyAppPorts(app, [{ address: '0.0.0.0', port: 3020, pid: 5, command: 'node' }], owner)[0];
+  assert.equal(ok.ownedBy, 'external');
+  assert.deepEqual(ok.warnings, []);
+  assert.equal(ok.expectCommand, 'node');
+  const exe = monitor.classifyAppPorts(app, [{ address: '0.0.0.0', port: 3020, pid: 5, command: 'Node.exe' }], owner)[0];
+  assert.deepEqual(exe.warnings, [], 'case and a Windows .exe suffix do not count as a different process');
+  const other = monitor.classifyAppPorts(app, [{ address: '0.0.0.0', port: 3020, pid: 9, command: 'docker-proxy' }], owner)[0];
+  assert.deepEqual(other.warnings, ['unexpected-listener']);
+  const unknown = monitor.classifyAppPorts(app, [{ address: '0.0.0.0', port: 3020, pid: null, command: null }], owner)[0];
+  assert.deepEqual(unknown.warnings, [], 'an unknown command is not reported as different');
+  const plain = monitor.classifyAppPorts({ ...app, ports: [{ port: 3020, bind: '*', role: 'web' }] }, [{ address: '0.0.0.0', port: 3020, pid: 9, command: 'docker-proxy' }], owner)[0];
+  assert.deepEqual(plain.warnings, []);
+  assert.equal('expectCommand' in plain, false);
+});
+
+test('expectCommand is validated as a bare process name', () => {
+  const base = { id: 'a', name: 'A', start: { external: true }, exposure: 'lan' };
+  assert.equal(validateAppsDocument({ apps: [{ ...base, ports: [{ port: 3020, expectCommand: ' node ' }] }] }).apps[0].ports[0].expectCommand, 'node');
+  for (const bad of ['', 'usr/bin/node', 'my app', 'x'.repeat(65), 7]) {
+    const res = validateAppsDocument({ apps: [{ ...base, ports: [{ port: 3020, expectCommand: bad }] }] });
+    assert.equal(res.ok, false, `rejects ${JSON.stringify(bad)}`);
+    assert.match(res.errors.join('\n'), /expectCommand/);
+  }
+});

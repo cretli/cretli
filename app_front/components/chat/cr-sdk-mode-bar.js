@@ -10,31 +10,15 @@ import { getModelIconSrc } from '../../features/chat/modelIcon.js';
 import { effortBarCount, formatModelDisplay } from '../../features/chat/modelDisplay.js';
 import { swipeNeighbour } from '../../features/chat/modelSwipeNav.js';
 import { attachModelSwipe } from '../../lib/modelSwipeGesture.js';
+import { statusIndicatorKind } from '../../features/chat/chatStatusIndicator.js';
+export { statusIndicatorKind } from '../../features/chat/chatStatusIndicator.js';
 
-
-const BUSY_TONES = new Set(['active', 'generating', 'running', 'grepping', 'reading', 'thinking', 'editing']);
-const ATTENTION_TONES = new Set(['awaiting', 'waiting', 'attention', 'approval', 'question', 'choice', 'textarea']);
-const SYNC_TONES = new Set(['connecting', 'syncing']);
-
-/**
- * Indicator shape for a status tone. `sync` tones are short-lived connection or
- * catch-up states and are the only ones mirrored in the floating pill.
- *
- * @param {string} tone
- * @returns {'busy' | 'attention' | 'sync' | 'offline' | 'idle'}
- */
-export function statusIndicatorKind(tone) {
-  if (SYNC_TONES.has(tone)) return 'sync';
-  if (BUSY_TONES.has(tone)) return 'busy';
-  if (ATTENTION_TONES.has(tone)) return 'attention';
-  if (tone === 'disconnected') return 'offline';
-  return 'idle';
-}
 
 class CrSdkModeBar extends LitElement {
   static properties = {
     mode: { type: String },
     showBuild: { type: Boolean, attribute: 'show-build' },
+    showStatus: { type: Boolean, attribute: 'show-status' },
     statusLabel: { type: String, attribute: 'status-label' },
     statusTone: { type: String, attribute: 'status-tone' },
     harness: { type: String },
@@ -60,6 +44,7 @@ class CrSdkModeBar extends LitElement {
     super();
     this.mode = 'agent';
     this.showBuild = false;
+    this.showStatus = true;
     this.harness = 'sdk';
     this.model = '';
     this.models = [];
@@ -773,15 +758,15 @@ class CrSdkModeBar extends LitElement {
             </svg>
             <span class="context-ring-center">${ringCenterLabel}</span>
           </button>
-          <span class="status status--${tone} status-kind--${kind}" title=${label}>
+          ${this.showStatus ? html`<span class="status status--${tone} status-kind--${kind}" title=${label}>
             <span class="status-dot" aria-hidden="true"></span>
             <span class="status-label" aria-live="polite">${label}</span>
-          </span>
+          </span>` : null}
         </div>
-        <span class="status-pill status-kind--sync ${pillVisible ? 'is-visible' : ''}" aria-hidden="true">
+        ${this.showStatus ? html`<span class="status-pill status-kind--sync ${pillVisible ? 'is-visible' : ''}" aria-hidden="true">
           <span class="status-dot"></span>
           <span class="status-pill-label">${this._pillLabel}</span>
-        </span>
+        </span>` : null}
       </div>
     `;
   }

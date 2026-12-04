@@ -18,6 +18,7 @@ import { readChatBufferFromLocalStorage } from './chatTitlesOutput.js';
 import { chatShell } from '../state/chatShellState.js';
 import { chatHost } from './chatHost.js';
 import { requestArchiveChatConfirmed } from './chatDeleteArchive.js';
+import { crAlert } from '../../../lib/crDialogs.js';
 
 /** Lazily built controller of the inline cheap-resume notice. */
 export function getChatResumeAdviceController() {
@@ -69,7 +70,7 @@ export function createReferenceChatFromAdvice(parentChat, options = {}) {
     postChatFork: (id, payload) => api.postChatFork(id, payload),
     postChatForkWithSummary: (id, payload) => api.postChatForkWithSummary(id, payload),
     // The chat was created as a plain reference chat; tell the user why there is no summary.
-    onSummaryFallback: ({ error }) => alert(t('chat.resumeAdviceSummaryFailed', { error })),
+    onSummaryFallback: ({ error }) => void crAlert(t('chat.resumeAdviceSummaryFailed', { error })),
     pinCreatedChat: pinCreatedChatToHostIfWidget,
     fillMissingContext: (created, parent) => {
       const workspaceContext = getWorkspaceContextForChat();
@@ -104,7 +105,7 @@ export async function createChatFromSendAction(parentChat, message, forkConversa
         parentChat.cursorSessionId || ''
       );
       if (!historySynced) {
-        alert(t('sendBar.forkSyncFailed'));
+        void crAlert(t('sendBar.forkSyncFailed'));
         return false;
       }
       let sourceText = stripAnsi(
@@ -130,11 +131,11 @@ export async function createChatFromSendAction(parentChat, message, forkConversa
       data = await api.postChat(payload);
     }
   } catch (_) {
-    alert(t('chat.serverConnectionError'));
+    void crAlert(t('chat.serverConnectionError'));
     return false;
   }
   if (!data?.ok || !data.chat) {
-    alert(data?.error || t('chat.createFailed', { detail: t('chat.unknownError') }));
+    void crAlert(data?.error || t('chat.createFailed', { detail: t('chat.unknownError') }));
     return false;
   }
   const workspaceContext = getWorkspaceContextForChat();

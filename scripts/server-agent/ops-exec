@@ -1,0 +1,207 @@
+#!/bin/sh
+# Body of one Cretli operation, run by ops-helper as the transient unit
+# cretli-op-<operationId> (Type=exec, KillMode=mixed, RuntimeMaxSec=900). It
+# reads the operation from the registry record, runs it, and stores the final
+# state (done | failed | timeout) under the registry flock. SIGTERM (from
+# RuntimeMaxSec or a manual "systemctl stop") is forwarded to the running child;
+# the script waits for that child to exit and then records "timeout".
+# BEGIN BIN
+BIN_APT_GET=/usr/bin/apt-get
+BIN_AWK=/usr/bin/awk
+BIN_CHMOD=/usr/bin/chmod
+BIN_DATE=/usr/bin/date
+BIN_FLOCK=/usr/bin/flock
+BIN_LOGGER=/usr/bin/logger
+BIN_MKDIR=/usr/bin/mkdir
+BIN_MKTEMP=/usr/bin/mktemp
+BIN_MV=/usr/bin/mv
+BIN_RM=/usr/bin/rm
+BIN_SYSTEMCTL=/usr/bin/systemctl
+BIN_UNATTENDED_UPGRADE=/usr/bin/unattended-upgrade
+OPS_DIR=/var/lib/cretli-agent/ops
+APT_OPS_CONF=/etc/cretli-agent/apt-ops.conf
+APT_MAIN_TEMPLATE=/etc/cretli-agent/apt-ops-main.conf.in
+APT_MAIN_DIR=/run/cretli-agent
+APT_MAIN=/run/cretli-agent/apt-ops-main.conf
+HOST_APT_CONF=/etc/apt/apt.conf
+OS_RELEASE=/etc/os-release
+UU_LOG=/var/log/unattended-upgrades/unattended-upgrades.log
+REBOOT_REQUIRED=/run/reboot-required
+SYSROOT=
+# END BIN
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+LC_ALL=C
+export PATH LC_ALL
+IFS=$(printf ' \t\nx')
+IFS=${IFS%x}
+ifs_default=$IFS
+set -f
+umask 077
+
+# Globals are initialised here so nothing can leak in from the environment.
+child='' timed_out=0 rc=0 state='done' reason='' result=null op='' root='' record='' uu_before=0
+r_id='' r_inst='' r_verb='' r_arg='' r_state='' r_reason='' r_started='' r_finished='' r_result=''
+
+on_term() {
+  timed_out=1
+  if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null || :; fi
+}
+trap on_term TERM INT
+trap '' HUP PIPE
+
+[ "$#" -eq 1 ] || exit 2
+op=$1
+case "$op" in ????????-????-4???-[89abAB]???-????????????) ;; *) exit 2;; esac
+case "$op" in *[!0-9a-fA-F-]*|*-*-*-*-*-*) exit 2;; esac
+root=$SYSROOT$OPS_DIR
+record=$root/$op.json
+
+# Same record format and parser as ops-helper.
+REC_AWK='{
+  l = $0; sub(/^\{/, "", l)
+  if (substr(l, 1, 1) != "\"") next
+  k = substr(l, 2); k = substr(k, 1, index(k, "\"") - 1)
+  if (k == "" || substr(l, length(k) + 3, 1) != ":") next
+  v = substr(l, length(k) + 4); sub(/,$/, "", v)
+  if (k == "result") { sub(/\}$/, "", v); f[k] = v; next }
+  if (v !~ /^"[^"|]*"$/) next
+  f[k] = substr(v, 2, length(v) - 2)
+}
+END { printf "%s|%s|%s|%s|%s|%s|%s|%s|%s\n", f["operationId"], f["instanceId"], f["verb"], f["arg"], f["state"], f["reason"], f["startedAt"], f["finishedAt"], f["result"] }'
+
+parse_record() {
+  pr_line=$("$BIN_AWK" "$REC_AWK" "$1" 2>/dev/null) || pr_line=''
+  IFS='|'
+  # shellcheck disable=SC2086 # deliberate split on "|" with globbing disabled
+  set -- $pr_line
+  IFS=$ifs_default
+  r_id=${1-} r_inst=${2-} r_verb=${3-} r_arg=${4-} r_state=${5-} r_reason=${6-} r_started=${7-} r_finished=${8-} r_result=${9-}
+}
+
+write_record() {
+  wr_tmp=$("$BIN_MKTEMP" "$root/.record.XXXXXXXX") || return 1
+  if printf '{"operationId":"%s",\n"instanceId":"%s",\n"verb":"%s",\n"arg":"%s",\n"state":"%s",\n"reason":"%s",\n"startedAt":"%s",\n"finishedAt":"%s",\n"result":%s}\n' \
+      "$r_id" "$r_inst" "$r_verb" "$r_arg" "$r_state" "$r_reason" "$r_started" "$r_finished" "$r_result" > "$wr_tmp" \
+    && "$BIN_CHMOD" 0600 "$wr_tmp" && "$BIN_MV" -f -- "$wr_tmp" "$1"; then
+    return 0
+  fi
+  "$BIN_RM" -f -- "$wr_tmp"
+  return 1
+}
+
+# Children run in the background so the SIGTERM trap fires immediately. A
+# trapped signal interrupts "wait"; wait again until the child really exited,
+# so systemd (KillMode=mixed) never has to SIGKILL apt or dpkg mid-run.
+wait_child() {
+  # A signal that arrived before $child was known is forwarded here.
+  if [ "$timed_out" = 1 ]; then kill -TERM "$child" 2>/dev/null || :; fi
+  while :; do
+    wait "$child"
+    rc=$?
+    kill -0 "$child" 2>/dev/null || break
+  done
+  child=''
+}
+
+# The APT environment: only APT_CONFIG and DEBIAN_FRONTEND, no -o options
+# (unattended-upgrade has none). Each runs in its own background subshell
+# that execs the program, so the forwarded SIGTERM reaches it directly.
+apt_env() {
+  APT_CONFIG=$SYSROOT$APT_OPS_CONF
+  DEBIAN_FRONTEND=noninteractive
+  export APT_CONFIG DEBIAN_FRONTEND
+}
+apt_update() { apt_env; exec "$BIN_APT_GET" update </dev/null; }
+apt_upgrade() { apt_env; exec "$BIN_UNATTENDED_UPGRADE" </dev/null; }
+unit_restart() { exec "$BIN_SYSTEMCTL" restart -- "$arg" </dev/null; }
+
+[ -d "$root" ] || exit 1
+exec 9>>"$root/.lock" || exit 1
+"$BIN_FLOCK" -x 9 || exit 1
+parse_record "$record"
+"$BIN_FLOCK" -u 9
+[ "$r_state" = running ] && [ "$r_id" = "$op" ] || exit 1
+verb=$r_verb
+arg=$r_arg
+
+# Write /run/cretli-agent/apt-ops-main.conf from the template. The host
+# /etc/apt/apt.conf is included first only when it exists right now, so its
+# settings (proxy and so on) stay in effect while the template clears the
+# unattended-upgrades origins and forces the safety switches.
+generate_apt_main() {
+  ga_id=$("$BIN_AWK" -F= '$1 == "ID" { v = $2; gsub("\"", "", v); gsub("\047", "", v); print v; exit }' "$SYSROOT$OS_RELEASE" 2>/dev/null) || return 1
+  case "$ga_id" in
+    debian) ga_line='Unattended-Upgrade::Origins-Pattern { "origin=Debian,codename=${distro_codename}-security,label=Debian-Security"; };';;
+    ubuntu) ga_line='Unattended-Upgrade::Allowed-Origins { "${distro_id}:${distro_codename}-security"; };';;
+    *) return 1;;
+  esac
+  [ -f "$SYSROOT$APT_MAIN_TEMPLATE" ] || return 1
+  "$BIN_MKDIR" -p "$SYSROOT$APT_MAIN_DIR" && "$BIN_CHMOD" 0755 "$SYSROOT$APT_MAIN_DIR" || return 1
+  ga_tmp=$("$BIN_MKTEMP" "$SYSROOT$APT_MAIN_DIR/.apt-ops-main.XXXXXXXX") || return 1
+  {
+    if [ -f "$SYSROOT$HOST_APT_CONF" ]; then printf '#include "%s";\n' "$HOST_APT_CONF"; fi
+    "$BIN_AWK" -v origins="$ga_line" '$0 == "@SECURITY_ORIGINS@" { print origins; n++; next } { print } END { exit n != 1 }' "$SYSROOT$APT_MAIN_TEMPLATE"
+  } > "$ga_tmp" \
+    && "$BIN_CHMOD" 0644 "$ga_tmp" \
+    && "$BIN_MV" -f -- "$ga_tmp" "$SYSROOT$APT_MAIN" \
+    && return 0
+  "$BIN_RM" -f -- "$ga_tmp"
+  return 1
+}
+
+if [ "$verb" = restart ]; then
+  case "$arg" in ''|-*|*[!A-Za-z0-9@._-]*) state=failed reason=invalid-record;; *.service) ;; *) state=failed reason=invalid-record;; esac
+  if [ "$state" = 'done' ]; then
+    unit_restart & child=$!
+    wait_child
+    [ "$rc" -eq 0 ] || state=failed reason=restart-failed
+    result=$("$BIN_SYSTEMCTL" show -p ActiveState -p SubState -- "$arg" </dev/null 2>/dev/null | "$BIN_AWK" -F= '
+      $1 == "ActiveState" && $2 ~ /^[a-z-]*$/ { a = $2 }
+      $1 == "SubState" && $2 ~ /^[a-z-]*$/ { s = $2 }
+      END { printf "{\"activeState\":\"%s\",\"subState\":\"%s\"}", a, s }')
+    [ -n "$result" ] || result=null
+  fi
+elif [ "$verb" = security-upgrade ]; then
+  if ! generate_apt_main; then
+    state=failed reason=apt-config
+  fi
+  if [ "$state" = 'done' ] && [ "$timed_out" = 0 ]; then
+    apt_update & child=$!
+    wait_child
+  fi
+  [ "$state" != 'done' ] || [ "$rc" -eq 0 ] || state=failed reason=apt-update
+  if [ "$state" = 'done' ] && [ "$timed_out" = 0 ]; then
+    uu_before=$("$BIN_AWK" 'END { print NR }' "$SYSROOT$UU_LOG" 2>/dev/null) || uu_before=0
+    case "$uu_before" in ''|*[!0-9]*) uu_before=0;; esac
+    apt_upgrade & child=$!
+    wait_child
+    [ "$rc" -eq 0 ] || state=failed reason=upgrade-failed
+  fi
+  if [ "$reason" != apt-config ]; then
+    uu_pkgs=$("$BIN_AWK" -v skip="$uu_before" '
+      FNR <= skip { next }
+      { i = index($0, "Packages that will be upgraded:"); if (!i) next
+        n = split(substr($0, i + 31), p, " ")
+        for (j = 1; j <= n; j++) if (p[j] ~ /^[a-z0-9][a-z0-9+.:-]*$/ && !(p[j] in seen)) { seen[p[j]] = 1; out = out sep "\"" p[j] "\""; sep = "," } }
+      END { print out }' "$SYSROOT$UU_LOG" 2>/dev/null) || uu_pkgs=''
+    uu_reboot=false
+    [ -e "$SYSROOT$REBOOT_REQUIRED" ] && uu_reboot=true
+    result="{\"updatedPackages\":[$uu_pkgs],\"rebootRequired\":$uu_reboot}"
+  fi
+else
+  state=failed reason=invalid-record
+fi
+[ "$timed_out" = 0 ] || { state=timeout; reason=timeout; }
+
+# Final state under the same lock that ops-helper uses for its decisions.
+"$BIN_FLOCK" -x 9 || exit 1
+parse_record "$record"
+if [ "$r_state" = running ] && [ "$r_id" = "$op" ]; then
+  r_state=$state r_reason=$reason r_result=$result
+  r_finished=$("$BIN_DATE" -u +%Y-%m-%dT%H:%M:%SZ)
+  write_record "$record" || exit 1
+fi
+"$BIN_FLOCK" -u 9
+"$BIN_LOGGER" -t cretli-ops "op=$op instance=$r_inst verb=$verb arg=$arg state=$state" 2>/dev/null || :
+[ "$state" = 'done' ]

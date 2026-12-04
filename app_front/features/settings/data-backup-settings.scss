@@ -1,5 +1,32 @@
 /* Settings -> Data and backups. Layout only; colors come from tokens. */
 
+cr-local-backup-panel { display: block; }
+
+cr-local-backup-panel cr-dialog { --cr-dialog-max-width: 42rem; }
+
+.cr-local-backup-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-2);
+  max-height: 65vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.cr-local-backup-detail pre {
+  margin: 0;
+  padding: var(--cr-space-2);
+  background: var(--cr-surface);
+  border: 1px solid var(--cr-border-strong);
+  border-radius: var(--cr-radius-sm);
+  font-family: var(--cr-font-mono);
+  font-size: var(--cr-font-size-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cr-local-backup-download { color: var(--cr-accent); }
+
 .cr-backup-body {
   display: flex;
   flex-direction: column;

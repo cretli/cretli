@@ -1,102 +1,184 @@
 import { LitElement, css, html } from 'lit';
-import '../../components/ui/cr-bar-textarea.js';
+import '../../components/ui/cr-bar-button.js';
+import '../../components/ui/cr-bar-input.js';
+import '../../components/ui/cr-bar-select.js';
 import { t } from '../../i18n/index.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
-import { bindDecisionFlush, canSwipe, createDecisionQueue, decisionRequestInit, directionForPointer, formatDuration, formatPercent, groupDecisions, groupKeyOfCard, swipeOption } from './decisionLogic.js';
+import { navigateSpa } from '../../app/appShell/spaNavigationBridge.js';
+import './cr-decision-review.js';
+import './cr-decision-deck.js';
+import { filterDecisionsBySearch, formatDuration, formatPercent, groupDecisions, groupKeyOfCard, readDecisionSortMode, saveDecisionSortMode } from './decisionLogic.js';
+import { readDecisionViewMode, saveDecisionViewMode } from './decisionDeckModel.js';
+import { DecisionCardHostMixin, LAST_ANSWERED_DECISION_KEY, decisionCardStyles } from './decisionCardHost.js';
+import '../../components/ui/cr-checkbox.js';
 
-function safeLink(value) {
-  try {
-    const url = new URL(String(value), location.origin);
-    return url.origin === location.origin && /^https?:$/.test(url.protocol) ? url.href : '';
-  } catch { return ''; }
-}
-
-class CrDecisionStack extends LitElement {
-  static properties = { cards: { state: true }, detailId: { state: true }, notice: { state: true }, pending: { state: true }, expanded: { state: true }, autonomy: { state: true }, metrics: { state: true }, history: { state: true } };
-  static styles = css`
+/**
+ * Decisions panel. The card itself (options, details, drafts, gestures and the resolve request)
+ * comes from the shared decision card host, which the `decision` chat widget uses as well.
+ */
+class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
+  /** @type {import('lit').PropertyDeclarations} */
+  static properties = { reviewActive: { state: true }, review: { state: true }, reviewCount: { state: true }, cards: { state: true }, expanded: { state: true }, metrics: { state: true }, history: { state: true }, explainSettings: { state: true }, viewMode: { state: true }, searchQuery: { state: true }, sortMode: { state: true } };
+  static styles = [decisionCardStyles, css`
     :host { display:block; height:100%; overflow:auto; color:var(--cr-text); font-family:var(--cr-font-ui); }
     .wrap { max-width:45rem; margin:auto; padding:var(--cr-space-4); }
-    h2 { font-size:var(--cr-font-size-xl); margin:0 0 var(--cr-space-3); }
-    .notice, .empty, .error { color:var(--cr-text-muted); padding:var(--cr-space-3); }
+    .panel-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--cr-space-2); margin:0 0 var(--cr-space-3); }
+    h2 { font-size:var(--cr-font-size-xl); margin:0; }
+    .view-toggle { display:inline-flex; align-items:center; padding:2px; background:var(--cr-surface); border:1px solid var(--cr-border-strong); border-radius:var(--cr-radius-md); gap:2px; }
+    .view-toggle-btn { min-height:var(--cr-control-height); border:0; border-radius:var(--cr-radius-sm); background:transparent; color:var(--cr-text-muted); padding:0 var(--cr-space-3); font-size:var(--cr-font-size-sm); font-weight:600; cursor:pointer; transition:background var(--cr-transition), color var(--cr-transition); }
+    .view-toggle-btn:hover { color:var(--cr-text); }
+    .view-toggle-btn[aria-pressed="true"] { background:var(--cr-primary); color:var(--cr-text-strong); }
+    .search-bar { margin:0 0 var(--cr-space-3); }
+    .search-field { position:relative; display:flex; align-items:center; width:100%; }
+    .search-icon { position:absolute; inset-inline-start:0.75rem; display:inline-flex; align-items:center; justify-content:center; color:var(--cr-text-muted); pointer-events:none; transition:color var(--cr-transition); }
+    .search-field:focus-within .search-icon { color:var(--cr-accent); }
+    .search-field cr-bar-input { flex:1 1 auto; min-width:0; }
+    .search-field cr-bar-input::part(control) { height:2.35rem; padding:0 0.75rem 0 2.25rem; border-radius:var(--cr-radius-md); }
+    .search-field[data-has-query] cr-bar-input::part(control) { padding-inline-end:7.25rem; }
+    .search-trailing { position:absolute; inset-inline-end:0.35rem; display:inline-flex; align-items:center; gap:var(--cr-space-1); }
+    .search-count { font-size:var(--cr-font-size-xs); color:var(--cr-text-muted); background:var(--cr-surface); border:1px solid var(--cr-border-strong); border-radius:999px; padding:0.1rem 0.5rem; line-height:1.35; white-space:nowrap; }
+    .search-clear { display:inline-flex; align-items:center; justify-content:center; width:1.75rem; height:1.75rem; min-height:0; padding:0; border:0; border-radius:var(--cr-radius-sm); background:transparent; color:var(--cr-text-muted); cursor:pointer; transition:background var(--cr-transition), color var(--cr-transition); }
+    .search-clear:hover { background:var(--cr-surface); color:var(--cr-text); }
+    .search-empty { display:flex; flex-direction:column; align-items:center; gap:var(--cr-space-3); text-align:center; padding:var(--cr-space-5) var(--cr-space-4); margin-bottom:var(--cr-space-3); background:var(--cr-surface); border:1px dashed var(--cr-border-strong); border-radius:var(--cr-radius-lg); color:var(--cr-text-muted); }
+    .search-empty p { margin:0; font-size:var(--cr-font-size-sm); }
+    .notice-banner { display:flex; align-items:center; gap:var(--cr-space-2); padding:var(--cr-space-2) var(--cr-space-3); margin:0 0 var(--cr-space-3); background:var(--cr-surface); border:1px solid var(--cr-border-strong); border-inline-start:3px solid var(--cr-accent); border-radius:var(--cr-radius-md); font-size:var(--cr-font-size-sm); color:var(--cr-text); }
+    .notice-banner[data-tone="success"] { border-inline-start-color:var(--cr-success); }
+    .notice-banner[data-tone="error"] { border-inline-start-color:var(--cr-error); }
+    .notice-icon { flex:0 0 auto; display:inline-flex; align-items:center; color:var(--cr-accent); }
+    .notice-banner[data-tone="success"] .notice-icon { color:var(--cr-success); }
+    .notice-banner[data-tone="error"] .notice-icon { color:var(--cr-error); }
+    .notice-text { flex:1 1 auto; min-width:0; }
+    .notice-dismiss { flex:0 0 auto; display:inline-flex; align-items:center; justify-content:center; width:1.6rem; height:1.6rem; min-height:0; padding:0; border:0; border-radius:var(--cr-radius-sm); background:transparent; color:var(--cr-text-muted); cursor:pointer; }
+    .notice-dismiss:hover { background:var(--cr-bg); color:var(--cr-text); }
+    .empty, .error { color:var(--cr-text-muted); padding:var(--cr-space-3); }
     .error { color:var(--cr-error); }
-    .group, .card, .details { background:var(--cr-surface); border:1px solid var(--cr-border-strong); border-radius:var(--cr-radius-lg); padding:var(--cr-space-4); margin-bottom:var(--cr-space-3); }
-    .card { touch-action:pan-y; cursor:pointer; }
-    .gesture-handle { touch-action:none; user-select:none; border:1px dashed var(--cr-border-strong); border-radius:var(--cr-radius-sm); padding:var(--cr-space-2); margin-bottom:var(--cr-space-3); color:var(--cr-text-muted); text-align:center; font-size:var(--cr-font-size-sm); }
-    .card:focus-visible, button:focus-visible { outline:2px solid var(--cr-accent); outline-offset:2px; }
-    .summary { color:var(--cr-text-muted); white-space:pre-wrap; }
-    .actions, .row { display:flex; flex-wrap:wrap; gap:var(--cr-space-2); align-items:center; }
-    button { min-height:var(--cr-control-height); border:1px solid var(--cr-border-strong); border-radius:var(--cr-radius-sm); color:var(--cr-text); background:var(--cr-bg); padding:var(--cr-space-2) var(--cr-space-3); cursor:pointer; font:inherit; }
-    button.primary { background:var(--cr-primary); color:var(--cr-text); }
-    .meta { font-size:var(--cr-font-size-sm); color:var(--cr-text-muted); }
-    .details { margin-top:var(--cr-space-3); }
-    .evidence { overflow-wrap:anywhere; }
-    .evidence img { max-width:100%; height:auto; border-radius:var(--cr-radius-sm); }
-    .evidence pre { white-space:pre-wrap; font:inherit; }
-    .journey-event { border-inline-start:2px solid var(--cr-border-strong); padding-inline-start:var(--cr-space-3); margin:var(--cr-space-2) 0; overflow-wrap:anywhere; }
-    cr-bar-textarea { display:block; }
-  `;
+    .controls-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--cr-space-2); margin:0 0 var(--cr-space-3); }
+    .explain-toggle { display:flex; flex-wrap:wrap; gap:var(--cr-space-2); align-items:center; }
+    .sort-control { margin-inline-start:auto; display:inline-flex; align-items:center; gap:var(--cr-space-2); }
+    .group { background:var(--cr-surface); border:1px solid var(--cr-border-strong); border-radius:var(--cr-radius-lg); padding:var(--cr-space-4); margin-bottom:var(--cr-space-3); }
+    .review-shortcut { display:flex; flex-wrap:wrap; align-items:center; gap:var(--cr-space-2); margin-bottom:var(--cr-space-3); }
+    .deck-footer-drawer { margin-top:var(--cr-space-4); border-top:1px solid var(--cr-border); padding-top:var(--cr-space-2); }
+    .deck-footer-drawer > summary { cursor:pointer; font-size:var(--cr-font-size-sm); color:var(--cr-text-muted); list-style:none; display:flex; align-items:center; gap:var(--cr-space-2); }
+    .deck-footer-drawer > summary::-webkit-details-marker { display:none; }
+    .deck-footer-drawer[open] > summary { margin-bottom:var(--cr-space-3); color:var(--cr-text); }
+    @media (max-width: 600px) {
+      .wrap { padding:var(--cr-space-3); }
+      .search-field cr-bar-input::part(control) { height:2.6rem; }
+      .search-clear { width:2rem; height:2rem; }
+    }
+  `];
   constructor() {
     super();
     this.cards = [];
-    this.detailId = '';
-    this.notice = '';
-    this.pending = new Map();
+    this.reviewActive = false;
+    this.review = null;
+    this.reviewCount = 0;
     this.expanded = new Set();
-    this.queue = createDecisionQueue((entry, keepalive) => this.sendDecision(entry, keepalive));
     this.lastAnsweredId = '';
-    this.onLanguage = () => this.requestUpdate();
+    this.searchQuery = '';
+    /** @type {'priority' | 'newest' | 'oldest'} */
+    this.sortMode = readDecisionSortMode();
+    /** @type {'list' | 'deck'} */
+    this.viewMode = readDecisionViewMode();
+    /** @type {{ enabled: boolean, explicit: boolean | null, providerAvailable: boolean, provider?: string, reason?: string } | null} */
+    this.explainSettings = null;
+    this._onExplainSettingsChanged = () => { void this.loadExplainSettings(); };
+  }
+  /** @param {'list' | 'deck'} mode */
+  setViewMode(mode) {
+    const next = mode === 'deck' ? 'deck' : 'list';
+    if (this.viewMode === next) return;
+    this.viewMode = next;
+    saveDecisionViewMode(next);
+  }
+  /** @param {'priority' | 'newest' | 'oldest'} mode */
+  setSortMode(mode) {
+    const next = mode === 'newest' || mode === 'oldest' ? mode : 'priority';
+    if (this.sortMode === next) return;
+    this.sortMode = next;
+    saveDecisionSortMode(next);
+  }
+  renderSortSelect() {
+    const options = [
+      { value: 'priority', label: t('decisions.sort.priority') },
+      { value: 'newest', label: t('decisions.sort.newest') },
+      { value: 'oldest', label: t('decisions.sort.oldest') },
+    ];
+    return html`<div class="sort-control">
+      <cr-bar-select
+        size="md"
+        data-decision-sort
+        aria-label=${t('decisions.sort.label')}
+        .value=${this.sortMode}
+        .options=${options}
+        @cr-change=${(event) => this.setSortMode(event.detail?.value)}
+      ></cr-bar-select>
+    </div>`;
+  }
+  renderViewToggle() {
+    return html`<div class="view-toggle" role="group" aria-label=${t('decisions.viewMode.label')} data-decision-view-toggle>
+      <button type="button" class="view-toggle-btn" data-decision-view="list" aria-pressed=${this.viewMode === 'list' ? 'true' : 'false'}
+        @click=${() => this.setViewMode('list')}>${t('decisions.viewMode.list')}</button>
+      <button type="button" class="view-toggle-btn" data-decision-view="deck" aria-pressed=${this.viewMode === 'deck' ? 'true' : 'false'}
+        @click=${() => this.setViewMode('deck')}>${t('decisions.viewMode.deck')}</button>
+    </div>`;
   }
   connectedCallback() {
     super.connectedCallback();
-    this.unbindFlush = bindDecisionFlush(this.queue, window, document);
-    window.addEventListener('cr-lang-changed', this.onLanguage);
-    try { this.lastAnsweredId = localStorage.getItem('cretli-last-answered-decision') || ''; } catch {}
+    void this.loadExplainSettings();
+    window.addEventListener('cr-title-provider-settings-changed', this._onExplainSettingsChanged);
+    window.addEventListener('cr-decision-explain-settings-changed', this._onExplainSettingsChanged);
+    try { this.lastAnsweredId = localStorage.getItem(LAST_ANSWERED_DECISION_KEY) || ''; } catch {}
     if (this.lastAnsweredId) void this.loadAnsweredDecision(this.lastAnsweredId);
   }
   disconnectedCallback() {
-    this.queue.flush();
-    this.unbindFlush?.();
-    window.removeEventListener('cr-lang-changed', this.onLanguage);
+    window.removeEventListener('cr-title-provider-settings-changed', this._onExplainSettingsChanged);
+    window.removeEventListener('cr-decision-explain-settings-changed', this._onExplainSettingsChanged);
     super.disconnectedCallback();
   }
+  async loadExplainSettings() {
+    try {
+      const response = await cretliApiFetch('/api/decisions/explain/settings', { cache: 'no-store' });
+      if (response.ok) this.explainSettings = (await response.json()).settings || null;
+    } catch { /* The toggle stays hidden; Explain still shows the freshness check. */ }
+  }
+  /** Separate switch for AI explanations; off leaves only the deterministic freshness check. */
+  async setExplainEnabled(enabled) {
+    try {
+      const response = await cretliApiFetch('/api/decisions/explain/settings', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      this.explainSettings = (await response.json()).settings || null;
+      this.explanations = {};
+      window.dispatchEvent(new Event('cr-decision-explain-settings-changed'));
+    } catch { this.notice = t('decisions.explain.settingsError'); }
+  }
+  openExplainSettings() {
+    void navigateSpa({ panel: 'settings', settingsTab: 'chat-aux-ai' }, { explicit: true });
+  }
+  renderExplainToggle() {
+    const settings = this.explainSettings;
+    if (!settings) return '';
+    const unavailableText = settings.reason === 'http_only'
+      ? t('decisions.explain.reasonHttpOnly')
+      : settings.reason === 'harness_disabled'
+        ? t('decisions.explain.reasonHarnessDisabled')
+        : t('decisions.explain.noProvider');
+    return html`<div class="explain-toggle">
+      <cr-checkbox data-decision-explain-setting ?checked=${settings.enabled} @cr-change=${(event) => this.setExplainEnabled(Boolean(event.detail?.checked))}>${t('decisions.explain.toggle')}</cr-checkbox>
+      ${!settings.providerAvailable ? html`<span class="meta">${unavailableText}</span>
+        <cr-bar-button data-decision-explain-configure @click=${() => this.openExplainSettings()}>${t('decisions.explain.configure')}</cr-bar-button>` : ''}
+    </div>`;
+  }
   setCards(cards) { this.cards = Array.isArray(cards) ? cards : []; }
-  draftKey(card) { return `cretli-decision-draft:${card.id}`; }
-  readDraft(card) { try { return localStorage.getItem(this.draftKey(card)) || ''; } catch { return ''; } }
-  saveDraft(card, value) {
-    try { value ? localStorage.setItem(this.draftKey(card), value) : localStorage.removeItem(this.draftKey(card)); } catch { /* Storage may be unavailable in private browsing. */ }
-  }
-  async loadJourney(card) {
-    this.journeyLoading = this.journeyLoading || new Set();
-    if (this.journeyLoading.has(card.id)) return;
-    this.journeyLoading.add(card.id);
-    const prior = this.journey?.[card.id] || { events: [], cursor: '' };
-    this.journey = { ...(this.journey || {}), [card.id]: { ...prior, loading: true, error: false } };
-    this.requestUpdate();
-    try {
-      const query = new URLSearchParams({ limit: '50' });
-      if (prior.cursor) query.set('cursor', prior.cursor);
-      const response = await cretliApiFetch(`/api/decisions/${encodeURIComponent(card.id)}/events?${query}`, { cache: 'no-store' });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const body = await response.json();
-      this.journey = { ...this.journey, [card.id]: { loading: false, error: false, events: [...prior.events, ...(body.items || [])], cursor: body.nextCursor || '' } };
-    } catch { this.journey = { ...this.journey, [card.id]: { ...prior, loading: false, error: true } }; }
-    finally { this.journeyLoading.delete(card.id); this.requestUpdate(); }
-  }
-  async retryContinuation(card) {
-    this.retrying = new Set([...(this.retrying || []), card.id]);
-    try {
-      const response = await cretliApiFetch(`/api/decisions/${encodeURIComponent(card.id)}/continuation/retry`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      this.notice = t('decisions.retrySent');
-      this.dispatchEvent(new CustomEvent('cr-decisions-refresh', { bubbles: true, composed: true }));
-    } catch { this.notice = t('decisions.retryError'); }
-    finally { const next = new Set(this.retrying); next.delete(card.id); this.retrying = next; }
-  }
+  onDecisionStale(card) { this.cards = this.cards.filter((item) => item.id !== card.id); }
+  onDecisionResolved(card, decision) { this.cards = this.cards.map((item) => item.id === card.id ? { ...item, ...decision } : item); }
   async loadAnsweredDecision(id) {
     try {
       const response = await cretliApiFetch(`/api/decisions/${encodeURIComponent(id)}`, { cache: 'no-store' });
       if (!response.ok) {
-        try { localStorage.removeItem('cretli-last-answered-decision'); } catch {}
+        try { localStorage.removeItem(LAST_ANSWERED_DECISION_KEY); } catch {}
         this.lastAnsweredId = '';
         return;
       }
@@ -104,15 +186,6 @@ class CrDecisionStack extends LitElement {
       this.lastAnswered = body.decision;
       this.requestUpdate();
     } catch { /* The pending decisions view remains usable if this read fails. */ }
-  }
-  async openRelatedDecision(id) {
-    try {
-      const response = await cretliApiFetch(`/api/decisions/${encodeURIComponent(id)}`, { cache: 'no-store' });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const body = await response.json();
-      this.relatedDecision = body.decision;
-      this.detailId = body.decision.id;
-    } catch { this.notice = t('decisions.relatedUnavailable'); }
   }
   /**
    * Opens the details of one card, expanding its group first, and scrolls to it.
@@ -124,6 +197,8 @@ class CrDecisionStack extends LitElement {
     const card = this.cards.find((item) => item.id === id);
     const groupKey = groupKeyOfCard(this.cards, id);
     if (!card || !groupKey) return false;
+    if (this.searchQuery && !filterDecisionsBySearch([card], this.searchQuery).length) this.searchQuery = '';
+    if (this.viewMode !== 'list') this.setViewMode('list');
     // A card inside a collapsed integration group has no element until the group is open.
     if (!this.expanded.has(groupKey)) this.expanded = new Set([...this.expanded, groupKey]);
     this.openDetails(card);
@@ -134,138 +209,28 @@ class CrDecisionStack extends LitElement {
     el.focus?.();
     return true;
   }
+  /**
+   * Backlog review state from the panel: `null` shows the list, otherwise the one-at-a-time review card.
+   *
+   * @param {{ card: any, pending: number, dailyLimit: number|null, loading?: boolean } | null} review
+   */
+  setReview(review) { this.reviewActive = Boolean(review); this.review = review; }
+  /** @param {number} count pending backlog-review cards (the "Backlog review (N)" shortcut). */
+  setReviewCount(count) { this.reviewCount = Math.max(0, Number(count) || 0); }
+  /** Status line of the review card (for example after a failed answer). */
+  setReviewMessage(message, tone = '') {
+    /** @type {any} */ (this.renderRoot?.querySelector?.('cr-decision-review'))?.setMessage(message, tone);
+  }
+  openReview() {
+    this.dispatchEvent(new CustomEvent('cr-decisions-review-toggle', { bubbles: true, composed: true, detail: { active: true } }));
+  }
   setAutonomy(autonomy) { this.autonomy = autonomy || null; }
   /** @param {{ metrics?: any, history?: any }} [insights] */
   setInsights({ metrics, history } = {}) { this.metrics = metrics || null; this.history = Array.isArray(history) ? history : []; }
-  openDetails(card) {
-    this.detailId = card.id;
-    if (card.kind === 'needs_human') void this.loadJourney(card);
-    this.opened = this.opened || new Map();
-    if (!this.opened.has(card.id)) this.opened.set(card.id, Date.now());
-  }
   async undoAuto(item) {
     const response = await cretliApiFetch(`/api/decisions/${encodeURIComponent(item.id)}/undo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    this.notice = response.ok ? t('decisions.autoUndone') : t('decisions.undoClosed');
-    this.dispatchEvent(new CustomEvent('cr-decisions-refresh', { bubbles: true, composed: true }));
-  }
-  select(card, optionId, reason = '', gesture = false) {
-    if (optionId === '__other__' && !reason.trim()) { this.detailId = card.id; return; }
-    if (this.pending.has(card.id)) return;
-    if (this.autonomy?.nextIsControl && !this.opened?.has(card.id)) { this.openDetails(card); return; }
-    const openedAt = this.opened?.get(card.id);
-    this.queue.enqueue(card, optionId, reason, { gesture, detailsOpened: openedAt !== undefined, openedMs: openedAt !== undefined ? Date.now() - openedAt : undefined });
-    this.pending = new Map(this.queue.pending);
-    this.detailId = '';
-    this.requestUpdate();
-  }
-  undo(id) {
-    if (this.queue.undo(id)) {
-      this.pending = new Map(this.queue.pending);
-      this.notice = t('decisions.undone');
-    }
-  }
-  async sendDecision(entry, keepalive) {
-    this.pending = new Map(this.queue.pending);
-    const { card } = entry;
-    try {
-      const response = await cretliApiFetch(`/api/decisions/${encodeURIComponent(card.id)}`,
-        decisionRequestInit(entry, keepalive));
-      if (response.status === 409) {
-        this.cards = this.cards.filter((item) => item.id !== card.id);
-        this.notice = t('decisions.stale');
-        this.dispatchEvent(new CustomEvent('cr-decisions-refresh', { bubbles: true, composed: true }));
-        return;
-      }
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const body = await response.json();
-      this.cards = this.cards.map((item) => item.id === card.id ? { ...item, ...body.decision } : item);
-      this.lastAnsweredId = card.id;
-      this.lastAnswered = body.decision;
-      try { localStorage.setItem('cretli-last-answered-decision', card.id); } catch {}
-      this.saveDraft(card, '');
-      this.notice = t('decisions.sent');
-      this.dispatchEvent(new CustomEvent('cr-decisions-refresh', { bubbles: true, composed: true }));
-    } catch {
-      this.notice = t('decisions.sendError');
-    }
-  }
-  onGesture(card, direction) {
-    const option = swipeOption(card, direction, this.autonomy);
-    if (option) this.select(card, option.id, '', true);
-  }
-  onKey(event, card) {
-    if (event.target !== event.currentTarget) return;
-    const direction = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up' }[event.key];
-    if (direction) { event.preventDefault(); this.onGesture(card, direction); }
-    if (event.key === 'Enter') { event.preventDefault(); this.openDetails(card); }
-  }
-  onPointerDown(event, card) {
-    if (event.target.closest('button, a, textarea, cr-bar-textarea')) return;
-    const onHandle = Boolean(canSwipe(card, this.autonomy) && event.target.closest('.gesture-handle'));
-    this.pointerStart = { id: card.id, pointerId: event.pointerId, x: event.clientX, y: event.clientY, onHandle };
-    if (onHandle) event.currentTarget.setPointerCapture?.(event.pointerId);
-  }
-  onPointerUp(event, card) {
-    const start = this.pointerStart;
-    this.pointerStart = null;
-    if (!start || start.id !== card.id || start.pointerId !== event.pointerId || event.target.closest('button, a, textarea, cr-bar-textarea')) return;
-    const direction = directionForPointer(start, { x: event.clientX, y: event.clientY });
-    if (direction === 'tap') { this.detailId = card.id; return; }
-    if (!canSwipe(card, this.autonomy)) return;
-    if (direction) this.onGesture(card, direction);
-  }
-  evidence(item) {
-    if (typeof item === 'string') return html`<pre>${item}</pre>`;
-    const link = safeLink(item?.url || item?.chatUrl || item?.screenshotUrl || item?.imageUrl || item?.screenshot || '');
-    const image = link && (/screenshot|image/i.test(String(item?.type || item?.kind || '')) || item?.screenshotUrl || item?.imageUrl || item?.screenshot);
-    const detail = item && typeof item === 'object' ? Object.fromEntries(Object.entries(item).filter(([key]) => !['label', 'type', 'kind', 'url', 'chatUrl', 'screenshotUrl', 'imageUrl', 'screenshot', 'summary', 'diffStat', 'verdict', 'verify'].includes(key))) : {};
-    return html`<div class="evidence"><strong>${item?.label || item?.type || item?.kind || t('decisions.evidence')}</strong>
-      ${item?.summary ? html`<pre>${item.summary}</pre>` : ''}
-      ${item?.diffStat ? html`<pre>${typeof item.diffStat === 'string' ? item.diffStat : JSON.stringify(item.diffStat)}</pre>` : ''}
-      ${item?.verdict ? html`<pre>${item.verdict}</pre>` : ''}
-      ${item?.verify ? html`<pre>${typeof item.verify === 'string' ? item.verify : JSON.stringify(item.verify)}</pre>` : ''}
-      ${Object.keys(detail).length ? html`<pre>${JSON.stringify(detail, null, 2)}</pre>` : ''}
-      ${link ? html`<a href=${link} target="_blank" rel="noopener noreferrer">${t('decisions.openEvidence')}</a>` : ''}
-      ${image ? html`<img src=${link} alt=${t('decisions.screenshot')}>` : ''}
-    </div>`;
-  }
-  renderCard(card) {
-    const queued = this.pending.has(card.id);
-    const journey = this.journey?.[card.id];
-    const continuation = card.continuationState;
-    return html`<article class="card" data-card-id=${card.id} tabindex="0" aria-label=${card.title || ''}
-      @keydown=${(event) => this.onKey(event, card)}
-      @pointerdown=${(event) => this.onPointerDown(event, card)}
-      @pointerup=${(event) => this.onPointerUp(event, card)}
-      @pointercancel=${() => { this.pointerStart = null; }}>
-      ${canSwipe(card, this.autonomy) ? html`<div class="gesture-handle">${t('decisions.swipeHint')}</div>` : ''}
-      <h3>${card.title}</h3><p class="summary">${card.summary}</p>
-      ${card.projectName || card.todos?.length ? html`<p class="meta">${card.projectName || ''}${card.todos?.length ? ` · ${card.todos.map((todo) => todo.title || todo.id).join(', ')}` : ''}</p>` : ''}
-      ${card.kind === 'needs_human' && card.question ? html`<p>${card.question}</p>` : ''}
-      ${card.why ? html`<p class="meta">${t('decisions.recommended')}: ${card.why}</p>` : ''}
-      ${queued ? html`<div class="row"><span>${t('decisions.waiting')}</span><button @click=${() => this.undo(card.id)}>${t('decisions.undo')}</button></div>` : html`
-        <div class="actions"><button @click=${() => { this.openDetails(card); }}>${t('decisions.details')}</button>
-        ${card.status === 'pending' && !canSwipe(card, this.autonomy) ? card.options.map((option) => html`<button class=${option.id === card.recommended ? 'primary' : ''} @click=${() => this.select(card, option.id)}>${option.label}${option.effect ? ` — ${option.effect}` : ''}</button>`) : ''}</div>`}
-      ${this.detailId === card.id ? html`<section class="details"><h4>${t('decisions.details')}</h4>
-        <p>${card.why || ''}</p>
-        <p class="meta">${t('decisions.source')}: ${card.origin?.kind || t('decisions.originUnknown')}</p>
-        ${card.relations?.supersedes?.length || card.relations?.supersededBy?.length ? html`<ul>${[...(card.relations.supersedes || []).map((id) => ({ id, label: t('decisions.previousVersion') })), ...(card.relations.supersededBy || []).map((id) => ({ id, label: t('decisions.nextVersion') }))].map((entry) => html`<li>${entry.label}: <button @click=${() => this.openRelatedDecision(entry.id)}>${entry.id}</button></li>`)}</ul>` : ''}
-        ${card.relations?.todoIds?.length ? html`<ul>${card.relations.todoIds.map((id) => { const todo = card.todos?.find((item) => item.id === id); return html`<li>${todo?.missing || !todo ? `${todo?.title || id} — ${t('decisions.unavailable')}` : html`<a href=${`/todo?todo=${encodeURIComponent(id)}`}>${todo.title || id}</a>`}</li>`; })}</ul>` : ''}
-        ${card.relations?.refs?.length ? html`<ul>${card.relations.refs.map((ref) => html`<li>${ref.missing ? `${ref.type}: ${t('decisions.unavailable')}` : ref.type === 'chat' ? html`<a href=${`/chat?chat=${encodeURIComponent(ref.id)}`}>${t('decisions.reference', { type: ref.type, id: ref.id })}</a>` : ref.type === 'todo' ? html`<a href=${`/todo?todo=${encodeURIComponent(ref.id)}`}>${t('decisions.reference', { type: ref.type, id: ref.id })}</a>` : t('decisions.reference', { type: ref.type, id: ref.id })}</li>`)}</ul>` : ''}
-        ${continuation ? html`<div role="status"><strong>${t('decisions.continuation')}</strong><p>${t(`decisions.continuationStatus.${continuation.status}`)}${continuation.waitingFor ? ` · ${continuation.waitingFor}` : ''}${continuation.error ? ` · ${continuation.error}` : ''}</p>${continuation.retryable ? html`<button ?disabled=${this.retrying?.has(card.id)} @click=${() => this.retryContinuation(card)}>${t('decisions.retry')}</button>` : ''}</div>` : ''}
-        <h4>${t('decisions.journey')}</h4>
-        ${journey?.events?.map((event) => html`<div class="journey-event"><strong>${t(`decisions.event.${event.type}`)}</strong><span class="meta"> · ${event.at || ''}</span><p>${event.snapshot?.title || event.snapshot?.answer?.text || event.snapshot?.continuation?.status || ''}</p>${event.snapshot?.relations?.supersedes?.map((id) => html`<button @click=${() => this.openRelatedDecision(id)}>${t('decisions.supersedes', { id })}</button>`)}${event.snapshot?.chatId ? html`<a href=${`/chat?chat=${encodeURIComponent(event.snapshot.chatId)}`}>${t('decisions.openChat')}</a>` : ''}${event.snapshot?.todoId ? html`<a href=${`/todo?todo=${encodeURIComponent(event.snapshot.todoId)}`}>${t('decisions.openTask')}</a>` : ''}</div>`)}
-        ${journey?.loading ? html`<p class="meta">${t('decisions.loadingHistory')}</p>` : ''}${journey?.error ? html`<p class="error" role="alert">${t('decisions.historyError')} <button @click=${() => this.loadJourney(card)}>${t('decisions.retry')}</button></p>` : ''}
-        ${journey?.cursor ? html`<button @click=${() => this.loadJourney(card)}>${t('decisions.moreHistory')}</button>` : ''}
-        ${!journey ? html`<button @click=${() => this.loadJourney(card)}>${t('decisions.loadHistory')}</button>` : ''}
-        ${card.subject?.chatId ? html`<p><a href=${`/chat?chat=${encodeURIComponent(card.subject.chatId)}`}>${t('decisions.openChat')}</a></p>` : ''}
-        ${(card.evidence || []).map((item) => this.evidence(item))}
-        ${card.status === 'pending' ? html`<div class="actions">${card.options.map((option) => html`<button @click=${() => this.select(card, option.id)}>${option.label}: ${option.effect}</button>`)}</div>` : ''}
-        ${card.status === 'pending' && card.otherOption !== null ? html`<label>${t('decisions.other')}<cr-bar-textarea id=${`other-${card.id}`} aria-label=${t('decisions.other')} .value=${this.readDraft(card)} @input=${(event) => this.saveDraft(card, event.target.value)}></cr-bar-textarea></label>
-        <button @click=${() => { const input = /** @type {import('../../components/ui/cr-bar-textarea.js').CrBarTextarea | null} */ (this.renderRoot.querySelector(`#other-${card.id}`)); const reason = input?.value?.trim(); if (reason) this.select(card, '__other__', reason); }}>${t('decisions.sendOther')}</button>` : ''}
-        <button @click=${() => { this.detailId = ''; }}>${t('decisions.close')}</button>
-      </section>` : ''}
-    </article>`;
+    this.showNotice(response.ok ? t('decisions.autoUndone') : t('decisions.undoClosed'), response.ok ? 'success' : 'error', response.ok ? 4000 : 0);
+    this.requestDecisionsRefresh();
   }
   renderMetrics() {
     const m = this.metrics;
@@ -274,28 +239,114 @@ class CrDecisionStack extends LitElement {
       <p class="meta">${t('decisions.medianTime')}: ${formatDuration(m.medianTimeToDecisionMs)} · ${t('decisions.agreement')}: ${formatPercent(m.recommendationAgreement)}</p>
       <p class="meta">${t('decisions.perDay')}: ${(m.cardsPerDay || []).map((d) => `${d.date.slice(5)}: ${d.count}`).join(', ')}</p></section>`;
   }
+  clearSearch() {
+    this.searchQuery = '';
+    /** @type {any} */ (this.renderRoot?.querySelector('[data-decision-search-input]'))?.focus?.();
+  }
+  renderSearchBar(filteredCount, totalCount) {
+    const hasQuery = Boolean(this.searchQuery.trim());
+    return html`<div class="search-bar" data-decision-search>
+      <div class="search-field" ?data-has-query=${hasQuery}>
+        <span class="search-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+        </span>
+        <cr-bar-input
+          type="text"
+          data-decision-search-input
+          .value=${this.searchQuery}
+          .placeholder=${t('decisions.searchPlaceholder')}
+          aria-label=${t('decisions.searchLabel')}
+          @input=${(event) => { this.searchQuery = event.target?.value ?? ''; }}
+          @keydown=${(event) => { if (event.key === 'Escape' && this.searchQuery) { event.preventDefault(); this.clearSearch(); } }}
+        ></cr-bar-input>
+        ${hasQuery ? html`<div class="search-trailing">
+          <span class="search-count" data-decision-search-count>${t('decisions.searchCount', { shown: filteredCount, total: totalCount })}</span>
+          <button type="button" class="search-clear" data-decision-search-clear aria-label=${t('decisions.searchClear')} title=${t('decisions.searchClear')}
+            @click=${() => this.clearSearch()}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>` : ''}
+      </div>
+    </div>`;
+  }
+  renderSearchEmpty() {
+    return html`<div class="search-empty" data-decision-search-empty>
+      <p>${t('decisions.searchEmpty')}</p>
+      <cr-bar-button @click=${() => this.clearSearch()}>${t('decisions.searchClear')}</cr-bar-button>
+    </div>`;
+  }
   renderHistory() {
-    const items = this.history || [];
+    const items = filterDecisionsBySearch(this.history || [], this.searchQuery);
     if (!items.length) return '';
     return html`<section class="history"><h4>${t('decisions.history')}</h4>${items.slice(0, 20).map((item) => html`
       <div class="row"><span>${item.title} — ${item.optionId || ''}${item.decidedBy?.kind === 'auto' ? ` (${t('decisions.auto')})` : ''}</span>
       ${item.decidedBy?.kind === 'auto' && item.status === 'decided' && Date.parse(item.undoUntil || '') > Date.now()
     ? html`<button @click=${() => this.undoAuto(item)}>${t('decisions.undo')}</button>` : ''}</div>`)}</section>`;
   }
+  formatLastAnsweredOption(decision) {
+    const opt = decision?.response?.option;
+    if (typeof opt === 'string' && opt.trim()) return opt.trim();
+    if (opt && typeof opt === 'object') return String(opt.label || opt.id || '');
+    return String(decision?.response?.optionId || decision?.optionId || '');
+  }
+  renderFooterSections() {
+    const answeredLabel = this.lastAnswered ? this.formatLastAnsweredOption(this.lastAnswered) : '';
+    return html`
+      ${this.lastAnswered ? html`<p class="meta" role="status">${t('decisions.answerRecorded')}: ${answeredLabel}${this.lastAnswered.response?.text ? ` · ${this.lastAnswered.response.text}` : ''} · ${t('decisions.continuation')}: ${this.lastAnswered.continuationState?.status ? t(`decisions.continuationStatus.${this.lastAnswered.continuationState.status}`) : t('decisions.taskNotCompleted')}</p>${this.renderCard(this.lastAnswered)}` : ''}
+      ${this.relatedDecision ? this.renderCard(this.relatedDecision) : ''}
+      ${this.renderMetrics()}${this.renderHistory()}
+    `;
+  }
   render() {
-    const groups = groupDecisions(this.cards.filter((card) => card.status === 'pending'));
-    return html`<div class="wrap"><h2>${t('decisions.title')}</h2>
-      ${this.notice ? html`<p class="notice" role="status">${this.notice}</p>` : ''}
+    if (this.reviewActive) {
+      /** @type {any} */
+      const review = this.review || {};
+      return html`<div class="wrap"><cr-decision-review .card=${review.card || null} .pending=${review.pending || 0}
+        .dailyLimit=${Number.isFinite(review.dailyLimit) ? review.dailyLimit : null} ?loading=${review.loading === true}></cr-decision-review></div>`;
+    }
+    const pendingCards = this.cards.filter((card) => card.status === 'pending');
+    const hasSearch = Boolean(this.searchQuery.trim());
+    const filteredPending = filterDecisionsBySearch(pendingCards, this.searchQuery);
+    const groups = groupDecisions(filteredPending, Date.now(), this.sortMode);
+    return html`<div class="wrap"><div class="panel-head"><h2>${t('decisions.title')}</h2>${this.renderViewToggle()}</div>
+      ${this.renderSearchBar(filteredPending.length, pendingCards.length)}
+      <div class="controls-row">${this.renderExplainToggle()}${this.renderSortSelect()}</div>
+      ${this.notice ? html`<div class="notice-banner" role="status" data-tone=${this.noticeTone || 'info'} data-decision-notice>
+        <span class="notice-icon" aria-hidden="true">${this.noticeTone === 'error'
+          ? html`<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>`
+          : html`<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`}</span>
+        <span class="notice-text">${this.notice}</span>
+        ${this.noticeTone === 'error' && this.lastFailedCard ? html`<cr-bar-button data-decision-notice-dismiss-card @click=${() => this.dismissDecision(this.lastFailedCard)}>${t('decisions.dismiss')}</cr-bar-button>` : ''}
+        <button type="button" class="notice-dismiss" aria-label=${t('decisions.close')} @click=${() => this.clearNotice()}>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>` : ''}
+      ${this.reviewCount > 0 ? html`<div class="review-shortcut"><cr-bar-button variant="primary" data-testid="decisions-review-open"
+        @click=${() => this.openReview()}>${t('decisions.review.shortcut', { count: this.reviewCount })}</cr-bar-button>
+        <span class="meta">${t('decisions.review.shortcutHint')}</span></div>` : ''}
       ${this.autonomy?.nextIsControl ? html`<p class="meta">${t('decisions.controlCard')}</p>` : ''}
       ${this.autonomy && this.autonomy.gesturesLeft <= 0 ? html`<p class="meta">${t('decisions.gestureLimit')}</p>` : ''}
-      ${groups.length ? groups.map((group) => group.cards.length > 1 ? html`
+      ${this.viewMode === 'deck'
+        ? (hasSearch && !filteredPending.length
+          ? this.renderSearchEmpty()
+          : html`<cr-decision-deck .cards=${filteredPending} .host=${this} .pending=${this.pending} .explanations=${this.explanations} .sortMode=${this.sortMode}></cr-decision-deck>`)
+        : (groups.length ? groups.map((group) => group.cards.length > 1 ? html`
         <section class="group"><button @click=${() => { const next = new Set(this.expanded); next.has(group.key) ? next.delete(group.key) : next.add(group.key); this.expanded = next; }}
           aria-expanded=${this.expanded.has(group.key)}>${t('decisions.integrationGroup', { count: group.cards.length, tree: group.treeId })}</button>
           ${this.expanded.has(group.key) ? group.cards.map((card) => this.renderCard(card)) : this.renderCard(group.cards[0])}</section>` : this.renderCard(group.cards[0]))
-        : html`<p class="empty">${t('decisions.empty')}</p>`}
-      ${this.lastAnswered ? html`<p class="meta" role="status">${t('decisions.answerRecorded')}: ${this.lastAnswered.response?.option || this.lastAnswered.response?.optionId || ''}${this.lastAnswered.response?.text ? ` · ${this.lastAnswered.response.text}` : ''} · ${t('decisions.continuation')}: ${this.lastAnswered.continuationState?.status ? t(`decisions.continuationStatus.${this.lastAnswered.continuationState.status}`) : t('decisions.taskNotCompleted')}</p>${this.renderCard(this.lastAnswered)}` : ''}
-      ${this.relatedDecision ? this.renderCard(this.relatedDecision) : ''}
-      ${this.renderMetrics()}${this.renderHistory()}
+        : (hasSearch ? this.renderSearchEmpty() : html`<p class="empty">${t('decisions.empty')}</p>`))}
+      ${this.viewMode === 'deck'
+        ? html`<details class="deck-footer-drawer" data-deck-footer-drawer>
+            <summary>${t('decisions.deck.historyDrawer')}</summary>
+            ${this.renderFooterSections()}
+          </details>`
+        : this.renderFooterSections()}
     </div>`;
   }
 }

@@ -1,0 +1,48 @@
+{
+  "description": "Acknowledged grant with an extra option fires options changed",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "authorizedKeys.accounts[user=svc].files[0]",
+      "value": {
+        "path": "/home/svc/.ssh/authorized_keys",
+        "status": "ok",
+        "invalidLines": 0,
+        "keys": [
+          {
+            "fingerprint": "SHA256:BobBobBobBobBobBobBobBobBobBobBobBobBobBobB",
+            "type": "ssh-ed25519",
+            "comment": "x",
+            "options": {
+              "from": "10.0.0.0/8",
+              "other": [
+                "agent-forwarding"
+              ]
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "expectedAccess": {
+    "baselineFrom": "previous",
+    "acknowledged": [
+      {
+        "account": "svc",
+        "fingerprint": "SHA256:BobBobBobBobBobBobBobBobBobBobBobBobBobBobB",
+        "options": {
+          "from": "10.0.0.0/8",
+          "other": []
+        }
+      }
+    ]
+  },
+  "fires": [
+    "grant-options-changed"
+  ],
+  "notFires": [
+    "grant-new",
+    "grant-restriction-lost"
+  ]
+}

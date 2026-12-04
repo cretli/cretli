@@ -1,5 +1,6 @@
 import './cr-doc-proposals.js';
 import { LitElement, html, nothing } from 'lit';
+import { repeat } from 'lit/directives/repeat.js';
 import '../../components/ui/index.js';
 import { t } from '../../i18n/index.js';
 import { createDocsApi } from '../../core/api/docs.js';
@@ -42,6 +43,9 @@ export class CrDocsPanel extends LitElement {
     this.busy = this.scopeSaves.has(key);
   }
   get dirty() { return !!this.note && this.draft !== this.note.text; }
+  updated() {
+    this.dispatchEvent(new CustomEvent('cr-docs-state-changed', { bubbles: true }));
+  }
   async reload() {
     if (!this.api || this.busy) return;
     const epoch = this.epoch;
@@ -209,12 +213,44 @@ export class CrDocsPanel extends LitElement {
       return this.mutate(async (api) => { await api.trash(note.path, note.sha256); return null; });
     }
   }
-  renderTree(node) {
-    return html`${[...node.folders].sort(([a], [b]) => a.localeCompare(b)).map(([name, folder]) => html`<details open><summary>${name}</summary>${this.renderTree(folder)}</details>`)}
-      ${node.notes.map((item) => this.noteButton(item, true))}`;
+  rememberFolder(event, path, collapsed) {
+    if (!event.currentTarget.isConnected) return;
+    if (event.currentTarget.open) collapsed.delete(path);
+    else collapsed.add(path);
   }
-  noteButton(item, inTree = false) {
-    return html`<cr-bar-button class="docs-note-button" aria-current=${inTree && this.note?.path === item.path ? 'page' : nothing} ?disabled=${this.busy} title=${item.path} @click=${() => this.open(item.path)}>${item.title || item.path}</cr-bar-button>`;
+  renderTree(node, select = (path) => this.open(path), collapsed = new Set(), parent = '') {
+    return html`${repeat([...node.folders].sort(([a], [b]) => a.localeCompare(b)), ([name]) => name, ([name, folder]) => html`
+      <details class="docs-tree-folder" ?open=${!collapsed.has(`${parent}${name}/`)} @toggle=${(event) => this.rememberFolder(event, `${parent}${name}/`, collapsed)}>
+        <summary class="docs-tree-row" title=${name}>
+          <span class="docs-tree-chevron mdi mdi-chevron-right" aria-hidden="true"></span>
+          <span class="docs-tree-icon mdi mdi-folder-outline" aria-hidden="true"></span>
+          <span class="docs-tree-label">${name}</span>
+          <span class="docs-tree-count">${folder.noteCount}</span>
+        </summary>
+        <div class="docs-tree-children">${this.renderTree(folder, select, collapsed, `${parent}${name}/`)}</div>
+      </details>`)}
+      ${repeat(node.notes, (item) => item.path, (item) => this.noteButton(item, true, select))}`;
+  }
+  noteButton(item, inTree = false, select = (path) => this.open(path)) {
+    if (!inTree) return html`<cr-bar-button class="docs-note-button" ?disabled=${this.busy} title=${item.path} @click=${() => this.open(item.path)}>${item.title || item.path}</cr-bar-button>`;
+    return html`<button type="button" aria-current=${this.note?.path === item.path ? 'page' : nothing} class="docs-note-button docs-tree-row" ?disabled=${this.busy} title=${`${item.title || item.path}\n${item.path}`} @click=${() => select(item.path)}>
+      <span class="docs-tree-icon mdi mdi-file-document-outline" aria-hidden="true"></span>
+      <span class="docs-tree-label">${item.title || item.path}</span>
+    </button>`;
+  }
+  renderNavigation(select, collapsed) {
+    return html`<nav class="docs-tree" aria-label=${t('docs.tree')}><details class="docs-tree-root" ?open=${!collapsed.has('')} @toggle=${(event) => this.rememberFolder(event, '', collapsed)}>
+      <summary class="docs-tree-row docs-tree-heading">
+        <span class="docs-tree-chevron mdi mdi-chevron-right" aria-hidden="true"></span>
+        <span class="docs-tree-label">${t('docs.tree')}</span>
+        <span class="docs-tree-count">${this.query ? this.results.length : this.items.length}</span>
+      </summary>
+      <div class="docs-tree-content">
+        ${this.query ? repeat(this.results, (item) => item.path, (item) => this.noteButton(item, true, select)) : this.renderTree(directoryTree(this.items), select, collapsed)}
+        ${!(this.query ? this.results.length : this.items.length) ? html`<p class="docs-tree-empty">${t('docs.empty')}</p>` : nothing}
+      </div>
+    </details>
+    ${this.skipped.length ? html`<details class="docs-skipped"><summary>${t('docs.skipped')} (${this.skipped.length})</summary><ul>${this.skipped.map((entry) => html`<li>${entry.path}: ${t(skippedReasonKey(entry.reason))}</li>`)}</ul></details>` : nothing}</nav>`;
   }
   renderDialog() {
     if (!this.dialog) return nothing;
@@ -232,8 +268,8 @@ export class CrDocsPanel extends LitElement {
   render() {
     return html`<div class="docs-page cr-page">
       <header class="docs-toolbar"><h2>${t('docs.title')}</h2>
-        <cr-bar-input data-docs-search ?disabled=${this.busy} .value=${this.query} .placeholder=${t('docs.search')} aria-label=${t('docs.search')} @input=${(e) => this.scheduleSearch(e.target.value)} @keydown=${(e) => { if (e.key === 'Enter') { e.preventDefault(); void this.scheduleSearch(e.target.value, true); } }}></cr-bar-input>
-        <cr-bar-button ?disabled=${this.busy || this.loading} @click=${() => void this.reload()}>${t('docs.refresh')}</cr-bar-button>
+        <cr-bar-button data-docs-browse @click=${() => window.dispatchEvent(new CustomEvent('cr-docs-browse'))}><span class="mdi mdi-file-document-outline" aria-hidden="true"></span> ${t('docs.tree')}</cr-bar-button>
+        <cr-bar-button data-docs-refresh ?disabled=${this.busy || this.loading} @click=${() => void this.reload()}>${t('docs.refresh')}</cr-bar-button>
         <cr-bar-button ?disabled=${this.busy || this.dirty || !this.config?.root || (this.config.root.external && !this.config.root.consented)} @click=${() => this.showDialog('create')}>${t('docs.create')}</cr-bar-button>
       </header>
       <p class="cr-status" role="status" aria-live="polite" aria-atomic="true">${this.message} ${this.loading ? t('docs.loading') : ''}</p>
@@ -243,11 +279,6 @@ export class CrDocsPanel extends LitElement {
       </div>` : nothing}
       <cr-doc-proposals .api=${this.api} .human=${!!this.config?.root && Object.hasOwn(this.config.root, 'path')} .version=${this.proposalVersion} @docs-proposal-resolved=${() => void this.reload()}></cr-doc-proposals>
       <div class="docs-layout cr-page-body">
-        <nav class="docs-tree" aria-label=${t('docs.tree')}><details open><summary>${t('docs.tree')}</summary>
-          ${this.query ? this.results.map((item) => this.noteButton(item, true)) : this.renderTree(directoryTree(this.items))}
-          ${!(this.query ? this.results.length : this.items.length) ? html`<p>${t('docs.empty')}</p>` : nothing}
-        </details>
-        ${this.skipped.length ? html`<details class="docs-skipped"><summary>${t('docs.skipped')} (${this.skipped.length})</summary><ul>${this.skipped.map((entry) => html`<li>${entry.path}: ${t(skippedReasonKey(entry.reason))}</li>`)}</ul></details>` : nothing}</nav>
         <main class="docs-note">${this.note ? html`
           <h2>${this.note.title || this.note.path}</h2><p class="cr-hint">${this.note.path}</p>
           <div class="docs-toolbar">

@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeEffectiveUpdatedMsById,
   normalizeSidebarSortMode,
   sortChatsForSidebar,
   filterChatsToFavorites,
@@ -44,6 +45,11 @@ test('active-use filter counts recently used chats, not only running ones', asyn
   assert.equal(isChatInActiveUse({}, deps(false, now - 60_000)), true);
   assert.equal(isChatInActiveUse({}, deps(false, now - 3 * 3_600_000)), false);
   assert.equal(isChatInActiveUse({}, deps(false, 0)), false);
+  // An unread finished result stays with no time limit; the window is configurable.
+  assert.equal(isChatInActiveUse({}, { ...deps(false, now - 3 * 3_600_000), isUnread: () => true }), true);
+  assert.equal(isChatInActiveUse({}, { ...deps(false, now - 3 * 3_600_000), isUnread: () => false }), false);
+  assert.equal(isChatInActiveUse({}, { ...deps(false, now - 45 * 60_000), windowMs: 60 * 60_000 }), true);
+  assert.equal(isChatInActiveUse({}, { ...deps(false, now - 45 * 60_000), windowMs: 30 * 60_000 }), false);
 });
 
 test('filters keep the open subchat, its cross-workspace parent and their workspaces', async () => {
@@ -65,4 +71,38 @@ test('filters keep the open subchat, its cross-workspace parent and their worksp
     getPreferredWorkspaceFolder: () => '', keepWorkspace: (w) => w.sidebarKey === 'a',
   });
   assert.deepEqual(out.workspaces.map((w) => w.sidebarKey), ['a', 'b']);
+});
+
+test('updated order propagates live descendants only, across multiple levels and orphans', () => {
+  const list = [
+    { id: 'root', title: 'Z', createdAt: '2026-01-01' },
+    { id: 'child', forkParentChatId: 'root', createdAt: '2026-01-02' },
+    { id: 'grandchild', forkParentChatId: 'child', updatedAt: '2026-04-01' },
+    { id: 'other', title: 'A', createdAt: '2026-02-01' },
+    { id: 'archive', forkParentChatId: 'other', archivedAt: '2026-05-01', updatedAt: '2026-06-01' },
+    { id: 'orphan', forkParentChatId: 'missing', createdAt: '2026-03-01' },
+  ];
+  const effective = computeEffectiveUpdatedMsById(list);
+  assert.equal(effective.get('root'), Date.parse('2026-04-01'));
+  assert.equal(effective.get('child'), effective.get('root'));
+  assert.equal(effective.get('other'), Date.parse('2026-02-01'));
+  assert.equal(effective.get('orphan'), Date.parse('2026-03-01'));
+  const roots = list.filter(c => ['root', 'other'].includes(c.id));
+  for (const mode of ['opened', 'created', 'title']) {
+    const order = sortChatsForSidebar(list, mode).filter(c => roots.includes(c));
+    assert.deepEqual(order.map(c => c.id), ['other', 'root']);
+  }
+  assert.deepEqual(sortChatsForSidebar(list, 'updated').filter(c => roots.includes(c)).map(c => c.id), ['root', 'other']);
+});
+
+test('updated order terminates on cycles and propagates their maximum', () => {
+  const list = [
+    { id: 'a', forkParentChatId: 'b', updatedAt: '2026-01-01' },
+    { id: 'b', forkParentChatId: 'a', updatedAt: '2026-02-01' },
+    { id: 'self', forkParentChatId: 'self', updatedAt: '2026-03-01' },
+  ];
+  const effective = computeEffectiveUpdatedMsById(list);
+  assert.equal(effective.get('a'), Date.parse('2026-02-01'));
+  assert.equal(effective.get('b'), effective.get('a'));
+  assert.equal(sortChatsForSidebar(list, 'updated')[0].id, 'self');
 });

@@ -1,0 +1,142 @@
+// Messenger-style clipboard image suggestion: one compact chip (thumbnail pile +
+// label act as "paste", a small x dismisses). Top-level so both the chat send bar
+// and the new-chat dialog can use it.
+.send-keys-clipboard-suggestion {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-1);
+  max-width: 100%;
+}
+.send-keys-clipboard-suggestion-accept {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--cr-control-height);
+  padding: 0 var(--cr-space-2) 0 var(--cr-space-1);
+  border: 1px solid var(--cr-border);
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-surface-raised);
+  box-shadow: var(--cr-shadow-soft);
+  color: var(--cr-text);
+  font: inherit;
+  font-size: var(--cr-font-size-legacy-08);
+  cursor: pointer;
+}
+.send-keys-clipboard-suggestion-accept:hover {
+  border-color: var(--cr-accent);
+}
+.send-keys-clipboard-suggestion-thumbs {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+.send-keys-clipboard-suggestion-thumb {
+  flex: 0 0 auto;
+  width: 1.35rem;
+  height: 1.6rem;
+  border: 1px solid var(--cr-border-control);
+  border-radius: 3px;
+  background: var(--cr-surface-inset) top center / cover no-repeat;
+}
+// Older screenshots tuck under the newest one like a small pile of cards.
+.send-keys-clipboard-suggestion-thumb + .send-keys-clipboard-suggestion-thumb {
+  margin-left: -1rem;
+}
+.send-keys-clipboard-suggestion-thumb:nth-child(1) { z-index: 3; }
+.send-keys-clipboard-suggestion-thumb:nth-child(2) { z-index: 2; transform: rotate(-6deg); }
+.send-keys-clipboard-suggestion-thumb:nth-child(3) { z-index: 1; transform: rotate(6deg); }
+.send-keys-clipboard-suggestion-count {
+  position: absolute;
+  top: -0.35rem;
+  right: -0.45rem;
+  z-index: 4;
+  min-width: 0.95rem;
+  height: 0.95rem;
+  padding: 0 0.2rem;
+  border-radius: 0.5rem;
+  background: var(--cr-accent);
+  color: var(--cr-text-inverse);
+  font-size: var(--cr-font-size-legacy-062);
+  font-weight: 700;
+  line-height: 0.95rem;
+  text-align: center;
+}
+.send-keys-clipboard-suggestion-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.send-keys-clipboard-suggestion-dismiss {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: var(--cr-control-height);
+  height: var(--cr-control-height);
+  padding: 0;
+  border: 1px solid var(--cr-border);
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-surface-raised);
+  color: var(--cr-text-muted);
+  cursor: pointer;
+}
+.send-keys-clipboard-suggestion-dismiss:hover {
+  color: var(--cr-text);
+}
+
+// Inside the new-chat dialog the chip sits in the form flow, not floating over a
+// chat: drop the floating look and render accept + dismiss as one chip with the
+// same height, border, radius and surface as the attachment chips below it.
+.chat-new-clipboard-suggestion {
+  .send-keys-clipboard-suggestion {
+    display: inline-flex;
+    gap: 0;
+    box-sizing: border-box;
+    height: var(--chat-new-button-height, var(--cr-control-height));
+    padding: 0 0.2rem 0 0;
+    border: 1px solid var(--cr-border-subtle);
+    border-radius: var(--cr-radius-sm);
+    background: var(--cr-control-idle-bg);
+    transition: border-color var(--cr-transition), background var(--cr-transition);
+
+    @media (hover: hover) {
+      &:hover {
+        border-color: var(--cr-border-strong);
+        background: var(--cr-hover);
+      }
+    }
+  }
+  .send-keys-clipboard-suggestion-accept {
+    height: 100%;
+    min-height: 0;
+    padding: 0 0.35rem 0 0.25rem;
+    gap: 0.35rem;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    font-size: var(--cr-font-size-sm, 0.8rem);
+  }
+  .send-keys-clipboard-suggestion-dismiss {
+    width: 1.6rem;
+    height: 1.6rem;
+    border: 0;
+    background: transparent;
+    font-size: var(--cr-font-size-lg);
+
+    &:hover {
+      background: var(--cr-surface-raised, transparent);
+    }
+  }
+}
+.chat-new-clipboard-suggestion[hidden] {
+  display: none;
+}
+
+// The attach menu of the new-chat dialog must float above the modal (z-index 1300).
+.send-keys-screenshot-menu.chat-new-attach-menu {
+  z-index: 1400;
+}

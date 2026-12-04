@@ -21,7 +21,7 @@ const STALE_CODES = new Set([
  *   loadContext: (delegationId: string) => Promise<any>,
  *   accept: (delegationId: string, payload: object) => Promise<any>,
  *   resolveErrorKey: (res: any) => string,
- *   confirm?: () => boolean,
+ *   confirm?: () => boolean | Promise<boolean>,
  *   onChange?: () => void,
  *   onAccepted?: (target: object) => void,
  * }} deps
@@ -102,7 +102,7 @@ export function createManualAcceptController(deps) {
         await load(target);
         return;
       }
-      if (deps.confirm && !deps.confirm()) return;
+      if (deps.confirm && !(await deps.confirm())) return;
       const { pinned } = entry;
       const gen = generation;
       set(key, { phase: 'busy', pinned });

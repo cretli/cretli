@@ -83,6 +83,9 @@ test('ACP new session, model selection, MCP and streaming', async () => {
   assert.equal(fake.requests.find(([method]) => method === 'session/set_model')[1].modelId, 'custom-model');
   assert.equal(fake.requests.at(-1)[0], 'close');
   assert.throws(() => acpMcpServers({ invalid: { url: 'http://localhost' } }), /stdio bridge/);
+  const budgeted = acpMcpServers({ cretli_bridge: { command: 'node', args: ['bridge.js'], env: { CRETLI_MCP_TOKEN: 'tok' } } });
+  const budgetEnv = budgeted[0].env.find((entry) => entry.name === 'CRETLI_MCP_TOOL_BUDGET_BYTES');
+  assert.ok(budgetEnv && Number(budgetEnv.value) > 0, 'cretli_bridge should receive CRETLI_MCP_TOOL_BUDGET_BYTES');
 });
 
 test('turn usage becomes a measured context reading and a ledger delta', async () => {
@@ -209,6 +212,32 @@ test('review permits read-only ACP commands through the host gate and denies mut
       assert.equal(checked[0].name, 'run_terminal_command');
       assert.equal(checked[0].input.command, rawInput.CommandLine ?? rawInput.command ?? rawInput.commandLine ?? rawInput.cmd);
     }
+  }
+});
+
+test('review allows read-only Cretli MCP tools and denies MCP writes and foreign servers', async () => {
+  // A denied permission ends the whole Antigravity turn, so a read like
+  // todo_show must not be cancelled (it failed every parallel read_file).
+  const mcpServers = { cretli_bridge: { command: 'node' }, github: { command: 'node' } };
+  const cases = [
+    ['mcp_cretli_bridge_mcp__cretli_builtincretl__todo_show', true],
+    ['mcp_cretli_bridge_mcp__cretli_builtincretl__chat_event', true],
+    ['mcp_cretli_bridge_mcp__cretli_builtincretl__delegation_reply', true],
+    ['mcp_cretli_bridge_mcp__cretli_builtincretl__decision_request', true],
+    ['mcp_cretli_bridge_mcp__cretli_builtincretl__todo_update', false],
+    ['mcp_cretli_bridge_cretli_mcp_call', false],
+    ['mcp_github_todo_show', false],
+    ['mcp_github_create_issue', false],
+    ['some_native_tool', false],
+  ];
+  for (const [name, allowed] of cases) {
+    let outcome;
+    const fake = fakeConnection({ 'session/prompt': async (_params, handlers) => {
+      outcome = await handlers.onPermission({ sessionId: 'saved', toolCall: { kind: 'other', name, rawInput: { todo_id: 'abc' } }, options: [{ kind: 'allow_once', optionId: 'once' }, { kind: 'reject_once', optionId: 'deny' }] });
+      return { stopReason: 'end_turn' };
+    } });
+    await runAntigravityPrompt({ ...base(), mcpServers, assignment: 'review', connectionFactory: fake.factory });
+    assert.deepEqual(outcome, { outcome: allowed ? { outcome: 'selected', optionId: 'once' } : { outcome: 'cancelled' } }, name);
   }
 });
 
@@ -407,4 +436,58 @@ test('an exhausted quota answered as assistant text fails the run as a usage lim
     return { stopReason: 'end_turn' };
   } });
   await runAntigravityPrompt({ ...base(), connectionFactory: worked.factory });
+});
+
+test('a steer writes another session/prompt and the run waits for the last request', async () => {
+  const resolvers = [];
+  const fake = fakeConnection({ 'session/prompt': () => new Promise((resolve) => resolvers.push(resolve)) });
+  let steer = null;
+  const ready = [];
+  const events = [];
+  const run = runAntigravityPrompt({
+    ...base(),
+    connectionFactory: fake.factory,
+    onEvent: (event) => events.push(event),
+    onSteerReady: (fn) => { ready.push(typeof fn); steer = fn; },
+  });
+  while (resolvers.length < 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(steer('  change course  '), true);
+  assert.equal(steer('   '), false, 'empty text is never written');
+  const prompts = fake.requests.filter(([method]) => method === 'session/prompt');
+  assert.deepEqual(prompts[1][1], { sessionId: 'saved', prompt: [{ type: 'text', text: 'change course' }] });
+  // Antigravity answers the superseded request at once, without usage.
+  resolvers[0]({ stopReason: 'end_turn' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.notEqual(fake.requests.at(-1)[0], 'close', 'the merged turn is still running');
+  resolvers[1]({ stopReason: 'end_turn', usage: { inputTokens: 10, outputTokens: 5 } });
+  const result = await run;
+  assert.equal(result.usage.inputTokens, 10);
+  assert.equal(events.filter((event) => event.type === 'usage').length, 1);
+  assert.deepEqual(ready, ['function', 'object']);
+  assert.equal(steer, null);
+  assert.equal(fake.requests.at(-1)[0], 'close');
+});
+
+test('a steer after the final result is refused so the caller queues it', async () => {
+  let resolvePrompt;
+  const fake = fakeConnection({ 'session/prompt': () => new Promise((resolve) => { resolvePrompt = resolve; }) });
+  let steer = null;
+  const run = runAntigravityPrompt({ ...base(), connectionFactory: fake.factory, onSteerReady: (fn) => { if (fn) steer = fn; } });
+  while (!resolvePrompt) await new Promise((resolve) => setImmediate(resolve));
+  resolvePrompt({ stopReason: 'end_turn' });
+  await run;
+  assert.equal(steer('too late'), false);
+  assert.equal(fake.requests.filter(([method]) => method === 'session/prompt').length, 1);
+});
+
+test('a failure of a superseded request does not end the steered turn', async () => {
+  const pending = [];
+  const fake = fakeConnection({ 'session/prompt': () => new Promise((resolve, reject) => pending.push({ resolve, reject })) });
+  let steer = null;
+  const run = runAntigravityPrompt({ ...base(), connectionFactory: fake.factory, onSteerReady: (fn) => { if (fn) steer = fn; } });
+  while (pending.length < 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(steer('more'), true);
+  pending[0].reject(new Error('superseded'));
+  pending[1].resolve({ stopReason: 'end_turn' });
+  await run;
 });

@@ -18,3 +18,7 @@
 *.pem binary
 *.key binary
 *.crt binary
+
+# Parallel leaves append CHANGELOG entries side by side; a union merge keeps
+# both instead of rejecting the integration on a CHANGELOG-only conflict.
+CHANGELOG.md merge=union

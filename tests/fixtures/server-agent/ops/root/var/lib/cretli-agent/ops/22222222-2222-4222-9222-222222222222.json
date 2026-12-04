@@ -1,0 +1,9 @@
+{"operationId":"22222222-2222-4222-9222-222222222222",
+"instanceId":"inst-1",
+"verb":"security-upgrade",
+"arg":"",
+"state":"failed",
+"reason":"apt-update",
+"startedAt":"2026-11-25T08:00:00Z",
+"finishedAt":"2026-11-25T08:01:00Z",
+"result":{"updatedPackages":[],"rebootRequired":false}}

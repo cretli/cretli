@@ -115,10 +115,12 @@ test('commit must be on target branch; operator lease and operator mode are requ
   result = await callExternalOperatorTool({ ...client, mode: 'agent' }, 'operator_todo_integrated', { todo_id: todo.id, commit: repo.baseCommit });
   assert.equal(result.isError, true);
   assert.match(result.content[0].text, /FORBIDDEN/);
-  assert.deepEqual(EXTERNAL_OPERATOR_TOOLS.find((row) => row.name === 'operator_todo_integrated').inputSchema.required, ['todo_id', 'commit']);
+  assert.deepEqual(EXTERNAL_OPERATOR_TOOLS.find((row) => row.name === 'operator_todo_integrated').inputSchema.required, undefined, 'todo_id or todo_ids; validated by the handler');
 });
 
-test('prepare preserves a ready task status while publishing its worktree result', async (t) => {
+// A queued leaf with an awaiting result was invisible to the Watcher and stuck;
+// prepare now moves it to `doing` (a done task is still never requeued).
+test('prepare moves a ready leaf to doing while publishing its worktree result', async (t) => {
   const { repo } = fixture(t);
   const todo = await add(repo, { status: 'ready' });
   const base = tempDir('cretli-prepare-preserve-');
@@ -128,7 +130,7 @@ test('prepare preserves a ready task status while publishing its worktree result
   commitFile(created.record.worktreePath, 'ready.txt');
   const result = await prepareManualTodoIntegration({ todoId: todo.id, workspaceFolder: repo.dir, dataDir });
   assert.equal(result.ok, true, result.reason);
-  assert.equal((await read(repo, todo.id)).status, 'ready');
+  assert.equal((await read(repo, todo.id)).status, 'doing');
   assert.equal((await read(repo, todo.id)).integration.state, 'ready');
 });
 

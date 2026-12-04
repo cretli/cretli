@@ -1,0 +1,34 @@
+{
+  "description": "Known fingerprint on a new (nologin) account → high new grant",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "authorizedKeys.accounts[user=svc].files[0]",
+      "value": {
+        "path": "/home/svc/.ssh/authorized_keys",
+        "status": "ok",
+        "invalidLines": 0,
+        "keys": [
+          {
+            "fingerprint": "SHA256:BobBobBobBobBobBobBobBobBobBobBobBobBobBobB",
+            "type": "ssh-ed25519",
+            "comment": "x",
+            "options": {
+              "other": []
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "fires": [
+    "grant-new"
+  ],
+  "notFires": [
+    "grant-unknown-key"
+  ],
+  "severity": {
+    "grant-new": "high"
+  }
+}

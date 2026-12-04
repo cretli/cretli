@@ -480,6 +480,36 @@ test('POST /api/chats preserves folder workspace identity and rejects unknown ex
   assert.deepEqual(await loadChatsAsync(), []);
 });
 
+test('POST /api/chats rejects a folder that belongs to another workspace and persists nothing', async () => {
+  await seedChatRows([]);
+  process.env[HARNESS_PLUGIN_ROOT_ENV] = pluginRoot;
+  invalidateHarnessSnapshotCache();
+  const acme = 'cretli:ws:22222222-2222-4222-8222-222222222222';
+  const other = 'cretli:ws:33333333-3333-4333-8333-333333333333';
+  saveSettings({
+    enabledLocalHarnesses: ['alpha'],
+    workspaces: [{ id: acme, kind: 'folders' }, { id: other, kind: 'folders' }],
+    workspaceSidebarConfig: {
+      [acme]: { folders: { '/workspace/acme': { enabled: true } } },
+      [other]: { folders: { '/workspace/other': { enabled: true } } },
+    },
+  });
+
+  // A client that pairs one project with another project's folder must not get a chat.
+  const mixed = await postJson('/api/chats', {
+    agentTransport: 'alpha', workspaceId: acme, workspaceFolder: '/workspace/other',
+  });
+  assert.equal(mixed.status, 400);
+  assert.equal(mixed.body.code, 'workspace-scope-conflict');
+  assert.deepEqual(await loadChatsAsync(), []);
+
+  const matching = await postJson('/api/chats', {
+    agentTransport: 'alpha', workspaceId: other, workspaceFolder: '/workspace/other',
+  });
+  assert.equal(matching.status, 200);
+  assert.equal(matching.body.chat.workspaceId, other);
+});
+
 test('POST /api/chats gives a non-sdk harness no model when none or auto is sent', async () => {
   process.env[HARNESS_PLUGIN_ROOT_ENV] = pluginRoot;
   invalidateHarnessSnapshotCache();

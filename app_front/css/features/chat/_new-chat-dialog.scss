@@ -98,6 +98,18 @@
   font-weight: 600;
 }
 
+#chat-new-modal .chat-new-workspace-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cr-space-2);
+
+  .chat-new-open-switch {
+    font-weight: 400;
+    color: var(--cr-text-muted);
+  }
+}
+
 #chat-new-modal .chat-new-header {
   flex: 0 0 auto;
   display: flex;
@@ -152,13 +164,273 @@
   min-width: 0;
 }
 
+#chat-new-modal .chat-new-message-input {
+  min-height: 4.5rem;
+  max-height: 12rem;
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.4;
+}
+
+#chat-new-modal .chat-new-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cr-space-2);
+}
+
+#chat-new-modal .chat-new-attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  box-sizing: border-box;
+  max-width: 100%;
+  height: var(--chat-new-button-height);
+  padding: 0 0.2rem 0 0.25rem;
+  border: 1px solid var(--cr-border-subtle);
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-control-idle-bg);
+  color: var(--cr-text);
+  font-size: var(--cr-font-size-sm, 0.8rem);
+
+  &.is-uploading {
+    opacity: 0.6;
+  }
+
+  &.is-previewable {
+    cursor: pointer;
+    transition: border-color var(--cr-transition), background var(--cr-transition);
+
+    @media (hover: hover) {
+      &:hover {
+        border-color: var(--cr-border-strong);
+        background: var(--cr-hover);
+      }
+    }
+  }
+
+  img {
+    width: 1.35rem;
+    height: 1.6rem;
+    object-fit: cover;
+    border: 1px solid var(--cr-border-control);
+    border-radius: 3px;
+  }
+
+  // File-type icon only; the remove button keeps the muted close colour.
+  > .mdi {
+    font-size: var(--cr-font-size-legacy-11);
+    color: var(--cr-accent);
+  }
+}
+
+#chat-new-modal .chat-new-attachment-name {
+  min-width: 0;
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#chat-new-modal .chat-new-attachment-remove {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--cr-radius-sm);
+  background: transparent;
+  color: var(--cr-text-muted);
+  font-size: var(--cr-font-size-lg);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--cr-text);
+    background: var(--cr-surface-raised, transparent);
+  }
+}
+
+#chat-new-modal .chat-new-message-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cr-space-2);
+}
+
+#chat-new-modal .chat-new-message-tools-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cr-space-2);
+  min-width: 0;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+// Shared look of the message tool buttons (attach, mic, reveal name / folder) and
+// the chips above them: the dialog's secondary-button skin (Cancel), so tools,
+// chips and actions read as one family. Height and radius come from the shared
+// --chat-new-button-height rule further down.
+#chat-new-modal .chat-new-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding-inline: 0.55rem;
+  border: 1px solid var(--cr-border-subtle);
+  background: var(--cr-control-idle-bg);
+  color: var(--cr-text);
+  font: inherit;
+  font-size: var(--cr-font-size-sm, 0.8rem);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color var(--cr-transition), background var(--cr-transition);
+
+  // Touch screens keep :hover after a tap; only real pointers get the hover skin.
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      background: var(--cr-hover);
+      border-color: var(--cr-border-strong);
+    }
+  }
+
+  &[hidden] {
+    display: none;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+}
+
+// Icon-only mic: stays square while listening, the recording dot sits on the corner
+// so the row does not shift when dictation starts.
+#chat-new-modal .chat-new-mic-btn {
+  position: relative;
+  justify-content: center;
+  width: var(--chat-new-button-height);
+  padding-inline: 0;
+
+  .mdi {
+    font-size: var(--cr-font-size-legacy-11);
+  }
+
+  .chat-new-mic-dot {
+    position: absolute;
+    top: 0.25rem;
+    right: 0.25rem;
+    display: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--cr-recording);
+    animation: mic-dot-blink 1s ease-in-out infinite;
+  }
+
+  // :hover listed too so the shared tool-button hover never hides the recording state.
+  &.listening,
+  &.listening:hover {
+    background: var(--cr-success-bg);
+    border-color: var(--cr-success-border);
+    color: var(--cr-success);
+
+    .chat-new-mic-dot {
+      display: block;
+    }
+  }
+}
+
+// Reveal buttons for the collapsed name / folder fields: quieter than Attach.
+#chat-new-modal .chat-new-reveal-btn {
+  border-style: dashed;
+  background: transparent;
+  color: var(--cr-text-muted);
+}
+
+#chat-new-modal .chat-new-open-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  color: var(--cr-text);
+  font-size: var(--cr-font-size-sm, 0.8rem);
+
+  > span {
+    cursor: pointer;
+    user-select: none;
+  }
+}
+
+#chat-new-modal .chat-new-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 2.3rem;
+  height: 1.3rem;
+  padding: 0;
+  border: 1px solid var(--cr-border-strong);
+  border-radius: 999px;
+  background: var(--cr-surface-2);
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+
+  .chat-new-switch-knob {
+    position: absolute;
+    top: 50%;
+    left: 0.15rem;
+    width: 0.9rem;
+    height: 0.9rem;
+    border-radius: 50%;
+    background: var(--cr-text-muted);
+    transform: translateY(-50%);
+    transition: left 0.12s ease, background 0.12s ease;
+  }
+
+  &[aria-checked='true'] {
+    border-color: color-mix(in srgb, var(--cr-accent, var(--cr-color-3b82f6)) 70%, transparent);
+    background: color-mix(in srgb, var(--cr-accent, var(--cr-color-3b82f6)) 35%, transparent);
+
+    .chat-new-switch-knob {
+      left: calc(100% - 1.05rem);
+      background: var(--cr-accent, var(--cr-color-3b82f6));
+    }
+  }
+}
+
 
 
 #chat-new-modal .chat-settings-actions {
   flex: 0 0 auto;
+  align-items: center;
   margin-top: var(--cr-space-2);
   padding-top: var(--cr-space-2);
   border-top: 1px solid var(--cr-border-subtle);
+}
+
+// Tool buttons, Cancel and Create share one control height and radius, so the dialog
+// buttons line up instead of each keeping its own padding-driven size.
+#chat-new-modal {
+  --chat-new-button-height: 2.25rem;
+}
+#chat-new-modal .chat-new-tool-btn,
+#chat-new-modal .chat-settings-actions > .chat-settings-btn-primary,
+#chat-new-modal .chat-settings-actions > cr-bar-button,
+#chat-new-modal .chat-settings-actions > cr-bar-button::part(control) {
+  box-sizing: border-box;
+  height: var(--chat-new-button-height);
+  min-height: var(--chat-new-button-height);
+  padding-block: 0;
+  border-radius: var(--cr-radius-sm);
+}
+#chat-new-modal .chat-settings-actions > .chat-settings-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 @media (max-width: 540px) {

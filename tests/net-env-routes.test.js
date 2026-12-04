@@ -31,7 +31,7 @@ test('GET /api/net-env requires a session and returns the documented report; ref
       assert.equal(response.status, 200);
       assert.equal(response.headers.get('cache-control'), 'no-store');
       const report = await response.json();
-      assert.deepEqual(Object.keys(report).sort(), ['schemaVersion', 'collectedAt', 'platform', 'partial', 'reasons', 'availability', 'networkingMode', 'wslAddresses', 'wslConfig', 'listeners', 'portproxy', 'cretli', 'issues'].sort());
+      assert.deepEqual(Object.keys(report).sort(), ['schemaVersion', 'collectedAt', 'platform', 'partial', 'reasons', 'availability', 'networkingMode', 'wslAddresses', 'wslConfig', 'listeners', 'portproxy', 'excludedPorts', 'lanProfile', 'cretli', 'issues'].sort());
       assert.equal(report.schemaVersion, 1);
       assert.ok(Number.isFinite(Date.parse(report.collectedAt)));
       assert.equal(report.platform, 'linux');

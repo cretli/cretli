@@ -13,7 +13,10 @@ import {
   applyNewChatHarnessStatus,
   beginNewChatHarnessStatusCheck,
   getSelectedNewChatHarness,
+  hydrateNewChatHarnessCache,
+  isNewChatHarnessStatusFresh,
   isNewChatHarnessStatusLatest,
+  persistNewChatSdkStatus,
   localChatHarnessIds,
   newChatCatalogCache,
   newChatHarnessStatusTracker,
@@ -36,6 +39,7 @@ function applySdkStatusToUi(r, token) {
     applyNewChatHarnessStatus('sdk', false, t('chat.sdkWidgetNeedsServerUpdate'), token);
     return;
   }
+  persistNewChatSdkStatus(r);
   const modelsChanged = chatRuntime.chatModelSelectApi.applyAvailableModelsFromSdkStatus(r);
   if (getSelectedNewChatHarness() === 'sdk') {
     chatRuntime.chatModelSelectApi.refreshNewChatModelPicker('sdk');
@@ -467,6 +471,7 @@ export function refreshNewChatHarnessStatus(options = {}) {
     syncNewChatHarnessUi(harness);
     return Promise.resolve();
   }
+  hydrateNewChatHarnessCache();
   // Mirror the cached readiness first so a harness switch cannot keep a stale hint/button.
   syncNewChatHarnessUi(harness);
   chatRuntime.chatModelSelectApi.refreshNewChatModelPicker(harness, {
@@ -476,6 +481,12 @@ export function refreshNewChatHarnessStatus(options = {}) {
     return newChatHarnessStatusTracker.getInFlight(harness) || Promise.resolve();
   }
   newChatHarnessStatusTracker.markSelectionSettled(harness);
+  // Confirmed ready within the last few minutes (also across reloads): skip the re-check and
+  // let `POST /api/chats` verify the harness when the chat is created.
+  if (!options.force && isNewChatHarnessStatusFresh(harness)) {
+    syncNewChatHarnessUi(harness);
+    return Promise.resolve();
+  }
   return runNewChatHarnessStatusCheck(harness, options);
 }
 
@@ -486,6 +497,7 @@ export function refreshModelCatalogFromServer() {
       const changed = chatRuntime.chatModelSelectApi.applyAvailableModelsFromSdkStatus(r);
       if (changed) chatRuntime.chatModelSelectApi.refreshModelSelectLabels();
       setNewChatHarnessReadyCache('sdk', !!(r && r.ok && r.ready));
+      persistNewChatSdkStatus(r);
     })
     .catch(() => {});
 }

@@ -21,8 +21,9 @@
 export const ARCHIVE_COUNTDOWN_SOON_TONE = 'archive-soon';
 export const ARCHIVE_COUNTDOWN_IMMINENT_TONE = 'archive-imminent';
 
-/** Keep in sync with `TECHNICAL_TITLE_RE` in lib/chat-retention.js. */
+/** Keep in sync with `TECHNICAL_TITLE_RE` and `TECHNICAL_PICK_PURPOSES` in lib/chat-retention.js. */
 const TECHNICAL_TITLE_RE = /^\s*\[(?:Watcher|Merge|Todo plan|Scout)\]/i;
+const TECHNICAL_PICK_PURPOSES = new Set(['watcher-orchestrator', 'scout', 'feedback_triage']);
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -102,6 +103,7 @@ export function formatArchiveCountdown(ms) {
  * @returns {boolean}
  */
 function isChatResultUnread(chat) {
+  if (TECHNICAL_PICK_PURPOSES.has(String(chat.pickPurpose || '').trim())) return false;
   if (TECHNICAL_TITLE_RE.test(String(chat.title || chat.name || ''))) return false;
   if (chat.delegationParentChatId || chat.delegationRootChatId) return false;
   const finishedMs = Date.parse(String(chat.lastFinishedAt || ''));

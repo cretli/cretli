@@ -9,6 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   filterWorkspacesByActiveWorkspace,
+  shouldShowArchiveSection,
   workspaceGroupFolder,
 } from '../app_front/features/sidebar/sidebarOnlyActiveFilter.js';
 
@@ -208,4 +209,73 @@ test('live filter service reacts to status changes and is suspended by search', 
   service.setQuery('Beta');
   assert.equal(service.liveFilterKey(), '');
   assert.deepEqual(ids(), ['b']);
+});
+
+test('filterHiddenWorkspaces drops hidden keys, respects disabled/search, and keeps virtual all-chats group', async () => {
+  const { filterHiddenWorkspaces } = await import('../app_front/features/sidebar/sidebarOnlyActiveFilter.js');
+  const rows = [
+    { sidebarKey: 'ws/a.code-workspace', workspaceFile: 'ws/a.code-workspace' },
+    { sidebarKey: 'ws/b.code-workspace', workspaceFile: 'ws/b.code-workspace' },
+    { sidebarKey: 'ws/b.code-workspace::clone:extra', workspaceFile: 'ws/b.code-workspace', isClone: true },
+  ];
+  const hidden = new Set(['ws\\b.code-workspace\\', 'ws/b.code-workspace::clone:extra']);
+  const filtered = filterHiddenWorkspaces(rows, { hiddenKeys: hidden, enabled: true });
+  assert.equal(filtered.hiddenCount, 2);
+  assert.deepEqual(filtered.workspaces.map((w) => w.sidebarKey), ['ws/a.code-workspace']);
+
+  const disabled = filterHiddenWorkspaces(rows, { hiddenKeys: hidden, enabled: false });
+  assert.equal(disabled.hiddenCount, 0);
+  assert.equal(disabled.workspaces.length, 3);
+
+  const virtualRows = [{ sidebarKey: '__all__', isAllChats: true }];
+  const withVirtual = filterHiddenWorkspaces(virtualRows, { hiddenKeys: new Set(['__all__']), enabled: true });
+  assert.equal(withVirtual.hiddenCount, 0);
+  assert.equal(withVirtual.workspaces.length, 1);
+});
+
+test('hide-archive filter: hides the section unless searching or the open chat is archived', () => {
+  const archivedChats = [{ id: 'a1' }, { id: 'a2' }];
+  assert.equal(shouldShowArchiveSection({ hidden: false, searching: false, archivedChats }), true);
+  assert.equal(shouldShowArchiveSection({ hidden: true, searching: false, archivedChats }), false);
+  assert.equal(shouldShowArchiveSection({ hidden: true, searching: true, archivedChats }), true);
+  assert.equal(shouldShowArchiveSection({ hidden: true, searching: false, archivedChats, activeChatId: 'a2' }), true);
+  assert.equal(shouldShowArchiveSection({ hidden: true, searching: false, archivedChats, activeChatId: 'live' }), false);
+});
+
+test('flat view follows the workspace picker scope and keeps the open chat chain', async () => {
+  const { createSidebarSearchService } = await import('../app_front/features/sidebar/services/sidebarSearchService.js');
+  const chats = [
+    { id: 'a', workspaceFile: '/a.code-workspace', workspaceFolder: '/a', title: 'Alpha' },
+    { id: 'b', workspaceFile: '/b.code-workspace', workspaceFolder: '/b', title: 'Beta' },
+    { id: 'c', workspaceFile: '/b.code-workspace', workspaceFolder: '/b', title: 'Gamma' },
+  ];
+  const workspaces = [
+    { sidebarKey: '/a.code-workspace', workspaceFile: '/a.code-workspace', name: 'a', folders: [{ path: '/a' }] },
+    { sidebarKey: '/b.code-workspace', workspaceFile: '/b.code-workspace', name: 'b', folders: [{ path: '/b' }] },
+  ];
+  let scoped = true;
+  let activeChatId = '';
+  const service = createSidebarSearchService({
+    getChats: () => chats,
+    getWorkspaces: () => workspaces,
+    getActiveChatId: () => activeChatId,
+    getPreferredWorkspaceFolder: (key) => (String(key).includes('/a.') ? '/a' : '/b'),
+    readSidebarOnlyWorktreeFlag: () => false,
+    orderedChats: (list) => list,
+    getArchivedCounts: () => ({}),
+    normalizePath: (value) => String(value || ''),
+    getActiveWorkspaceFolder: () => '/b',
+    readSidebarOnlyActiveWorkspaceFlag: () => scoped,
+  });
+  const flat = { sidebarKey: '__all__', isAllChats: true, name: 'All' };
+  const ids = () => service.visibleChatsForWorkspace(flat).map((chat) => chat.id).sort();
+  assert.deepEqual(ids(), ['b', 'c']);
+  activeChatId = 'a';
+  assert.deepEqual(ids(), ['a', 'b', 'c'], 'the open chat never disappears');
+  activeChatId = '';
+  service.setQuery('Alpha');
+  assert.deepEqual(ids(), ['a'], 'a search suspends the scope');
+  service.setQuery('');
+  scoped = false;
+  assert.deepEqual(ids(), ['a', 'b', 'c']);
 });

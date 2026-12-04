@@ -27,3 +27,20 @@ test('missing and invalid cache values stay unknown; measured zero is valid', ()
   assert.match(renderChatContextCacheHtml({ transport: 'codex', inputTokens: 1000, cacheReadTokens: null }, t), /contextCacheUnknown/);
   assert.equal(renderChatContextCacheHtml({ transport: 'claude' }, t), '');
 });
+
+test('antigravity measured snapshots render cache hit rate and new tokens like codex', () => {
+  const chat = { agentTransport: 'antigravity', model: 'gemini-4-neon-medium' };
+  applyCodexMeasuredContextUsage(chat, {
+    type: 'context_usage',
+    source: 'antigravity-cli',
+    model: 'gemini-4-neon-medium',
+    usage: { inputTokens: 50000, outputTokens: 500, totalTokens: 50500, cacheReadTokens: 45000 },
+    contextWindowTokens: 1048576,
+    observedAt: '2026-11-27T00:00:00.000Z',
+  });
+  const snapshot = buildChatContextSnapshot(chat);
+  assert.equal(snapshot.cacheReadTokens, 45000);
+  const html = renderChatContextCacheHtml(snapshot, t);
+  assert.match(html, /90\.0%/);
+  assert.match(html, /contextCacheNew 5,000/);
+});

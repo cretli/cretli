@@ -28,6 +28,8 @@ const SEGMENT_ICONS = Object.freeze({
   models: 'mdi-cube-outline',
   approvals: 'mdi-shield-check-outline',
   stats: 'mdi-chart-line',
+  ai: 'mdi-creation-outline',
+  replies: 'mdi-comment-flash-outline',
   titles: 'mdi-format-title',
   archive: 'mdi-archive-outline',
   uploads: 'mdi-upload-outline',

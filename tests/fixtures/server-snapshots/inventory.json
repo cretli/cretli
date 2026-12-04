@@ -1,0 +1,17 @@
+{
+  "description": "Known fingerprints (key inventory) for the cases",
+  "keys": [
+    {
+      "fingerprint": "SHA256:mnhlZqFpsxlCeSWdqbpPsqHy0Rcyd5iuGDyEwEAYjmk"
+    },
+    {
+      "fingerprint": "SHA256:Ddv/LxPUpLq75sgiXeg2w86LzcIV8GgIAF3rpKw7u34"
+    },
+    {
+      "fingerprint": "SHA256:AuditAuditAuditAuditAuditAuditAuditAuditAAA"
+    },
+    {
+      "fingerprint": "SHA256:BobBobBobBobBobBobBobBobBobBobBobBobBobBobB"
+    }
+  ]
+}

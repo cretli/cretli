@@ -293,14 +293,43 @@ export function resolveCatalogConfirmedReadiness(rawReadiness, catalog) {
 
 /**
  * In-flight deduplication and cache for model catalogs requested in the new-chat modal.
+ *
+ * A catalog restored from persistent storage is "stale": `get` returns it so the picker renders
+ * immediately, but `fetchDeduped` still revalidates it once against the server.
+ *
+ * @param {{ onStore?: (harness: string, data: unknown) => void, onClear?: (harness?: string) => void }} [hooks]
  */
-export function createNewChatCatalogCache() {
+export function createNewChatCatalogCache(hooks = {}) {
   /** @type {Map<string, unknown>} */
   const cachedCatalogs = new Map();
   /** @type {Map<string, Promise<unknown>>} */
   const inFlightCatalogs = new Map();
+  /** @type {Set<string>} */
+  const staleCatalogs = new Set();
 
   return {
+    /**
+     * Seed a catalog restored from storage; it is shown but revalidated on the next fetch.
+     * Never overrides a catalog already fetched in this page.
+     *
+     * @param {unknown} harness
+     * @param {unknown} data
+     */
+    seedStale(harness, data) {
+      const resolved = normalizeNewChatHarnessId(harness);
+      if (cachedCatalogs.has(resolved) || !isSuccessfulCatalog(data)) return;
+      cachedCatalogs.set(resolved, data);
+      staleCatalogs.add(resolved);
+    },
+
+    /**
+     * @param {unknown} harness
+     * @returns {boolean}
+     */
+    isStale(harness) {
+      return staleCatalogs.has(normalizeNewChatHarnessId(harness));
+    },
+
     /**
      * @param {unknown} harness
      * @returns {boolean}
@@ -322,7 +351,10 @@ export function createNewChatCatalogCache() {
      * @param {unknown} data
      */
     set(harness, data) {
-      cachedCatalogs.set(normalizeNewChatHarnessId(harness), data);
+      const resolved = normalizeNewChatHarnessId(harness);
+      cachedCatalogs.set(resolved, data);
+      staleCatalogs.delete(resolved);
+      if (isSuccessfulCatalog(data)) hooks.onStore?.(resolved, data);
     },
 
     /**
@@ -333,10 +365,14 @@ export function createNewChatCatalogCache() {
         const resolved = normalizeNewChatHarnessId(harness);
         cachedCatalogs.delete(resolved);
         inFlightCatalogs.delete(resolved);
+        staleCatalogs.delete(resolved);
+        hooks.onClear?.(resolved);
         return;
       }
       cachedCatalogs.clear();
       inFlightCatalogs.clear();
+      staleCatalogs.clear();
+      hooks.onClear?.();
     },
 
     /**
@@ -347,7 +383,7 @@ export function createNewChatCatalogCache() {
      */
     fetchDeduped(harness, fetcher) {
       const resolved = normalizeNewChatHarnessId(harness);
-      if (cachedCatalogs.has(resolved)) {
+      if (cachedCatalogs.has(resolved) && !staleCatalogs.has(resolved)) {
         return Promise.resolve(/** @type {T} */ (cachedCatalogs.get(resolved)));
       }
       const existing = inFlightCatalogs.get(resolved);
@@ -360,6 +396,8 @@ export function createNewChatCatalogCache() {
           // Cache only successful payloads; a failure must stay retryable.
           if (isSuccessfulCatalog(data)) {
             cachedCatalogs.set(resolved, data);
+            staleCatalogs.delete(resolved);
+            hooks.onStore?.(resolved, data);
           }
           return data;
         })

@@ -1,0 +1,84 @@
+import './helpers/isolated-data-dir.js';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createChatWidgetStore } from '../lib/chat-widgets/store.js';
+import { registerChatWidgetRoutes } from '../lib/chat-widgets/routes.js';
+import { resolveDecisionWidgetRef, resolveTodoWidgetRefs } from '../lib/chat-widgets/cross-workspace.js';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'copied-widget-'));
+try {
+  const workspaceFolder = path.join(dir, 'project');
+  const otherFolder = path.join(dir, 'other');
+  const store = createChatWidgetStore({ dataDir: dir });
+  const todoId = 'aaaaaaaa-0000-4000-8000-000000000001';
+  const decisions = new Map([
+    ['decision-a', { id: 'decision-a', workspaceFolder, status: 'pending' }],
+    ['decision-b', { id: 'decision-b', workspaceFolder: otherFolder, status: 'pending' }],
+  ]);
+  const deps = {
+    loadSettings: () => ({}),
+    getChat: async (id) => id === 'receiving-chat' ? { id, workspaceFolder } : null,
+  };
+  const routes = {};
+  let syncs = 0;
+  registerChatWidgetRoutes({ get(route, handler) { routes[route] = handler; } }, {
+    store,
+    consent: null,
+    getSessionId: (req) => req.sessionId,
+    syncItem: (item) => { syncs++; return item; },
+    resolveTodoRefs: (input) => resolveTodoWidgetRefs(input, {
+      ...deps,
+      listWorkspaceTodos: async (folder) => folder === workspaceFolder ? [{ id: todoId, title: 'Task' }] : [],
+    }),
+    resolveDecisionRef: (input) => resolveDecisionWidgetRef(input, {
+      ...deps,
+      getDecision: async (id) => decisions.get(id),
+      presentDecision: async (card) => card,
+    }),
+  });
+  const create = (type, props) => store.create({ chatId: 'source-chat', type, props });
+  const decision = create('decision', { decision_id: 'decision-a' });
+  const foreignDecision = create('decision', { decision_id: 'decision-b' });
+  const missingDecision = create('decision', { decision_id: 'deleted' });
+  const todo = create('todo', { todo_ids: [todoId], mode: 'tree' });
+  const mixedTodo = create('todo', { todo_ids: [todoId, 'bbbbbbbb-0000-4000-8000-000000000002'] });
+  const usage = create('usage', {});
+  const consent = store.create({ chatId: 'source-chat', type: 'consent', props: { kind: 'port_expose', consent_id: 'consent-a' }, createdBy: 'server' });
+  async function read(id, overrides = {}) {
+    const req = { sessionId: 'human', params: { id }, query: { chatId: 'receiving-chat' }, ...overrides };
+    const res = { statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
+    await routes['/api/chat-widgets/:id'](req, res);
+    return res;
+  }
+
+  const copied = await read(decision.id);
+  assert.equal(copied.statusCode, 200);
+  assert.deepEqual(copied.body.item, { id: decision.id, chatId: 'receiving-chat', type: 'decision', props: decision.props, state: 'live' });
+  assert.deepEqual(store.get(decision.id), decision, 'reading a copied marker never changes its source');
+  assert.deepEqual(store.list('receiving-chat'), [], 'projection does not persist another instance');
+  decisions.get('decision-a').status = 'decided';
+  assert.equal((await read(decision.id)).body.item.state, 'done', 'copied decision follows its current status');
+  decisions.get('decision-a').status = 'expired';
+  assert.equal((await read(decision.id)).body.item.state, 'expired');
+  const copiedTodo = await read(todo.id);
+  assert.equal(copiedTodo.statusCode, 200);
+  assert.equal(copiedTodo.body.item.chatId, 'receiving-chat');
+  assert.deepEqual(copiedTodo.body.item.props, todo.props);
+  for (const widget of [foreignDecision, missingDecision, mixedTodo, usage, consent]) {
+    assert.equal((await read(widget.id)).statusCode, 404, widget.type);
+  }
+  assert.equal((await read('missing-widget')).statusCode, 404);
+  assert.equal((await read(decision.id, { sessionId: '' })).statusCode, 401);
+  for (const restriction of [{ mcpIntegration: {} }, { widgetAccess: true }]) {
+    assert.equal((await read(decision.id, restriction)).statusCode, 404, 'restricted callers cannot reuse another chat widget');
+  }
+  assert.equal((await read(decision.id, { query: { chatId: 'unknown-chat', workspaceFolder } })).statusCode, 404, 'a supplied folder cannot replace a real receiving chat');
+  assert.equal(syncs, 0, 'copied references never run source instance sync');
+  assert.equal((await read(decision.id, { query: { chatId: 'source-chat' } })).statusCode, 200);
+  assert.equal(syncs, 1, 'original chat reads retain the existing sync path');
+} finally {
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+console.log('chat-widget-copied-reference: ok');

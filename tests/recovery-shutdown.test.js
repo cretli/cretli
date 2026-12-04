@@ -192,6 +192,26 @@ test('checkpoint marks open runs as interrupted-by-planned-restart without compl
   });
 });
 
+test('checkpoint writes every open run in one transaction (one commit, not one per run)', () => {
+  withStore((store) => {
+    const runs = Array.from({ length: 5 }, () => seedRun(store));
+    const intent = writeRestartIntent({ reason: 'planned_restart', instance: OTHER_INSTANCE, store });
+    let commits = 0;
+    const exec = store.db.exec.bind(store.db);
+    store.db.exec = (sql) => {
+      if (/^\s*COMMIT\b/i.test(sql)) commits += 1;
+      return exec(sql);
+    };
+    try {
+      assert.equal(checkpointOpenRunsForShutdown({ intent, store }).checkpointed, 5);
+    } finally {
+      store.db.exec = exec;
+    }
+    assert.equal(commits, 1);
+    for (const run of runs) assert.equal(getRun(run.logicalRunId, store).shutdownCheckpoint.interruptedBy, 'planned_restart');
+  });
+});
+
 test('new starts are refused once shutdown begins', async () => {
   assert.equal(canAcceptNewRun(), true);
   beginServerShutdown();

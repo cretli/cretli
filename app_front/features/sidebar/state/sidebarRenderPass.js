@@ -20,12 +20,12 @@ export function createSidebarRenderPass(ctx) {
   const isSearchActive = (...args) => ctx.isSearchActive(...args);
   const visibleChatsForWorkspace = (...args) => ctx.visibleChatsForWorkspace(...args);
 
-  function orderedChats(list) {
+  function orderedChats(list, viewMode = 'workspaces') {
     const favoritesFirst = readSidebarFavoritesFirstFlag();
     const isFavorite = (/** @type {any} */ chat) => favoritesFirst && chatFavorites.isFavorite(chat.id);
-    const mode = readSidebarSortMode();
+    const mode = readSidebarSortMode(viewMode);
     // The manual drag order only applies to the default mode; others define their own.
-    if (mode !== 'created') return sortChatsForSidebar(list, mode, isFavorite);
+    if (mode !== 'created' || viewMode === 'all') return sortChatsForSidebar(list, mode, isFavorite);
     return applyChatOrder(sortChatsByFavoriteThenDate(list, isFavorite), readChatOrder());
   }
 
@@ -70,8 +70,25 @@ export function createSidebarRenderPass(ctx) {
     if (state.renderPass?.forkArchiveBlocked) {
       return isForkArchiveBlocked(state.renderPass.forkArchiveBlocked, chatId);
     }
-    const { blocked } = buildForkArchiveBlockedIds(getChats(), hasLiveHarnessWork);
-    return isForkArchiveBlocked(blocked, chatId);
+    return isForkArchiveBlocked(outOfPassForkArchiveBlocked(), chatId);
+  }
+
+  /** @type {{ chats: any[], length: number, blocked: Set<string> } | null} */
+  let outOfPassBlocked = null;
+  /**
+   * Rows that re-render on their own (Lit updates outside a sidebar pass) used to rebuild the
+   * whole set once per row: O(rows x chats) on every chat switch or creation. One set now serves
+   * every row update of the same task and is dropped at the next one (or when the list changes).
+   */
+  function outOfPassForkArchiveBlocked() {
+    const chats = getChats();
+    if (outOfPassBlocked && outOfPassBlocked.chats === chats && outOfPassBlocked.length === chats.length) {
+      return outOfPassBlocked.blocked;
+    }
+    const { blocked } = buildForkArchiveBlockedIds(chats, hasLiveHarnessWork);
+    outOfPassBlocked = { chats, length: chats.length, blocked };
+    setTimeout(() => { outOfPassBlocked = null; }, 0);
+    return blocked;
   }
 
   function endRenderPass() {

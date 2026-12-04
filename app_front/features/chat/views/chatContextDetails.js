@@ -77,7 +77,9 @@ async function refreshChatContextPlanLimits(chat) {
   try {
     chat._contextPlanLimits = chat.agentTransport === 'claude'
       ? await api.getClaudePlanLimits(chat.id)
-      : await api.getCodexPlanLimits();
+      : chat.agentTransport === 'antigravity'
+        ? await api.getAntigravityPlanLimits()
+        : await api.getCodexPlanLimits();
   } catch (_) {
     chat._contextPlanLimits = { available: false, reason: 'read-failed' };
   }
@@ -166,7 +168,7 @@ export function openChatContextDetailsModal(chat) {
   chatHost.renderChatContextDetails(chat);
   chatRuntime.chatContextDetailsModalApi?.open();
   void refreshChatContextDetailsFromServer(chat);
-  if (chat.agentTransport === 'codex' || chat.agentTransport === 'claude') void refreshChatContextPlanLimits(chat);
+  if (chat.agentTransport === 'codex' || chat.agentTransport === 'claude' || chat.agentTransport === 'antigravity') void refreshChatContextPlanLimits(chat);
 }
 
 export function closeChatContextDetailsModal() {

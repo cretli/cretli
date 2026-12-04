@@ -1,4 +1,5 @@
 /** Chat selection and switching: select/switch, widget host selection, embed selection. */
+import { isNativePreviewChat } from '../../native-subagents/nativeSubagentModel.js';
 import { releaseViewContextRouteTarget, reportViewContextResourceConflict } from '../../../app/appShell/viewContextBridge.js';
 import { isEmbedWidgetMode } from './newChatHarnessState.js';
 import { isWidgetHostNavigationAvailable, requestWidgetHostUrl, consumePendingWidgetChatSelection, isSamePageUrl } from '../../../embed/widgetHostNavigation.js';
@@ -35,7 +36,12 @@ import { readEmbedChatMode, setEmbedNoChatState } from '../views/embedNoChatStat
  *   restores and list refreshes leave it unset and keep the ownership check.
  */
 export function selectChat(id, options = {}) {
-  if (options?.byUser === true) releaseViewContextRouteTarget();
+  if (options.byUser !== true && isNativePreviewChat({ id })) { void selectNativeSubagentParent(id); return; }
+  if (options?.byUser === true) {
+    releaseViewContextRouteTarget();
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('subagent')) { url.searchParams.delete('subagent'); window.history.replaceState(window.history.state, '', url); }
+  }
   if (chatShell.pinnedChatSelectionGuard) {
     performSelectChat(id);
     return;
@@ -114,6 +120,28 @@ export function openChatFromNotification(message) {
 }
 
 /**
+ * The workspace a chat effectively opens in, for the link ownership check.
+ * Uses the same mapping as `alignActiveWorkspaceWithChat`: a folder-only chat
+ * resolves its `.code-workspace` from the catalog, and a legacy chat that saved
+ * the directory holding the workspace files maps to the configured project
+ * folder. Comparing the raw record instead reported a false conflict as soon as
+ * a route restore re-selected a chat the view had already been aligned to.
+ *
+ * @param {object} chat
+ * @returns {object} row for `reportViewContextResourceConflict`
+ */
+function chatOwnershipRow(chat) {
+  const target = resolveWorkspaceTargetForChat(
+    chat,
+    null,
+    chatShell.listWorkspaceContextsForChat(),
+    chatShell.getPreferredWorkspaceFolderForChat,
+  );
+  if (!target) return chat;
+  return { id: chat.id, workspaceFile: target.workspaceFile, workspaceFolder: target.workspaceFolder };
+}
+
+/**
  * Active workspace follows the chat being opened. A chat that only stores
  * `workspaceFolder` (pinned watcher chats) is matched against the loaded catalog.
  * The following list refresh must not replace this selection.
@@ -131,7 +159,7 @@ export function alignActiveWorkspaceWithChat(chat) {
   if (!target) return;
   // A chat opened while the link pins ws/folder must belong to that scope;
   // report a conflict and keep the linked context — no local or global switch.
-  const ownership = reportViewContextResourceConflict('chat', chat);
+  const ownership = reportViewContextResourceConflict('chat', chatOwnershipRow(chat));
   if (!ownership.ok) return;
   chatShell.workspaceRefreshPreserveDepth += 1;
   Promise.resolve(applyVoiceWorkspaceSwitch(target.workspaceFile, target.workspaceFolder))
@@ -183,8 +211,12 @@ export function performSelectChat(id) {
 
 export function performSelectChatBody(id) {
   const chat = chats.find((c) => c.id === id);
+  if (chat?._nativePreviewOnly) {
+    chat._nativePreviewOnly = false;
+    if (chat.pane?.dataset.nativePreview === 'true') { chat.pane.remove(); chat.pane = null; }
+  }
   if (chat) {
-    const ownership = reportViewContextResourceConflict('chat', chat);
+    const ownership = reportViewContextResourceConflict('chat', chatOwnershipRow(chat));
     if (!ownership.ok) return;
   }
   if (chat) setEmbedNoChatState(false);
@@ -521,4 +553,16 @@ export function syncEmbedChatToHostPage() {
       .then(() => applyEmbedChatSelection(getChatsForCurrentWorkspace()));
   }
   return loadChatsFromServer().then(() => applyEmbedChatSelection(getChatsForCurrentWorkspace()));
+}
+
+/** Select/load the real parent for a native preview without opening a harness connection. */
+export async function selectNativeSubagentParent(id) {
+  if (!chats.some((chat) => chat.id === id)) await loadChatsFromServer({ preferChatId: id, skipAutoSelect: true });
+  if (!isNativePreviewChat({ id })) return;
+  const chat = chats.find((candidate) => candidate.id === id);
+  if (!chat || !reportViewContextResourceConflict('chat', chatOwnershipRow(chat)).ok) return;
+  chat._nativePreviewOnly = true;
+  chatHost.chatController.selectChat(id);
+  alignActiveWorkspaceWithChat(chat);
+  notifySidebarSelectionOnly();
 }

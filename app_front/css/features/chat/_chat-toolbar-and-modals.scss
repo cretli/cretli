@@ -595,6 +595,11 @@
   }
 }
 
+// Still clickable (the dialog explains the refusal), but visibly not ready yet.
+.chat-toolbar-actions-item--unavailable {
+  color: var(--cr-text-muted);
+}
+
 .chat-toolbar-actions-item:focus-visible {
   background: var(--cr-active);
 }
@@ -658,17 +663,31 @@
   accent-color: var(--cr-accent);
 }
 
+@keyframes cr-modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .chat-settings-backdrop {
   position: absolute;
   inset: 0;
   z-index: 0;
   background: var(--cr-overlay);
+  backdrop-filter: blur(4px);
   cursor: pointer;
 }
 
 .chat-settings-dialog {
   position: relative;
   z-index: 1;
+  box-sizing: border-box;
   width: 100%;
   max-width: 22rem;
   max-height: calc(
@@ -678,9 +697,16 @@
   background: var(--cr-overlay-panel-bg);
   border: 1px solid var(--cr-overlay-panel-border);
   border-radius: var(--cr-overlay-panel-radius);
+  font-family: var(--cr-font-ui);
   color: var(--cr-text);
   box-shadow: var(--cr-overlay-panel-shadow);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: cr-modal-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
 }
 
 .chat-settings-title {
@@ -696,6 +722,11 @@
   gap: var(--cr-space-2);
   margin-bottom: var(--cr-space-3);
 
+  @media (max-width: 768px) {
+    --cr-control-height: 2.25rem;
+    --cr-toolbar-control-height: 2.25rem;
+  }
+
   label {
     font-size: var(--cr-font-size-legacy-085);
     color: var(--cr-text-muted);
@@ -703,16 +734,27 @@
 
   .chat-settings-input,
   .chat-settings-select {
+    box-sizing: border-box;
     padding: 0.4rem 0.5rem;
-    background: var(--cr-input-bg);
+    background: var(--cr-field-bg);
     color: var(--cr-text);
-    border: 1px solid var(--cr-border-control);
-    border-radius: 4px;
-    font-size: var(--cr-font-size-legacy-09);
+    border: 1px solid var(--cr-field-border);
+    border-radius: var(--cr-radius-sm, 4px);
+    font-family: inherit;
+    font-size: var(--cr-font-size-sm);
+    transition: border-color var(--cr-transition, 120ms ease), background var(--cr-transition, 120ms ease);
+
+    @media (max-width: 768px) {
+      font-size: var(--cr-font-size-legacy-16px);
+    }
+
+    &:hover {
+      border-color: var(--cr-field-border-hover);
+    }
 
     &:focus {
       outline: none;
-      border-color: var(--cr-input-focus-border);
+      border-color: var(--cr-field-focus-border);
     }
   }
 

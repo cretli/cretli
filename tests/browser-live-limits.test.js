@@ -11,6 +11,7 @@
  * and tests/browser-session-manager.test.js covers session manager DNS pins.
  */
 
+import './helpers/isolated-data-dir.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -127,18 +128,12 @@ test('live Chromium rejects metadata IPv4/IPv6/NAT64/6to4/Teredo navigations', a
   }
 });
 
-test('live Chromium WebSocket handshake bypasses the route policy (IP-literal residual)', async (t) => {
+test('live Chromium blocks agent WebSockets to a non-allowlisted port on a pinned host', async (t) => {
   const runtime = await requireLiveRuntime(t);
   if (!runtime) return;
 
-  // Residual pinned here: a WebSocket handshake never reaches context.route(),
-  // so the route policy cannot judge it. The installed Chromium matches even an
-  // IP literal with the default-deny `MAP * ~NOTFOUND` rule, so a plain
-  // `ws://127.0.0.1:<port>/` handshake is already stopped by that defense in
-  // depth and cannot demonstrate the bypass. The route blindness itself is
-  // shown with a hostname the resolver maps (as the product does for every
-  // allowlisted hostname) targeting a DIFFERENT, non-allowlisted port: the
-  // handshake completes while the equivalent HTTP fetch is route-blocked.
+  // HTTP routing cannot see WebSocket handshakes. Dedicated WebSocket routing
+  // must enforce the full origin, even when DNS already pins this host.
   const mappedHost = 'ws-target.test';
 
   // A second local server on a DIFFERENT port that is intentionally NOT
@@ -162,6 +157,7 @@ test('live Chromium WebSocket handshake bypasses the route policy (IP-literal re
         ws.onopen = function () { console.log('ws-open'); };
         ws.onmessage = function (event) { console.log('ws-message:' + event.data); };
         ws.onerror = function () { console.log('ws-error'); };
+        ws.onclose = function () { console.log('ws-closed'); };
         fetch('${mappedFetchUrl}').then(function () { console.log('fetch-ok'); }).catch(function () { console.log('fetch-blocked'); });
       })();
     </script></body></html>`);
@@ -172,9 +168,7 @@ test('live Chromium WebSocket handshake bypasses the route policy (IP-literal re
   const manager = new BrowserSessionManager({
     driver: runtime.driver,
     driverStatus: runtime,
-    // Only the page origin is reachable. The second entry never serves content:
-    // it exists solely so the resolver map pins `mappedHost` -> 127.0.0.1, which
-    // is what lets the page-initiated WS handshake leave Chromium at all.
+    // The second entry pins the host, but grants no access to the socket port.
     lookup: async (host) => (String(host) === mappedHost ? [{ address: '127.0.0.1' }] : []),
     resolvePolicy: () => ({
       allowedOrigins: [origin, `http://${mappedHost}:1`],
@@ -188,28 +182,20 @@ test('live Chromium WebSocket handshake bypasses the route policy (IP-literal re
     const [tab] = manager.listTabs(session.browserSessionId, OWNER, SCOPE);
     await manager.navigate(session.browserSessionId, tab.browserTabId, `${origin}/`, OWNER, SCOPE);
 
-    // The WS handshake bypassed context.route(), so the server completed it.
-    const wsDeadline = Date.now() + LIVE_WAIT_MS;
-    while (wsConnections < 1 && Date.now() < wsDeadline) {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
-    assert.equal(wsConnections, 1, `WebSocket handshake to the non-allowlisted port (${mappedWsUrl}) did not complete`);
-
-    // ...and the page observed onopen / a message.
     let consoleEntries = [];
     const consoleDeadline = Date.now() + LIVE_WAIT_MS;
     while (Date.now() < consoleDeadline) {
       consoleEntries = manager.pullConsole(session.browserSessionId, tab.browserTabId, OWNER, {}, SCOPE).entries;
-      if (consoleEntries.some((entry) => entry.text.includes('ws-message:cretli-ws-open'))) break;
+      if (consoleEntries.some((entry) => entry.text.includes('ws-closed'))) break;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     assert.ok(
-      consoleEntries.some((entry) => entry.text.includes('ws-open') || entry.text.includes('ws-message:cretli-ws-open')),
+      consoleEntries.some((entry) => entry.text.includes('ws-closed')),
       JSON.stringify(consoleEntries.map((entry) => entry.text)),
     );
+    assert.equal(wsConnections, 0, `WebSocket handshake to the non-allowlisted port (${mappedWsUrl}) must be blocked`);
 
-    // Contrast: the same host:port fetched over HTTP IS seen by the route policy
-    // and blocked, while the WS handshake to it never appears as a request.
+    // Both transports must report the policy denial on the same tab.
     let networkEntries = [];
     const networkDeadline = Date.now() + LIVE_WAIT_MS;
     while (Date.now() < networkDeadline) {
@@ -223,8 +209,8 @@ test('live Chromium WebSocket handshake bypasses the route policy (IP-literal re
     );
     assert.equal(
       networkEntries.some((entry) => entry.blocked === true && String(entry.url).startsWith(mappedWsUrl)),
-      false,
-      'WebSocket handshake must not be recorded as a blocked route request',
+      true,
+      'WebSocket handshake must be recorded as a blocked request',
     );
   } finally {
     await manager.closeAll('live-limits-b2');

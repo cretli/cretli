@@ -36,6 +36,14 @@ test('wiki resolution matches relative, root, unique basename and ambiguous back
   assert.equal(directoryTree(items).folders.get('one').notes[0].path, 'one/topic.md');
 });
 
+test('directory counts include all descendant notes without counting folders', () => {
+  const tree = directoryTree(['start.md', 'guide/one.md', 'guide/deep/two.md', 'other/three.md'].map((path) => ({ path })));
+  assert.equal(tree.noteCount, 4);
+  assert.equal(tree.folders.get('guide').noteCount, 2);
+  assert.equal(tree.folders.get('guide').folders.get('deep').noteCount, 1);
+  assert.equal(directoryTree([]).noteCount, 0);
+});
+
 test('Markdown cannot create raw elements, event attributes, active URLs, images or frames', () => {
   const payload = '<img src=x onerror=alert(1)>\n<script>alert(1)</script>\n<svg onload=alert(1)>\n<iframe src="https://example.com"></iframe>\n\n[x](javascript:alert(1))\n[x](data:text/html,boom)\n![image](https://example.com/track)\n[ok](https://example.com)';
   const tree = safeMarkdown(payload);

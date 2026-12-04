@@ -49,6 +49,20 @@ export function dirChildrenView(parentPath, depth, handlers) {
   return node.entries.map((entry) => entryView(entry, depth, parentPath, handlers));
 }
 
+/** Filter already loaded files, using the same row renderer as the directory tree. */
+export function loadedFilesSearchView(query, handlers) {
+  const needle = query.trim().toLowerCase();
+  const matches = [];
+  for (const [parent, node] of filesState.dirs) {
+    if (node.status !== 'ok') continue;
+    for (const entry of node.entries) {
+      const path = parent ? `${parent}/${entry.name}` : entry.name;
+      if (!entry.isDir && path.toLowerCase().includes(needle)) matches.push({ parent, entry });
+    }
+  }
+  return matches.length ? matches.map(({ parent, entry }) => entryView(entry, 0, parent, handlers)) : html`<div class="files-tree-empty">${t('files.empty')}</div>`;
+}
+
 function entryView(entry, depth, parentPath, handlers) {
   const path = parentPath ? `${parentPath}/${entry.name}` : entry.name;
   const isDir = !!entry.isDir;
@@ -62,7 +76,7 @@ function entryView(entry, depth, parentPath, handlers) {
   };
   const showGroup = isDir && (expanded || filesState.dirs.has(path));
   return html`<div role="treeitem" aria-expanded=${expanded ? 'true' : 'false'} class=${cls} data-path=${path} data-is-dir=${isDir ? '1' : '0'}>
-    <div class="files-tree-row" style="padding-left:${depth * 0.75 + 0.4}rem" @click=${onClick}>
+    <div class="files-tree-row" title=${path} style="padding-left:${depth * 0.75 + 0.4}rem" @click=${onClick}>
       <span class="files-tree-arrow" aria-hidden="true">${isDir ? html`<span class="mdi ${expanded ? 'mdi-chevron-down' : 'mdi-chevron-right'}" aria-hidden="true"></span>` : nothing}</span>
       <span class="files-tree-icon"><span class="mdi ${isDir ? 'mdi-folder-outline' : 'mdi-file-document-outline'}" aria-hidden="true"></span></span>
       <span class="files-tree-name">${entry.name}</span>

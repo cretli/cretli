@@ -2,6 +2,7 @@
  * Shared orchestrator MCP gate: live catalog, correct error codes and the
  * session/preflight strategies that match each harness transport lifecycle.
  */
+import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import { clearMcpBridgeToolsListed, markMcpBridgeToolsListed } from '../lib/mcp/mcp-bridge-ready.js';
 import { ORCHESTRATOR_MCP_CONTRACT_TOOLS } from '../lib/mcp/mcp-orchestrator-contract.js';

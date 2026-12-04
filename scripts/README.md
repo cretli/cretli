@@ -60,6 +60,7 @@ Optional environment variables:
 - `CHAT_E2E_SDK_RECOVERY=1` — enables SDK recovery-tagged Playwright tests.
 - `CHAT_E2E_VIDEO=1` — enable Playwright video on failure (requires bundled ffmpeg).
 - `CHAT_E2E_HOME_DIR` — isolated HOME for E2E server process (default: `.tmp/e2e-home`).
+  Playwright stops the E2E server with SIGTERM (`webServer.gracefulShutdown`), so it shuts down the OpenCode instances it spawned. `globalSetup`/`globalTeardown` (`tests/e2e/support/global-opencode-reaper.mjs`) also stop orphaned `opencode serve` processes left by a server that died hard: only those whose HOME is exactly this directory and whose parent is gone.
 - `CHAT_E2E_WORKSPACE_FOLDER` — workspace folder forced in chat creation for live scenario (default: `process.cwd()`).
 - `CRETLI_SDK_RUN_IDLE_TIMEOUT_MS` / `CRETLI_SDK_RUN_AUTO_RECOVERY_GRACE_MS` — tune SDK auto-recovery thresholds (used by recovery live test profile).
 

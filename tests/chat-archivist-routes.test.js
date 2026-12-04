@@ -72,3 +72,13 @@ test('payload mismatch maps to 409 and failure includes partial action', async (
   assert.equal(res.body.code, 'followups_payload_mismatch');
   assert.equal(res.body.action.todoIds[0], 'todo');
 });
+test('a family refusal carries its details so the client can say how long to wait', async () => {
+  const routes = new Map();
+  registerChatArchivistRoutes({ get: (url, fn) => routes.set(url, fn), post: (url, fn) => routes.set(url, fn) }, {
+    service: { assess: async () => { throw Object.assign(new Error(), { code: 'family_recent', details: { retryAfterMs: 60000 } }); } },
+  });
+  const res = { status(code) { this.code = code; return this; }, json(body) { this.body = body; } };
+  await routes.get('/api/chat-archivist/assess')({ body: { chatId: 'root', mode: 'manual' } }, res);
+  assert.equal(res.code, 409);
+  assert.deepEqual(res.body, { ok: false, code: 'family_recent', details: { retryAfterMs: 60000 } });
+});

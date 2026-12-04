@@ -1,0 +1,42 @@
+{
+  "description": "Baseline: new account, port and login do not fire \"new X\" rules",
+  "previous": null,
+  "current": [
+    {
+      "op": "push",
+      "path": "users",
+      "value": {
+        "name": "mallory",
+        "uid": 1001,
+        "gid": 1001,
+        "shell": "/bin/bash",
+        "interactiveShell": true,
+        "uid0": false,
+        "privilegedGroups": [
+          "sudo"
+        ],
+        "passwordState": "locked"
+      }
+    },
+    {
+      "op": "push",
+      "path": "ports.listening",
+      "value": {
+        "proto": "tcp",
+        "address": "0.0.0.0",
+        "port": 8080,
+        "process": "node"
+      }
+    },
+    {
+      "op": "push",
+      "path": "logins.successful.entries",
+      "value": {
+        "user": "mallory",
+        "time": "2026-11-19T10:00:00+00:00",
+        "network": "192.0.2.0/24"
+      }
+    }
+  ],
+  "exact": []
+}

@@ -1,5 +1,6 @@
 /** Auth gate around the app boot: DOM-ready entry, login redirect and offline cold start. */
 import * as api from '../../core/api/index.js';
+import { initMobileBridge } from '../../core/mobileBridge.js';
 import { readRequestedChatId } from './panelRouter.js';
 import { hasLocalChatBootCacheForColdStart } from '../../features/chat/chatLocalBootSync.js';
 import { seedLocalBootSyncFromIdbBootCache } from '../../features/chat/chatOfflineBootSeed.js';
@@ -21,6 +22,10 @@ export function createAuthBoot({ bootApp, embedBridge }) {
   function onDomReady() {
     startupLog('DOMContentLoaded');
     initClientInstance();
+    // Start the session probe now: it does not depend on the language, and the
+    // shared startup cache hands this same in-flight request to the auth gate
+    // below instead of waiting for the dictionary chunk first.
+    if (!isEmbedModeEnabled()) void api.getAuthStatus().catch(() => {});
     // Non-English dictionaries are separate chunks, so wait for the active one
     // before any text is rendered.
     void initI18n().then(() => {
@@ -52,6 +57,7 @@ export function createAuthBoot({ bootApp, embedBridge }) {
           window.location.replace('/login');
           return;
         }
+        initMobileBridge();
         bootApp();
       })
       .catch(() => {

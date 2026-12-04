@@ -1,0 +1,18 @@
+{
+  "description": "rebootRequired for 1 day → nothing",
+  "previous": [
+    {
+      "op": "set",
+      "path": "rebootRequired",
+      "value": true
+    }
+  ],
+  "current": [
+    {
+      "op": "set",
+      "path": "rebootRequired",
+      "value": true
+    }
+  ],
+  "exact": []
+}

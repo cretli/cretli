@@ -1,4 +1,5 @@
 import { openTerminal } from './chatPane.js';
+import { isMobileLikeClient } from '../../../lib/mobileClient.js';
 import { syncNewChatWorktreeRow } from './newChatWorktreeRow.js';
 import { bindChatPanelWindowEvents } from './chatPanelWindowEvents.js';
 import { bindChatPanelModals } from './chatPanelModalWiring.js';
@@ -186,6 +187,7 @@ import '../../../components/chat/cr-chat-diag.js';
 import '../cr-chat-context-panel.js';
 export { refreshRelatedChatHistoryLinks } from '../services/harnessSwitch.js';
 export { openNewChatModal, openTodoAgentStartModal } from './newChatModal.js';
+export { initHeaderNewChatButton } from './headerNewChatButton.js';
 export { createVoiceChat, listVoiceWorkspaces, switchVoiceWorkspace, listVoiceFolders, switchVoiceFolder, closeVoiceChat, renameVoiceChat } from '../services/voiceWorkspaces.js';
 export { listVoiceModels, setVoiceChatModel, switchVoiceHarness, forkVoiceChat } from '../services/voiceChats.js';
 const LAST_CHAT_ID_KEY = 'cretli-last-chat-id';
@@ -371,8 +373,12 @@ function initChatTitleForkApi() {
   chatRuntime.resolveChatTextForFork = apiBundle.resolveChatTextForFork;
 }
 
-/** Mounted chat panes kept for instant switching back (a re-mount replays the whole history). */
-const RETAINED_CHAT_PANE_LIMIT = 4;
+/**
+ * Mounted chat panes kept for instant switching back (a re-mount replays the whole history).
+ * Phones keep two (current + previous): every retained pane stays in the style-recalc
+ * scope of each switch, and measured switches to a retained pane were not faster there.
+ */
+const RETAINED_CHAT_PANE_LIMIT = isMobileLikeClient() ? 2 : 4;
 
 const chatTransport = createAppChatTransport({ getChatActivityAt, getResizeColsRows, setLaunchCommand });
 
@@ -625,7 +631,7 @@ function toggleChatFullscreen() {
 function renderChatContextDetails(chat) {
   const planEl = document.getElementById('chat-context-details-plan-limits');
   if (planEl) {
-    planEl.hidden = !['codex', 'claude'].includes(chat?.agentTransport);
+    planEl.hidden = !['codex', 'claude', 'antigravity'].includes(chat?.agentTransport);
     planEl.innerHTML = planEl.hidden ? '' : renderChatContextPlanLimitsHtml(chat._contextPlanLimits, { t, lang: getCurrentLang(), harness: chat.agentTransport });
   }
   const progressEl = document.getElementById('chat-context-details-progress');

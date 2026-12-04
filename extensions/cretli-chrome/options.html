@@ -20,7 +20,10 @@
     <input id="code" maxlength="8" autocomplete="off">
   </label>
   <button id="pair">Pair</button>
-  <p id="state"></p>
+  <p id="state" role="status" aria-live="polite"></p>
+  <p><a id="server-link" target="_blank" rel="noopener noreferrer">Open Cretli server</a></p>
+  <p>For a local HTTPS server, open this link in the same Chrome profile and check
+    its certificate before pairing. Allow local network access if Chrome asks.</p>
   <script type="module" src="options.js"></script>
 </body>
 </html>

@@ -1,0 +1,24 @@
+{
+  "description": "from= removed from an existing grant → high restriction lost",
+  "previous": [],
+  "current": [
+    {
+      "op": "remove",
+      "path": "authorizedKeys.accounts[user=alice].files[0].keys[1].options.from"
+    }
+  ],
+  "fires": [
+    "grant-restriction-lost"
+  ],
+  "notFires": [
+    "grant-options-changed",
+    "grant-new"
+  ],
+  "details": {
+    "grant-restriction-lost": {
+      "lost": [
+        "from"
+      ]
+    }
+  }
+}

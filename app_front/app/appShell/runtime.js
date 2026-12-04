@@ -92,7 +92,6 @@ const panelRouter = createPanelRouter({
   refreshFilesPanel: () => callLoadedPanel('files', 'refreshFilesPanel'),
   refreshGitInfo: () => callLoadedPanel('git', 'refreshGitInfo'),
   refreshGithubPanel: () => callLoadedPanel('github', 'refreshGithubPanel'),
-  refreshTodoList,
   refreshAppsPanel: () => callLoadedPanel('apps', 'refreshAppsPanel'),
   refreshDevicesPanel: () => callLoadedPanel('devices', 'refreshDevicesPanel'),
   refreshInstancesPanel: () => callLoadedPanel('instances', 'refreshInstancesPanel'),
@@ -103,6 +102,7 @@ const panelRouter = createPanelRouter({
 
 const workspaceContext = createWorkspaceContext({
   api,
+  getChats: getChatsList,
   refreshTasksList: () => callLoadedPanel('tasks', 'refreshTasksList', { invalidateCache: true }),
   refreshChatListForWorkspace,
   ensureFilesPanelInitialized,
@@ -114,11 +114,19 @@ const workspaceContext = createWorkspaceContext({
   refreshTodoList,
   refreshBrowserPanel: () => callLoadedPanel('browser', 'refreshBrowserPanel'),
   onWorkspaceLabelChanged: () => headerContextTitle.refresh(),
+  onSidebarVisibilityChanged: () => sidebarView.forceRerender(),
 });
 
 const headerContextTitle = createHeaderContextTitle({
   getActiveChatId: getActiveChatIdValue,
   getChats: getChatsList,
+  getWorkspaces: () => getWorkspacesListFromCtx(),
+  getPreferredWorkspaceFolder: (key) => getSidebarWorkspaceFolder(key),
+  getChatNavigationIds: () => sidebarView.getChatNavigationIds(),
+  selectChat: (id) => {
+    selectChat(id, { byUser: true });
+    void (/** @type {any} */ (getSharedSpaNavigation()))?.navigate({ panel: 'chat', resource: { type: 'chat', id } }, { explicit: true });
+  },
   onActivate: () => {
     void getSharedSpaNavigation()?.navigate({ panel: 'chat' }, { explicit: true });
   },

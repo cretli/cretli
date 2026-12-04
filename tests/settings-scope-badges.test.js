@@ -23,8 +23,6 @@ function inventoryRow(prefix) {
 /** Every tab of public/index.html -> the Inventory row that documents it. */
 const rules = [
   [/^workspace$/, 'per-item', 'Workspace tab: registry list'],
-  [/^workspace$/, 'global', 'Workspace tab: Additional Cursor sources'],
-  [/^workspace$/, 'workspace', 'Workspace tab: active workspace info'],
   [/^connection/, 'global', 'Connection:'],
   [/^harness.*-approvals$/, 'global', 'Harness → Permissions'],
   [/^harness/, 'global', 'Harness → models, keys, status'],

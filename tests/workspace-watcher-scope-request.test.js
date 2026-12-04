@@ -14,10 +14,12 @@ import { getWorkspaceWatcher, upsertWorkspaceWatcher } from '../lib/persist/work
 import {
   WORKSPACE_WATCHER_SCOPE_REQUEST_HOLD_MS,
   acceptWorkspaceWatcherScopeRequest,
+  rejectWorkspaceWatcherScopeRequest,
   buildWorkspaceWatcherCycleClosePatch,
   isScopeRequestAutoAcceptable,
   storeWorkspaceWatcherScopeRequest,
 } from '../lib/workspace-watcher-cycle-close.js';
+import { slimTodoForList } from '../lib/routes/todos-routes.js';
 import { isWorkspaceWatcherTodoInBlockedBackoff } from '../lib/workspace-watcher-guardrails.js';
 import {
   appendLeafScopePathsToBody,
@@ -172,6 +174,42 @@ test('accept: refusals leave the todo untouched', async () => {
   const stale = await acceptWorkspaceWatcherScopeRequest({ dataDir, workspaceFolder: cwd, todoId: todo.id, expectedUpdatedAt: 'stale' });
   assert.equal(stale.ok === false && stale.code, 'CONFLICT');
   assert.equal(getTodoById(dataDir, cwd, todo.id).body, before.body);
+});
+
+test('reject: removes the proposal, notes it in the changelog and keeps the backoff', async () => {
+  const { dataDir, cwd, todo } = setup();
+  await storeWorkspaceWatcherScopeRequest({ dataDir, workspaceFolder: cwd, todoId: todo.id, files: ['lib/b.js'], reason: 'r' });
+  upsertWorkspaceWatcher(cwd, {
+    mode: 'observe',
+    blockedBackoff: { [todo.id]: { count: 3, until: '2099-01-01T00:00:00.000Z' } },
+    failures: { [todo.id]: 2 },
+  }, { dataDir });
+  const stale = await rejectWorkspaceWatcherScopeRequest({ dataDir, workspaceFolder: cwd, todoId: todo.id, expectedUpdatedAt: 'stale' });
+  assert.equal(stale.ok === false && stale.code, 'CONFLICT');
+  const before = getTodoById(dataDir, cwd, todo.id);
+  const result = await rejectWorkspaceWatcherScopeRequest({
+    dataDir, workspaceFolder: cwd, todoId: todo.id, reason: 'not now', actor: 'tester', expectedUpdatedAt: before.updatedAt,
+  });
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.rejected, ['lib/b.js']);
+  const saved = getTodoById(dataDir, cwd, todo.id);
+  assert.equal(parseScopeRequest(saved.body), null);
+  assert.deepEqual(collectTodoLeafScopePaths(saved), ['lib/a.js', 'tests/a.test.js']);
+  assert.match(saved.body, /## Notes\nkeep me/);
+  assert.ok(saved.changelog.some((entry) => /Scope request rejected by tester: lib\/b\.js — not now/.test(entry.text)));
+  const row = getWorkspaceWatcher(cwd, { dataDir });
+  assert.equal(row.blockedBackoff[todo.id]?.count, 3, 'reject keeps the blocked backoff');
+  assert.equal(row.failures[todo.id], 2);
+  const again = await rejectWorkspaceWatcherScopeRequest({ dataDir, workspaceFolder: cwd, todoId: todo.id });
+  assert.equal(again.ok === false && again.code, 'NOT_FOUND');
+});
+
+test('list/detail rows expose the open proposal as structured data, also when lean', () => {
+  const body = setScopeRequestInBody(BODY, { files: ['lib/b.js'], reason: 'needs b', at: 't' });
+  const expected = { files: ['lib/b.js'], reason: 'needs b', at: 't' };
+  assert.deepEqual(slimTodoForList({ id: 'x', body }).scopeRequest, expected);
+  assert.deepEqual(slimTodoForList({ id: 'x', body }, { lean: true }).scopeRequest, expected);
+  assert.equal(slimTodoForList({ id: 'x', body: BODY }).scopeRequest, undefined);
 });
 
 test('auto-accept is opt-in and limited to allowlist config files', () => {

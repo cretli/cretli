@@ -10,6 +10,7 @@ import { createWakeupScheduler } from '../lib/wakeup-scheduler.js';
 import { createUsageLimitResumeKind } from '../lib/usage-limit-resume-executor.js';
 import { armWakeup } from '../lib/persist/wakeups-persist.js';
 import { USAGE_LIMIT_RESUME_SETTINGS_SCHEMA } from '../lib/usage-limit-resume-settings.js';
+import { createServerAuditJob } from '../lib/servers/audit-job.js';
 
 void ISOLATED_DATA_DIR;
 
@@ -203,4 +204,16 @@ test('status lists periodic jobs from the runner even without a scheduler; no ch
   assert.equal(json.jobs.length, 1);
   assert.deepEqual(Object.keys(json.jobs[0]).sort(), ['enabled', 'id', 'intervalMs', 'label', 'lastDurationMs', 'lastError', 'lastResult', 'lastRunAt', 'maxDurationMs', 'running', 'runs', 'settingKey', 'skipped']);
   assert.deepEqual(json.jobs[0].lastResult, { archived: 1, scanned: 4 });
+});
+
+test('daily server audit registration is visible in GET /api/wakeups/status', async () => {
+  const runner = createPeriodicJobRunner({ setTimeoutFn: () => 0, setIntervalFn: () => 0, clearTimeoutFn() {}, clearIntervalFn() {} });
+  runner.register(createServerAuditJob({
+    projectStore: { list: () => [] }, snapshotStore: { root: '/tmp', latest: () => null, list: () => [] },
+    findingsStore: {}, collector: {}, readSettings: () => ({ serverAudit: { enabled: false } }),
+  }));
+  const { app, call } = makeApp();
+  registerWakeupsRoutes(app, { dataDir: os.tmpdir(), getScheduler: () => null, getPeriodicJobRunner: () => runner });
+  const { json } = await call('GET', '/api/wakeups/status');
+  assert.ok(json.jobs.some((job) => job.id === 'server_audit_daily' && job.settingKey === 'serverAudit'));
 });

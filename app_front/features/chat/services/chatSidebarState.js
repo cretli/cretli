@@ -15,7 +15,7 @@ import { parseTerminalInteraction, resolveTerminalState } from '../../../../lib/
 import { isDebugStatus } from './chatDebugLogs.js';
 import { appLogger } from '../../../core/logging/logger.js';
 import { isPendingHarnessSwitch } from './harnessModelCatalog.js';
-import { normalizeModelValue } from '../chatSettingsPrefs.js';
+import { getShowSendFieldEnabled, normalizeModelValue } from '../chatSettingsPrefs.js';
 import { getUiFreezeCounters } from '../../../lib/uiFreezeCounters.js';
 import { AGENT_STATE_IDLE_MS, TERMINAL_RECENT_OUTPUT_MS, applySidebarConnectionPolicy, chatExpectsLiveSocket, getChatAgentState, getSidebarChatStateMeta, notifySidebar, sidebarStatusStabilizer } from './chatSidebarHooks.js';
 import { syncArchivedChatSendUi } from './chatDeleteArchive.js';
@@ -48,14 +48,17 @@ export function setAgentState(chat, state) {
     clearTimeout(chat._agentStateIdleTimer);
     chat._agentStateIdleTimer = null;
   }
+  const changed = chat._agentState !== state;
   chat._agentState = state;
   if (state === 'idle') {
     chat._sdkRichView?.onHarnessIdle?.();
   }
   renderChatTerminalState(chat);
   scheduleChatListStateRefresh(chat?.id ? [chat.id] : []);
-  if (chat.id === chatRuntime.activeChatId) chatRuntime.chatModelSelectApi.refreshModelSelectLabels();
-  syncAgentWakeLock(chats.some((entry) => entry._agentState === 'active'));
+  // A streaming run re-asserts 'active' on every socket frame; the model labels
+  // count chats per state across the workspace, so recount only on a real change.
+  if (changed && chat.id === chatRuntime.activeChatId) chatRuntime.chatModelSelectApi.refreshModelSelectLabels();
+  if (changed) syncAgentWakeLock(chats.some((entry) => entry._agentState === 'active'));
 }
 
 export function scheduleAgentIdleTransition(chat) {
@@ -396,15 +399,17 @@ export function getTerminalStateMeta(chat, surface = 'bar') {
 
 export function renderChatTerminalState(chat, metaOverride = null) {
   const bar = chat?.sdkModeBarEl;
+  const meta = metaOverride || getTerminalStateMeta(chat);
+  chat?.pane?._composerStatus?.update(meta);
+  chat?.pane?._mobileActions?.setStatus(meta);
   if (!bar || chat.id !== chatRuntime.activeChatId) {
     scheduleChatListStateRefresh(chat?.id ? [chat.id] : []);
     return;
   }
-  const meta =
-    metaOverride ||
-    getTerminalStateMeta(chat);
   bar.statusLabel = meta.label;
   bar.statusTone = meta.tone;
+  // Keep a fallback when the composer is hidden or the pane has no send bar.
+  bar.showStatus = !chat?.pane?._composerStatus || !getShowSendFieldEnabled();
   // The active chat keeps a row in the list as well, so repaint that row (was: only
   // the bar). Without the full `*`, nothing else would refresh the active row here.
   scheduleChatListStateRefresh([chat.id]);

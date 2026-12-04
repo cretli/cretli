@@ -60,6 +60,13 @@ export function createClaudeSdkUnavailableError(cause?: unknown): Error & { code
 
 const CLAUDE_SDK_PACKAGE = '@anthropic-ai/claude-agent-sdk';
 let claudeExecutable: string | null | undefined;
+/**
+ * A failed resolution is retried after this delay instead of being cached for the process lifetime: with no
+ * cached path every `query()` falls back to the SDK's own lookup (`process.report.getReport()` plus
+ * `require.resolve` stats on the main thread), e.g. after the package was resolved mid-reinstall.
+ */
+const CLAUDE_EXECUTABLE_RETRY_MS = 60_000;
+let claudeExecutableMissAt = 0;
 
 /**
  * Native CLI binary of the SDK, resolved once per process with the SDK's own
@@ -68,8 +75,10 @@ let claudeExecutable: string | null | undefined;
  * with many open handles that report took seconds of event loop per session.
  */
 export function resolveClaudeCodeExecutable(): string | null {
-  if (claudeExecutable !== undefined) return claudeExecutable;
+  if (claudeExecutable) return claudeExecutable;
+  if (claudeExecutable === null && Date.now() - claudeExecutableMissAt < CLAUDE_EXECUTABLE_RETRY_MS) return null;
   claudeExecutable = null;
+  claudeExecutableMissAt = Date.now();
   const { platform, arch } = process;
   if (platform === 'android') return null;
   try {

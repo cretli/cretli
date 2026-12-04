@@ -1009,6 +1009,39 @@ runCase('defaultStartScoutJob keeps slot occupied and does NOT delete the chat w
   assert.equal(active.status, 'uncertain', 'scan is uncertain');
 });
 
+runCase('defaultStartScoutJob sends the full prompt but shows a one-line chat label', async () => {
+  const { cwd, dataDir } = freshWorkspace('short-display');
+  upsertWorkspaceWatcher(cwd, { mode: 'observe', policy: { scoutEnabled: true } }, { dataDir });
+  /** @type {Record<string, any>[]} */
+  const runs = [];
+  await runWorkspaceWatcherScout({
+    workspaceFolder: cwd,
+    dataDir,
+    deps: {
+      execGit: scopedGit,
+      resolveWorkspaceWatcherOrchestrator: async () => ({ ok: true, harness: 'test', model: 'test-model' }),
+      addChat: () => ({ id: 'short-display-chat' }),
+      startChatRun: async (input) => { runs.push(input); return { runId: 'r1' }; },
+    },
+  });
+  assert.equal(runs.length, 1);
+  assert.match(runs[0].prompt, /You are the Workspace Scout/);
+  assert.match(runs[0].displayText, /^Workspace Scout scan: /);
+  assert.doesNotMatch(runs[0].displayText, /\n|Submit token|submit_token/, 'label is one line without credentials');
+  assert.ok(runs[0].displayText.length < 200, 'label stays short');
+  const active = getWorkspaceWatcher(cwd, { dataDir }).activeScoutScans;
+  const scans = Array.isArray(active) ? active : [active];
+  assert.ok(scans.some((scan) => scan.runId === 'r1'), 'the executor run id is stored for reconciliation');
+});
+
+runCase('buildScoutDisplayText summarizes profile, scope size and scan id', () => {
+  const text = scout.buildScoutDisplayText(
+    { id: 'scout-general', name: 'General', revision: 4 },
+    { scanId: '446582a3-3569-469a', matchedFiles: ['a.js', 'b.js'], maxFindings: 10 },
+  );
+  assert.equal(text, 'Workspace Scout scan: General (scout-general@4) · 2 files in scope · max 10 findings · scan 446582a3');
+});
+
 runCase('runWorkspaceWatcherScout clears the active scan when the runner throws after setting it', async () => {
   const { cwd, dataDir } = freshWorkspace('outer-clear');
   upsertWorkspaceWatcher(cwd, { mode: 'observe', policy: { scoutEnabled: true } }, { dataDir });

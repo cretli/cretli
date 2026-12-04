@@ -1,3 +1,4 @@
+import './helpers/isolated-data-dir.js';
 /**
  * Per-session Browser mode: a built-in launch driver and an external CDP driver
  * live in one BrowserSessionManager at the same time. No real Chromium: both
@@ -194,7 +195,7 @@ test('explicit external: consent, configuration and connect failures never fall 
   const failing = createFixture({ connectFails: true });
   await assert.rejects(
     () => make(failing.manager, 'a', { browserMode: 'external' }),
-    (e) => e.code === 'browser-unavailable',
+    (e) => e.code === 'browser-unavailable' && /Retry with browserMode 'builtin'/.test(e.message),
   );
   assert.equal(failing.log.includes('builtin:launch'), false);
   assert.equal(failing.manager.externalSessionReserved, false);
@@ -257,11 +258,14 @@ test('default mode resolution and back-compat', () => {
   const none = resolveBrowserCdpConfig({}, {});
   assert.equal(none.defaultMode, 'builtin');
   assert.equal(none.explicitDefaultMode, '');
+  // An endpoint without a chosen mode tries it and falls back to builtin.
   const withUrl = resolveBrowserCdpConfig({}, { browserCdpUrl: 'http://127.0.0.1:9222' });
-  assert.equal(withUrl.defaultMode, 'external');
+  assert.equal(withUrl.defaultMode, 'auto');
   assert.equal(withUrl.explicitDefaultMode, '');
   const envUrl = resolveBrowserCdpConfig({ CRETLI_BROWSER_CDP_URL: 'http://127.0.0.1:9222' }, {});
-  assert.equal(envUrl.defaultMode, 'external');
+  assert.equal(envUrl.defaultMode, 'auto');
+  const explicitExternal = resolveBrowserCdpConfig({}, { browserCdpUrl: 'http://127.0.0.1:9222', browserDefaultMode: 'external' });
+  assert.equal(explicitExternal.defaultMode, 'external');
   const explicit = resolveBrowserCdpConfig({}, { browserCdpUrl: 'http://127.0.0.1:9222', browserDefaultMode: 'builtin' });
   assert.equal(explicit.defaultMode, 'builtin');
   const pinned = resolveBrowserCdpConfig({ CRETLI_BROWSER_DEFAULT_MODE: 'auto' }, { browserDefaultMode: 'builtin' });
@@ -269,10 +273,24 @@ test('default mode resolution and back-compat', () => {
   assert.equal(pinned.defaultModeLocked, true);
   assert.equal(resolveBrowserCdpConfig({}, { browserDefaultMode: 'bogus' }).defaultMode, 'builtin');
 
-  // The manager mirrors it: endpoint + no setting => external; none => builtin.
-  assert.equal(createFixture().manager.defaultMode, 'external');
+  // The manager mirrors it: endpoint + no setting => auto; none => builtin.
+  assert.equal(createFixture().manager.defaultMode, 'auto');
   assert.equal(createFixture({ noExternal: true }).manager.defaultMode, 'builtin');
   assert.equal(createFixture({ defaultMode: 'builtin' }).manager.defaultMode, 'builtin');
+});
+
+test('an unset default falls back to builtin when the endpoint is down; an explicit external does not', async () => {
+  const implicit = createFixture({ connectFails: true });
+  const session = await make(implicit.manager, 'a');
+  assert.equal(session.mode, 'builtin');
+  assert.equal(session.warning.code, 'external-fallback');
+
+  const explicit = createFixture({ connectFails: true, defaultMode: 'external' });
+  await assert.rejects(
+    () => make(explicit.manager, 'a'),
+    (e) => e.code === 'browser-unavailable' && /Retry with browserMode 'builtin'/.test(e.message),
+  );
+  assert.equal(explicit.log.includes('builtin:launch'), false);
 });
 
 test('default applies to creation and an unset browserMode', async () => {
@@ -435,4 +453,67 @@ test('REST: fallback warning is returned next to the session', async () => {
   } finally {
     await api.close();
   }
+});
+
+
+test('external discovery recovers after Chrome was offline at server startup', async () => {
+  const f = createFixture();
+  f.manager.setExternalDriver({ mode: 'external-cdp', available: false, reason: 'offline', driver: null });
+  let discoveries = 0;
+  f.manager.detectExternalRuntime = async () => {
+    discoveries += 1;
+    return { mode: 'external-cdp', available: true, driver: f.externalDriver };
+  };
+  const session = await make(f.manager, 'recovered', { browserMode: 'external' });
+  assert.equal(session.mode, 'external');
+  assert.equal(discoveries, 1);
+  assert.equal(f.manager.driverFor('builtin'), f.builtinDriver);
+});
+
+// These pin browserMode external: the implicit default (auto) would fall back.
+const EXTERNAL = { browserMode: 'external' };
+
+test('failed external discovery is shared, throttled and can retry later', async () => {
+  let now = 1000;
+  const f = createFixture({ manager: { now: () => now } });
+  f.manager.setExternalDriver({ mode: 'external-cdp', available: false, reason: 'offline' });
+  let release;
+  let discoveries = 0;
+  f.manager.detectExternalRuntime = async () => {
+    discoveries += 1;
+    await new Promise((resolve) => { release = resolve; });
+    return { mode: 'external-cdp', available: false, reason: 'still offline' };
+  };
+  const pending = Promise.allSettled([make(f.manager, 'a', EXTERNAL), make(f.manager, 'b', EXTERNAL)]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(discoveries, 1);
+  release();
+  const results = await pending;
+  assert.ok(results.every((r) => r.status === 'rejected' && r.reason.code === 'browser-unavailable'));
+  await assert.rejects(make(f.manager, 'c', EXTERNAL), { code: 'browser-unavailable' });
+  assert.equal(discoveries, 1);
+  now += 5000;
+  f.manager.detectExternalRuntime = async () => {
+    discoveries += 1;
+    return { mode: 'external-cdp', available: true, driver: f.externalDriver };
+  };
+  await make(f.manager, 'd', EXTERNAL);
+  assert.equal(discoveries, 2);
+});
+
+test('recovery respects consent and cannot overwrite an endpoint change', async () => {
+  const denied = createFixture({ consent: false });
+  denied.manager.setExternalDriver({ mode: 'external-cdp', available: false });
+  denied.manager.detectExternalRuntime = async () => { throw new Error('must not discover without consent'); };
+  await assert.rejects(make(denied.manager, 'a', EXTERNAL), { code: 'browser-unavailable' });
+  const f = createFixture();
+  f.manager.setExternalDriver({ mode: 'external-cdp', available: false });
+  let release;
+  f.manager.detectExternalRuntime = () => new Promise((resolve) => { release = resolve; });
+  const pending = make(f.manager, 'a', EXTERNAL);
+  await new Promise((resolve) => setImmediate(resolve));
+  f.manager.setExternalDriver(null);
+  release({ mode: 'external-cdp', available: true, driver: f.externalDriver });
+  await assert.rejects(pending, { code: 'browser-unavailable' });
+  assert.equal(f.manager.driverFor('external'), null);
 });

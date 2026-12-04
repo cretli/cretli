@@ -344,7 +344,8 @@ function badge(text, tone = 'muted') {
  * @returns {import('lit').TemplateResult}
  */
 function renderFlags(row, t) {
-  const out = [badge(t('billing.flagNoLocalPricing'), 'warn')];
+  // Always true (spend comes from balance changes), so it stays quiet.
+  const out = [badge(t('billing.flagNoLocalPricing'), 'muted')];
   if (row.flags.incompleteHistory) out.push(badge(t('billing.flagIncompleteHistory'), 'warn'));
   if (row.flags.staleBalance) out.push(badge(t('billing.flagStale'), 'warn'));
   if (row.flags.uncertainExpiry) out.push(badge(t('billing.flagUncertainExpiry'), 'warn'));
@@ -384,6 +385,8 @@ function renderScenarios(row, t, lang) {
  * @returns {import('lit').TemplateResult}
  */
 function renderBalanceRow(row, account, t, lang) {
+  // The currency code is already on the account header; repeat it only when
+  // the wallet holds several currencies.
   const stateTone = row.state === 'ok' ? 'ok' : row.state === 'inconsistent' || row.state === 'unavailable' ? 'error' : 'warn';
   const parts = [];
   if (row.granted != null) parts.push(`${t('billing.granted')}: ${formatMoney(row.granted, row.currency)}`);
@@ -402,8 +405,8 @@ function renderBalanceRow(row, account, t, lang) {
     : nothing;
   return html`<li class="billing-row" data-state=${row.state} data-currency=${row.currency}>
     <div class="billing-row-head">
-      <span class="billing-currency">${row.currency}</span>
-      <span class="billing-amount">${row.balance == null ? t('billing.balanceUnknown') : formatMoney(row.balance, row.currency)}</span>
+      ${account.rows.length > 1 ? html`<span class="billing-currency">${row.currency}</span>` : nothing}
+      <span class="billing-amount billing-balance">${row.balance == null ? t('billing.balanceUnknown') : formatMoney(row.balance, row.currency)}</span>
       ${badge(t(`billing.state_${row.state}`), stateTone)}
     </div>
     <div class="billing-meta">${t('billing.source', { source: row.source || t('billing.sourceUnknown') })} · ${reading}</div>
@@ -497,7 +500,7 @@ export function renderBillingView(model, options = /** @type {any} */ ({})) {
   const orphans = model.orphanLinks.length
     ? html`<p class="cr-hint">${t('billing.orphanLinks', { list: [...new Set(model.orphanLinks.map((l) => l.harness))].join(', ') })}</p>`
     : nothing;
-  return html`${notice}${dupNotice}${cards}${orphans}`;
+  return html`<h5 class="usage-group-title">${t('billing.accountsTitle')}<span class="usage-group-count">${model.accounts.length}</span></h5>${notice}${dupNotice}${cards}${orphans}`;
 }
 
 /**

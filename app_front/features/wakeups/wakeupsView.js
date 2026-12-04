@@ -207,14 +207,34 @@ export function renderJobsHtml(jobs, t, locale) {
 /**
  * @param {Array<{ kind: string, label?: string }>} kinds
  * @param {(key: string, vars?: object) => string} t
+ * @returns {Array<{ value: string, label: string }>} options for the kind cr-bar-select
+ */
+export function buildKindFilterOptions(kinds, t) {
+  const options = [{ value: '', label: t('wakeups.filterAll') }];
+  for (const kind of Array.isArray(kinds) ? kinds : []) {
+    options.push({ value: String(kind.kind || ''), label: String(kind.label || kind.kind || '') });
+  }
+  return options;
+}
+
+/**
+ * @param {(key: string, vars?: object) => string} t
+ * @returns {Array<{ value: string, label: string }>} options for the state cr-bar-select
+ */
+export function buildStateFilterOptions(t) {
+  return [{ value: '', label: t('wakeups.filterAll') }]
+    .concat(WAKEUP_STATES.map((state) => ({ value: state, label: t(`wakeups.state_${state}`) })));
+}
+
+/**
+ * @param {Array<{ kind: string, label?: string }>} kinds
+ * @param {(key: string, vars?: object) => string} t
  * @returns {string} `<option>` list for the kind filter (first option = all)
  */
 export function renderKindFilterOptions(kinds, t) {
-  const options = [`<option value="">${escapeHtml(t('wakeups.filterAll'))}</option>`];
-  for (const kind of Array.isArray(kinds) ? kinds : []) {
-    options.push(`<option value="${escapeHtml(kind.kind)}">${escapeHtml(kind.label || kind.kind)}</option>`);
-  }
-  return options.join('');
+  return buildKindFilterOptions(kinds, t)
+    .map((o) => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)}</option>`)
+    .join('');
 }
 
 /**
@@ -222,8 +242,8 @@ export function renderKindFilterOptions(kinds, t) {
  * @returns {string} `<option>` list for the state filter
  */
 export function renderStateFilterOptions(t) {
-  return [`<option value="">${escapeHtml(t('wakeups.filterAll'))}</option>`]
-    .concat(WAKEUP_STATES.map((state) => `<option value="${state}">${escapeHtml(t(`wakeups.state_${state}`))}</option>`))
+  return buildStateFilterOptions(t)
+    .map((o) => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)}</option>`)
     .join('');
 }
 

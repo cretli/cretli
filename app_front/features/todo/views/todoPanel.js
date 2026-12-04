@@ -1,3 +1,4 @@
+import { ensureTodoModeMenu } from './todoModeMenu.js';
 import * as api from '../../../core/api/index.js';
 import { getChatsList, getTerminalStateMetaPublic } from '../../chat/index.js';
 import '../../../components/ui/cr-todo-review-badge.js';
@@ -137,6 +138,13 @@ export function initTodoPanel(options = {}) {
   window.addEventListener('cretli:todo-changed', onTodoReviewChanged);
   let lastStatusPatchKey = '';
   subscribeSidebarChatRowStatusPatch(() => {
+    // The key below walks every chat's status; while the Todo list is not on
+    // screen (closed drawer, chat tab) skip it and repaint on the next visible patch.
+    // `[hidden]` ancestors (closed drawer, other sidebar tab) are read without a style recalc.
+    if (!S.listEl?.isConnected || S.listEl.closest('[hidden]')) {
+      lastStatusPatchKey = '';
+      return;
+    }
     // Selecting another chat fires this patch without changing any chat state:
     // repaint the icons only when the states behind them (or the rows) moved.
     const key = `${S.latestItems.length}|${getChatsList().map((chat) => `${chat.id}:${getTerminalStateMetaPublic(chat)?.tone || ''}`).join(',')}`;
@@ -153,6 +161,7 @@ export function initTodoPanel(options = {}) {
   ensureBatchSelectionUi(todoToolbar);
   ensureBatchBanner();
   ensureUsageUi();
+  ensureTodoModeMenu();
   initWatcherPanel({
     getTodoTitle: (id) => String(findItem(id)?.title || ''),
     openChat: openWatcherChat,

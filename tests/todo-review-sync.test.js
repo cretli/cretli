@@ -1559,3 +1559,87 @@ test('environment BLOCKED is not excused by an implementer self-review PASS', ()
   assert.equal(code.state, 'unknown');
   assert.equal(code.stateReason, 'review_blocked_infra');
 });
+
+// --- fc1d0bd1: a review stopped by the read-only guard ---
+
+const guardExhaustedRow = (overrides = {}) => reviewRow({
+  startedAt: t(3), finishedAt: t(4), status: 'failed', reportVerdict: 'unspecified',
+  report: 'Status check confirmed a clean tree; the next git check was blocked.',
+  error: '[review_guard_exhausted] Read-only review guard denied a tool call after 2 resumes (denied: shell: git --no-pager check-ignore -v .mcp.json).',
+  metrics: { tool_calls_n: 8 },
+  executor: { transport: 'codex', model: 'model-a::effort=low' },
+  ...overrides,
+});
+
+test('fc1d0bd1: review_guard_exhausted is non-deciding next to an independent PASS (verify not required)', () => {
+  const impl = materialRow({ queuedAt: t(1) });
+  const pass = reviewRow({ startedAt: t(5), finishedAt: t(6), executor: { transport: 'claude', model: 'model-b' } });
+  const code = subjectSnapshot([impl, guardExhaustedRow(), pass]);
+  assert.equal(code.state, 'passed');
+  assert.equal(code.stateReason, 'fresh_review');
+  // Both attempts stay listed for the UI.
+  assert.equal(code.reviewers.length, 2);
+});
+
+test('fc1d0bd1: review_guard_exhausted alone, or next to a self-review PASS, stays unknown/no_verdict', () => {
+  const impl = materialRow({ queuedAt: t(1) });
+  const alone = subjectSnapshot([impl, guardExhaustedRow()]);
+  assert.equal(alone.state, 'unknown');
+  assert.equal(alone.stateReason, 'no_verdict');
+  const selfReview = reviewRow({
+    startedAt: t(5), finishedAt: t(6),
+    executor: { transport: impl.executor.transport, model: impl.executor.model },
+  });
+  const code = subjectSnapshot([impl, guardExhaustedRow(), selfReview]);
+  assert.equal(code.state, 'unknown');
+  assert.equal(code.stateReason, 'no_verdict');
+});
+
+test('fc1d0bd1: review_guard_exhausted does not excuse a PASS whose owed verify is missing or failed', () => {
+  const impl = materialRow({ queuedAt: t(1) });
+  const missing = reviewRow({
+    startedAt: t(5), finishedAt: t(6), verifyRequired: true, verifyResult: null,
+    executor: { transport: 'claude', model: 'model-b' },
+  });
+  assert.equal(subjectSnapshot([impl, guardExhaustedRow(), missing]).state, 'unknown');
+  const failed = reviewRow({
+    startedAt: t(5), finishedAt: t(6), verifyRequired: true, verifyResult: { status: 'failed' },
+    executor: { transport: 'claude', model: 'model-b' },
+  });
+  assert.notEqual(subjectSnapshot([impl, guardExhaustedRow(), failed]).state, 'passed');
+});
+
+test('fc1d0bd1: a persisted FAIL on a guard-exhausted attempt still fails the round', () => {
+  const impl = materialRow({ queuedAt: t(1) });
+  const fail = guardExhaustedRow({ reportVerdict: 'FAIL', report: 'VERDICT: FAIL\nBroken.' });
+  const pass = reviewRow({ startedAt: t(5), finishedAt: t(6), executor: { transport: 'claude', model: 'model-b' } });
+  assert.equal(subjectSnapshot([impl, fail, pass]).state, 'failed');
+});
+
+// --- e15c4461: a review attempt that failed before it started ---
+
+test('e15c4461: history_read_unstable start failure is infra next to two PASS', () => {
+  const impl = materialRow({ queuedAt: t(1) });
+  const dead = reviewRow({
+    startedAt: '', runningAt: '', runId: '', finishedAt: t(2, 3), status: 'failed',
+    reportVerdict: 'unspecified', report: '', metrics: { tool_calls_n: null },
+    error: 'The chat kept changing while it was read; retry the read',
+    executor: { transport: 'claude', model: 'model-c' },
+  });
+  const a = reviewRow({ startedAt: t(3), finishedAt: t(4), executor: { transport: 'codex', model: 'model-b' } });
+  const b = reviewRow({ startedAt: t(5), finishedAt: t(6), executor: { transport: 'codex', model: 'model-b::effort=high' } });
+  assert.equal(isReviewRoundInfraAttempt(dead), true);
+  const code = subjectSnapshot([impl, dead, a, b]);
+  assert.equal(code.state, 'passed');
+});
+
+test('e15c4461: a never-started failed attempt with an error is infra; without an error it is not', () => {
+  const neverStarted = { status: 'failed', startedAt: '', runningAt: '', runId: '', report: '', reportVerdict: 'unspecified', error: 'Something broke before start' };
+  assert.equal(isReviewRoundInfraAttempt(neverStarted), true);
+  assert.equal(isReviewRoundInfraAttempt({ ...neverStarted, error: '' }), false);
+  assert.equal(isReviewRoundInfraAttempt({ ...neverStarted, startedAt: t(3) }), false);
+  assert.equal(isReviewRoundInfraAttempt({ ...neverStarted, reportVerdict: 'FAIL' }), false);
+  assert.equal(isReviewRoundInfraAttempt({ ...neverStarted, status: 'cancelled' }), false);
+  // A started attempt that hit the unstable history read is still infra.
+  assert.equal(isReviewRoundInfraAttempt({ ...neverStarted, startedAt: t(3), error: 'history_read_unstable' }), true);
+});

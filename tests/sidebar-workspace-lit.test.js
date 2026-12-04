@@ -230,3 +230,20 @@ test('workspace DOM drag reorders cr-sidebar-workspace hosts', { timeout: 180_00
     }
   });
 });
+
+test('workspace DOM fills a hint-only archive after its asynchronous load', { timeout: 180_000 }, async () => {
+  const executablePath = resolveChromiumExecutable();
+  await withSidebarWorkspaceDomServer(async (baseUrl) => {
+    const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+    try {
+      const page = await browser.newPage();
+      await page.goto(baseUrl, { waitUntil: 'load' });
+      const result = await page.evaluate(() => window.__runSidebarLazyArchiveHarness());
+      assert.equal(result.expanded, 'true');
+      assert.deepEqual(result.requestedScope, { file: '/acme', folder: '/acme' });
+      assert.equal(result.rows, 8);
+    } finally {
+      await browser.close();
+    }
+  });
+});

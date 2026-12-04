@@ -72,8 +72,8 @@
 }
 
 .external-mcp-badge[data-tone='warning'] {
-  color: var(--cr-warning);
-  border-color: var(--cr-warning);
+  color: var(--cr-warn);
+  border-color: var(--cr-warn);
 }
 
 .external-mcp-clients-head {
@@ -327,7 +327,7 @@
 }
 
 .mcp-status-details > .cr-hint[data-tone='warning'] {
-  color: var(--cr-warning);
+  color: var(--cr-warn);
 }
 
 .mcp-status-count {
@@ -373,8 +373,8 @@
 }
 
 .mcp-badge[data-tone='warning'] {
-  color: var(--cr-warning);
-  border-color: var(--cr-warning);
+  color: var(--cr-warn);
+  border-color: var(--cr-warn);
 }
 
 /* Recent tool calls to one server. */
@@ -413,4 +413,215 @@
   flex-basis: 100%;
   color: var(--cr-text-muted);
   overflow-wrap: anywhere;
+}
+
+/* Scope picker: mode radios, then the workspace checklist in "selected" mode. */
+.mcp-scope-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-2);
+}
+
+.mcp-scope-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cr-space-2) var(--cr-space-4);
+}
+
+.mcp-scope-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: var(--cr-space-1) var(--cr-space-3);
+  max-height: 12rem;
+  overflow: auto;
+  padding: var(--cr-space-2);
+  border: 1px solid var(--cr-border);
+  border-radius: var(--cr-radius-sm);
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+/* Effective availability (workspace x harness) and usage on the card. */
+.mcp-availability-details {
+  margin: var(--cr-space-1) 0;
+  font-size: var(--cr-font-size-sm);
+
+  summary {
+    cursor: pointer;
+    color: var(--cr-text-muted);
+  }
+
+  summary[data-tone='warning'] {
+    color: var(--cr-warn);
+  }
+}
+
+.mcp-availability-list {
+  margin: var(--cr-space-1) 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cr-space-1) var(--cr-space-2);
+    padding: var(--cr-space-1) 0;
+    border-top: 1px solid var(--cr-border);
+    font-size: var(--cr-font-size-xs);
+  }
+}
+
+.mcp-availability-workspace {
+  min-width: 10rem;
+  font-weight: 500;
+}
+
+.mcp-availability-chat-block {
+  margin-top: var(--cr-space-2);
+
+  .cr-row cr-bar-input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .cr-hint[data-tone='warning'] {
+    color: var(--cr-warn);
+  }
+}
+
+.mcp-badge[data-tone='success'] {
+  color: var(--cr-success);
+  border-color: var(--cr-success);
+}
+
+.mcp-usage-line {
+  margin: 0;
+}
+
+/* History panel: filter bar, per-tool counters, calls. */
+.mcp-history-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr));
+  gap: var(--cr-space-2);
+  margin: var(--cr-space-2) 0;
+}
+
+.mcp-history-filter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-1);
+  min-width: 0;
+}
+
+.mcp-history-tools {
+  margin: 0 0 var(--cr-space-2);
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cr-space-1) var(--cr-space-2);
+    font-size: var(--cr-font-size-xs);
+  }
+}
+
+.mcp-access-chat {
+  color: var(--cr-accent);
+  font-size: var(--cr-font-size-xs);
+}
+
+/* Logs panel: diagnosis, status header, controls and the scrolling tail. */
+.mcp-logs {
+  margin-top: var(--cr-space-2);
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.mcp-logs-diagnosis {
+  margin: 0 0 var(--cr-space-1);
+  font-size: var(--cr-font-size-sm);
+
+  &[data-tone='success'] {
+    color: var(--cr-success);
+  }
+
+  &[data-tone='warning'] {
+    color: var(--cr-warn);
+  }
+}
+
+.mcp-logs-state,
+.mcp-logs-error {
+  margin: 0 0 var(--cr-space-1);
+  overflow-wrap: anywhere;
+}
+
+.mcp-logs-error[data-tone='warning'] {
+  color: var(--cr-warn);
+}
+
+.mcp-logs-controls {
+  flex-wrap: wrap;
+  gap: var(--cr-space-2);
+  margin: var(--cr-space-2) 0;
+
+  cr-bar-input {
+    flex: 1 1 10rem;
+    min-width: 0;
+  }
+}
+
+.mcp-logs-lines {
+  max-height: 20rem;
+  overflow: auto;
+  padding: var(--cr-space-1) var(--cr-space-2);
+  border: 1px solid var(--cr-border);
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-bg);
+  font-family: var(--cr-font-mono, monospace);
+  font-size: var(--cr-font-size-xs);
+}
+
+.mcp-logs-line {
+  display: flex;
+  gap: var(--cr-space-2);
+  padding: 1px 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+
+  &[data-level='error'] .mcp-logs-level,
+  &[data-level='error'] .mcp-logs-message {
+    color: var(--cr-error);
+  }
+
+  &[data-level='warn'] .mcp-logs-level {
+    color: var(--cr-warn);
+  }
+
+  &[data-level='debug'] {
+    color: var(--cr-text-muted);
+  }
+}
+
+.mcp-logs-time,
+.mcp-logs-source {
+  flex: none;
+  color: var(--cr-text-muted);
+}
+
+.mcp-logs-level {
+  flex: none;
+  width: 3rem;
+  text-transform: uppercase;
+}
+
+.mcp-logs-message {
+  flex: 1 1 auto;
+  min-width: 0;
 }

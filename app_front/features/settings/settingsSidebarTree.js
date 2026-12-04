@@ -19,7 +19,7 @@ export function initSettingsSidebarTree() {
   sidebar.querySelector('.sidebar-body')?.after(container);
   const input = /** @type {import('../../components/ui/cr-bar-input.js').CrBarInput} */ (document.createElement('cr-bar-input'));
   input.id = 'sidebar-settings-search';
-  sidebar.querySelector('#sidebar-search')?.before(input);
+  sidebar.querySelector('.sidebar-head')?.after(input);
   const fullTree = buildSettingsTree(SETTINGS_CATEGORIES, SETTINGS_SUBCATEGORIES);
   // Provider pages are listed once and follow the harness open in the content
   // picker (or the last one chosen there).

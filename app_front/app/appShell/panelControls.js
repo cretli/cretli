@@ -2,6 +2,7 @@
 import { getActiveSendBar } from '../../features/chat/index.js';
 import { copyFromTerminal } from '../../features/terminal/services/panelCopy.js';
 import { t, getCurrentLang, setLang } from '../../i18n/index.js';
+import { getSettings, putLanguageSettings } from '../../core/api/index.js';
 import {
   getTasksTerminalState,
   getTerminalPanelState,
@@ -51,4 +52,36 @@ export function initLangSelect() {
   }
   select.value = getCurrentLang();
   select.addEventListener('change', () => void setLang(select.value));
+  initCommunicationLanguage();
+}
+
+/**
+ * Keeps the server informed about the interface language (agents and Watcher cards follow it in
+ * `auto` mode) and wires the "agent communication language" select. The last device that switches
+ * its interface language wins; a pinned communication language ignores it.
+ */
+function initCommunicationLanguage() {
+  const select = /** @type {any} */ (document.getElementById('communication-lang-select'));
+  const render = () => {
+    if (!select) return;
+    const current = select.value;
+    select.options = [
+      { value: 'auto', label: t('settings.communicationLanguageAuto') },
+      { value: 'en', label: 'English' },
+      { value: 'pl', label: 'Polski' },
+    ];
+    if (current) select.value = current;
+  };
+  render();
+  const report = (payload) => putLanguageSettings(payload).catch(() => null);
+  void getSettings().then((settings) => {
+    const state = settings?.communicationLanguage;
+    if (select) select.value = state?.communicationLanguage || 'auto';
+    if (state && state.uiLanguage !== getCurrentLang()) void report({ uiLanguage: getCurrentLang() });
+  }).catch(() => {});
+  window.addEventListener('cr-lang-changed', (event) => {
+    render();
+    void report({ uiLanguage: /** @type {CustomEvent} */ (event).detail?.lang || getCurrentLang() });
+  });
+  select?.addEventListener('change', () => void report({ communicationLanguage: select.value }));
 }

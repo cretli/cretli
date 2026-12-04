@@ -2,6 +2,7 @@
  * Real DOM harness for `<cr-sidebar-workspace>` (Lit children, archive, drag, escaping).
  */
 import '../../app_front/features/sidebar/cr-sidebar-workspace.js';
+import { createSidebarView } from '../../app_front/features/sidebar/sidebarView.js';
 import '../../app_front/features/sidebar/cr-sidebar-subchat-group.ts';
 import '../../app_front/features/sidebar/cr-sidebar-archive-group.js';
 import {
@@ -1204,4 +1205,41 @@ window.__runSidebarSubchatGroupParityHarness = async (payload) => {
     return JSON.stringify([el.tagName.toLowerCase(), attrs, ownText]);
   });
   return { lit: canon(host), legacy: canon(legacy) };
+};
+
+window.__runSidebarLazyArchiveHarness = async () => {
+  localStorage.clear();
+  document.body.innerHTML = '<aside id="app-sidebar"><div class="sidebar-body"></div></aside>';
+  const chats = [{ id: 'live', title: 'Live', workspaceFile: '/acme' }];
+  let completeLoad;
+  let requestedScope;
+  const loaded = new Promise((resolve) => { completeLoad = resolve; });
+  const view = createSidebarView({
+    getWorkspaces: () => [{ name: 'Acme', workspaceFile: '/acme' }],
+    getChats: () => chats,
+    getArchivedCounts: () => ({ '\n/acme': 8 }),
+    getActiveWorkspaceFile: () => '/acme',
+    getActiveWorkspaceFolder: () => '/acme',
+    getPreferredWorkspaceFolder: () => '/acme',
+    getActiveChatId: () => 'live',
+    chatFavorites: { isFavorite: () => false },
+    resolveChatState: () => 'idle',
+    getTerminalStateMeta: () => ({ tone: 'idle', label: 'Idle' }),
+    escapeHtml: (value) => String(value ?? ''),
+    selectChat: () => {},
+    switchWorkspace: async () => true,
+    requestLoadArchivedChats: (file, folder) => { requestedScope = { file, folder }; return loaded; },
+  });
+  view.render();
+  await waitForLitPaint();
+  document.querySelector('.sidebar-archive-header').click();
+  await waitForLitPaint();
+  const expanded = document.querySelector('.sidebar-archive-header').getAttribute('aria-expanded');
+  for (let i = 0; i < 8; i++) chats.push({
+    id: `lazy-${i}`, title: `Archived ${i}`, workspaceFolder: '/acme', archivedAt: '2026-01-01',
+  });
+  completeLoad();
+  view.render();
+  await waitForLitPaint();
+  return { expanded, requestedScope, rows: document.querySelectorAll('.sidebar-archive-list .sidebar-chat-item').length };
 };

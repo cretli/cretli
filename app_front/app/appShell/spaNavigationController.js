@@ -1,6 +1,8 @@
 /** Builds the SPA navigation controller (history, route restore, panel apply) for the shell. */
 import { appLogger } from '../../core/logging/logger.js';
 import { t } from '../../i18n/index.js';
+import { selectNativeSubagentParent } from '../../features/chat/services/chatSelection.js';
+import { syncNativeSubagentPanels, syncNativeSubagentLocation } from '../../features/native-subagents/nativeSubagentNavigation.js';
 import { selectChat } from '../../features/chat/index.js';
 import { openTodo } from '../../features/todo/index.js';
 import { getTerminalSession } from '../../core/api/index.js';
@@ -58,7 +60,11 @@ export function createSpaNavigationController({
         appLogger.log('route-restore', t(messageKey));
         showNavigationResourceNotice(messageKey, detail);
       },
-      restoreChat: (chatId) => selectChat(chatId),
+      restoreChat: async (chatId, subagentId) => {
+        if (subagentId) await selectNativeSubagentParent(chatId);
+        else selectChat(chatId);
+        syncNativeSubagentLocation();
+      },
       restoreTodo: (todoId) => openTodo(todoId),
       restoreFilesPath: async (path) => (await loadAnyPanel('files')).openFilesRoutePath(path),
       listTerminalSessionIds: async () => {
@@ -90,7 +96,7 @@ export function createSpaNavigationController({
         if (mode === 'push') window.history.pushState(state, '', url);
         else if (mode === 'replace') window.history.replaceState(state, '', url);
       },
-      applyRouteContext: () => applyRouteContext(),
+      applyRouteContext: () => { syncNativeSubagentPanels('', ''); return applyRouteContext(); },
       ensurePanelReady,
       showPanel,
       applySettingsTab,

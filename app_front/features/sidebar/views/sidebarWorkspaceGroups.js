@@ -1,12 +1,16 @@
 /** Archive group and workspace group payload registration for a render pass. */
 
-import { t } from '../../../i18n/index.js';
+import { getCurrentLang, t } from '../../../i18n/index.js';
+import { readSidebarFavoritesFirstFlag, readSidebarSortMode } from '../sidebarListSort.js';
+import { createSortTimeReader, formatDateSeparatorLabel, planDateSeparators, sortModeHasDateSeparators } from '../sidebarDateSeparators.js';
 import { flattenChatsTree, isChatArchived } from '../../../../lib/chat-tree.js';
 import { capSidebarVisibleTreeChats, SIDEBAR_VISIBLE_CHAT_LIMIT, shouldSerializeWorkspaceChatList } from '../sidebarVisibleChats.js';
 import { formatSubchatParentBadge, getAncestorContinuationLevels } from '../sidebarSubchatGroups.js';
 import { getWorkspaceAutopilotBadge } from '../workspaceAutopilotBadge.js';
-import { normalizePath } from '../state/sidebarPersistence.js';
+import { normalizePath, readViewMode } from '../state/sidebarPersistence.js';
 import { measureFreezeSpan } from '../../../lib/uiFreezeCounters.js';
+import { readSidebarHideArchiveFlag, shouldShowArchiveSection } from '../sidebarOnlyActiveFilter.js';
+import { readSidebarHideSubagentsFlag } from '../sidebarHideSubagents.js';
 import { registerSidebarArchiveGroup, resolveArchiveSectionOpen } from '../sidebarArchiveGroupPass.js';
 import { registerArchiveChatRowSlice } from '../sidebarArchiveChatRows.js';
 import { archiveWindowChatIds, computeSidebarArchiveMountedRowLimit, selectArchiveVisibleWindow, SIDEBAR_ARCHIVE_TEST_VIEWPORT_HEIGHT_PX } from '../sidebarArchiveVirtualizer.js';
@@ -18,7 +22,7 @@ import { sidebarArchiveRepeatKey, sidebarChatRepeatKey, sidebarEmptyRepeatKey, s
  * @param {Record<string, any>} ctx shared sidebar closure: deps, state and sibling modules
  */
 export function createSidebarWorkspaceGroups(ctx) {
-  const { getPreferredWorkspaceFolder, escapeHtml, state, showAllChatsBySidebarKey } = ctx;
+  const { getPreferredWorkspaceFolder, escapeHtml, state, showAllChatsBySidebarKey, chatFavorites } = ctx;
   const isWorkspaceCollapsed = (...args) => ctx.isWorkspaceCollapsed(...args);
   const isArchiveSectionOpen = (...args) => ctx.isArchiveSectionOpen(...args);
   const archiveCollapsedForChatId = (...args) => ctx.archiveCollapsedForChatId(...args);
@@ -51,6 +55,7 @@ export function createSidebarWorkspaceGroups(ctx) {
   function registerArchiveGroupEntry(sidebarKey, archivedChats, activeChatId, searching, hintCount = 0) {
     const count = archivedChats.length || Number(hintCount) || 0;
     if (!count) return false;
+    if (!shouldShowArchiveSection({ hidden: readSidebarHideArchiveFlag(), searching, archivedChats, activeChatId })) return false;
     const openSection = resolveArchiveSectionOpen({
       searching,
       userOpen: isArchiveSectionOpen(sidebarKey),
@@ -88,6 +93,24 @@ export function createSidebarWorkspaceGroups(ctx) {
       deps: sidebarChatRowDeps(),
     });
     return true;
+  }
+
+  /**
+   * Day separators for a chronologically sorted list (see sidebarDateSeparators.js).
+   *
+   * @param {any} workspace
+   * @param {any[]} items capped list items
+   * @param {any[]} live every live chat of the workspace
+   * @returns {Map<number, string>}
+   */
+  function planWorkspaceDateSeparators(workspace, items, live) {
+    const mode = readSidebarSortMode(workspace.isAllChats === true ? 'all' : readViewMode());
+    if (!sortModeHasDateSeparators(mode)) return new Map();
+    const favoritesFirst = readSidebarFavoritesFirstFlag();
+    return planDateSeparators(items, {
+      readTime: createSortTimeReader(mode, live),
+      isFavoriteFirst: (chat) => favoritesFirst && Boolean(chatFavorites?.isFavorite?.(chat.id)),
+    });
   }
 
   function registerWorkspaceGroupEntry(workspace, activeWorkspaceFile, activeWorkspaceFolder, activeChatId, chats, renderedIds) {
@@ -135,8 +158,25 @@ export function createSidebarWorkspaceGroups(ctx) {
     const continuationLevelsFor = (item) => getAncestorContinuationLevels(item, tree);
     /** @type {import('../sidebarWorkspaceModel.js').SidebarListEntry[]} */
     const listEntries = [];
+    const hideSubagents = readSidebarHideSubagentsFlag();
+    const dateSeparators = serializeList && count
+      ? planWorkspaceDateSeparators(workspace, capped.items, live)
+      : new Map();
+    /** @type {Map<string, number>} */
+    const separatorSeen = new Map();
     if (serializeList && count) {
-      for (const item of /** @type {any[]} */ (capped.items)) {
+      for (const [index, item] of /** @type {any[]} */ (capped.items).entries()) {
+        if (dateSeparators.has(index)) {
+          const bucket = dateSeparators.get(index) || '';
+          // A manual drag order can repeat a day; keep repeat keys unique.
+          const seen = separatorSeen.get(bucket) || 0;
+          separatorSeen.set(bucket, seen + 1);
+          listEntries.push({
+            kind: 'date-separator',
+            key: 'date:' + sidebarKey + ':' + (bucket || 'none') + (seen ? ':' + seen : ''),
+            label: formatDateSeparatorLabel(bucket, { lang: getCurrentLang(), t }),
+          });
+        }
         if (item?.isGroup) {
           registerSubchatGroupEntry(
             item,
@@ -165,6 +205,10 @@ export function createSidebarWorkspaceGroups(ctx) {
           key: sidebarChatRepeatKey(item.chat.id),
           chatId: item.chat.id,
         });
+        if (!hideSubagents && !isChatArchived(item.chat)) {
+          listEntries.push({ kind: 'native-subagents', key: `native:${item.chat.id}`, parentId: item.chat.id, level: item.level || 0,
+            hasSubchats: tree.some((child) => child.parentId === item.chat.id) });
+        }
       }
       if (capped.hidden > 0) {
         listEntries.push({
@@ -174,7 +218,10 @@ export function createSidebarWorkspaceGroups(ctx) {
           hiddenCount: capped.hidden,
         });
       }
-    } else if (serializeList && !count && !(archived.length || archivedCountForWorkspace(workspace))) {
+    } else if (serializeList && !count && !(
+      (archived.length || archivedCountForWorkspace(workspace))
+      && shouldShowArchiveSection({ hidden: readSidebarHideArchiveFlag(), searching, archivedChats: archived, activeChatId })
+    )) {
       listEntries.push({
         kind: 'empty',
         key: sidebarEmptyRepeatKey(sidebarKey),
@@ -211,5 +258,5 @@ export function createSidebarWorkspaceGroups(ctx) {
     return !!sidebarKey;
   }
 
-  return { resolveArchiveVirtualWindowForPass, registerArchiveGroupEntry, registerWorkspaceGroupEntry };
+  return { resolveArchiveVirtualWindowForPass, registerArchiveGroupEntry, registerWorkspaceGroupEntry, planWorkspaceDateSeparators };
 }

@@ -4,6 +4,9 @@
  * form, so a live update can never drop unsaved edits.
  */
 
+import { html } from 'lit';
+import '../../../../components/ui/cr-segmented-control.js';
+import { watcherFragment } from '../safeHtml.js';
 import { getTodoTitle } from '../api.js';
 import { escapeHtml } from '../format.js';
 import { t } from '../../../../i18n/index.js';
@@ -12,7 +15,7 @@ import { renderScoutInboxHtml } from '../../../watcher/scoutFindingsInboxView.js
 import { renderScoutHistoryHtml } from '../../../watcher/scoutHistoryView.js';
 import { renderScoutEditorHtml, renderScoutPreviewHtml, renderScoutRestoreHtml, renderScoutTemplatesHtml } from '../../../watcher/scoutProfileEditorView.js';
 import { renderScoutProfilesHtml } from '../../../watcher/scoutProfilesView.js';
-import { renderWatcherTimelineHtml } from '../../../watcher/watcherTimeline.js';
+import { renderWatcherTimelineParts, WATCHER_TIMELINE_RANGES } from '../../../watcher/watcherTimeline.js';
 import { bindRuntimeToggle, tickWatcherTimes } from '../runtime.js';
 import { bindScoutEditor } from '../scoutEditor.js';
 import { ws } from '../store.js';
@@ -61,22 +64,27 @@ export const CrWatcherDashboard = defineWatcherRegion(
     const dash = ws.dash;
     void ws.todoTitles;
     const now = Date.now();
-    return ''
-      + '<h3 class="watcher-dashboard-title">' + escapeHtml(t('settings.watcherDashboardTitle')) + '</h3>'
-      + '<p class="cr-hint">' + escapeHtml(t('settings.watcherDashboardHint')) + '</p>'
-      + renderWatcherAlertsHtml(view, { now })
-      + renderWatcherLiveHtml(view, { stats, getTodoTitle, now })
-      + renderWatcherTimelineHtml(stats, view, {
-        now,
-        rangeKey: dash.range,
-        selectedId: dash.selectedCycleId,
-        getTodoTitle,
-      })
-      + renderWatcherStatsHtml(stats)
-      + renderWatcherDecisionsHtml(view.watcher?.decisions || [], {
-        kinds: stats.decisionKinds,
-        filterKind: dash.decisionsFilter,
-      });
+    const timeline = renderWatcherTimelineParts(stats, view, {
+      now, rangeKey: dash.range, selectedId: dash.selectedCycleId, getTodoTitle,
+    });
+    // Keep the control mounted while live chart fragments refresh, preserving focus and animation.
+    return html`
+      <h3 class="watcher-dashboard-title">${t('settings.watcherDashboardTitle')}</h3>
+      <p class="cr-hint">${t('settings.watcherDashboardHint')}</p>
+      ${watcherFragment(renderWatcherAlertsHtml(view, { now }) + renderWatcherLiveHtml(view, { stats, getTodoTitle, now }))}
+      <div class="cr-card watcher-dash-section watcher-dash-timeline">
+        <h4>${t('settings.watcherDashTimeline')}</h4>
+        <div class="watcher-tl-toolbar">
+          <cr-segmented-control data-watcher-ranges .value=${timeline.rangeKey} aria-label=${t('settings.watcherDashRange')}>
+            ${WATCHER_TIMELINE_RANGES.map(({ key }) => html`<button type="button" value=${key} data-watcher-range=${key}>${t(`settings.watcherDashRange_${key}`)}</button>`)}
+          </cr-segmented-control>
+          ${watcherFragment(timeline.notes)}
+        </div>
+        ${watcherFragment(timeline.body)}
+      </div>
+      ${watcherFragment(renderWatcherStatsHtml(stats) + renderWatcherDecisionsHtml(view.watcher?.decisions || [], {
+        kinds: stats.decisionKinds, filterKind: dash.decisionsFilter,
+      }))}`;
   },
   { afterRender: tickAfterRender },
 );

@@ -11,7 +11,7 @@ import { escapeHtml } from '../../chatHtmlUtils.js';
 import { resolveViewOrderKey } from '../../chatHistoryViewOrder.js';
 import { extractUserPlain, pathsFromToolArgs, stringifySnippet } from './sdkEventNormalize.js';
 import { appendInlineImageThumbs, collectLocalImageRefs } from './inlineImages.js';
-import { settleDeliveredSdkSteer } from '../../services/sdkPendingSteer.js';
+import { settleDeliveredSdkSteer, settleRemoteDeliveredSdkSteer } from '../../services/sdkPendingSteer.js';
 
 /**
  * SDK event dispatch (applySdkEventCore).
@@ -125,6 +125,15 @@ export function installSdkEventApply(rv) {
         return;
       }
       if (pendingEcho && userEchoKey === pendingEcho && !inherited.wrapped) {
+        rv.scrollToBottom();
+        return;
+      }
+      // Steered from another device: this view still shows the prompt as queued.
+      if (
+        !inherited.wrapped
+        && !rv.suppressHistoryPersist
+        && settleRemoteDeliveredSdkSteer(chat, userEchoKey)
+      ) {
         rv.scrollToBottom();
         return;
       }

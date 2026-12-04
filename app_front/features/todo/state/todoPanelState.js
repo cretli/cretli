@@ -35,6 +35,8 @@ export const S = /** @type {Record<string, any>} */ ({
   editorDialog: null,
   /** @type {HTMLElement | null} */
   editorCard: null,
+  /** Image attachment strip under the editor card (`cr-todo-attachments`). @type {any} */
+  editorAttachments: null,
   /** @type {string} */
   editorTodoId: '',
   /** Todo id whose tab selection the open dialog is remembering. */
@@ -91,6 +93,12 @@ export const S = /** @type {Record<string, any>} */ ({
   statusFilterTrigger: null,
   /** @type {{ api: ReturnType<typeof import('../../../lib/dropdown.js').initDropdown>, panel: HTMLElement, list: HTMLElement } | null} */
   statusFilterMenu: null,
+  /** Combined filter / sort / actions menu of the sidebar mode bar. */
+  /** @type {import('../../../components/ui/cr-dropdown-menu.js').CrDropdownMenu | null} */
+  todoModeMenu: null,
+  /** Repaints the mode-bar filter icon after a filter, sort or selection change. */
+  /** @type {(() => void) | null} */
+  onTodoViewOptionsChanged: null,
   /** @type {ReturnType<typeof setTimeout> | 0} */
   editorSaveStateTimer: 0,
   /** Workspace-wide usage statistics dialog (aggregate view of the TODO panel). */

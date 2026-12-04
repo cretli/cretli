@@ -20,8 +20,8 @@ afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
 
 describe('schema 0009', () => {
   it('is the ninth core migration and pins the migration count', () => {
-    assert.equal(CORE_MIGRATIONS.length, 10);
-    assert.deepEqual(CORE_MIGRATIONS.slice(7, 10).map((m) => [m.version, m.name]), [[8, 'decisions'], [9, 'chats'], [10, 'initiatives']]);
+    assert.equal(CORE_MIGRATIONS.length, 11);
+    assert.deepEqual(CORE_MIGRATIONS.slice(7, 11).map((m) => [m.version, m.name]), [[8, 'decisions'], [9, 'chats'], [10, 'initiatives'], [11, 'todo-rows']]);
   });
 
   it('upgrades a v8 store in place and creates a fresh v9 store', () => {
@@ -44,7 +44,7 @@ describe('schema 0009', () => {
 
   it('refuses a newer schema and an older binary after migration', () => {
     const db = openChatsDb();
-    db.prepare('INSERT INTO schema_version (version, name, applied_at) VALUES (11, ?, 0)').run('future');
+    db.prepare('INSERT INTO schema_version (version, name, applied_at) VALUES (?, ?, 0)').run(CORE_MIGRATIONS.length + 1, 'future');
     assert.throws(() => inspectSchemaVersions(db), (err) => err.code === 'conflict');
     const file = path.join(dir, 'v9.sqlite');
     const store = new DatabaseSync(file);

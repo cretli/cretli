@@ -28,7 +28,7 @@ export const DELEGATION_SUBTAB_FIELDS = Object.freeze({
     { field: 'cancelling_timeout_ms', kind: 'int', min: 1 },
     { field: 'global_limit', kind: 'int', min: 0 },
     { field: 'queue_max', kind: 'int', min: 0 },
-    { field: 'parallel_implement_fanout', kind: 'fanout' },
+    { field: 'parallel_implement_fanout', kind: 'fanout', options: ['1', '2', '3', '4', '5'] },
     { field: 'auto_verify_handoff', kind: 'bool' },
   ],
   review: [
@@ -463,7 +463,7 @@ function renderField(spec, data) {
   if (spec.kind === 'bool') {
     control = `<cr-checkbox id="${id}" data-delegation-field="${field}"${value ? ' checked' : ''}${dis}>${esc(t(`settings.delegationField_${field}`))}</cr-checkbox>`;
   } else if (spec.kind === 'fanout' || spec.kind === 'enum') {
-    const options = spec.kind === 'fanout' ? ['1', '2'] : spec.options;
+    const options = spec.kind === 'fanout' ? (spec.options || ['1', '2']) : spec.options;
     const label = (opt) => (spec.kind === 'enum' ? t(`settings.delegationEnum_${field}_${opt}`) : opt);
     control = `<cr-bar-select id="${id}" data-delegation-field="${field}" data-options="${esc(JSON.stringify(options.map((opt) => ({ value: opt, label: label(opt) }))))}" value="${esc(value)}"${dis}></cr-bar-select>`;
   } else if (spec.kind === 'pair') {

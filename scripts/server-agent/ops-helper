@@ -1,0 +1,243 @@
+#!/bin/sh
+# Cretli operations broker (root, reached only through the cretli-ops sudoers
+# rule). It validates every argument itself, never trusts the cretli-ops
+# wrapper and reads no environment. Lifecycle of one operation:
+#
+#   1. take flock on the registry, only then read it;
+#   2. retention (90 days) and reconciliation of orphaned "running" records;
+#   3. a known id returns its stored state (waiting while it is running);
+#   4. another running record -> busy (exit 3);
+#   5. a new id writes "running" and starts the transient unit while still
+#      holding the lock, then releases it and polls for the final state that
+#      ops-exec writes inside the unit.
+#
+# Exit codes: 0 a record is returned (its "state" says how it ended), 1 internal
+# error / not installed / not root, 2 bad request, 3 busy.
+# BEGIN BIN
+BIN_AWK=/usr/bin/awk
+BIN_CHMOD=/usr/bin/chmod
+BIN_DATE=/usr/bin/date
+BIN_FLOCK=/usr/bin/flock
+BIN_HEAD=/usr/bin/head
+BIN_ID=/usr/bin/id
+BIN_LOGGER=/usr/bin/logger
+BIN_MKDIR=/usr/bin/mkdir
+BIN_MKTEMP=/usr/bin/mktemp
+BIN_MV=/usr/bin/mv
+BIN_RM=/usr/bin/rm
+BIN_SLEEP=/usr/bin/sleep
+BIN_SYSTEMCTL=/usr/bin/systemctl
+BIN_SYSTEMD_RUN=/usr/bin/systemd-run
+EXEC_PATH=/usr/local/lib/cretli-agent/ops-exec
+OPS_DIR=/var/lib/cretli-agent/ops
+RESTART_UNITS=/etc/cretli-agent/restart-units
+APT_OPS_CONF=/etc/cretli-agent/apt-ops.conf
+SYSROOT=
+# END BIN
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+LC_ALL=C
+export PATH LC_ALL
+IFS=$(printf ' \t\nx')
+IFS=${IFS%x}
+ifs_default=$IFS
+set -f
+umask 077
+# The operation must survive the SSH session: ignore hangups and broken pipes.
+trap '' HUP PIPE
+
+# Globals are initialised here so nothing can leak in from the environment.
+verb='' op='' instance='' arg='' root='' record='' busy_id='' lock_held=0
+r_id='' r_inst='' r_verb='' r_arg='' r_state='' r_reason='' r_started='' r_finished='' r_result=''
+
+bad() { printf '%s\n' '{"error":"bad-request"}'; exit 2; }
+
+# --- Argument validation: shell builtins only, before any program runs. ---
+[ "$#" -eq 4 ] || bad
+verb=$1 op=$2 instance=$3 arg=$4
+case "$verb" in security-upgrade|restart) ;; *) bad;; esac
+case "$op" in ????????-????-4???-[89abAB]???-????????????) ;; *) bad;; esac
+case "$op" in *[!0-9a-fA-F-]*|*-*-*-*-*-*) bad;; esac
+case "$instance" in ''|-*|*[!A-Za-z0-9._-]*) bad;; esac
+[ "${#instance}" -le 64 ] || bad
+if [ "$verb" = restart ]; then
+  case "$arg" in ''|-*|*[!A-Za-z0-9@._-]*) bad;; esac
+  case "$arg" in *.service) ;; *) bad;; esac
+  [ "${#arg}" -le 128 ] || bad
+  [ -f "$SYSROOT$RESTART_UNITS" ] || bad
+  allowed=0
+  while IFS= read -r line || [ -n "$line" ]; do [ "$line" = "$arg" ] && allowed=1; done < "$SYSROOT$RESTART_UNITS"
+  [ "$allowed" = 1 ] || bad
+else
+  [ -z "$arg" ] || bad
+fi
+
+log_state() {
+  "$BIN_LOGGER" -t cretli-ops "op=$op instance=$instance verb=$verb arg=$arg state=$1" 2>/dev/null || :
+}
+
+# Print a short JSON answer, log it and exit.
+answer() {
+  log_state "$2"
+  printf '%s\n' "$1"
+  exit "$3"
+}
+
+[ "$("$BIN_ID" -u 2>/dev/null)" = 0 ] || answer '{"state":"failed","reason":"denied"}' denied 1
+if [ "$verb" = security-upgrade ] && [ ! -f "$SYSROOT$APT_OPS_CONF" ]; then
+  answer '{"state":"failed","reason":"not-installed"}' not-installed 1
+fi
+
+root=$SYSROOT$OPS_DIR
+record=$root/$op.json
+"$BIN_MKDIR" -p "$root" && "$BIN_CHMOD" 0700 "$root" || answer '{"state":"failed","reason":"registry"}' registry 1
+
+lock() { "$BIN_FLOCK" -x 9 || answer '{"state":"failed","reason":"lock"}' lock 1; lock_held=1; }
+unlock() { "$BIN_FLOCK" -u 9; lock_held=0; }
+
+# Parse one record into r_*. The registry format is a JSON object with one
+# "key":value pair per line, written only by this helper and ops-exec.
+# A record that does not parse leaves r_state empty.
+REC_AWK='{
+  l = $0; sub(/^\{/, "", l)
+  if (substr(l, 1, 1) != "\"") next
+  k = substr(l, 2); k = substr(k, 1, index(k, "\"") - 1)
+  if (k == "" || substr(l, length(k) + 3, 1) != ":") next
+  v = substr(l, length(k) + 4); sub(/,$/, "", v)
+  if (k == "result") { sub(/\}$/, "", v); f[k] = v; next }
+  if (v !~ /^"[^"|]*"$/) next
+  f[k] = substr(v, 2, length(v) - 2)
+}
+END { printf "%s|%s|%s|%s|%s|%s|%s|%s|%s\n", f["operationId"], f["instanceId"], f["verb"], f["arg"], f["state"], f["reason"], f["startedAt"], f["finishedAt"], f["result"] }'
+
+parse_record() {
+  pr_line=$("$BIN_AWK" "$REC_AWK" "$1" 2>/dev/null) || pr_line=''
+  IFS='|'
+  # shellcheck disable=SC2086 # deliberate split on "|" with globbing disabled
+  set -- $pr_line
+  IFS=$ifs_default
+  r_id=${1-} r_inst=${2-} r_verb=${3-} r_arg=${4-} r_state=${5-} r_reason=${6-} r_started=${7-} r_finished=${8-} r_result=${9-}
+  case "$r_state" in running|done|failed|timeout) ;; *) r_state='';; esac
+  case "$r_id" in ????????-????-4???-[89abAB]???-????????????) ;; *) r_state='';; esac
+  case "$r_result" in *[!][A-Za-z0-9{}\":,._@+~=-]*) r_result=null;; '') r_result=null;; esac
+}
+
+# Atomically replace a record with the r_* values (temp file in the same
+# directory, then rename).
+write_record() {
+  wr_tmp=$("$BIN_MKTEMP" "$root/.record.XXXXXXXX") || return 1
+  if printf '{"operationId":"%s",\n"instanceId":"%s",\n"verb":"%s",\n"arg":"%s",\n"state":"%s",\n"reason":"%s",\n"startedAt":"%s",\n"finishedAt":"%s",\n"result":%s}\n' \
+      "$r_id" "$r_inst" "$r_verb" "$r_arg" "$r_state" "$r_reason" "$r_started" "$r_finished" "$r_result" > "$wr_tmp" \
+    && "$BIN_CHMOD" 0600 "$wr_tmp" && "$BIN_MV" -f -- "$wr_tmp" "$1"; then
+    return 0
+  fi
+  "$BIN_RM" -f -- "$wr_tmp"
+  return 1
+}
+
+now_iso() { "$BIN_DATE" -u +%Y-%m-%dT%H:%M:%SZ; }
+iso_ago() {
+  ia_now=$("$BIN_DATE" -u +%s) || return 1
+  case "$ia_now" in ''|*[!0-9]*) return 1;; esac
+  "$BIN_DATE" -u -d "@$((ia_now - $1))" +%Y-%m-%dT%H:%M:%SZ
+}
+
+# ActiveState values that mean the unit still exists and runs or stops.
+unit_live() {
+  ul_state=$("$BIN_SYSTEMCTL" show -p ActiveState --value "cretli-op-$1.service" </dev/null 2>/dev/null) || ul_state=''
+  case "$ul_state" in active|activating|deactivating|reloading) return 0;; esac
+  return 1
+}
+
+# Print the record and exit 0 (logging its state).
+return_record() {
+  parse_record "$record"
+  log_state "${r_state:-unknown}"
+  "$BIN_HEAD" -c 65536 -- "$record"
+  exit 0
+}
+
+# Poll the registry (without the lock: records are replaced atomically) until
+# the operation leaves "running", for at most 16 minutes.
+wait_final() {
+  [ "$lock_held" = 0 ] || unlock
+  wf_waited=0
+  while :; do
+    parse_record "$record"
+    [ "$r_state" = running ] || break
+    [ "$wf_waited" -lt 960 ] || break
+    "$BIN_SLEEP" 2
+    wf_waited=$((wf_waited + 2))
+  done
+  return_record
+}
+
+exec 9>>"$root/.lock" || answer '{"state":"failed","reason":"lock"}' lock 1
+lock
+
+# --- Under the lock: retention, reconciliation, then the decision. ---
+cutoff=$(iso_ago 7776000) || cutoff=''
+stale=$(iso_ago 60) || stale=''
+set +f
+set -- "$root"/*.json
+set -f
+for rf in "$@"; do
+  [ -f "$rf" ] || continue
+  rf_name=${rf##*/}
+  case "$rf_name" in ????????-????-4???-[89abAB]???-????????????.json) ;; *) continue;; esac
+  parse_record "$rf"
+  [ -n "$r_state" ] || continue
+  if [ "$r_state" != running ]; then
+    # Retention: finished records older than 90 days (never the requested id).
+    rt_when=${r_finished:-$r_started}
+    if [ "$rf" != "$record" ] && [ -n "$cutoff" ] && [ -n "$rt_when" ] \
+      && "$BIN_AWK" -v a="$rt_when" -v b="$cutoff" 'BEGIN { exit !(a < b) }'; then
+      "$BIN_RM" -f -- "$rf"
+    fi
+    continue
+  fi
+  # Reconciliation: running, older than 60 s and its unit is gone.
+  if [ -n "$stale" ] && "$BIN_AWK" -v a="$r_started" -v b="$stale" 'BEGIN { exit !(a < b) }' \
+    && ! unit_live "$r_id"; then
+    # Re-read after the systemd check; only a record that is still running
+    # becomes lost.
+    parse_record "$rf"
+    if [ "$r_state" = running ]; then
+      r_state=failed r_reason=lost r_finished=$(now_iso) r_result=null
+      write_record "$rf" || :
+      continue
+    fi
+  fi
+  [ "$r_state" = running ] && [ "$rf" != "$record" ] && busy_id=$r_id
+done
+
+if [ -f "$record" ]; then
+  parse_record "$record"
+  case "$r_state" in
+    running) wait_final;;
+    '') unlock; answer '{"state":"failed","reason":"corrupt-record"}' corrupt-record 1;;
+    *) unlock; return_record;;
+  esac
+fi
+
+if [ -n "$busy_id" ]; then
+  unlock
+  answer "{\"state\":\"busy\",\"operationId\":\"$busy_id\"}" busy 3
+fi
+
+r_id=$op r_inst=$instance r_verb=$verb r_arg=$arg r_state=running r_reason='' r_started=$(now_iso) r_finished='' r_result=null
+write_record "$record" || { unlock; answer '{"state":"failed","reason":"registry"}' registry 1; }
+log_state running
+# Start the unit while still holding the lock so the registry and systemd agree
+# for every other caller. systemd-run returns once ops-exec was executed
+# (Type=exec); it does not wait for the operation.
+if ! "$BIN_SYSTEMD_RUN" --quiet --unit="cretli-op-$op" --collect \
+    --property=Type=exec --property=KillMode=mixed --property=KillSignal=SIGTERM \
+    --property=RuntimeMaxSec=900 --property=TimeoutStopSec=300 \
+    "$EXEC_PATH" "$op" </dev/null >/dev/null 2>&1; then
+  r_state=failed r_reason=start-failed r_finished=$(now_iso) r_result=null
+  write_record "$record" || :
+  unlock
+  return_record
+fi
+wait_final

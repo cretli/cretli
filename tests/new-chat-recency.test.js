@@ -6,7 +6,7 @@ import {
 import { encodeNewChatModelChoice as model } from '../app_front/features/chat/newChatModelOptions.js';
 import { encodeNewChatLocation as loc } from '../app_front/features/chat/newChatLocationOptions.js';
 
-const at = (iso) => ({ lastSeenAt: iso, createdAt: iso });
+const at = (iso) => ({ lastSeenAt: iso, createdAt: iso, lastPromptAt: iso });
 const chats = [
   { id: 'a', workspaceFile: 'w1', agentTransport: 'claude', model: 'opus', workspaceFolder: '/p/one', ...at('2026-11-01T10:00:00Z') },
   { id: 'b', workspaceFile: 'w2', agentTransport: 'codex', model: 'gpt', workspaceFolder: '/p/two', ...at('2026-11-20T10:00:00Z') },
@@ -17,6 +17,15 @@ const recency = buildNewChatRecency(chats);
 test('workspaces newest first, unused keep their order', () => {
   const list = [{ workspaceFile: 'w3' }, { workspaceFile: 'w1' }, { workspaceFile: 'w2' }];
   assert.deepEqual(sortWorkspacesByRecency(list, recency).map((w) => w.workspaceFile), ['w2', 'w1', 'w3']);
+});
+
+test('workspaces rise only on a user prompt, not on open or create', () => {
+  const list = [{ workspaceFile: 'w1' }, { workspaceFile: 'w2' }];
+  const opened = buildNewChatRecency([
+    { id: 'x', workspaceFile: 'w1', lastPromptAt: '2026-11-01T10:00:00Z' },
+    { id: 'y', workspaceFile: 'w2', lastSeenAt: '2026-11-30T10:00:00Z', createdAt: '2026-11-30T10:00:00Z' },
+  ]);
+  assert.deepEqual(sortWorkspacesByRecency(list.slice().reverse(), opened).map((w) => w.workspaceFile), ['w1', 'w2']);
 });
 
 test('model rows: harnesses by newest model, models by recency, variants stay together', () => {

@@ -1,0 +1,61 @@
+{
+  "description": "Baseline: state rules (unknown key, password login, root login, alt auth, Match) still fire",
+  "previous": null,
+  "current": [
+    {
+      "op": "set",
+      "path": "authorizedKeys.accounts[user=svc].files[0]",
+      "value": {
+        "path": "/home/svc/.ssh/authorized_keys",
+        "status": "ok",
+        "invalidLines": 0,
+        "keys": [
+          {
+            "fingerprint": "SHA256:EvilEvilEvilEvilEvilEvilEvilEvilEvilEvilEvA",
+            "type": "ssh-ed25519",
+            "comment": "x",
+            "options": {
+              "other": []
+            }
+          }
+        ]
+      }
+    },
+    {
+      "op": "set",
+      "path": "sshd.fields.passwordauthentication",
+      "value": "yes"
+    },
+    {
+      "op": "set",
+      "path": "sshd.fields.permitrootlogin",
+      "value": "yes"
+    },
+    {
+      "op": "set",
+      "path": "sshd.altAuthSources",
+      "value": [
+        {
+          "name": "authorizedkeyscommand",
+          "value": "/usr/bin/sss_ssh_authorizedkeys %u"
+        }
+      ]
+    },
+    {
+      "op": "set",
+      "path": "sshd.matchBlocks",
+      "value": "unknown"
+    }
+  ],
+  "fires": [
+    "grant-unknown-key",
+    "password-authentication",
+    "permit-root-login",
+    "alt-auth-sources",
+    "match-blocks"
+  ],
+  "notFires": [
+    "grant-new",
+    "match-blocks-appeared"
+  ]
+}

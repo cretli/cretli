@@ -217,8 +217,29 @@ requests are never retried and still shed. Delegation mailbox (ack/report) histo
 ## Todos SQLite backend, marker, migration, rollback
 
 Implements ADR [storage-todos-worker-decision.md](storage-todos-worker-decision.md) sections 3 and 5 for
-`store.todos`. **Production is not switched**: nothing in the server calls `openTodosRuntime`, and the
-marker is written only by `scripts/migrate-todos-to-sqlite.js --apply`.
+`store.todos`. **Production is not switched**: no production data dir has a marker. The marker is written only by
+`scripts/migrate-todos-to-sqlite.js --apply`, and against the live data dir that command needs
+`--phase4-cutover` (see below).
+
+**Server startup and shutdown (phase 2b).** `server.js` opens the todos backend once with `openTodosService`
+(`lib/persist/todos-runtime.js`). This happens after offline-restore recovery and is awaited before the HTTP
+listener or any background worker can touch a todo. The service is fail-closed and the marker alone selects the
+backend:
+- no marker: the legacy JSON backend stays installed and nothing is started;
+- `sqlite`: `openTodosRuntime` starts the worker host on the existing store (`create: false`) and checks the
+  dataset binding, then the row backend is installed behind the facade (`setTodosBackend`);
+- `legacy-rollback`: the verified rollback runtime starts with an owner fence one above the recorded high-water
+  mark;
+- if the open fails (unreadable marker, missing or empty file `todos_store_missing`, unbound file or generation
+  mismatch, corrupt file), the facade gets a backend that refuses every call (`todos_backend_unavailable`) and the
+  server logs `Cretli: cannot open the todos backend (<code>)` and exits 1. It never creates an empty store and
+  never falls back to JSON.
+
+At shutdown, after delegations and buffered history have drained, `closeTodosService` closes the worker host
+(the store is closed cleanly and the WAL checkpointed) and installs a refusing backend (`todos_backend_closed`), so
+a late caller cannot write JSON behind a `sqlite` marker. Under the legacy backend close is a no-op. Evidence:
+`tests/todos-migration.test.js` covers selection by marker, a restart that reads a committed write, the missing,
+corrupt and unreadable-marker cases, and that the worker thread is gone after close.
 
 **Backend marker (`<dataDir>/todos-backend.json`).** Absent = legacy JSON (`todos/<key>.json`). `sqlite` =
 exactly the named store (`todos.sqlite`, bound to the marker's dataset generation); a missing or empty
@@ -227,36 +248,34 @@ file, an unbound file or a generation mismatch is an error (`todos_store_missing
 JSON over a verified rollback export whose manifest hash the marker pins. An unreadable or inconsistent
 marker refuses (`todos_marker_invalid`). Writes are compare-and-swap on `revision`.
 
-**Facade backend (`lib/persist/todos-backend-sqlite.js`).** Each mutation runs the unchanged legacy domain
-function on a private overlay (a scratch copy of the workspace document), diffs the result against the
-committed document and submits one worker transaction (`todos.batch`, or `todos.importDocument` for a
-reorder/oversized diff) with per-item `expectedUpdatedAt` CAS and a document-level CAS. The shared
-committed cache, the autopilot nudge and the facade's success all follow COMMIT; the cache entry is
-invalidated after every command and rebuilt from the committed rows after a restart. Reads never wait for a
-pending write. A CAS conflict against another writer re-runs on fresh state (3 attempts) and then rejects
-with `CONFLICT`. `moveTodo` is one transaction (source rows, target rows, both document revisions, receipt).
+**Facade backend (`lib/persist/todos-backend-sqlite.js`), row-level since phase 2a.** Each facade mutation
+is one call of the SQLite `TodoRepository` (`lib/persist/todo-repository-sqlite.js`): one receipt-wrapped
+worker transaction (`todos.rows.*`, `lib/storage/todos-rows.js`, schema v11) over the affected row and its
+O(depth) ancestor chain, with CAS on `expectedUpdatedAt`. There is no scratch overlay, no committed-document
+cache and no whole-document read or serialization on the main thread. The facade's success and the autopilot
+nudge (derived from the returned ChangeSet) follow COMMIT; a rejected command publishes nothing.
+`unknown_commit` is reconciled with `resolveUnknown` on the same `commandId`.
 
-**Known limits (reported, not hidden).**
-- `commitWatcherTodoCommand` spans the watcher JSON document and the SQLite todo, so it is a staged,
-  version-checked protocol: check the watcher row, commit the todo transaction, write the watcher row under
-  its file lock with the same CAS, and on rejection compensate the todo with the inverse operations (CAS'd on
-  the version just committed). No file lock is held across an `await`. A process crash between the todo
-  commit and the watcher write leaves the todo change without the watcher write: there is no SQLite-side
-  journal yet.
-- **Reads are paged, mutations still use a whole-document overlay.** The committed document is rebuilt from
-  `todos.exportPage` results (at most `TODOS_EXPORT_PAGE_BYTES` = 1 MiB of rows, a single oversized row alone,
-  500 rows) and reassembled on the main thread, so no worker result grows with the workspace and the 4 MiB
-  result cap (`io/result_too_large`) is never reached by a facade read; the revision is compared before and
-  after and a torn read restarts. The single-result `todos.exportDocument` remains for the offline tools and
-  fails above the cap by design. The cache is keyed by the worker's document revision, so an unchanged
-  workspace is not re-read. The facade contract still returns whole documents (`listTodos`, every mutation
-  result), so a changing command still writes the overlay scratch file and parses it back on the main thread
-  (`backend.workStats()`: `scratchWrites`, `overlayReads`). The commit itself is row-wise: the diff compares
-  items structurally (`isDeepStrictEqual`, no serialisation) and the worker receives only the changed fields.
-  A command the domain layer resolves without a write (for example a repeated chat link) leaves the scratch
-  file untouched and submits nothing. Only a row-scoped facade contract would remove the remaining
-  whole-document work (see `docs/storage-todos-benchmark.md`).
-- The group committer is not used by this backend (one worker transaction per command).
+**Facade contract on this backend (phase 2a; callers move to the repository in phase 3a).**
+- Mutation results carry the affected item and the ChangeSet (`{ item, items: [item], changeSet, partial:
+  true }`); `items` never holds the workspace.
+- `listTodos`/`exportSnapshot` are refused with `DOCUMENT_API_UNSUPPORTED`; bounded reads are
+  `listPage`, `listChildren`, `counts`, `search` (FTS5), `readyLeaves`, `streamSubtree`, `getDetail`.
+- Of the legacy `updateTodo` normalization only non-empty titles and `linkedChatId` (appends to
+  `linkedChatIds`, link-only keeps the item revision) are applied; load-time normalization (feedback report
+  separation) and the legacy operation receipts (`operation` / `creationOperation`) are not, so those facade
+  tests are skipped on this backend until phase 3a.
+- `commitWatcherTodoCommand` spans the watcher JSON document and the SQLite todo: check the watcher row, commit
+  the todo transaction (fence, CAS, claim eligibility re-validated in the transaction), write the watcher row
+  under its file lock with the same CAS, and on rejection compensate with an inverse patch CAS'd on the
+  committed version. No file lock is held across an `await`; a crash between the two writes leaves the todo
+  change without the watcher write (no SQLite-side journal yet). `decide`/`guard` callbacks receive the
+  bounded neighbourhood of the todo (`itemsPartial: true`), not the workspace.
+- `scripts/benchmark-todos.js` still drives the retired whole-document facade and is skipped until phase 4.
+- The v7 document tables stay for the offline tools: `todos.importDocument` also rebuilds the row tables of the
+  workspace in the same transaction, and once a workspace has row writes (row revision > 1, or it exists only
+  as rows) `todos.exportDocument`/`todos.workspaces` read the row tables, so a rollback export taken after a
+  row-level ACK carries that write. `todos.exportPage` is still v7-only.
 
 **Migration (`scripts/migrate-todos-to-sqlite.js`).** Offline, writers stopped. Plan (default / `--dry-run`)
 writes nothing and prints the manifest (SHA-256, bytes, items, idempotency keys per file) and a plan hash.
@@ -265,6 +284,46 @@ workspace set, per-workspace counts, item IDs and order, `parentId`/`siblingInde
 (unknown fields) and the canonical hash of every exported document against the source; re-hashes the sources
 (a changed source voids the run), publishes the closed store and only then writes the marker. The JSON files
 are left byte-identical and made read-only.
+
+The same transaction also builds the row tables of schema v11: rows, blobs, `order_key`, counters, derived
+columns, FTS5, `todo_material_ref` and `todo_idempotency`. `verifyTodosRowsAgainstDocs` checks them, and any
+mismatch refuses with a `todos_verify_rows_*` code:
+- per-status counts and the total from `workspace_counts`;
+- no counter drift (`todos.rows.verify`);
+- the items rebuilt from the rows equal the source items in document order, and their canonical hash equals the
+  source's;
+- every row has an FTS entry, and the FTS table matches the rows one to one;
+- `todo_material_ref` holds exactly the `$ref` `leafMaterial` references, and `todo_idempotency` holds exactly
+  the importable idempotency entries;
+- fingerprint v1 -> v2 (todo-scalable-architecture.md 3.3.1): the import validates every tree-scope proof once
+  with the legacy v1 algorithm over the source, exactly like the legacy read model. A valid proof is re-stamped
+  in the rows with `evidence.fingerprintVersion = 2` and `evidence.treeFingerprintV2` (the v2 fingerprint of the
+  stored subtree: per-node `H("todo-node-v2", id, parentId, material)`, per-tree
+  `H("todo-tree-v2", node, sum of child tree hashes mod 2^256)`); a stale proof gets no stamp. The row engine
+  judges a stamped proof by the v2 fingerprint only, so a material, identity or edge change invalidates it. The
+  legacy `treeMaterialFingerprint` is kept and the logical export strips the stamp, so exported documents stay
+  valid for the legacy readers and equal the source. A stamp already present in a source document is never
+  trusted (the import then fails `todos_verify_rows_items`). `todos_verify_rows_fingerprint` refuses a missing
+  conversion, a stamped stale proof or a lost legacy value. Counts: `treeProofsChecked`, `treeProofsConverted`,
+  `treeProofsStale`. The v2 value is computed at read time (no stored `tree_fp` column yet);
+- the integration state, detail and ancestor-tree coverage (`coveredByTreeId`) of every item read from the row
+  engine equal the legacy v1 read model over the source: 0 integration-state changes across the v1 -> v2 import.
+  A follow-up covered by a current ancestor tree proof counts as integrated when its source (outside that tree)
+  is derived, as in the reference; a command that touches a node with tree evidence (adding, changing or
+  removing it) or a node inside such a tree re-settles the sources of the followers below it.
+
+Two things the import normalizes deterministically are reported as counts, not refused: `siblingIndex` becomes
+the dense rank of the import order, and a parentId that names no item becomes `''`. Statuses are imported
+verbatim, so a container whose stored status disagrees with the roll-up of its children is counted in
+`containerStatusDrift`. A document saved by the legacy server has none of these.
+
+`rehearse --data-dir D --dataset-generation G [--staging-dir S] [--keep]` runs the same import and verification
+into a staging directory outside `D`. It writes nothing into `D` and never writes a marker; use it on a copy of
+a real workspace. "Outside" is checked lexically and physically (realpath of `D` and of the nearest existing
+ancestor of `S`, before and again after creating `S`), so a symlink into `D` is refused
+(`todos_staging_inside_data`) before any write. `--apply` refuses (`todos_cutover_not_approved`) when `--data-dir` is the live data dir (the
+project `data/` or the configured `CRETLI_DATA_DIR`) unless `--phase4-cutover` is passed. The production cutover
+waits for the phase 4 gates and the scale-compatible rollback.
 
 **Rollback.** Before any durable ACK of the sqlite backend the original JSON still equals the store and is an
 acceptable rollback source. After the first ACK (a command receipt, or documents that differ from the

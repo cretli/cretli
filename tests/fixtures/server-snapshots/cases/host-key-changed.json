@@ -1,0 +1,19 @@
+{
+  "description": "host-key-changed while collecting → critical",
+  "previous": [],
+  "current": [],
+  "collectorHistory": [
+    {
+      "result": "ok"
+    },
+    {
+      "result": "host-key-changed"
+    }
+  ],
+  "fires": [
+    "host-key-changed"
+  ],
+  "severity": {
+    "host-key-changed": "critical"
+  }
+}

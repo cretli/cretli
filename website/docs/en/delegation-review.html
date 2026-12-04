@@ -63,6 +63,9 @@
 <li>spreads work across harnesses, so one provider is not always the only reviewer.</li>
 </ul>
 <p>You can instead set a <strong>fixed pair</strong> of reviewers per kind of review. Plan reviews can also run in three cooperation modes: independent (the default, reviewers cannot see each other), exchange (one round to see peer summaries), or collaborative.</p>
+<h2 id="working-with-one-harness">Working with one harness</h2>
+<p>One harness is enough for an independent review as long as it has a second model that did not write the work. If a fixed pair depends on an unavailable harness, you can ask the chat to switch review to automatic selection with one reviewer per round. It does this with <code>deleg_settings_set</code> only when you ask; code review, the review sandbox and the rule that authors never review their own work stay in force, and the change is recorded.</p>
+<p>When no reviewer can be picked, <code>model_pick</code> explains why: the fixed pair is unavailable, every available model is an author of the work (then a settings change does not help; enable another model), or a review that asks for different harnesses has too few of them.</p>
 <h2 id="limits-you-control">Limits you control</h2>
 <p>Delegated children cannot start further delegations by default; nesting is an explicit opt-in with a depth limit. You can set round, time, and spending budgets per task. Check which harnesses you enable before allowing automatic work, and read the diff yourself before integrating.</p>
     </article>
@@ -76,6 +79,7 @@
     <ul>
       <li><a href="#the-loop">The loop</a></li>
       <li><a href="#how-a-reviewer-is-chosen">How a reviewer is chosen</a></li>
+      <li><a href="#working-with-one-harness">Working with one harness</a></li>
       <li><a href="#limits-you-control">Limits you control</a></li>
     </ul>
   </aside>

@@ -50,6 +50,23 @@ it up through the PWA update banner (`/api/health` `frontAssetVersion`). There i
 no in-process HMR: `npm start` must never load webpack into `server.js`.
 `CURSOR_REMOTE_FRONT_HOT_FALLBACK=0` disables the dist watcher (on by default).
 
+## Restarting a running server from an agent
+
+The server is shared by every workspace. Killing it also kills the running
+implement/review children and Watcher cycles of other workspaces, and their
+rounds have to start over.
+
+- Never restart a running server with `systemctl restart`, `kill`, `pkill` or a
+  second `npm start`. Those bypass the restart gate.
+- Use the MCP tool `server_restart` (`confirm: true`, `reason`). It runs the
+  in-app drain restart and refuses while any delegation or Watcher cycle is
+  active in any workspace. On a refusal, wait and try again later, or tell the
+  user what is running and let them restart from Settings -> Connection ->
+  Network (supervisor panel).
+- External operator clients use `operator_restart` instead.
+- The restart also stops the calling chat turn. Say so before calling the tool,
+  and after it check `serverInstanceToken` from `GET /api/health`.
+
 ## Server restart vs brief disconnect
 
 ### Supervisor controls

@@ -380,7 +380,8 @@ helper `lib/watcher-phases.js`) — may do. Defaults: `plan`, `review`,
   sets `plan.approvedAt`. Only a human approves via the UI/API. Plan cycles
   therefore cannot loop; an empty plan cycle counts as a failure, clears the
   request and retries under the backoff/failure ceiling.
-- **Plan re-review.** When the plan is saved and unapproved, `planRequests` holds
+- **Plan re-review.** Only effective `sensitive` tracks (including feedback-derived todos)
+  start this round; `quick` and `standard` wait for approval without plan re-review. When the plan is saved and unapproved, `planRequests` holds
   a request and the plan's review went `stale` with reason
   `plan_edited_after_review`, the gate does not wait silently: it allows ONE
   plan-only cycle (`plan_gate`, reason `plan_rereview`) that starts a single
@@ -487,6 +488,14 @@ Pure and clock-injected:
   removes the proposal, clears the leaf's `blockedBackoff`, streak, failure
   counter and last-blocked marker and re-opens an `idea` leaf as `ready`; the
   next cycle resumes from the diff already in the leaf worktree (a fix round).
+  `POST /api/todos/:id/scope-request/reject` (body `{ reason?, expectedUpdatedAt? }`)
+  removes the proposal and adds a changelog note but keeps the `blockedBackoff`,
+  so the leaf stays parked until a human rescopes or defers it. The Todo panel
+  shows an open proposal (exposed as structured `scopeRequest { files, reason, at }`
+  on list/detail rows) in the task editor, Overview tab, with a checkbox per file
+  and *Accept all* / *Accept selected* / *Reject*; a stale revision returns 409
+  and the panel asks to reload. A "yes, expand it" reply in a chat does not
+  accept anything: call the endpoint or `operator_scope_accept`.
   With `CRETLI_WATCHER_SCOPE_AUTO_ACCEPT=1` a proposal made only of config
   allowlists (`config/*-allowlist.json`, e.g.
   `config/delegation-controller-allowlist.json`) is accepted automatically right
@@ -1181,11 +1190,13 @@ SQLite schema) and is computed by `lib/workspace-watcher-triage-signals.js`
 
 **The queue is information only.** The autopilot tick never reads it, no agent,
 claim or todo write results from it, and `off` / `observe` behave as before.
+(Automatic tree integration evaluates the same leaf-review condition on its own;
+see "Automatic tree integration" above.)
 
 | Signal | Fires when (strictly above the threshold) | Threshold (`policy.triage`) |
 |--------|-------------------------------------------|-----------------------------|
 | `stale_doing_tree` | a `doing` tree root with children whose newest node `updatedAt` is older | `staleDoingTreeMs` = 7 d |
-| `tree_done_unintegrated` | worktree-mode tree root (also when the root itself is `done`), every leaf `done`, no integration evidence; age from the newest leaf update | `doneUnintegratedMs` = 48 h |
+| `tree_done_unintegrated` | worktree-mode tree root (also when the root itself is `done`), every leaf `done`, no integration evidence; age from the newest leaf update. Evidence `autoIntegration` / `reviewBlockers` say why the tick does not integrate it automatically | `doneUnintegratedMs` = 48 h |
 | `leaf_done_unconfirmed` | `done` leaf that went through integration but is still `unconfirmed` (not a no-code result) | `doneUnintegratedMs` = 48 h |
 | `worktree_base_behind` | the tree worktree base is more than K commits behind HEAD | `baseBehindCommits` = 20 |
 | `worktree_patch_conflict` | the real worktree change set (committed, uncommitted and untracked, as integration would collect it) no longer applies to HEAD (`git apply --cached --check` on a temporary index file outside the repo) | - |
@@ -1202,6 +1213,12 @@ signal still holds, a new one starts with a fresh `firstSeenAt`. An entry is
 removed as soon as its signal clears. At most 20 worktree records are probed
 with Git per refresh; a failed probe yields no signal.
 
+The todo-hygiene Scout (`todo-hygiene` template, `todoTrees` source;
+[configurable-scouts.md](configurable-scouts.md) section 7) reads this queue and
+turns candidates into `triage_proposal` cards. Its budget also lives in
+`policy.triage`: `scoutCandidatesPerRun` (default 3) and `scoutCardsPerDay`
+(default 5, Scout cards per UTC day; `0` disables card creation).
+
 ## Policy reference
 
 Defaults from `defaultWorkspaceWatcherPolicy()`:
@@ -1209,7 +1226,7 @@ Defaults from `defaultWorkspaceWatcherPolicy()`:
 | Field | Default | Meaning |
 |-------|---------|---------|
 | `maxParallel` | `1` | Overall cycle ceiling (1-12). Values through 5 preserve the existing S1 safety-valve behavior. Above 5, each new start additionally requires at least 3 GB plus 1.5 GB per resulting active cycle, load1/core below 0.8, and at least 20 GB free on the worktree partition |
-| `triage` | see [Triage queue](#triage-queue) | Thresholds of the triage queue (`staleDoingTreeMs`, `doneUnintegratedMs`, `baseBehindCommits` = K = 20, `planUnreviewedMs`, `planUnapprovedMs`, `needsHumanMs`, `integrationReadyMs`) |
+| `triage` | see [Triage queue](#triage-queue) | Thresholds of the triage queue (`staleDoingTreeMs`, `doneUnintegratedMs`, `baseBehindCommits` = K = 20, `planUnreviewedMs`, `planUnapprovedMs`, `needsHumanMs`, `integrationReadyMs`) and the todo-hygiene Scout budget (`scoutCandidatesPerRun` = 3, `scoutCardsPerDay` = 5) |
 | `maxParallelCeiling` | `5` | Operator-configurable ceiling (5-12); the default preserves the existing maximum. Raise this together with `maxParallel` to opt into resource-gated concurrency |
 | `maxParallelWorktree` | `0` | Separate cap for worktree leaves (0-12, `0` = no separate limit); `maxParallel` stays the overall ceiling |
 | `maxParallelProject` | `0` | Separate cap for leaves running in the project folder (0-12, `0` = no separate limit) |
@@ -1233,6 +1250,107 @@ Defaults from `defaultWorkspaceWatcherPolicy()`:
 | `scoutCategories` | all six | Categories Scout may propose (`bug`, `improvement`, `refactor`, `security`, `opportunity`, `documentation`) |
 | `scoutMaxPerDay` | `4` | UTC-day scan budget (independent of `maxCyclesPerDay`); `0` disables |
 | `scoutMaxPerScan` | `10` | Maximum proposals kept per scan |
+| `integration` | all off | Opt-in post-integration step of the auto-integrator, see [Post-integration step](#post-integration-step-policyintegration) |
+| `testQuarantine` | `[]` | Tests known to be unstable under load, see [Test quarantine](#test-quarantine) |
+
+### Post-integration step (`policy.integration`)
+
+Every key is opt-in. A policy without them integrates exactly as before (same
+patch, same scope, byte-identical commit message). Code:
+`lib/integration/integration-policy.js` (normalizer) and
+`lib/integration/git-integrator.js` (execution).
+
+| Field | Default | Meaning |
+|-------|---------|---------|
+| `integration.generatedPaths` | `[]` | Repository-relative paths, directories or globs the integrator owns (for example `api-manifest.json`, `types/`, `cssNew/**`). A leaf's edits to them are dropped before the patch is applied: the patch's file list (`git apply --numstat`) is matched and the matching paths are excluded literally, so a conflict confined to a generated file never refuses the integration (the built-in typecheck/size baselines keep their plain `--exclude`). Matching uses one rule everywhere (`isGeneratedPath`, the leaf-scope glob rules, case-insensitive): a plain entry covers the path and everything below it, `*` never crosses `/`, `**/` also matches at the root, `{a,b}` alternatives are expanded. The leaf's own changelog fragment is never dropped. They leave the parallel scope comparison (`leafScopePathsCollide(..., { generatedPaths })`), and the cycle prompt tells the implementer not to edit them |
+| `integration.postIntegrateCommand` | `[]` | Argv (never a shell string) run in the disposable candidate tree after the gates and before staging. `node_modules` is the same read-only symlink to the workspace that the gates use. Only changes inside `generatedPaths` enter the commit |
+| `integration.postIntegrateTimeoutMs` | `600000` | Timeout of that command (1 s – 1 h). On timeout the whole process group is killed (grandchildren of `npm run` included). stdin is closed, and only a rolling tail of stdout/stderr is kept, so large output never fails the run |
+| `integration.changelog` | off | `{ enabled, fragmentsDir: 'changes', target: 'CHANGELOG.md', section: '## Unreleased', requireFragment: false }`. Setting the object (without `enabled: false`) turns it on; `null` turns it off |
+| `integration.commitMessage` | `{ template: '', defaultType: 'chore' }` | Subject template with `{type}`, `{scope}`, `{title}`, `{todoId}`. Empty template = historical `Auto integrate TODO <id>` |
+
+Order inside one integration: drop the leaf's generated-path edits, apply the patch →
+gates → changelog fragment → `postIntegrateCommand` → stage the scope →
+commit. Refusal codes (nothing is committed and the result goes back to the fix
+queue like any other refusal):
+
+- `post_integrate_command_failed`: `exit <code>`, `signal <name>`,
+  `timeout after <ms> ms` or `spawn error: …`, followed by the stdout/stderr tail.
+- `post_integrate_command_unexpected_change`: the changelog step or the command
+  changed a path outside `generatedPaths` (the reason lists them). Gate
+  artifacts are snapshotted first, so only what the post step itself changed
+  is checked.
+- `post_integrate_command_invalid`: the command is not an argv array.
+- `changelog_fragment_missing`: `requireFragment` is on and the leaf did not
+  write `<fragmentsDir>/<todoId>.md`.
+- `unsupported_symlink`: a component of the fragment path or of `target` in the
+  candidate is a symlink. Nothing is read, written or deleted through it.
+
+Changelog fragments: the leaf writes `<fragmentsDir>/<todoId>.md`; the
+integrator inserts its content right under the `section` heading of `target`
+(creating the section, or the file with a `# Changelog` title, when missing),
+deterministically and without an LLM, and removes the fragment in the same
+commit. Only a fragment the leaf's patch added or changed is consumed. A
+fragment already in HEAD that the leaf left untouched is not this leaf's entry:
+it stays in the repository and the title fallback below applies. A consumed
+fragment that exists in HEAD and has uncommitted local edits refuses with
+`protected_workspace_change` (the commit would delete a file with WIP), so the
+fragment is never left behind or recreated. `target` counts as a generated path, so a leaf's direct edit of it is
+dropped. Without a fragment the entry is one `- <leaf title>` line, unless
+`requireFragment` refuses. Uncommitted user edits of `target` are merged 3-way
+like any other dirty scope file; overlapping hunks refuse.
+
+Commit message: with a template the subject is rendered from the leaf title.
+The `[idea]`-style prefixes are dropped. A title `type(scope)!: title` whose type
+is a lowercase conventional-commit type (`feat`, `fix`, `chore`, `docs`,
+`refactor`, `test`, `perf`, `build`, `ci`, `style`, `revert`) fills
+`{type}`/`{scope}` and keeps the `!` breaking marker. Any other title
+(`Note: x`, `Feat: x`) stays whole, with `defaultType` and an empty scope. For
+an empty scope only the template's `({scope})` group is removed; parentheses in
+the title stay. The `Patch:`, `Cycle:`, `Verified-by:`, `Flaky-tests:` and `Quarantined-tests:` trailers
+stay, and a `Cretli-Todo: <id>` trailer is added to the last trailer block.
+Readers use `parseIntegrationCommitTodoId()` (trailer first, the old subject as
+fallback). The author is still the repository identity.
+
+Who can set it: Settings/REST and the operator MCP client (`integration` is a
+sensitive field there). Through `watcher_update` / `watcher_set` an agent
+orchestrator gets `OUT_OF_SCOPE` for `postIntegrateCommand` (runs workspace
+code), `generatedPaths` (could drop every leaf edit) and `changelog.target` /
+`changelog.fragmentsDir` (choose where the integrator writes and deletes). It
+may still set `commitMessage`, `postIntegrateTimeoutMs` and turn the changelog
+on or off (`changelog: {}`, `{ enabled: false }`, `null`).
+
+Known limit: the ready-leaf gate (`todo-tree.js`, `isTodoNodeBlocked`) and the
+"Why?" explanation do not receive the workspace policy yet, so two parallel
+siblings that share only generated paths are still held back there; the
+`generatedPaths` option exists on the scope helpers for that wiring.
+
+### Test quarantine
+
+`policy.testQuarantine` is a list of at most 50 entries
+`{ id, reason, fixTodoId?, addedAt, expiresAt? }`. `id` is a review-verify
+catalog id or a repo-relative spec path; `reason` is required, so a quarantine
+can never hide a regression silently. A policy patch (`watcher_update` with
+`policy.testQuarantine`, or the REST settings patch) replaces the whole list;
+it is validated strictly (array, ≤ 50 entries, unique ids, `reason` present,
+ISO dates) and an entry without `addedAt` gets the patch time. There is no
+separate MCP tool. Settings → Workspace Watcher → Actions shows a read-only
+list with active / expired counts.
+
+Effect while an entry is active (not past `expiresAt`):
+
+- Host verify: the id runs after the main pool, one at a time, with one retry;
+  its result is reported in the `quarantined` bucket and never counts as a new
+  failure (`docs/delegation-workflow-per-leaf.md`, *Verify: isolated retry and
+  test quarantine*).
+- Integration gates (`runIntegrationGates`): the test file runs after the
+  other gate tests with one retry and never causes `test_failed`. The commit
+  gets a `Quarantined-tests: <file> (passed|failed), …` trailer next to the
+  existing `Flaky-tests:` trailer, and the automatic-integration audit entry
+  records `quarantinedTests`.
+
+An expired entry is ignored (the test blocks normally again) and is reported
+as expired (`quarantine_expired_ids` on the verify result, "expired" in
+Settings).
 
 ### Execution pools
 
@@ -1692,7 +1810,9 @@ Integration for a manually started tree is explicit on the root:
 `POST /api/todos/:id/integration` with `action=prepare` builds the root-level
 diff (all leaf siblings), records it with honest manual evidence and sets
 `integration.state=ready` while `status` stays `doing`; `confirm`/`reject` then
-behave exactly as in §4.
+behave exactly as in §4. With `autoIntegrate` on, a tree whose leaves all carry a
+verified PASS is prepared and integrated by the tick itself (§4, "Automatic tree
+integration").
 
 ### 3. Review
 
@@ -1740,7 +1860,62 @@ A human confirms or rejects through `POST /api/todos/:id/integration`
 - **confirm** → `status = done`, `integration.state = integrated`; the sequential
   sibling becomes ready. The worktree is still not removed automatically.
 - **reject** → `status = ready`, `integration.state = rejected` with a reason;
-  the worktree and patch are preserved so a retry reuses the frozen work.
+  the worktree and patch are preserved so a retry reuses the frozen work. A
+  todo that was already `done` keeps `done`.
+- **prepare** is refused (`busy`, detail `watcher_cycle_active`) while a live
+  Watcher cycle still works on the target or one of its descendants: the cycle
+  close records the result itself, and closing the tree record under a running
+  leaf would make its PASS look incomplete.
+- A cycle that reports `success` after the todo was confirmed (`confirm` /
+  `operator_todo_integrated`) for its current execution records nothing and
+  keeps `done`; confirm also closes the leaf's execution record.
+- Automatic integration skips a `done` todo whose result was prepared by hand
+  (`manual-*` cycle id, skip reason `manual_prepare_done`) and confirms a todo
+  whose whole patch is already in HEAD with the branch HEAD as the proof.
+
+#### Automatic tree integration (shared-tree worktrees)
+
+In shared-tree worktree mode a leaf that passes review becomes `done` without an
+integration result of its own ("Waiting for tree integration"); its work stays
+in the tree worktree owned by the root. With `policy.autoIntegrate = true` (the
+same switch as for leaves) every worker tick, before it scans the ready
+integrations, runs `prepareAutomaticTreeIntegrations`
+(`lib/workspace-watcher-integration.js`, pure helpers in
+`lib/workspace-watcher-tree-integration.js`) for each todo with children that
+owns a live, ready tree worktree record:
+
+- **Eligibility.** Every leaf below the root is `done` and its `review.code`
+  is `passed` (verify satisfied), `material.current`, independent and has a
+  usable PASS reviewer. A paused or stopped row, a per-leaf-worktree tree
+  (records with `treeTodoId`), a leaf with its own live worktree, an empty tree
+  diff, or a root that already carries an integration pointer (awaiting,
+  integrated or **rejected**) is skipped.
+- **Cycle guard.** Like the manual prepare, nothing happens while a live
+  Watcher cycle claims the root or any descendant (`watcher_cycle_active`); the
+  check is repeated after the asynchronous diff.
+- **Prepare.** The whole tree diff is recorded as a result with cycle id
+  `auto-tree-<rootId>-<ms>` (never `manual-`, so `manual_prepare_done` does not
+  apply), `integration.state = ready` and the root status preserved. Its review
+  is **derived**: `outcome: PASS`, `verified: true`, `independence: derived`,
+  `stateReason: derived_from_tree_leaves` and
+  `review.derivedFrom = { kind: 'tree_leaves', leafIds }`. The root changelog and
+  a `tree_integration_prepared` "Why?" decision name the leaves. With
+  `requireReviewForDone = enforce` the review gate is evaluated on every listed
+  leaf instead of the (review-less) root.
+- **Integrate.** The same tick's scan then runs the normal automatic path for
+  the root (gates, guard tests, flaky retry, CHANGELOG union, patch-in-HEAD
+  confirmation, rate/failure limits, post-integrate restart). The only container
+  exempt from `integration_not_leaf` is a root whose current result is such a
+  derived `auto-tree-*` result, and only while its leaves still all carry a
+  verified PASS (otherwise skip `tree_leaf_review_not_passed`).
+- **Conflict.** A refused apply follows the existing reject path: the root gets
+  `integration.state = rejected` with the reason and a body note; done leaves
+  are never reopened, and a rejected root is not prepared again automatically
+  (a human retries with `prepare`).
+- **Not eligible.** Nothing automatic happens; the `tree_done_unintegrated`
+  triage entry carries `evidence.autoIntegration` (`eligible`,
+  `leaf_review_not_passed`, `leaves_not_done`, ...) and `reviewBlockers`
+  (`{ todoId, reason }` per leaf, e.g. `review_pending`, `not_independent`).
 
 #### Worktree list and git-level merge
 
@@ -1861,6 +2036,7 @@ node --test tests/git-context.test.js
 node --test tests/git-routes-scope.test.js
 node --test tests/git-scope-ui.test.js
 node --test tests/worktree-merge.test.js
+node --test tests/workspace-watcher-tree-auto-integration.test.js
 node --test tests/worktrees-routes.test.js
 node --test tests/worktree-list-ui.test.js
 ```
@@ -2049,3 +2225,35 @@ ready leaf still waits for plan approval, the proactive-planning branch may keep
 drafting plans for further ideas up to `proactivePlanning.maxPerDay`, instead of
 stopping after the first draft. If no idea is eligible the decision falls back to
 `wait_plan_approval` as before.
+
+## Todo plans and tracks
+
+When the user says “save as a todo”, save a meaningful body and a draft through
+`todo_update` with `patch.plan.markdown`. Propose `track` on creation:
+`quick` for small work, `standard` by default, `sensitive` for approval/security
+or other high-risk work. Effective track is the maximum along the ancestor chain;
+feedback-derived work is always sensitive. Agents may raise it, but only humans
+may lower it, including by moving a subtree.
+
+Quick work gets a draft directly; standard work uses a planner. Sensitive work
+uses plan refinement when the review phase is enabled and requires two independent
+code review PASSes per leaf plus a final root code review. `review=false` disables
+plan review only; code review belongs to `implement`.
+
+Textual approval in chat never opens the plan gate. Show the todo tree widget
+with its human approval action, and finish a saved-todo response with the returned
+`cretli-widget id=` marker. Never set `plan.approvedAt` from an agent tool.
+
+### One plan approval surface
+
+A plan-only cycle displays `widget_show { type: "todo", props: { todo_ids: ["<plan-target>"] } }`
+after saving its draft. Waiting for plan approval is not `needs_human`: no
+`decision_request` or `needs_human` report is needed. Real questions use a
+`blocker_key` outside `plan_approval:`. As a server safeguard, a plan-only
+`needs_human` report with `plan_approval:<todoId>` is saved but creates no card;
+the result carries `warning: plan_wait_is_not_a_decision`, including on replay.
+
+The execution prompt uses the effective inherited track. Sensitive leaves require
+two independent code reviews from different models, both PASS, before completion
+(or a worktree success report), followed by a final root code review when all
+subtree leaves are done. Quick and standard leaves keep the ordinary review loop.

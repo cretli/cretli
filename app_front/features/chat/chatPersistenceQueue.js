@@ -39,6 +39,42 @@ import {
 
 /** Default coalesce window for durable writes (ms). */
 export const CHAT_PERSISTENCE_QUEUE_DEBOUNCE_MS = 50;
+/** Upper bound on the idle wait after the debounce (ms). */
+export const CHAT_PERSISTENCE_QUEUE_IDLE_TIMEOUT_MS = 1000;
+
+/**
+ * Default scheduler: the debounce, then the next idle slot (bounded). A chat
+ * switch records activity and last-used, and the flush serialises the whole
+ * map; run at a fixed 50 ms it landed inside the new chat's first frames.
+ * `visibilitychange`/`pagehide` still flush immediately (lifecycle hooks).
+ *
+ * @param {() => void} fn
+ * @param {number} delay
+ */
+function scheduleAfterIdle(fn, delay) {
+  /** @type {{ timer: ReturnType<typeof setTimeout> | null, idle: number | null }} */
+  const handle = { timer: null, idle: null };
+  handle.timer = setTimeout(() => {
+    handle.timer = null;
+    if (typeof requestIdleCallback !== 'function') {
+      fn();
+      return;
+    }
+    handle.idle = requestIdleCallback(() => {
+      handle.idle = null;
+      fn();
+    }, { timeout: CHAT_PERSISTENCE_QUEUE_IDLE_TIMEOUT_MS });
+  }, delay);
+  return handle;
+}
+
+/** @param {unknown} handle */
+function cancelScheduleAfterIdle(handle) {
+  const h = /** @type {{ timer: ReturnType<typeof setTimeout> | null, idle: number | null } | null} */ (handle);
+  if (!h) return;
+  if (h.timer != null) clearTimeout(h.timer);
+  if (h.idle != null && typeof cancelIdleCallback === 'function') cancelIdleCallback(h.idle);
+}
 
 /**
  * @typedef {object} ChatPersistenceQueueSession
@@ -98,10 +134,8 @@ export function createChatPersistenceQueue(options) {
     ? Math.max(0, Number(options.debounceMs))
     : CHAT_PERSISTENCE_QUEUE_DEBOUNCE_MS;
   const now = typeof options.now === 'function' ? options.now : () => Date.now();
-  const schedule = options.schedule
-    || ((fn, delay) => setTimeout(fn, delay));
-  const cancelSchedule = options.cancelSchedule
-    || ((handle) => clearTimeout(/** @type {ReturnType<typeof setTimeout>} */ (handle)));
+  const schedule = options.schedule || scheduleAfterIdle;
+  const cancelSchedule = options.cancelSchedule || cancelScheduleAfterIdle;
   const onDurableFlush = typeof options.onDurableFlush === 'function' ? options.onDurableFlush : null;
 
   /** @type {{ lastSignature: string }} */

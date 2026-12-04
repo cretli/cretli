@@ -110,6 +110,7 @@ export function createPushPreferencesStore(persistence, options = {}) {
   const readLegacyEnabled = typeof options.readLegacyEnabled === 'function'
     ? options.readLegacyEnabled
     : () => '';
+  /** @type {Promise<unknown>} */
   let pendingSave = Promise.resolve();
 
   /**
@@ -150,7 +151,10 @@ export function createPushPreferencesStore(persistence, options = {}) {
       const draft = await readRecord(resolvePushPreferencesKey(''));
       if (isStoredContract(draft)) candidate = draft;
     }
-    if (isStoredContract(candidate)) return validatePushPreferences(candidate).value;
+    if (isStoredContract(candidate)) {
+      const validated = validatePushPreferences(candidate);
+      if (validated.ok === true) return validated.value;
+    }
     return migrateLegacyPushPreferences(readLegacyEnabled(), candidate);
   }
 
@@ -299,6 +303,7 @@ export function createIndexedDbPersistence(options = {}) {
     });
   }
 
+  /** @returns {Promise<void>} */
   async function set(key, value) {
     const db = await open();
     if (!db) throw new Error('indexedDB unavailable');

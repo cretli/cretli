@@ -8,6 +8,25 @@ The server stores decisions in the storage worker (`data/decisions/decisions.sql
 
 The first producers derive cards from a todo whose plan awaits approval or whose integration is awaiting. Plan approval executes the same `updateTodo` plus plan-review synchronization as `PATCH /api/todos/:id`; integration uses the same confirm, reject, and no-code service methods as `POST /api/todos/:id/integration`. Confirmation and no-code pass `humanAttested: true` only after the decision route verifies the human channel. Agents may create cards; they cannot resolve them through MCP.
 
+## Card context format
+
+Cards that ask the owner to judge a situation share one context format, defined by the Scout triage cards and reused for the other producers through `lib/decisions/decision-context.js`. The store persists only `summary`, `evidence[]` and option `label`/`effect`, so the format lives in those fields:
+
+- `summary` has four markdown sections in this order: `## What it is`, `## What was done`, `## What remains`, `## Risk`. The UI shows them as labelled blocks translated by section key. Cards stored before these English headings carry the Polish markers (`## Co to jest`, `## Co zrobione`, `## Co zostało`, `## Ryzyko`); `parseDecisionContext` and the UI parser still read them, nothing writes them anymore. Each section is clipped to 420 characters so all four fit the 2000-character summary. `composeDecisionContext` writes this layout byte-identically to Scout triage summaries; `parseDecisionContext` reads it back. Headings are the shared markers and stay English. Server-written section text, option labels/effects, fallback options and card titles follow the communication language (`lib/communication-language.js`: Settings → Interface → Agent communication language; `auto` follows the interface language the client last reported) and are fixed when the card is created; the strings live in `lib/messages.js` under `decisions.*`. Agents get the same language through the `[COMMUNICATION LANGUAGE]` prompt block, so the question and options they write match.
+- `evidence[]` uses `{ kind, ref, note }` entries (the Scout shape). Domain objects that existing consumers read stay in place (the integration summary remains the first entry of an `integration` card).
+- Each option's `effect` states the consequence of choosing it. Option ids are unchanged, so existing resolvers and dedupe keys keep working; an already pending card for the same subject revision keeps its old text until the subject changes.
+
+| Kind | Producer | Evidence kinds | Options (consequence in `effect`) | Executor |
+| --- | --- | --- | --- | --- |
+| `plan_approval` | todo adapter (`syncDecisionCards`) | `plan` (revision + excerpt), `review` (plan review state), `changelog` | `approve`, `reject` | human-only: plan service, never the triage executor |
+| `integration` | todo adapter; also created by a triage closing action | integration summary object, `review` (code review state), `commit` (source commit, if any), `changelog` | `confirm`, `reject`, `no_code` | human-only: integration service, never the triage executor |
+| `needs_human` | Watcher blocked report (`createWatcherHumanDecision`) | `report` (cycle, outcome, reason), `todo` per reported todo (max 5), `changelog`, `harness_limit` when detected | producer options or the fallback `reply`/`defer`, kept as given | answer delivered to the orchestrator chat (`decision_response`) |
+| harness limit (a `needs_human` card) | same, when the report text names a quota / usage or rate limit / 429 | as above plus `harness_limit` (`ref` = harness, e.g. `antigravity`) | as above | as above; the risk section warns that retrying before the reset fails again |
+| `rescope` (`cancel_unconfirmed` slot) | host-gate adapter (`gateContext`) | `delegation` (id, revision) | `confirm`, `wait` | the existing confirm-stop route |
+| `triage_proposal` | Scout / operator | `commit`, `file`, `test`, … | packages of allowlisted actions | the triage executor |
+
+Only `triage_proposal` options carry allowlisted action packages. None of the other kinds above has an option that maps to an allowlisted action, so none is routed to the triage executor; dispatch in `executeDecision` stays by kind, an allowlisted action id sent to a human-only card changes nothing, and gate cards refuse it as `unknown_option`. Human-only kinds keep their risk, human channel and the absence of gestures, push tokens, timeouts and automatic decisions. Not covered: the `integration` card created by a triage closing action keeps its producer summary (the closing reason) and evidence, because `lib/decisions/triage-proposal.js` is outside this change; it is deduplicated with the todo-adapter card, so whichever is created first is shown. Scope requests (`needs_rescope`) have no card of their own; they reach the owner through `extend_scope` in operator or triage proposals.
+
 ## Server risk policy
 
 | Kind | Minimum risk | Reversible | Human only |
@@ -17,6 +36,7 @@ The first producers derive cards from a todo whose plan awaits approval or whose
 | `policy_upgrade` | high | no | yes |
 | `doc_proposal` | medium | no | yes |
 | `operator_proposal` | medium | no | no (never auto-decided, no metacard, no push token) |
+| `triage_proposal` | medium (each option: its riskiest action, see [Triage proposals](#triage-proposals)) | no | no (never auto-decided, no metacard, no push token) |
 | `needs_human`, `permission`, `question`, `browser_consent`, `scout_finding`, `lesson_candidate`, `rescope` | medium | no | no |
 
 A producer may raise risk or mark a card irreversible; it cannot lower risk or make a kind reversible. Each option receives at least the card's risk and no more reversibility than its kind. `onTimeout=recommended` requires server-classified low risk, reversibility, and a non-human-only kind; with the current table, no kind qualifies. Human-only cards must be decided by an explicit UI action, with no gesture, push action token, timeout recommendation, automatic decision, or autonomy policy.
@@ -40,6 +60,45 @@ They never get autonomy metacards, gestures, voice approval or push action token
 
 Params are validated at creation and again at execution. Unsupported actions, and human-only matters (`approve_plan`, `confirm_integration`, `policy_upgrade`, `doc_proposal`), are refused (`VALIDATION` at creation, `unsupported_action` at execution); for those the operator uses the existing `plan_approval` / `integration` cards. The subject holds the todo `updatedAt`; every effect compares it with the current todo, and a changed todo makes the card `stale` with no effect (the pending-card sync also stales it). `dedupeKey` is `operator_proposal:<workspace>:<todoId>:<hash(action, params)>`, so the same todo revision and matter give one card. Approval and rejection are written to the operator journal (`decision` note) in addition to `decisions-audit.jsonl`. The kind is excluded from autonomy promotion (`AUTONOMY_EXCLUDED_KINDS`) and from push tokens.
 
+## Triage proposals
+
+`triage_proposal` cards (`lib/decisions/triage-proposal.js`) carry 2–4 options, each with a **package** of allowlisted actions on one todo (the card subject), plus “Inna odpowiedź…”. A producer (operator via `operator_triage_propose`, later the Scout) can only **create** the card with `createTriageProposalCard`; `decision_request` refuses this kind. The owner answers on the human route `POST /api/decisions/:id`; the server then runs the chosen package deterministically, without an LLM. Existing `operator_proposal` cards (approve/reject) are unchanged.
+
+Packages are validated at creation and again at execution (a stored package that no longer validates makes the card `stale` with no effect). Risk comes from this server registry, never from the producer: an option gets the risk of its riskiest action, at least `medium`; options are never reversible.
+
+| Action | Params | Effect | Risk |
+| --- | --- | --- | --- |
+| `append_note` | `text` | appends an “Owner note (triage)” section to the body | medium |
+| `set_ready` | `note?` | status `ready`, optional note appended to the body | medium |
+| `defer_todo` | `reason`, `until?` | status `deferred` with reason / date | medium |
+| `move_todo` | `parentId` (empty = root) | moves the todo | medium |
+| `start_plan_review` | `reason?` | changelog note and reset of the Watcher plan request markers, so the next tick requests a plan / plan review | medium |
+| `extend_scope` | `files?` | `acceptWorkspaceWatcherScopeRequest` for the open scope request | medium |
+| `create_port_leaf` | `title?`, `note?` | new root-level `idea` leaf “Przenieść na obecny kod: …” with `sourceTodoId` = this todo | medium |
+| `reject_stale_patch` | `reason?` | `rejectWorkspaceTodoIntegration` (the todo must be its own integration target) | high |
+| `close_with_commit` | `commit?`, `reason?` | **only** creates a human-only `integration` card (options `confirm`, `no_code`; recommended `confirm`) | high |
+| `close_no_code` | `reason?` | **only** creates a human-only `integration` card (recommended `no_code`) | high |
+
+A closing action must be the last action of its package; the integration card it creates is deduplicated with the gate-derived one (`integration:<workspace>:<todoId>`) and stays pending until the todo is integrated. Outside the allowlist and manual-only: data cutover/migrations, deletion, push/merge, security settings and secrets (refused with `VALIDATION`).
+
+**Execution.** The route claims the card (`pending` to `deciding`, CAS on `revision`). Step 1 uses `subject.updatedAt`; later steps use the exact revision returned by their preceding operation. The claimed card records write-ahead intent before each step and `triageProgress.stepsDone`, results and `chainUpdatedAt` after all its effects finish. A foreign revision stops the package as `stale`/409 with its completed steps, including a foreign write that preserves all content except `updatedAt`. Tokens in changelog/integration reasons are for audit readability, not proof of ownership.
+
+After a crash the human reopens the stranded claim (`POST /api/decisions/:id/reopen`) and answers the same option. The executor skips recorded steps and adopts an unrecorded todo write only if its durable operation receipt proves that `currentRevision === resultRevision`. It then completes any interrupted domain effects before recording the step. There are no timestamp windows. A failure after a committed effect preserves the intent and returns the card to `pending`; a different option is refused. A first failure with no possible effect clears intent, except port creation, whose acknowledgement may have been lost before the subject todo was written. A second answer to a decided card gets 409. Changelog, operator journal and `decisions-audit.jsonl` retain the resolution trail.
+
+**Other answer.** `__other__` with a non-empty `reason` is delivered as a `decision_response` notice to the operator chat (`subject.operatorChatId`, else the todo's orchestrator / chat), which runs actions itself or creates a follow-up card. Dependent cards appear on their own: for example after `start_plan_review` the plan review runs, and a plan waiting for approval gets its `plan_approval` card from the pending sync.
+
+**Review mode and limits.** `GET /api/decisions?review=1` returns only the oldest pending `triage_proposal` card (`items` has at most one entry, plus `review: {headId, pending}`), the same for every client. Answering a card other than the current head still works (CAS on `revision`); a second client answering the same card gets 409. At most `triageDailyLimit` (default 10, `data/decisions/autonomy.json` policy, editable with `PUT /api/decisions/policy`) new triage cards per workspace and UTC day, counted at creation; beyond it creation fails with code `TRIAGE_DAILY_LIMIT` (a replay of an existing card is not refused). This is independent of `dailyGestureLimit`, which limits gestures. The kind is in `AUTONOMY_EXCLUDED_KINDS` and `NEVER_TOKEN_KINDS`: no automatic decisions (todo bd1356b6), no metacard, no push token.
+
+**Review UI.** The Decisions panel and the Todo toolbar show “Backlog review (N)” while pending `triage_proposal` cards exist. It opens the one-at-a-time view (`cr-decision-review`): the server head of `?review=1` with context, evidence, the recommended option first, the other options and the free-text Other answer, plus the daily limit from `GET /api/decisions/policy`. An answer is sent only after an explicit “Answer” on the human route (`gesture: false`, `detailsOpened: true`), then the next head is loaded. The UI only displays the server rules: a 409 (answered elsewhere or changed) shows a message and moves to the current head; `TRIAGE_DAILY_LIMIT` and `DETAILS_REQUIRED` get their own messages. E2E: `tests/e2e/decisions-review.spec.js` (desktop and 390 px).
+
+### Durable recovery format
+
+Todo records carry an internal `operationReceipts` map keyed by operation id. Receipt version 1 stores `operationId`, `requestDigest`, `expectedRevision`, `resultRevision`, `result` (immutable continuation data) and `documentDigest`. Triage uses a stable card/step operation id; the SHA-256 request digest covers the validated option/package step, workspace, subject and input revision. The receipt and todo mutation are committed together, after tree normalization has produced the final revision. Replaying the same id/digest/input revision returns the receipt without rewriting the todo; another digest or input revision is a conflict. Receipts are not evicted: at 512 operations per todo, a new operation fails closed with `LIMIT`. Port leaves also retain `creationOperation` provenance, so their identity survives pruning of the ordinary creation-idempotency map.
+
+The durable phases are intent in the decision, todo plus receipt, conditional domain completion, and completed progress in the decision. Continuation snapshots in `result` identify the original Watcher slots, registry record and lock. Watcher rows keep per-slot `effectGenerations` (removed slots drop their tokens; recreated slots get fresh ones); registry records get `operationGeneration` on changed writes; every newly acquired integration lock has a distinct `generation`. Replaying completion removes or changes only the captured generation. An already completed effect is a no-op, and a replacement request/result/lock is preserved. Actual storage failures propagate and keep the step unfinished. Plan reset and scope cleanup use independent slot guards, so an unrelated todo's request does not fence completion. Missing port result ids/read failures are errors, never successful empty results.
+
+The JSON, SQLite overlay and legacy rollback backends run the same receipt-aware todo mutation. No runtime data cutover is required. The rollback backend additionally records `pendingTodoOperation` in its sidecar before the todo write: workspace, subject, operation identity/input revision and optional command-ledger identity. Startup or the next mutation reconciles this journal only when the receipt's exact subject revision and `documentDigest` prove the complete committed document and all other document hashes are unchanged. The digest excludes receipt `documentDigest` fields to avoid self-reference. An uncommitted intent is discarded; an unproven change still fails closed under the existing rollback integrity checks.
+
 ## Human channel and threat model
 
 The UI resolution route accepts a valid cookie session with a valid CSRF token and rejects `isAgentSessionRequest(req)`. This matches the current plan approval and integration confirmation boundary. Existing `requireAuth` returns 401 without a session and 403 for a missing or invalid CSRF token. Bearer MCP, widget tokens, and agent sessions pass `requireAuth` but the decision route returns 403. `decidedBy` is set by the server from this channel, never from the request body. A single route helper owns this check so later hardening can change it in one place.
@@ -50,6 +109,14 @@ An agent with shell access cannot normally call the resolution route without a h
 
 Resolving a card first claims it with a database compare-and-swap (`pending` to `deciding`, stored with `claimedAt`); only the winner runs the side effect, then moves the card to `decided`, or to `stale` when the subject changed, or back to `pending` when the effect failed without a conflict. A `deciding` card is persistent and is **never reset automatically**: the owner may be another request or another server process still running the effect, and a process-local liveness set cannot tell. If the owner crashes between the claim and the outcome, the card stays `deciding` (hidden from the pending list) until a human calls `POST /api/decisions/:id/reopen {expectedRevision}` (same human-channel check as resolution), which is accepted only after a lease (5 minutes) from `claimedAt`. Re-running the effect afterwards is safe because every effect re-checks the subject compare-and-swap: if it already took effect, the retry ends as `stale` instead of applying twice. The tradeoff is that a crashed claim needs one manual action instead of silently retrying.
 
+## Periodic stale-decision archiving
+
+A background periodic job (`decision_stale_archive` in `lib/decisions/decision-stale-archive-worker.js`, registered at delegation runtime boot on the shared `lib/periodic-job-runner.js` every 60 s with 5 s jitter) sweeps all workspaces that have `pending` cards and archives deterministically stale ones without waiting for the Decisions panel to be opened:
+
+- **Deterministic criteria only (no LLM, no option/timeout execution):** a pending card is archived when it has a valid `expiresAt <= now` (`staleReason: "expired"`) or when the strict freshness check (`loadDecisionFreshness(..., { strict: true })`) confirms a staleness reason (`todo_missing`, `todo_done`, `todo_status_changed`, `integration_changed`, `blocker_cleared`, `scope_changed`). Read errors propagate in strict mode and are counted as errors rather than falsely treated as `todo_missing`. Cards without expiry and without stale todo relations stay untouched; integration cards raised for already-done todos remain current.
+- **Atomic CAS and audit:** transitions use `changeDecision(..., 'stale', { staleReason, archivedAt, archivedBy: { kind: 'periodic-worker' } }, 'pending', { key: 'archived:periodic-worker', type: 'stale_archived', ... })`. A lost CAS is skipped cleanly; `deciding` cards (including those with expired leases) are never touched.
+- **Health metrics:** `/api/health` (`periodicJobs`) reports only aggregate counts (`scanned`, `archived`, `skipped`, `errors`), never card titles or ids.
+
 ## Structured human requests
 
 `watcher_report` and `watcher_update action=report` accept `options`, `recommended`
@@ -57,7 +124,9 @@ and `why` for `outcome=blocked, reason_code=needs_human`. Supply 2–4 options w
 `label` and `effect`, optionally `id` (otherwise `option_1`, `option_2`, …).
 `recommended` identifies one option; `why` explains the recommendation in one
 sentence. Risk and reversibility come from the server registry, never from a
-producer's assertion that an action is safe.
+producer's assertion that an action is safe. The server writes the card summary
+and evidence in the [shared context format](#card-context-format) from the report
+message and the reported todos; the report message is the “what it is” section.
 
 Validation is soft for Watcher reports: missing/incomplete options, an invalid
 recommendation or missing justification still close the cycle. The card uses
@@ -132,12 +201,100 @@ continuation state separately from task completion; `resumed` means the answer
 reached a real cycle, not that the todo succeeded. Retryable continuation states
 expose the retry route above, and failures remain visible if retry fails.
 
+Options, the free-text answer and the done line come from the shared decision
+options component (`app_front/features/decisions/decisionOptions.js`), the same
+one the `decision` chat widget and the consent cards use: the recommended option
+is primary with a "Recommended" label, the others secondary, `effect` and the
+continuation intent sit under each label, "Another answer…" is an expandable
+field on the card itself, and a decided card shows the chosen option and who
+resolved it (`decidedBy.kind`). See [chat-widgets.md](chat-widgets.md#decision).
+
+### Which card holds a todo
+
+An open (`pending` or `deciding`) `needs_human` card holds exactly its own
+`subject.todoIds` back from the Watcher (`awaiting_human_decision`).
+`listPendingDecisionsByTodo` (`lib/decisions/decision-continuation.js`) maps each
+held todo to the card, `{ id, title, recommended, createdByChatId }` (the newest
+card when several name the same todo); `listPendingDecisionTodoIds` is its key
+set. The same reference is exposed as:
+
+- `pending_decision` on `todo_show` for a leaf (read live from the decision
+  store, so it disappears once the card is resolved);
+- `pending_decision` on each `awaiting_human_decision` entry of the Watcher
+  decision `rejections` ("Why?"), from the snapshot's `pendingDecisionsByTodo`.
+
+Any chat of the same workspace shows the card with
+`widget_show { type: "decision", props: { decision_id } }`, not only the chat
+that created it (`createdByChatId`, for a Watcher card the ephemeral cycle chat),
+so the human can resolve it inline in the chat they are working in. The widget
+read is workspace-scoped and read-only (`readDecisionInWorkspace` in
+`lib/decisions/decision-request.js`); a card of another workspace is refused with
+`OUT_OF_SCOPE`. `decision_request { decision_id }` keeps its chat scope, and the
+resolution stays a human action. `decision_request`, `widget_show`, the
+`todo_show` hint and the Watcher cycle prompt all say so.
+
 For `needs_human` cards, Details loads `GET /api/decisions/:id/events` in pages
 of 50 using `nextCursor`. The timeline shows proposal, answer and continuation
 events, provenance, related todos and typed references. Missing todo or source
 records are labeled unavailable; the UI does not reconstruct deleted artifacts.
 The history is a linear list rather than a full relation graph. Existing
 non-`needs_human` cards keep their current details and resolution flow.
+
+### Explain (freshness check and AI explanation)
+
+Every card in the Decisions panel and in the `decision` chat widget has an
+**Explain** button (shared card component, `app_front/features/decisions/decisionExplain.js`).
+It calls `POST /api/decisions/:id/explain` (human session + CSRF, workspace
+scope; `{ lang }` in the body) and shows two things under the card:
+
+1. **Freshness, deterministic (no model call).** `computeDecisionFreshness` in
+   `lib/decisions/decision-explain.js` compares the card with the current state of
+   its related todos (`relations.todoIds`, else `subject.todoIds` / `subject.todoId`)
+   and returns `{ stale, reason, reasons[] }`. Reason codes: `card_closed`,
+   `todo_missing`, `scope_changed` (same scope version as `presentDecision`),
+   `todo_done` and `todo_status_changed` (the todo's `activity` log has a status
+   transition after `createdAt` and the todo did not come back to the status the
+   card was raised for; a todo that was already done when the card was created,
+   such as the leaf of an integration card, is current), `integration_changed` (same rule for the integration
+   state), and `blocker_cleared` (a structured `needs_human` card whose todo is
+   still `idea` but no longer has a `blocked_reason`). This is shown even when
+   AI explanations are off.
+2. **AI explanation, advisory only.** Four short sections: `origin` (where it
+   comes from), `about` (what is being decided), `options` (what each option
+   does) and `freshness` (restates step 1, never contradicts it). The model gets
+   the card (title, question, summary, evidence, options with effect/continuation,
+   recommended, why, risk), origin/relations, the current state of the related
+   todos (status, blocked reason, integration state; no body or plan text), the
+   step-1 result and the tail of the source chat (40 events, last 2400 chars).
+   Card and chat text are masked for secrets (`maskSecrets`: the shared
+   `key=value` redactor plus the token shapes the AI quick replies refuse) and
+   the prompt marks them as untrusted data; runs of `<<<`/`>>>` inside them are
+   shortened so they cannot close or open the prompt's DATA/CHAT blocks. The output is plain text per
+   section (masked again, clipped), rendered as Lit text with an "AI opinion"
+   label; it contains no links or actions.
+
+Provider: `resolveTitleProvider(autoTitle, settings, { httpOnly: true })`, the
+same HTTP-only one-shot layer as chat titles and AI quick replies, never a
+CLI/subscription agent and no new provider. Limits: 12 s timeout, 450 output
+tokens, usage-ledger feature `decision-explain` (recorded as `other`). The
+result is generated only on click and cached in memory per card id + revision
+(+ language and the freshness reasons, so a card that became stale is explained
+again); a second click on the same material makes no provider call.
+
+The explanation never writes the decision store: `recommended`, `risk`, options,
+status and `revision` stay unchanged, and nothing is resolved automatically.
+
+Setting: `decisionExplain.enabled` in `config.json`, switched by the "AI
+explanations" checkbox at the top of the Decisions panel
+(`GET`/`PUT /api/decisions/explain/settings`, PUT is human-only; `enabled: null`
+restores the default). When unset it is on exactly when an HTTP-only title
+provider is configured. Off: Explain shows only the freshness check.
+
+The server helper `createOnDemandAiSummary` and the client block
+`renderAiSummary` (`app_front/features/decisions/aiSummary.js`) are generic, so
+other decision-like widgets (todo plan approval, consent cards) can add the same
+optional on-demand summary with their own prompt and cache key; only decision
+cards use it so far.
 
 ## Host-gate adapters
 
@@ -154,7 +311,7 @@ non-`needs_human` cards keep their current details and resolution flow.
 
 First answer wins: the chat reply and the card reply share the harness waiter or reply claim, so a late card reply gets `stale` (HTTP 409), and a late harness callback returns `false`. OpenCode claims a question synchronously before awaiting its HTTP reply and releases the claim on failure so the human can retry. Permission replies retain the existing approval guard and audit.
 
-Question cards retain the full question form as evidence. Larger forms show a compact subset of complete answers plus Other; a single answer can be entered as a label, while multiple questions or multiple selections accept an array of label arrays. The adapter validates question count, selection cardinality and allowed labels before calling the harness. Custom text is allowed only for a custom or open question. The existing chat form remains available for richer interaction. The old views (`openCodeInteractive.js`, `browserConsentCard.js`, `scoutFindingsInboxView.js`) are unchanged.
+Question cards retain the full question form as evidence. Larger forms show a compact subset of complete answers plus Other; a single answer can be entered as a label, while multiple questions or multiple selections accept an array of label arrays. The adapter validates question count, selection cardinality and allowed labels before calling the harness. Custom text is allowed only for a custom or open question. The existing chat form remains available for richer interaction. The old views (`openCodeInteractive.js`, `scoutFindingsInboxView.js`) are unchanged; the chat browser consent card is now the `consent` chat widget (docs/chat-widgets.md).
 
 ### Unsupported harnesses
 
@@ -164,7 +321,7 @@ Source changes schedule coalesced, best-effort card synchronization; failure lea
 
 ## Autonomy ladder, metacards and metrics
 
-`lib/decisions/decision-autonomy.js` holds the policy (`data/decisions/autonomy.json`: `upgradeThreshold` 20, `dailyGestureLimit` 50, `controlEvery` 20, `undoWindowMs` 5 min, `autoDecideKinds`) and the statistics. Humans edit the thresholds with `PUT /api/decisions/policy`; `autoDecideKinds` changes only when a `policy_upgrade` card is accepted.
+`lib/decisions/decision-autonomy.js` holds the policy (`data/decisions/autonomy.json`: `upgradeThreshold` 20, `dailyGestureLimit` 50, `controlEvery` 20, `undoWindowMs` 5 min, `triageDailyLimit` 10, `autoDecideKinds`) and the statistics. Humans edit the thresholds with `PUT /api/decisions/policy`; `autoDecideKinds` changes only when a `policy_upgrade` card is accepted.
 
 - **Statistics.** `computeDecisionStats` groups human-decided cards by kind, producer `harness` and diff-size bucket (`small` < 50, `medium` < 300, `large`; producers pass `diffSize`/`harness` to `createDecision`): recommendation vs other option, median time to decision (`decidedAt - createdAt`) and median time on card (`decisionMeta.openedMs`, sent by the UI).
 - **Metacard.** After `upgradeThreshold` consecutive human decisions of one kind that chose the recommendation, `proposePolicyUpgrades` creates a `policy_upgrade` card (one per kind, deduplicated). Accepting it adds the kind to `autoDecideKinds` and restarts the streak; rejecting only restarts the streak. Nothing else changes the policy. `plan_approval`, `integration` and `policy_upgrade` (the human-only kinds, see `docs/workspace-watcher.md`) never get a metacard and are stripped from `autoDecideKinds` on read.
@@ -172,3 +329,22 @@ Source changes schedule coalesced, best-effort card synchronization; failure lea
 - **Hard exceptions** are never automated, whatever the policy: a new dependency in `package.json`, secrets/auth, push or merge to the main branch, data deletion and payments (text match over title, summary, options and evidence, plus explicit `hardExceptions` tags from the producer).
 - **Anti-reflex.** At most `dailyGestureLimit` gesture decisions per UTC day (then the API answers 429 `GESTURE_LIMIT` and the UI shows buttons only). Every `controlEvery`-th human decision is a control card: no gestures, and the request needs `detailsOpened: true` (400 `DETAILS_REQUIRED` otherwise). `GET /api/decisions` returns `autonomy: {gesturesLeft, nextIsControl}`.
 - **Metrics.** `GET /api/decisions/metrics` returns `metrics` (`medianTimeToDecisionMs`, `recommendationAgreement`, `cardsPerDay` for the last 7 UTC days) and per-kind `stats`; the Decisions panel shows them above the history.
+
+## Closing plan questions on approval
+
+All plan approval writes (Todo PATCH, external operator `operator_plan_approve`
+and the `plan_approval` card) run `afterTodoPlanWrite`. It closes pending plan
+cards in the approved subtree: kind `plan_approval`, or `needs_human` with an
+exact `plan_approval:<subjectTodoId>` blocker key. A card must predate `approvedAt`
+and every subject todo must now have an approval according to
+`resolveTodoPlanGateApproval`. Feedback descendants still need their own approval.
+The pending/revision CAS sets `staleReason: "plan_approved"` and
+`archivedBy: { kind: "plan-approval" }`. A lost CAS or missing card is a no-op.
+The approving card itself is already `deciding` and completes as `decided`.
+Other blocker keys, legacy questions without the key, deciding cards and cards
+created at or after approval remain untouched. Closed questions disappear from
+`todo_show.pending_decision` and the next Watcher selection.
+
+Waiting for approval in a plan-only cycle uses the Todo widget. The server stores
+an incorrectly reported `needs_human`/`plan_approval:*` wait without creating a
+card and returns `plan_wait_is_not_a_decision`.

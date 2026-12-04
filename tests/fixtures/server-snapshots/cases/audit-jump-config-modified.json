@@ -1,0 +1,17 @@
+{
+  "description": "v5: auditJumpConfig modified → high",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "sshd.auditJumpConfig",
+      "value": "modified"
+    }
+  ],
+  "fires": [
+    "audit-jump-config-modified"
+  ],
+  "notFires": [
+    "audit-jump-config-installed"
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "description": "v5: target-auth-denied → medium, does not count towards host-unreachable",
+  "previous": [],
+  "current": [],
+  "collectorHistory": [
+    {
+      "result": "timeout"
+    },
+    {
+      "result": "timeout"
+    },
+    {
+      "result": "target-auth-denied"
+    }
+  ],
+  "fires": [
+    "audit-package-outdated"
+  ],
+  "notFires": [
+    "host-unreachable"
+  ]
+}

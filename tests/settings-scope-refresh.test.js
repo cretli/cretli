@@ -95,9 +95,13 @@ test('MCP form Edit and Cancel keep the scope badge in step with the picker', as
   const original = { document: globalThis.document, window: globalThis.window, MutationObserver: globalThis.MutationObserver };
   const { startEdit, resetServerForm } = await import('../app_front/features/settings/mcpSettings.js');
   const section = fakeSection('workspace');
+  const radio = (value, checked) => ({ checked, getAttribute: (name) => (name === 'value' ? value : null) });
+  const box = (id, label) => ({ checked: false, textContent: label, getAttribute: (name) => (name === 'data-scope-workspace' ? id : null) });
+  const radios = [radio('all', true), radio('selected', false)];
+  const boxes = [box('cretli:ws:beta', 'Beta'), box('cretli:ws:gamma', 'Gamma')];
   const picker = {
-    options: [{ value: 'all', label: 'All workspaces' }, { value: 'cretli:ws:beta', label: 'Beta' }],
-    value: 'all',
+    querySelectorAll: (sel) => (sel.startsWith('cr-radio') ? radios : sel === '[data-scope-workspace]' ? boxes : []),
+    querySelector: () => null,
   };
   const root = Object.assign(section, {
     dataset: {},
@@ -113,10 +117,14 @@ test('MCP form Edit and Cancel keep the scope badge in step with the picker', as
   setSharedViewContextStore({ getState: () => ({ runtime: { workspaceFile: '', workspaceFolder: '' } }) });
   try {
     startEdit(root, { id: 's1', name: 'beta-only', scope: ['cretli:ws:beta'] });
-    assert.equal(picker.value, 'cretli:ws:beta');
+    assert.deepEqual(radios.map((r) => r.checked), [false, true]);
+    assert.deepEqual(boxes.map((b) => b.checked), [true, false]);
     assert.equal(root.children[0].name, 'Beta', 'Edit publishes the restricted scope');
+    startEdit(root, { id: 's2', name: 'two', scope: ['cretli:ws:beta', 'cretli:ws:gamma'] });
+    assert.deepEqual(boxes.map((b) => b.checked), [true, true], 'a multi-workspace scope loads every id');
+    assert.equal(root.children[0].name, '2 selected');
     resetServerForm(root);
-    assert.equal(picker.value, 'all');
+    assert.deepEqual(radios.map((r) => r.checked), [true, false]);
     assert.equal(root.children[0].name, 'All workspaces', 'Cancel/reset publishes the default scope');
   } finally {
     Object.assign(globalThis, original);

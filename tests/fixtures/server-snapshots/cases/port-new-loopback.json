@@ -1,0 +1,27 @@
+{
+  "description": "New loopback port does not fire",
+  "previous": [],
+  "current": [
+    {
+      "op": "push",
+      "path": "ports.listening",
+      "value": {
+        "proto": "tcp",
+        "address": "127.0.0.1",
+        "port": 9000,
+        "process": "node"
+      }
+    },
+    {
+      "op": "push",
+      "path": "ports.listening",
+      "value": {
+        "proto": "tcp",
+        "address": "::1",
+        "port": 9001,
+        "process": "node"
+      }
+    }
+  ],
+  "exact": []
+}

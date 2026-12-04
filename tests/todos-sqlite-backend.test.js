@@ -18,7 +18,6 @@ import {
   activateTodosRollback, applyTodosMigration, assertTodosRollbackSource, canonicalDocsHash, exportTodosRollback, planTodosMigration,
   verifyTodosRollbackExport,
 } from '../lib/storage/todos-migration.js';
-import { diffDocuments } from '../lib/persist/todos-backend-sqlite.js';
 import { upsertWorkspaceWatcher, getWorkspaceWatcher, loadWorkspaceWatchersDocument } from '../lib/persist/workspace-watchers-persist.js';
 import { WRITE_GATE_TEST_EXEMPTION } from '../lib/storage/maintenance-coordinator.js';
 import { openSqliteTodosBackend, TODOS_GENERATION } from './fixtures/todos-sqlite-harness.js';
@@ -106,7 +105,7 @@ describe('backend marker', () => {
   });
 });
 
-describe('cache publication only after commit', () => {
+describe('publication only after commit (row backend)', () => {
   /** @param {'before' | 'after'} where */
   async function openDelayed(where) {
     let release;
@@ -117,53 +116,58 @@ describe('cache publication only after commit', () => {
     const opened = await openSqliteTodosBackend({
       dataDir: root,
       nudge: (...args) => nudges.push(args),
-      // Wrap the worker facade used by the backend: delay the commit (or its acknowledgement).
+      // Wrap the row command used by the backend: delay the commit (or its acknowledgement).
       wrapStore: (real) => ({
         ...real,
-        batch: async (args) => {
-          reached();
-          if (where === 'before') await gate;
-          const result = await real.batch(args);
-          if (where === 'after') await gate;
-          return result;
+        rows: {
+          ...real.rows,
+          create: async (args) => {
+            reached();
+            if (where === 'before') await gate;
+            const result = await real.rows.create(args);
+            if (where === 'after') await gate;
+            return result;
+          },
         },
       }),
     });
     return { opened, release, entered, nudges };
   }
 
+  const keyOf = async (cwd) => (await import('../lib/persist/todos-persist.js')).workspaceKeyFromCwd(cwd);
+
   it('commit delayed: the pending write is invisible to readers, unacknowledged and not nudged', async () => {
     const { opened, release, entered, nudges } = await openDelayed('before');
     try {
       const cwd = fs.mkdtempSync(path.join(root, 'cwd-'));
       const store = createTodosStore(opened.backend);
-      assert.deepEqual((await store.listTodos(root, cwd)).items, []);
+      const repo = opened.backend.repository;
       let settled = false;
       const pending = store.addTodo(root, cwd, { title: 'Pending', status: 'ready' }).then((r) => { settled = true; return r; });
       await entered;
-      // The private overlay holds the item, but no shared state does.
-      assert.deepEqual((await store.listTodos(root, cwd)).items, [], 'readers only see committed rows');
-      assert.equal(opened.backend.cacheStats().entries <= 1, true);
+      assert.deepEqual((await repo.listPage(await keyOf(cwd))).items, [], 'readers only see committed rows');
       assert.equal(settled, false, 'no success before commit');
       assert.equal(nudges.length, 0, 'no watcher nudge before commit');
       release();
-      const doc = await pending;
-      assert.equal(doc.items.length, 1);
+      const result = await pending;
+      assert.equal(result.items.length, 1);
+      assert.equal(result.partial, true, 'a mutation result carries the affected row only');
+      assert.equal(result.changeSet.statusAfter, 'ready');
       assert.equal(nudges.length, 1, 'the nudge is published after commit');
-      assert.equal((await store.listTodos(root, cwd)).items[0].title, 'Pending');
+      assert.equal((await repo.listPage(await keyOf(cwd))).items[0].title, 'Pending');
     } finally {
       release();
       await opened.close();
     }
   });
 
-  it('committed but not yet acknowledged: still no nudge and no success; the cache is rebuilt from rows afterwards', async () => {
+  it('committed but not yet acknowledged: still no nudge and no success', async () => {
     const { opened, release, entered, nudges } = await openDelayed('after');
     try {
       const cwd = fs.mkdtempSync(path.join(root, 'cwd-'));
       const store = createTodosStore(opened.backend);
       let settled = false;
-      const pending = store.addTodo(root, cwd, { title: 'Acked late' }).then((r) => { settled = true; return r; });
+      const pending = store.addTodo(root, cwd, { title: 'Acked late', status: 'ready' }).then((r) => { settled = true; return r; });
       await entered;
       await new Promise((resolve) => setTimeout(resolve, 100));
       assert.equal(settled, false);
@@ -177,7 +181,7 @@ describe('cache publication only after commit', () => {
     }
   });
 
-  it('a rejected command (CAS) publishes nothing: no nudge, no cache entry for the failed state', async () => {
+  it('a rejected command (CAS) publishes nothing and changes nothing', async () => {
     const nudges = [];
     const opened = await openSqliteTodosBackend({ dataDir: root, nudge: (...args) => nudges.push(args) });
     try {
@@ -185,41 +189,29 @@ describe('cache publication only after commit', () => {
       const store = createTodosStore(opened.backend);
       const id = (await store.addTodo(root, cwd, { title: 'x' })).items[0].id;
       nudges.length = 0;
-      await assert.rejects(store.updateTodo(root, cwd, id, { title: 'y', expectedUpdatedAt: 'stale' }), (e) => e.code === 'CONFLICT');
+      const revision = await store.getRevision(root, cwd);
+      await assert.rejects(store.updateTodo(root, cwd, id, { title: 'y', status: 'ready', expectedUpdatedAt: 'stale' }), (e) => e.code === 'CONFLICT');
       assert.equal((await store.getTodo(root, cwd, id)).title, 'x');
+      assert.equal(await store.getRevision(root, cwd), revision);
       assert.equal(nudges.length, 0, 'no nudge for a rejected command');
     } finally {
       await opened.close();
     }
   });
 
-  it('cache is invalidated after each command and rebuilt after a restart', async () => {
+  it('committed rows survive a restart; whole-document reads are refused', async () => {
     const cwd = fs.mkdtempSync(path.join(root, 'cwd-'));
     let opened = await openSqliteTodosBackend({ dataDir: root, nudge: () => {} });
     let store = createTodosStore(opened.backend);
-    await store.listTodos(root, cwd);
-    assert.equal(opened.backend.cacheStats().entries, 1);
     const id = (await store.addTodo(root, cwd, { title: 'Persisted' })).items[0].id;
-    assert.equal(opened.backend.cacheStats().entries, 0, 'invalidated by the command');
+    await assert.rejects(store.listTodos(root, cwd), (e) => e.code === 'DOCUMENT_API_UNSUPPORTED');
+    await assert.rejects(store.exportSnapshot(root, cwd), (e) => e.code === 'DOCUMENT_API_UNSUPPORTED');
     await opened.close();
     opened = await openSqliteTodosBackend({ dataDir: root, bootstrap: false, nudge: () => {} });
     store = createTodosStore(opened.backend);
-    assert.equal(opened.backend.cacheStats().entries, 0);
     assert.equal((await store.getTodo(root, cwd, id)).title, 'Persisted');
+    assert.equal(opened.backend.workStats().documentReads, 0);
     await opened.close();
-  });
-});
-
-describe('diffDocuments', () => {
-  it('turns a legacy save into item operations and falls back to import for a reorder', () => {
-    const raw = { version: 3, updatedAt: 'T1', idempotency: {}, items: [{ id: 'a', updatedAt: 'T1', title: 'a' }, { id: 'b', updatedAt: 'T1', title: 'b' }] };
-    const post = { ...raw, updatedAt: 'T2', items: [{ id: 'a', updatedAt: 'T2', title: 'a2', extra: 1 }, { id: 'c', updatedAt: 'T2', title: 'c' }] };
-    const diff = diffDocuments('k', raw, post);
-    assert.deepEqual(diff.ops.map((o) => o.op), ['delete', 'update', 'add']);
-    assert.deepEqual(diff.ops[1].set, { updatedAt: 'T2', title: 'a2', extra: 1 });
-    assert.equal(diff.needsImport, false);
-    assert.equal(diffDocuments('k', raw, { ...raw, items: [...raw.items].reverse() }).needsImport, true);
-    assert.equal(diffDocuments('k', raw, JSON.parse(JSON.stringify(raw))).changed, false);
   });
 });
 
@@ -659,10 +651,8 @@ describe('large workspace: no whole-document worker result', () => {
       assert.equal(doc.items.length, HEAVY_ROWS);
       assert.deepEqual(doc.items.map((row) => row.id), Array.from({ length: HEAVY_ROWS }, (_, i) => heavyItem(i).id));
       assert.deepEqual(doc.items[3], heavyItem(3), 'heavy fields survive the paged round trip');
-      const list = await opened.backend.listTodos(root, cwd());
-      assert.equal(list.items.length, HEAVY_ROWS);
-      assert.equal((await opened.backend.getTodo(root, cwd(), 'heavy-11')).title, 'Heavy 11');
-      assert.equal((await opened.backend.exportSnapshot(root, cwd())).items.length, HEAVY_ROWS);
+      // The row-level facade never asks for a whole document.
+      assert.throws(() => opened.backend.listTodos(root, cwd()), (e) => e.code === 'DOCUMENT_API_UNSUPPORTED');
     } finally { await opened.close(); }
   });
 
@@ -691,34 +681,31 @@ describe('large workspace: no whole-document worker result', () => {
     } finally { await opened.close(); }
   });
 
-  it('a mutation on a >4 MiB workspace commits row-wise and a no-op command submits nothing', async () => {
-    const batches = [];
-    const { opened } = await openHeavy({
-      wrapStore: (real) => ({ ...real, batch: async (args) => { batches.push(args); return real.batch(args); } }),
+  it('a mutation on a >4 MiB workspace commits one row and a repeated chat link writes nothing', async () => {
+    const patches = [];
+    const opened = await openSqliteTodosBackend({
+      dataDir: root, nudge: () => {},
+      wrapStore: (real) => ({ ...real, rows: { ...real.rows, patch: async (args) => { patches.push(args); return real.rows.patch(args); } } }),
     });
     try {
-      batches.length = 0;
+      fs.mkdirSync(cwd(), { recursive: true });
+      const { id: _drop, siblingIndex: _s, ...base } = heavyItem(0);
+      for (let i = 0; i < HEAVY_ROWS; i += 1) await opened.backend.addTodo(root, cwd(), { ...base, id: heavyItem(i).id, title: `Heavy ${i}` });
+      patches.length = 0;
       await opened.backend.updateTodo(root, cwd(), 'heavy-05', { title: 'Renamed' });
-      assert.equal(batches.length, 1);
-      const ops = batches[0].ops;
-      assert.deepEqual(ops.filter((op) => op.op === 'update').map((op) => op.id), ['heavy-05']);
-      assert.ok(Buffer.byteLength(JSON.stringify(batches[0])) < 8 * 1024, 'the commit carries the changed fields, not the 5 MB document');
+      assert.equal(patches.length, 1);
+      assert.ok(Buffer.byteLength(JSON.stringify(patches[0])) < 8 * 1024, 'the command carries the changed fields, not the workspace');
       assert.equal((await opened.backend.getTodo(root, cwd(), 'heavy-05')).title, 'Renamed');
-
-      // Link once (a real change), then repeat it: the domain layer resolves the repeat without a write.
+      const updatedAt = (await opened.backend.getTodo(root, cwd(), 'heavy-05')).updatedAt;
       await opened.backend.updateTodo(root, cwd(), 'heavy-05', { linkedChatId: 'chat-1' });
-      await opened.backend.updateTodo(root, cwd(), 'heavy-05', { linkedChatId: 'chat-1' }); // rebuilds the scratch once
+      assert.equal((await opened.backend.getTodo(root, cwd(), 'heavy-05')).updatedAt, updatedAt, 'a link-only patch keeps the item revision');
       const revision = await opened.backend.getRevision(root, cwd());
       const before = opened.backend.workStats();
-      batches.length = 0;
       for (let i = 0; i < 3; i += 1) await opened.backend.updateTodo(root, cwd(), 'heavy-05', { linkedChatId: 'chat-1' });
-      const after = opened.backend.workStats();
-      assert.equal(batches.length, 0, 'no worker transaction for a no-op');
-      assert.equal(await opened.backend.getRevision(root, cwd()), revision);
-      assert.equal(after.scratchWrites, before.scratchWrites, 'the overlay is not rewritten for a no-op');
-      assert.equal(after.overlayReads, before.overlayReads);
-      assert.equal(after.pagedExports, before.pagedExports, 'the committed document is not re-read for a no-op');
-      assert.equal(after.noopCommands - before.noopCommands, 3);
+      assert.equal(await opened.backend.getRevision(root, cwd()), revision, 'a no-op does not move the revision');
+      assert.equal(opened.backend.workStats().noopCommands - before.noopCommands, 3);
+      assert.deepEqual((await opened.backend.getTodo(root, cwd(), 'heavy-05')).linkedChatIds, ['chat-1']);
+      assert.equal(opened.backend.workStats().documentReads, 0);
     } finally { await opened.close(); }
   });
 

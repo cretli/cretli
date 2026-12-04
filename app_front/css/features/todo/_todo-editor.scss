@@ -120,7 +120,6 @@
 
   .todo-editor-dialog .todo-item {
     max-height: calc(100dvh - 5.5rem);
-    padding: 0.45rem;
   }
 }
 
@@ -137,10 +136,10 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--cr-space-2);
-  margin: var(--cr-space-2) 0;
-  padding: var(--cr-space-2) var(--cr-space-3);
-  border: 1px solid var(--cr-success, var(--cr-color-22c55e));
-  border-radius: var(--cr-radius-sm);
+  margin: 0;
+  padding: var(--cr-space-3);
+  border: 1px solid color-mix(in srgb, var(--cr-success, var(--cr-color-22c55e)) 55%, transparent);
+  border-radius: var(--cr-radius-md);
   background: color-mix(in srgb, var(--cr-success, var(--cr-color-22c55e)) 10%, transparent);
 
   > div {
@@ -161,9 +160,9 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--cr-space-2);
-  padding: var(--cr-space-2) var(--cr-space-3);
+  padding: var(--cr-space-3);
   border: 1px solid color-mix(in srgb, var(--cr-warn) 45%, transparent);
-  border-radius: var(--cr-radius-sm);
+  border-radius: var(--cr-radius-md);
   background: color-mix(in srgb, var(--cr-warn) 8%, var(--cr-surface));
 }
 
@@ -173,7 +172,9 @@
 }
 
 .todo-overview-card p {
+  margin: 0;
   font-size: var(--cr-font-size-legacy-078);
+  line-height: 1.45;
 }
 
 /* The panel already scrolls; a nested scroll box inside it traps swipes. */
@@ -182,13 +183,58 @@
   overflow: visible;
 }
 
-@media (max-width: 640px) {
-  .todo-editor-dialog .todo-item-title::part(control) {
-    padding: 0.15rem 0.4rem;
-    font-size: var(--cr-font-size-md);
-    line-height: 1.25;
-  }
+/* The dialog already frames the editor: drop the card's own border, padding and
+ * background so the content is not boxed twice. Keep everything flush inside
+ * cr-dialog .body so negative margins never trigger a horizontal scrollbar. */
+.todo-editor-dialog .todo-item {
+  border: 0;
+  border-top: 1px solid var(--cr-border-subtle);
+  padding: var(--cr-space-3) 0 0;
+  background: transparent;
+  gap: 0.65rem;
+}
 
+.todo-editor-dialog .todo-item-head {
+  gap: 0.5rem;
+}
+
+.todo-editor-dialog .todo-item-status-wrap {
+  gap: 0.45rem;
+}
+
+.todo-editor-dialog .todo-item-title::part(control) {
+  min-height: var(--cr-control-height);
+  padding: 0.42rem 0.65rem;
+  font-size: var(--cr-font-size-md);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--cr-text-strong);
+  background: var(--cr-field-bg);
+  border-color: var(--cr-field-border);
+}
+
+.todo-editor-dialog .todo-item-title::part(control):hover,
+.todo-editor-dialog .todo-item-status-select::part(control):hover,
+.todo-editor-dialog .todo-item-body-edit::part(control):hover {
+  border-color: var(--cr-field-border-hover);
+}
+
+.todo-editor-dialog .todo-item-title::part(control):focus,
+.todo-editor-dialog .todo-item-status-select::part(control):focus,
+.todo-editor-dialog .todo-item-body-edit::part(control):focus {
+  border-color: var(--cr-field-focus-border);
+}
+
+@media (max-width: 768px) {
+  .todo-editor-dialog .todo-item-title::part(control) {
+    min-height: 2.25rem;
+    padding: 0.42rem 0.65rem;
+    font-size: var(--cr-font-size-legacy-16px);
+    line-height: 1.35;
+  }
+}
+
+@media (max-width: 640px) {
   /* Let the meta line wrap so the integration label is never cut off. */
   .todo-row-meta {
     white-space: normal;
@@ -199,38 +245,50 @@
   }
 }
 
-/* The dialog already frames the editor: drop the card's own border, padding and
- * background so the content is not boxed twice. */
-.todo-editor-dialog .todo-item {
-  border: 0;
-  padding: 0;
-  background: transparent;
-}
-
 .todo-editor-dialog .todo-editor-tabs {
   margin: 0;
+  padding: 0;
+  gap: 0.2rem;
+  border-bottom: 1px solid var(--cr-border-subtle);
+}
+
+@media (max-width: 768px) {
+  .todo-editor-dialog .todo-editor-tabs {
+    padding-right: 1.5rem;
+    -webkit-mask-image: linear-gradient(to right, currentColor 0%, currentColor calc(100% - 1.5rem), transparent 100%);
+    mask-image: linear-gradient(to right, currentColor 0%, currentColor calc(100% - 1.5rem), transparent 100%);
+  }
+}
+
+.todo-editor-dialog .todo-editor-tab {
+  padding: 0.45rem 0.65rem;
+  font-size: var(--cr-font-size-sm);
+  font-weight: 500;
+  color: var(--cr-text-muted);
+  border-radius: var(--cr-radius-sm) var(--cr-radius-sm) 0 0;
+  transition:
+    color var(--cr-transition),
+    background var(--cr-transition),
+    border-color var(--cr-transition);
+}
+
+.todo-editor-dialog .todo-editor-tab:hover {
+  color: var(--cr-text);
+  background: var(--cr-surface-translucent-hover);
+}
+
+.todo-editor-dialog .todo-editor-tab[aria-selected='true'] {
+  color: var(--cr-text-strong);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--cr-accent) 10%, transparent);
 }
 
 .todo-item-plan-head {
   display: flex;
   align-items: center;
   gap: 0.4rem;
+  font-size: var(--cr-font-size-sm);
   font-weight: 600;
-}
-
-/* TODO editor readability: a clear surface hierarchy (dialog -> section cards ->
- * inset fields) and text that keeps >= 4.5:1 on the dark surfaces. */
-.todo-editor-dialog .todo-item {
-  gap: 0.65rem;
-  padding-top: var(--cr-space-2);
-  border-top: 1px solid var(--cr-border);
-}
-
-.todo-editor-dialog .todo-item-title::part(control),
-.todo-editor-dialog .todo-item-status-select::part(control),
-.todo-editor-dialog .todo-item-body-edit::part(control) {
-  background: var(--cr-surface-inset);
-  border-color: var(--cr-border-control);
   color: var(--cr-text-strong);
 }
 
@@ -245,28 +303,35 @@
 
 .todo-editor-dialog .todo-overview-metarow {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--cr-space-2);
+  padding: 0.1rem 0 0.2rem;
 }
 
 .todo-editor-dialog .todo-item-info {
   color: var(--cr-text-subtle);
   font-size: var(--cr-font-size-legacy-11);
   cursor: help;
+  flex-shrink: 0;
 }
 
 .todo-editor-dialog .todo-overview-card {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  text-align: left;
   gap: var(--cr-space-2);
+  margin: 0;
   padding: var(--cr-space-3);
-  border: 1px solid var(--cr-border-strong);
+  border: 1px solid var(--cr-border-subtle);
   border-radius: var(--cr-radius-md);
   background: var(--cr-surface-2);
   color: var(--cr-text);
 }
 
 .todo-editor-dialog .todo-overview-card.todo-integration-alert {
+  align-items: stretch;
+  text-align: left;
   border-color: var(--cr-info-border);
   background: var(--cr-info-bg);
 }
@@ -289,39 +354,27 @@
   color: var(--cr-text);
 }
 
-.todo-editor-dialog .todo-editor-tabs {
-  gap: 0.15rem;
-  border-bottom: 1px solid var(--cr-border);
+.todo-editor-dialog .todo-overview-details {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
 }
 
-.todo-editor-dialog .todo-editor-tab {
-  color: var(--cr-text-subtle);
-}
-
-.todo-editor-dialog .todo-editor-tab[aria-selected='true'] {
-  color: var(--cr-text-strong);
-  font-weight: 600;
-  background: var(--cr-surface-translucent-hover);
-}
-
-.todo-editor-dialog .todo-overview-card,
-.todo-editor-dialog .todo-overview-card.todo-integration-alert {
-  align-items: stretch;
-  text-align: left;
+.todo-editor-dialog .todo-overview-details summary {
+  font-size: var(--cr-font-size-xs);
+  user-select: none;
 }
 
 .todo-editor-dialog .todo-overview-card-actions {
   justify-content: flex-start;
-}
-
-.todo-editor-dialog .todo-overview-metarow {
-  align-items: flex-start;
+  padding-top: 0.15rem;
 }
 
 .todo-editor-dialog .todo-overview-metarow .todo-item-meta-line {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
+  line-height: 1.45;
 }
 
 /* Wrapped meta chips: spacing instead of "·" separators, which would otherwise
@@ -334,21 +387,7 @@
   content: none;
 }
 
-/* Edge-to-edge tab bar: the item bleeds into the dialog padding and gives it
- * back as inline padding, so only the tabs (and the header rule) touch the
- * window edges while the rest of the content keeps its gutter. */
-.todo-editor-dialog .todo-item {
-  margin-inline: calc(-1 * var(--cr-overlay-panel-padding, 1rem));
-  padding-inline: var(--cr-overlay-panel-padding, 1rem);
-}
-
-.todo-editor-dialog .todo-editor-tabs {
-  margin-inline: calc(-1 * var(--cr-overlay-panel-padding, 1rem));
-  padding-inline: var(--cr-overlay-panel-padding, 1rem);
-  scroll-padding-inline: var(--cr-overlay-panel-padding, 1rem);
-}
-
-/* State line: every control shares one height, radius and baseline. */
+/* State line: every control shares one compact height, radius and baseline. */
 .todo-item-stateline {
   align-items: center;
   gap: 0.4rem;
@@ -358,34 +397,81 @@
 .todo-item-stateline .todo-item-state-chip,
 .todo-item-stateline .todo-item-git-chip {
   box-sizing: border-box;
-  min-height: 2rem;
+  min-height: 1.85rem;
   padding: 0 0.55rem;
-  border: 1px solid var(--cr-border-control);
+  border: 1px solid var(--cr-border-subtle);
   border-radius: var(--cr-radius-sm);
-  font-size: var(--cr-font-size-legacy-078);
+  background: var(--cr-surface-2);
+  font-size: var(--cr-font-size-xs);
   line-height: 1;
+  transition:
+    border-color var(--cr-transition),
+    background var(--cr-transition),
+    color var(--cr-transition);
+}
+
+.todo-item-stateline .todo-item-copy:hover,
+.todo-item-stateline .todo-item-state-chip:hover,
+.todo-item-stateline .todo-item-git-chip:hover {
+  border-color: var(--cr-border-strong);
+  background: var(--cr-surface-raised);
+  color: var(--cr-text);
 }
 
 .todo-item-stateline .todo-item-copy-toggle {
-  min-width: 2rem;
+  min-width: 1.85rem;
   justify-content: center;
 }
 
 .todo-item-stateline .todo-item-state-chip[data-tone='success'] {
-  border-color: var(--cr-success);
+  color: var(--cr-success);
+  border-color: color-mix(in srgb, var(--cr-success) 45%, transparent);
+  background: color-mix(in srgb, var(--cr-success) 10%, transparent);
 }
 
 .todo-item-stateline .todo-item-state-chip[data-tone='accent'] {
-  border-color: var(--cr-accent);
+  color: var(--cr-accent);
+  border-color: color-mix(in srgb, var(--cr-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--cr-accent) 10%, transparent);
+}
+
+.todo-item-stateline .todo-item-state-chip[data-tone='error'] {
+  color: var(--cr-error);
+  border-color: color-mix(in srgb, var(--cr-error) 45%, transparent);
+  background: color-mix(in srgb, var(--cr-error) 10%, transparent);
 }
 
 .todo-item-stateline .todo-item-idbadge {
-  margin-right: 0.15rem;
+  margin-right: 0.1rem;
+  font-size: var(--cr-font-size-xs);
+}
+
+/* Stage stepper inside the editor card: legible spacing and dot hierarchy. */
+.todo-stage--card {
+  gap: 0.35rem 0.7rem;
+  padding: 0.1rem 0;
+}
+
+.todo-stage--card .todo-stage-step {
+  gap: 0.35rem;
+  font-size: var(--cr-font-size-xs);
+  line-height: 1.3;
+}
+
+.todo-stage--card .todo-stage-dot {
+  width: 0.48rem;
+  height: 0.48rem;
+  flex-shrink: 0;
+}
+
+.todo-stage--card .todo-stage-step--labelled[data-state='done'] .todo-stage-label {
+  color: var(--cr-text-muted);
 }
 
 /* Chats tab actions: the two buttons and the harness picker share one height. */
 .todo-item-actions.todo-item-chat-actions {
   align-items: stretch;
+  gap: 0.45rem;
 }
 
 .todo-item-chat-actions .todo-item-newchat-harness {
@@ -395,7 +481,7 @@
 .todo-item-chat-actions cr-bar-button::part(control),
 .todo-item-chat-actions cr-bar-select::part(control) {
   box-sizing: border-box;
-  min-height: 2.5rem;
+  min-height: var(--cr-control-height);
   height: 100%;
 }
 
@@ -404,7 +490,8 @@
   position: sticky;
   bottom: 0;
   z-index: 1;
-  padding: 0.5rem 0;
+  padding: 0.6rem 0 0.1rem;
+  border-top: 1px solid var(--cr-border-subtle);
   background: var(--cr-overlay-panel-bg, var(--cr-surface));
 }
 
@@ -491,4 +578,31 @@
 .todo-rows > .todo-row {
   content-visibility: auto;
   contain-intrinsic-size: auto 3.4rem;
+}
+
+/* Open scope proposal (needs_rescope): checkbox list of proposed files. */
+.todo-scope-request-files {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.todo-scope-request-files label {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  min-height: 2rem;
+  cursor: pointer;
+}
+
+.todo-scope-request-files code {
+  overflow-wrap: anywhere;
+  color: var(--cr-text);
+}
+
+.todo-scope-request-reason {
+  overflow-wrap: anywhere;
 }

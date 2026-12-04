@@ -13,6 +13,8 @@ import { t, getCurrentLang, setLang } from '../../i18n/index.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 import { getTheme, setTheme } from '../../core/theme/theme.js';
 import './data-backup-settings.scss';
+import './localBackupPanel.js';
+import { crConfirm } from '../../lib/crDialogs.js';
 
 const API = '/api/settings-backup';
 const PREF_THEME = 'cretli-theme';
@@ -303,6 +305,7 @@ function render() {
       el('h3', { class: 'settings-section-title' }, [t('settings.backups.title')]),
       el('p', { class: 'cr-hint' }, [t('settings.backups.intro')]),
       el('span', { class: 'cr-status', 'data-backup-status': '1', 'aria-live': 'polite' }),
+      el('cr-local-backup-panel'),
       renderSnapshotsCard(),
       renderTransferCard(),
       renderPreviewCard(),
@@ -472,7 +475,7 @@ export function initDataBackupSettings() {
         if (res.status !== 200) { setStatus(errorText(res), 'error'); return; }
         downloadJson(`cretli-settings-${id}.json`, res.json);
       } else if (action === 'snapshot-delete') {
-        if (!window.confirm(t('settings.backups.confirmDelete'))) return;
+        if (!(await crConfirm(t('settings.backups.confirmDelete'), { danger: true }))) return;
         const res = await api(`/snapshots/${encodeURIComponent(id)}`, { method: 'DELETE' });
         if (!res.json?.ok) { setStatus(errorText(res), 'error'); return; }
         await refreshDataBackupSettings();
@@ -492,7 +495,7 @@ export function initDataBackupSettings() {
       } else if (action === 'activate') {
         const key = target.getAttribute('data-key') || '';
         const item = state.pending.find((row) => row.key === key);
-        if (!window.confirm(t('settings.backups.confirmActivate', { key, value: short(item?.value) }))) return;
+        if (!(await crConfirm(t('settings.backups.confirmActivate', { key, value: short(item?.value) })))) return;
         const res = await api('/pending/activate', { method: 'POST', body: { keys: [key], confirm: true } });
         if (!res.json?.ok) { setStatus(errorText(res), 'error'); return; }
         await refreshDataBackupSettings();

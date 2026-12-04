@@ -3,6 +3,7 @@ import '../../components/ui/index.js';
 import { t } from '../../i18n/index.js';
 import { showChoiceDialog } from '../../lib/choiceDialog.js';
 import { apiFetchJson } from '../../core/api/runtime.js';
+import { completionReason } from '../chat/services/chatCompletionCheck.js';
 
 export class CrChatArchivist extends LitElement {
   static properties = { report: { state: true }, busy: { state: true }, message: { state: true }, idleDays: { state: true } };
@@ -29,10 +30,11 @@ export class CrChatArchivist extends LitElement {
     this.batchRunning = false;
   }
   label(key) { return t(`settings.archivist${key}`); }
-  reason(reason) {
-    const key = `settings.archivistReason_${reason}`;
-    const localized = t(key);
-    return localized === key ? reason : localized;
+  /** Server codes and model reasons share this slot; a non-string (timeout) is the generic failure. */
+  reason(reason, details) {
+    const { key, vars } = completionReason(reason, details);
+    if (key && t(key) !== key) return t(key, vars);
+    return typeof reason === 'string' && reason.trim() ? reason : this.label('Failed');
   }
   async request(action, body) {
     return apiFetchJson(`/api/chat-archivist${action ? `/${action}` : `?idleDays=${this.idleDays}`}`, action ? {
@@ -45,13 +47,13 @@ export class CrChatArchivist extends LitElement {
     this.message = this.label('Working');
     try {
       const result = await this.request(action, body);
-      if (!result?.ok) throw Object.assign(new Error(), { code: result?.code });
+      if (!result?.ok) throw Object.assign(new Error(), { code: result?.code, details: result?.details });
       const report = action ? await this.request('') : result;
       if (!report?.ok) throw new Error();
       this.report = report.report;
       this.message = '';
     } catch (error) {
-      this.message = error.code ? this.reason(error.code) : this.label('Failed');
+      this.message = error.code ? this.reason(error.code, error.details) : this.label('Failed');
     } finally { this.busy = false; }
   }
   latestAssessments() {
@@ -81,14 +83,14 @@ export class CrChatArchivist extends LitElement {
         try {
           const result = await this.request(archive ? 'archive' : 'assess', archive
             ? { assessmentId: row.id, confirm: true } : { chatId: row.id, mode: 'manual' });
-          if (!result?.ok) throw Object.assign(new Error(), { code: result?.code });
-        } catch (error) { errors.push(`${row.title || row.id}: ${error.code ? this.reason(error.code) : this.label('Failed')}`); }
+          if (!result?.ok) throw Object.assign(new Error(), { code: result?.code, details: result?.details });
+        } catch (error) { errors.push(`${row.title || row.id}: ${error.code ? this.reason(error.code, error.details) : this.label('Failed')}`); }
       }
       const refreshed = await this.request('');
       if (!refreshed?.ok) throw new Error();
       this.report = refreshed.report;
       this.message = [this.cancelBatch ? this.label('Stopped') : this.label('BatchDone'), ...errors].join(' · ');
-    } catch (error) { this.message = error.code ? this.reason(error.code) : this.label('Failed'); }
+    } catch (error) { this.message = error.code ? this.reason(error.code, error.details) : this.label('Failed'); }
     finally { this.busy = false; this.batchRunning = false; }
   }
   download() {

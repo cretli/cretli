@@ -124,6 +124,8 @@
     'interface-voice',
     'interface-browser',
     'chat',
+    'chat-aux-ai',
+    'chat-quick-replies',
     'chat-titles',
     'chat-archive',
     'chat-recovery',
@@ -149,6 +151,7 @@
     'watcher-actions',
     'usage',
     'wakeups',
+    'backups',
     'account',
   ]);
 

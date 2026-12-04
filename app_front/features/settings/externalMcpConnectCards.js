@@ -7,6 +7,7 @@
 
 import { t } from '../../i18n/index.js';
 import { CLAUDE_PERMISSION_PROFILES, PROFILE_ORDER } from '../../../lib/mcp/claude-permission-profiles.js';
+import { crConfirm } from '../../lib/crDialogs.js';
 
 /**
  * @typedef {{ value: string, label: string, description: string, group: string }} FolderOption
@@ -246,7 +247,7 @@ function rcCard(session, deps, refresh, report) {
   const action = (action, label, attrs = {}) => {
     const button = el('cr-bar-button', attrs, [label]);
     button.addEventListener('click', async () => {
-      if (action === 'delete' && !window.confirm(t('settings.rcDeleteConfirm'))) return;
+      if (action === 'delete' && !(await crConfirm(t('settings.rcDeleteConfirm'), { danger: true }))) return;
       button.disabled = true;
       const result = action === 'delete'
         ? await deps.api(base, { method: 'DELETE' })

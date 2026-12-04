@@ -299,7 +299,23 @@ function generateLanguage({ srcDir, imgDir, lang }) {
   return { outputs, errors, pages: pages.map((p) => p.slug), sections: sections.map((s) => s.id) };
 }
 
-function landing(lang) {
+/** Screenshot size in CSS pixels from the image manifest, so the landing reserves the right box. */
+function screenshotSize(imgDir, name) {
+  try {
+    const manifest = JSON.parse(fs.readFileSync(path.join(imgDir, 'manifest.json'), 'utf8'));
+    const entry = manifest.find((item) => `${item.name}.png` === name);
+    if (entry) {
+      const scale = Number(entry.deviceScaleFactor) || 1;
+      return { width: Math.round(entry.width / scale), height: Math.round(entry.height / scale) };
+    }
+  } catch {
+    // No manifest: fall back to the desktop capture size.
+  }
+  return { width: 1280, height: 720 };
+}
+
+function landing(lang, imgDir = path.join(ROOT, 'website/docs/img')) {
+  const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
   const pl = lang === 'pl';
   const text = (en, polish) => pl ? polish : en;
   const title = text('Cretli — your agents, your machine', 'Cretli — Twoi agenci, Twój komputer');
@@ -329,7 +345,24 @@ function landing(lang) {
     howTitle: text('How it works', 'Jak to działa'),
     diagram: `<svg class="flow" viewBox="0 0 900 130" role="img" aria-label="${flow.join(' → ')}"><title>${flow.join(' → ')}</title>${flow.map((label, i) => `<rect x="${i * 310 + 5}" y="20" width="265" height="80" rx="12"/><text x="${i * 310 + 137}" y="67" text-anchor="middle">${label}</text>`).join('')}<path d="M275 60h35m-10-7 10 7-10 7M585 60h35m-10-7 10 7-10 7"/></svg>`,
     screensTitle: text('A familiar view, wherever you are', 'Znajomy widok, gdziekolwiek jesteś'),
-    screenshots: ['chat-desktop.png', 'todo-tree.png', 'watcher-panel.png'].map((name, i) => `<figure><img src="/docs/img/${name}" width="1280" height="720" loading="lazy" alt="${[text('Agent chat', 'Czat agenta'), text('Task tree', 'Drzewo zadań'), 'Watcher'][i]}"></figure>`).join(''),
+    screenshots: ['chat-desktop.png', 'todo-tree.png', 'watcher-panel.png'].map((name, i) => {
+      const { width, height } = screenshotSize(imgDir, name);
+      return `<figure><img src="/docs/img/${name}" width="${width}" height="${height}" loading="lazy" alt="${[text('Agent chat', 'Czat agenta'), text('Task tree', 'Drzewo zadań'), 'Watcher'][i]}"></figure>`;
+    }).join(''),
+    ogImage: 'https://cretli.com/docs/img/chat-desktop.png',
+    versionLabel: text(`Version ${version}`, `Wersja ${version}`),
+    jsonLd: JSON.stringify({
+      '@context': 'https://schema.org',
+      '@type': 'SoftwareApplication',
+      name: 'Cretli',
+      description,
+      url,
+      applicationCategory: 'DeveloperApplication',
+      operatingSystem: 'Linux, macOS, Windows (WSL)',
+      softwareVersion: version,
+      license: 'https://opensource.org/licenses/MIT',
+      offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+    }).replace(/</g, '\\u003c'),
     startTitle: text('Start on your own machine', 'Uruchom na swoim komputerze'),
     installNote: text('Run this in a terminal with Git and Node.js 22.18 or newer. Then open https://localhost:3011 and complete setup.', 'Uruchom w terminalu z Git i Node.js 22.18 lub nowszym. Otwórz https://localhost:3011 i dokończ konfigurację.'),
     security: text('Cretli provides a full shell. Keep the default local bind; configure HTTPS and authentication before enabling trusted LAN access.', 'Cretli udostępnia pełny terminal. Zachowaj domyślny dostęp lokalny; przed udostępnieniem w zaufanej sieci LAN skonfiguruj HTTPS i uwierzytelnianie.'),
@@ -352,7 +385,7 @@ export function generateOutputs({ srcDir = path.join(ROOT, 'docs/user'), imgDir 
     const result = languages[i];
     errors.push(...result.errors);
     for (const [name, content] of result.outputs) if (name !== 'sitemap.xml' && !name.startsWith('assets/')) outputs.set(`docs/${lang}/${name}`, content);
-    outputs.set(lang === 'en' ? 'index.html' : 'pl/index.html', landing(lang));
+    outputs.set(lang === 'en' ? 'index.html' : 'pl/index.html', landing(lang, imgDir));
   }
   // Keep the published documentation entry URL useful after the language migration.
   if (outputs.has('docs/en/index.html')) {

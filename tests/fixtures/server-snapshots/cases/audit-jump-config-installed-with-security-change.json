@@ -1,0 +1,29 @@
+{
+  "description": "v5: jump config installed but password login enabled → sshd change stays high",
+  "previous": [],
+  "current": [
+    {
+      "op": "set",
+      "path": "sshd.auditJumpConfig",
+      "value": "present"
+    },
+    {
+      "op": "set",
+      "path": "sshd.sshdConfigHash",
+      "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "op": "set",
+      "path": "sshd.fields.passwordauthentication",
+      "value": "yes"
+    }
+  ],
+  "fires": [
+    "audit-jump-config-installed",
+    "sshd-config-changed",
+    "password-authentication"
+  ],
+  "severity": {
+    "sshd-config-changed": "high"
+  }
+}

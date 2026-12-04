@@ -94,6 +94,9 @@ function buildMixedFixture() {
   make(feedbackRoot.id, 0, { status: 'ready', title: 'Feedback report' });
   items.push({ id: 'abcdef12-aaaa-4000-8000-000000000001', title: 'Prefix twin A', status: 'idea', updatedAt: stamp(900), siblingIndex: 30 });
   items.push({ id: 'abcdef12-bbbb-4000-8000-000000000002', title: 'Prefix twin B', status: 'idea', updatedAt: stamp(901), siblingIndex: 31 });
+  // A settled no-code result: its state stays `unconfirmed` but it must only match `no_code_changes`.
+  const noCode = make('', 41, { title: 'No-code result', status: 'done' });
+  noCode.integration = { state: 'integrated', changeScope: 'none', noCodeReason: 'Docs only', noCodeMaterialFingerprint: fingerprintTodoMaterial(noCode) };
   const wide = make('', 40, { title: 'Wide parent', runMode: 'parallel' });
   for (let c = 0; c < 45; c++) make(wide.id, c, { status: c % 3 ? 'ready' : 'idea' });
   return items;
@@ -164,6 +167,26 @@ describe('MCP todo reads: bounded path equals legacy path', () => {
     assert.ok((await walkList({ query: 'ZEBRA', limit: 10 })).rows > 0);
     await walkList({ query: 'leaf scope', status: 'ready', review: 'failed', limit: 7 });
     await walkList({ status: 'ready', integration: 'awaiting', limit: 5 });
+  });
+
+  it('todo_list: a no-code result only matches integration=no_code_changes on both paths', async () => {
+    const noCodeId = fixture.find((i) => i.title === 'No-code result').id;
+    const ids = async (integration) => {
+      const out = [];
+      let cursor = '';
+      let pages = 0;
+      do {
+        const page = await same('todo_list', { integration, limit: 100, cursor });
+        out.push(...(page.structuredContent?.items || []).map((row) => row.id));
+        cursor = page.structuredContent?.next_cursor || '';
+        pages += 1;
+      } while (cursor && pages < 100);
+      return out;
+    };
+    assert.ok((await ids('no_code_changes')).includes(noCodeId));
+    for (const integration of ['unconfirmed', 'awaiting', 'integrated']) {
+      assert.ok(!(await ids(integration)).includes(noCodeId), integration);
+    }
   });
 
   it('todo_list: compact, fields and max_chars projections', async () => {

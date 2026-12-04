@@ -204,5 +204,13 @@ notifyKernel.broadcastRoom(watchedDelegationRoom, {
 });
 assert.equal(finishedCalls.length, 2, 'a watched room keeps SDK push semantics');
 
+const nativeCaptured = [];
+const nativeKernel = createAgentRoomKernel({ transport: 'claude', persistNativeSubagents: async (parentId, events) => { nativeCaptured.push({ parentId, events }); } });
+const nativeParentRoom = nativeKernel.createRoomState({ sessionKey: 'native-parent', chatId: 'native-parent', busy: false });
+await nativeKernel.persistNativeSubagentEvents(nativeParentRoom, [{ type: 'message', harness: 'claude', nativeSessionId: 's1', nativeAgentId: 'a1', nativeMessageId: 'm1', role: 'assistant', text: 'child only' }]);
+assert.equal(nativeCaptured.length, 1);
+assert.equal(nativeParentRoom.eventLog.length, 0, 'native capture must not broadcast into the parent stream');
+assert.equal(nativeParentRoom._persistBuf.length, 0, 'native capture must not enter parent history');
+await assert.rejects(() => nativeKernel.persistNativeSubagentEvents(nativeParentRoom, [{ type: 'discovered', harness: 'codex', nativeSessionId: 's1', nativeAgentId: 'a1' }]), /mismatch/);
 removeIsolatedDataDir();
 console.log('All room-kernel tests passed.');

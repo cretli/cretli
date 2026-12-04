@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 for (const name of [
   'OPENROUTER_API_KEY', 'DEEPSEEK_API_KEY', 'QWEN_API_KEY', 'DASHSCOPE_API_KEY', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY',
   'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY',
+  'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENAI_API_KEY',
 ]) delete process.env[name];
 
 import fs from 'node:fs';
@@ -48,7 +49,7 @@ registerSettingsRoutes(app, {
   getConfiguredWorkspaceSelection: () => ({}),
   isSessionSyncEnabled: () => false,
 });
-function invoke(method, urlPath, body = {}) {
+function invoke(method, urlPath, body = {}, query = {}) {
   const fn = handlers.get(`${method} ${urlPath}`);
   assert.ok(fn, `handler ${method} ${urlPath}`);
   return new Promise((resolve) => {
@@ -57,7 +58,7 @@ function invoke(method, urlPath, body = {}) {
       status(code) { this.statusCode = code; return this; },
       json(payload) { resolve({ status: this.statusCode, body: payload }); },
     };
-    Promise.resolve(fn({ params: {}, query: {}, body, headers: {} }, res)).catch((e) => resolve({ status: 599, body: { error: e.message } }));
+    Promise.resolve(fn({ params: {}, query, body, headers: {} }, res)).catch((e) => resolve({ status: 599, body: { error: e.message } }));
   });
 }
 
@@ -138,6 +139,72 @@ try {
   assert.equal(byId(list, 'claude').available, true);
   assert.equal(byId(list, 'codex').available, true);
   assert.equal(providers.pickProviderModel(providers.getTitleProviderAdapter('claude'), 'openai/gpt-4o-mini'), 'haiku');
+
+  // Assessment selection and its test must never invoke subscription agents.
+  const beforeHttpOnly = loadSettings();
+  setSettings({ enabledHarnesses: ['codex', 'claude', 'deepseek'], deepseekApiKey: DS_KEY,
+    autoTitle: { provider: 'auto' } });
+  const httpList = providers.listTitleProviders(null, { httpOnly: true });
+  for (const id of ['codex', 'claude']) {
+    assert.equal(byId(httpList, id).available, false);
+    assert.equal(byId(httpList, id).reason, 'http_only');
+    assert.equal(providers.resolveTitleProvider({ provider: id }, null, { httpOnly: true }).reason, 'http_only');
+    const refused = await invoke('POST', '/api/settings/auto-title/test', { provider: id, httpOnly: true });
+    assert.equal(refused.body.ok, false);
+    assert.equal(refused.body.reason, 'http_only');
+  }
+  assert.equal(providers.resolveTitleProvider(null, null, { httpOnly: true }).provider, 'deepseek');
+  const httpRoute = await invoke('GET', '/api/settings/auto-title/providers', {}, { httpOnly: 'true' });
+  assert.equal(httpRoute.body.effective.provider, 'deepseek');
+  assert.equal(byId(httpRoute.body.providers, 'claude').reason, 'http_only');
+  mockFetch(() => jsonResponse({ choices: [{ message: { content: 'HTTP assessment connection' } }] }));
+  const httpTest = await invoke('POST', '/api/settings/auto-title/test', { provider: 'auto', httpOnly: true });
+  assert.equal(httpTest.body.ok, true);
+  assert.equal(httpTest.body.provider, 'deepseek');
+  setSettings({ enabledHarnesses: ['codex', 'claude'] });
+  assert.equal(providers.resolveTitleProvider(null, null, { httpOnly: true }).reason, 'none_available');
+  saveSettings(beforeHttpOnly);
+
+  // Gemini/OpenAI keys shared with the voice layer: not harnesses, so the harness switch does
+  // not gate them, and they serve HTTP-only features while Codex/Claude run on a subscription.
+  const GEMINI_KEY = 'AQ.SECRETGEMINIKEY12345678901234';
+  const OPENAI_KEY = ['sk', 'proj', 'SECRETOPENAIKEY1234567890'].join('-');
+  setSettings({ enabledHarnesses: ['codex', 'claude'], deepseekApiKey: '', geminiApiKey: GEMINI_KEY });
+  const keyList = providers.listTitleProviders(null, { httpOnly: true });
+  assert.equal(byId(keyList, 'gemini').available, true);
+  assert.equal(byId(keyList, 'openai').reason, 'no_key');
+  const geminiPick = providers.resolveTitleProvider(null, null, { httpOnly: true });
+  assert.equal(geminiPick.provider, 'gemini');
+  assert.equal(geminiPick.model, 'gemini-flash-lite-latest');
+  calls.length = 0;
+  mockFetch(() => jsonResponse({ choices: [{ message: { content: 'gemini: title' } }] }));
+  assert.equal(await geminiPick.adapter.generate({ prompt: 'p', model: geminiPick.model }), 'gemini: title');
+  assert.match(calls[0].url, /generativelanguage\.googleapis\.com\/v1beta\/openai\/chat\/completions$/);
+  assert.equal(calls[0].init.headers.Authorization, `Bearer ${GEMINI_KEY}`);
+  setSettings({ geminiApiKey: '', openaiApiKey: OPENAI_KEY });
+  const openaiPick = providers.resolveTitleProvider({ provider: 'openai' }, null, { httpOnly: true });
+  assert.equal(openaiPick.ok, true);
+  calls.length = 0;
+  mockFetch(() => jsonResponse({ choices: [{ message: { content: 'openai: title' } }] }));
+  assert.equal(await openaiPick.adapter.generate({ prompt: 'p', model: openaiPick.model }), 'openai: title');
+  assert.match(calls[0].url, /api\.openai\.com\/v1\/chat\/completions$/);
+  assert.ok(!JSON.stringify(providers.listTitleProviders()).includes(OPENAI_KEY));
+
+  // Claude API key while Claude chats run on a subscription: an explicit choice only, never 'auto'.
+  const CLAUDE_KEY = ['sk', 'ant', 'SECRETCLAUDEKEY123456'].join('-');
+  setSettings({ openaiApiKey: '', claudeApiKey: CLAUDE_KEY, autoTitle: { provider: 'auto' } });
+  assert.equal(byId(providers.listTitleProviders(null, { httpOnly: true }), 'claude-api').available, true);
+  assert.equal(providers.resolveTitleProvider(null, null, { httpOnly: true }).reason, 'none_available');
+  const claudeApiPick = providers.resolveTitleProvider({ provider: 'claude-api' }, null, { httpOnly: true });
+  assert.equal(claudeApiPick.ok, true);
+  assert.equal(claudeApiPick.model, 'claude-haiku-5-5');
+  calls.length = 0;
+  mockFetch(() => jsonResponse({ content: [{ type: 'text', text: 'claude: reply' }] }));
+  assert.equal(await claudeApiPick.adapter.generate({ prompt: 'p', model: claudeApiPick.model }), 'claude: reply');
+  assert.match(calls[0].url, /\/v1\/messages$/);
+  assert.equal(calls[0].init.headers['x-api-key'], CLAUDE_KEY);
+  assert.equal('temperature' in JSON.parse(calls[0].init.body), false);
+  saveSettings(beforeHttpOnly);
 
   // Claude plan runner: SDK called one-shot with tools off and no session persistence
   const { setClaudeSdkForTests, resetClaudeSdkForTests } = await import('../lib/claude/claude-sdk.ts');

@@ -27,6 +27,7 @@ import {
   isAuthenticated,
   getSessionIdFromRequest,
   isBrowserPreviewSession,
+  isBrowserOwnerSessionActive,
   onBrowserPreviewSessionMarked,
 } from '../auth.js';
 
@@ -51,6 +52,7 @@ import { msg } from '../messages.js';
 import { attachWsKeepalive } from './ws-keepalive.ts';
 import { evaluateWidgetHandshake, requiresSessionAuth } from './ws-auth-boundary.ts';
 import { isBrowserPath, isChromeExtPath, isPageBridgePath } from './ws-path.ts';
+import { handleDesktopStream, isDesktopStreamPath } from '../desktop/stream.js';
 import { createBrowserWsHandler } from '../browser/ws-handler.js';
 import { isWsOriginAllowed } from './ws-origin.ts';
 import { cretliExtensionBridge } from '../browser/cretli-extension-bridge.js';
@@ -125,6 +127,8 @@ export type WebSocketRouterContext = {
   publicOrigin?: string | null,
   /** Override for tests; defaults to the process-wide Cretli Chrome extension bridge. */
   chromeExtBridge?: { handleConnection: (ws: WebSocket, req: unknown) => void },
+  /** Keepalive override for tests (interval / missed-pong limit); production uses the defaults. */
+  keepaliveOptions?: Parameters<typeof attachWsKeepalive>[1],
 };
 
 /**
@@ -149,6 +153,8 @@ export function attachWebSocketHandlers(wss: WebSocketServer, ctx: WebSocketRout
       return;
     }
     if (isChromeExtPath(urlPath)) {
+      // A half-open MV3 service worker socket must be detected like any other client.
+      attachWsKeepalive(ws, ctx.keepaliveOptions);
       (ctx.chromeExtBridge || cretliExtensionBridge).handleConnection(ws, req);
       return;
     }
@@ -229,6 +235,15 @@ export function attachWebSocketHandlers(wss: WebSocketServer, ctx: WebSocketRout
     if (sessionId) {
       registerSessionWebSocket(sessionId, ws);
       ws.on('close', () => unregisterSessionWebSocket(sessionId, ws));
+    }
+    if (isDesktopStreamPath(urlPath)) {
+      // Host desktop: only a real signed-in browser owner (no widget, agent or preview sessions).
+      if (widgetAccess || !sessionId || !isBrowserOwnerSessionActive(sessionId)) {
+        ws.close(4403, 'forbidden');
+        return;
+      }
+      handleDesktopStream(ws, { owner: sessionId });
+      return;
     }
     if (isBrowserPath(urlPath)) {
       // Browser uses the normal Cretli session cookie; widget tokens are rejected

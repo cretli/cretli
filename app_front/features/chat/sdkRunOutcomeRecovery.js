@@ -3,7 +3,7 @@ import {
   readSdkRoomRunOutcome,
   resolveSdkRunFailureDetail,
 } from '../../../lib/sdk/sdk-run-outcome.ts';
-import { t } from '../../i18n/index.js';
+import { appendSdkErrorOnce } from './sdkErrorPresentation.js';
 
 /**
  * @param {Record<string, unknown>} message
@@ -53,25 +53,8 @@ export function maybeRecoverMissedSdkRunOutcome(chat, snapshot, options = {}) {
   });
   if (failureDetail) {
     const code = typeof snapshot.lastErrorCode === 'string' ? snapshot.lastErrorCode.trim() : '';
-    if (code === 'cursor_auth_error') {
-      chat._sdkRichView.appendMetaNotice(
-        t('chat.sdkAuthError', { detail: failureDetail || snapshot.lastErrorMessage || '' })
-      );
-    } else if (code === 'cursor_rate_limit') {
-      chat._sdkRichView.appendError(
-        t('chat.sdkRateLimitError', { detail: failureDetail || snapshot.lastErrorMessage || '' })
-      );
-    } else if (code === 'qwen_quota' || code === 'qwen_rate_limit') {
-      chat._sdkRichView.appendError(
-        t('chat.qwenQuotaError', { detail: failureDetail || snapshot.lastErrorMessage || '' })
-      );
-    } else if (code === 'qwen_auth') {
-      chat._sdkRichView.appendError(
-        t('chat.qwenAuthError', { detail: failureDetail || snapshot.lastErrorMessage || '' })
-      );
-    } else {
-      chat._sdkRichView.appendMetaNotice(failureDetail);
-    }
+    if (status === 'cancelled') chat._sdkRichView.appendMetaNotice(failureDetail);
+    else appendSdkErrorOnce(chat, failureDetail, code);
   }
   const errorMessage =
     typeof snapshot.lastErrorMessage === 'string' ? snapshot.lastErrorMessage.trim() : '';
@@ -86,7 +69,7 @@ export function maybeRecoverMissedSdkRunOutcome(chat, snapshot, options = {}) {
     && code !== 'claude_error'
     && errorMessage !== failureDetail
   ) {
-    chat._sdkRichView.appendError(errorMessage);
+    appendSdkErrorOnce(chat, errorMessage, code);
   }
   if (typeof options.onHistorySync === 'function') {
     options.onHistorySync(chat, 'missed_run_outcome');

@@ -30,7 +30,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { getRecoveryStoreDatabase, listOpenRuns, transitionRun } from './recovery-store.ts';
+import { getRecoveryStoreDatabase, listOpenRuns, transitionRun, withRecoveryBatch } from './recovery-store.ts';
 
 /** Shape version of the durable intent record. */
 export const RESTART_INTENT_SCHEMA_VERSION = 1;
@@ -229,6 +229,12 @@ export function checkpointOpenRunsForShutdown(input: { intent: Record<string, an
   const result = { checkpointed: 0, conflicts: 0, errors: 0 };
   const now = Number.isFinite(input.now) ? Number(input.now) : Date.now();
   const at = new Date(now).toISOString();
+  // One transaction (one fsync) for the whole pass: with thousands of open runs, a commit per run blocked the
+  // main thread for over 10 s during every restart. Each transition keeps its own savepoint.
+  return withRecoveryBatch(() => checkpointOpenRunPages(input, result, now, at), input.store);
+}
+
+function checkpointOpenRunPages(input: { intent: Record<string, any>, store?: Record<string, any> }, result: { checkpointed: number, conflicts: number, errors: number }, now: number, at: string): { checkpointed: number, conflicts: number, errors: number } {
   for (let offset = 0; ; offset += 1000) {
     const page = listOpenRuns({ limit: 1000, offset }, input.store);
     for (const run of page) {

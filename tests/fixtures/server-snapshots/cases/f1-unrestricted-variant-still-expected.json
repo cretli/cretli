@@ -1,0 +1,35 @@
+{
+  "description": "F1 non-trigger: current equals the unrestricted baseline variant → no grant finding",
+  "previous": [
+    {
+      "op": "set",
+      "path": "authorizedKeys.accounts[user=alice].files[0].keys[1].options",
+      "value": {
+        "other": []
+      }
+    }
+  ],
+  "current": [
+    {
+      "op": "set",
+      "path": "authorizedKeys.accounts[user=alice].files[0].keys[1].options",
+      "value": {
+        "other": []
+      }
+    }
+  ],
+  "expectedAccess": {
+    "baselineFrom": "previous",
+    "acknowledged": [
+      {
+        "account": "alice",
+        "fingerprint": "SHA256:Ddv/LxPUpLq75sgiXeg2w86LzcIV8GgIAF3rpKw7u34",
+        "options": {
+          "from": "203.0.113.0/24",
+          "other": []
+        }
+      }
+    ]
+  },
+  "exact": []
+}

@@ -2,6 +2,7 @@
  * Browser URL/SSRF policy contract tests.
  */
 
+import './helpers/isolated-data-dir.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -96,6 +97,44 @@ test('blocks DNS rebinding of an allowlisted public hostname', async () => {
   });
   assert.equal(result.allowed, false);
   assert.equal(result.code, 'dns-rebinding');
+});
+
+test('LAN opt-in permits allowlisted domains resolving to private addresses', async () => {
+  const url = 'https://my-app.example.com/';
+  for (const address of ['10.0.0.5', 'fd12:3456::5']) {
+    const lookup = async () => [{ address }];
+    const policy = { allowedOrigins: ['https://my-app.example.com'], allowPrivateNetwork: true };
+    assert.equal((await evaluateUrlPolicy({ url, policy, lookup })).allowed, true, address);
+    assert.equal((await evaluateUrlPolicy({ url, policy, lookup, pinnedAddresses: [address] })).allowed, true);
+
+    const disabled = await evaluateUrlPolicy({ url, policy: { ...policy, allowPrivateNetwork: false }, lookup });
+    assert.equal(disabled.code, 'dns-rebinding');
+    const unlisted = await evaluateUrlPolicy({ url, policy: { allowPrivateNetwork: true }, lookup });
+    assert.equal(unlisted.code, 'origin-not-allowed');
+  }
+});
+
+test('LAN opt-in for a domain preserves blocked ranges, ports, self-origin and DNS pins', async () => {
+  const url = 'https://my-app.example.com/';
+  const policy = { allowedOrigins: ['https://my-app.example.com'], allowPrivateNetwork: true };
+  for (const [address, code] of [
+    ['127.0.0.1', 'dns-rebinding'],
+    ['::1', 'dns-rebinding'],
+    ['169.254.169.254', 'blocked-address'],
+    ['fe80::1', 'blocked-address'],
+  ]) {
+    const result = await evaluateUrlPolicy({ url, policy, lookup: async () => [{ address }] });
+    assert.equal(result.code, code, address);
+  }
+  for (const address of ['10.0.0.6', '93.184.216.34']) {
+    const moved = await evaluateUrlPolicy({
+      url, policy, lookup: async () => [{ address }], pinnedAddresses: ['10.0.0.5'],
+    });
+    assert.equal(moved.code, 'dns-rebinding', address);
+  }
+  const lookup = async () => [{ address: '10.0.0.5' }];
+  assert.equal((await evaluateUrlPolicy({ url, policy, lookup, blockedPorts: [443] })).code, 'blocked-port');
+  assert.equal((await evaluateUrlPolicy({ url, policy, lookup, blockedOrigins: [url] })).code, 'self-origin');
 });
 
 test('recognises local-only hostnames (single label, reserved or non-delegated TLD)', () => {

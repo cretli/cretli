@@ -1,6 +1,7 @@
 /** Boot sequence: wires every panel, the sidebar and the first route once auth passed. */
 import {
   initChatPanel,
+  initHeaderNewChatButton,
   openNewChatModal,
   initAutoNameChatSetting,
   loadChatsFromServer,
@@ -128,11 +129,11 @@ export function createBootApp(deps) {
     const isEmbedMode = isEmbedModeEnabled();
     const modeConfig = isEmbedMode ? APP_MODES.embed : APP_MODES.main;
     const boot = async () => {
-      if (!isEmbedMode) {
-        await syncClientDebugFlagsFromServer();
-      } else {
-        void syncClientDebugFlagsFromServer();
-      }
+      // Debug flags are mirrored into localStorage, so this boot uses the values
+      // the previous sync stored instead of holding every panel behind
+      // GET /api/settings. A flag turned on elsewhere takes effect once the
+      // sync lands (the overlay/remote hooks install then) or on the next load.
+      void syncClientDebugFlagsFromServer().then(() => installClientDebugInstrumentation());
       installClientDebugInstrumentation();
       initFreezeLogRecovery();
       initClientInstanceHeartbeat({
@@ -163,6 +164,7 @@ export function createBootApp(deps) {
         measureStartupStep('initEmbedWidgetHostBridge', () => embedBridge.initEmbedWidgetHostBridge());
         measureStartupStep('initHeaderSettings', () => initHeaderSettings(null));
         measureStartupStep('initChatPanel', () => initChatPanel());
+        measureStartupStep('initHeaderNewChatButton', () => initHeaderNewChatButton());
         const embedBootQuery = parseEmbedModeQuery(window.location.search || '', window.location.pathname || '');
         void loadChatsFromServer().then(() => {
           if (embedBootQuery.widgetCreatePageChat) return;
@@ -212,6 +214,7 @@ export function createBootApp(deps) {
       measureStartupStep('initConnectionStatusPanel', () => initConnectionStatusPanel());
       measureStartupStep('initHarnessSettings', () => initHarnessSettings());
       measureStartupStep('initChatPanel', () => initChatPanel());
+      measureStartupStep('initHeaderNewChatButton', () => initHeaderNewChatButton());
       measureStartupStep('initPanelCopyButtons', () => initPanelCopyButtons());
       measureStartupStep('initBrowserAccessDialog', () => initBrowserAccessDialog());
       measureStartupStep('initWorkspacePopover', () => initWorkspacePopover() || Promise.resolve());

@@ -69,6 +69,12 @@ test('Files API sends the tab scope on both reads and blocks unresolved contexts
   });
   await h.getFilesEntries('docs', true);
   await h.getFileContent('docs/report.md');
+  const mediaUrl = h.getFileMediaUrl('media/photo #1.png', true);
+  const mediaQuery = new URL(mediaUrl, 'http://localhost').searchParams;
+  assert.equal(mediaQuery.get('workspaceFolder'), scope.workspaceFolder);
+  assert.equal(mediaQuery.get('workspaceFile'), scope.workspaceFile);
+  assert.equal(mediaQuery.get('path'), 'media/photo #1.png');
+  assert.equal(mediaQuery.get('download'), '1');
   for (const url of urls) {
     const query = new URL(url, 'http://localhost').searchParams;
     assert.equal(query.get('workspaceFolder'), scope.workspaceFolder);
@@ -77,6 +83,7 @@ test('Files API sends the tab scope on both reads and blocks unresolved contexts
   allowed = false;
   assert.equal((await h.getFilesEntries()).ok, false);
   assert.equal((await h.getFileContent('report.md')).ok, false);
+  assert.equal(h.getFileMediaUrl('photo.png'), '');
   assert.equal(urls.length, 2);
 });
 

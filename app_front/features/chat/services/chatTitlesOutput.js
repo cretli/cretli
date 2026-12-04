@@ -7,6 +7,8 @@ import { initChatAutoArchiveSettings } from '../../settings/chatAutoArchiveSetti
 import '../../settings/chatArchivistPanel.js';
 import { initUploadsSettings } from '../../settings/uploadsSettings.js';
 import { initChatRestartRecoverySettings } from '../../settings/chatRestartRecoverySettings.js';
+import { initChatQuickRepliesSettings } from '../../settings/chatQuickRepliesSettings.js';
+import { initChatWidgetSettings } from '../../settings/chatWidgetSettings.js';
 import { setSidebarArchiveCountdownListener } from '../../sidebar/sidebarArchiveCountdownClock.js';
 import { t } from '../../../i18n/index.js';
 import * as api from '../../../core/api/index.js';
@@ -46,6 +48,8 @@ export function initAutoNameChatSetting() {
   initChatAutoArchiveSettings();
   initUploadsSettings();
   initChatRestartRecoverySettings();
+  initChatQuickRepliesSettings();
+  initChatWidgetSettings();
   // Keep the sidebar auto-archive countdown ticking while the setting is enabled
   // (the clock itself is a no-op when disabled).
   setSidebarArchiveCountdownListener(() => scheduleChatListStateRefreshAll());

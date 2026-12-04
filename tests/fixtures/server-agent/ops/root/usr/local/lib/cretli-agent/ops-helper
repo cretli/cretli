@@ -1,0 +1,3 @@
+#!/bin/sh
+# Fixture stand-in for the installed ops-helper.
+exit 1

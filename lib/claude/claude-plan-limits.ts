@@ -113,17 +113,63 @@ export function buildStoredClaudePlanLimits({ dataDir }: { dataDir?: string } = 
 
 /** Successful ephemeral reads are reused briefly so repeated panel opens do not spawn the CLI each time. */
 const EPHEMERAL_CACHE_MS = 30_000;
+/**
+ * A failed read (unavailable, timeout, error) is reused for longer. Without it every model_pick whose Claude
+ * reading is stale spawned another full Claude CLI process (hundreds of MB RSS plus its own children) while the
+ * usage endpoint kept answering `rate_limits_available: false`.
+ */
+const EPHEMERAL_FAILURE_CACHE_MS = 10 * 60_000;
 let ephemeralCache: { at: number; limits: ClaudeUsageLimits } | null = null;
+let ephemeralFailure: { at: number; reason: string } | null = null;
+let ephemeralInFlight: Promise<{ limits: ClaudeUsageLimits | null; reason: string }> | null = null;
+
+/** Test-only: forget cached ephemeral results. */
+export function resetClaudePlanLimitsCacheForTests(): void {
+  ephemeralCache = null;
+  ephemeralFailure = null;
+  ephemeralInFlight = null;
+}
+
+/**
+ * Throwaway query options: the usage read needs only the CLI's auth. Filesystem settings (hooks, plugins),
+ * MCP servers and a persisted transcript would only add child processes, MCP connections back to this server
+ * and session files for every read.
+ */
+const EPHEMERAL_QUERY_OPTIONS = Object.freeze({
+  settingSources: [],
+  mcpServers: {},
+  strictMcpConfig: true,
+  persistSession: false,
+});
 
 /**
  * Reads plan limits without a chat session: starts a throwaway SDK query whose
  * prompt never yields (so no model call or tokens), asks it for usage and
- * closes it. Typically ~1 s.
+ * closes it. Typically ~1 s. Concurrent callers share one read.
  */
-async function readEphemeralUsageLimits(): Promise<{ limits: ClaudeUsageLimits | null; reason: string }> {
-  if (ephemeralCache && Date.now() - ephemeralCache.at < EPHEMERAL_CACHE_MS) {
-    return { limits: ephemeralCache.limits, reason: 'ok' };
+function readEphemeralUsageLimits(): Promise<{ limits: ClaudeUsageLimits | null; reason: string }> {
+  const now = Date.now();
+  if (ephemeralCache && now - ephemeralCache.at < EPHEMERAL_CACHE_MS) {
+    return Promise.resolve({ limits: ephemeralCache.limits, reason: 'ok' });
   }
+  if (ephemeralFailure && now - ephemeralFailure.at < EPHEMERAL_FAILURE_CACHE_MS) {
+    return Promise.resolve({ limits: null, reason: ephemeralFailure.reason });
+  }
+  if (!ephemeralInFlight) {
+    ephemeralInFlight = runEphemeralUsageRead().then((result) => {
+      if (result.limits) {
+        ephemeralCache = { at: Date.now(), limits: result.limits };
+        ephemeralFailure = null;
+      } else {
+        ephemeralFailure = { at: Date.now(), reason: result.reason };
+      }
+      return result;
+    }).finally(() => { ephemeralInFlight = null; });
+  }
+  return ephemeralInFlight;
+}
+
+async function runEphemeralUsageRead(): Promise<{ limits: ClaudeUsageLimits | null; reason: string }> {
   let release: () => void = () => {};
   const idle = new Promise<void>((resolve) => { release = resolve; });
   let query: (ClaudeUsageQuery & { close?: () => void }) | null = null;
@@ -132,11 +178,9 @@ async function readEphemeralUsageLimits(): Promise<{ limits: ClaudeUsageLimits |
     query = sdk.query({
       // eslint-disable-next-line require-yield -- keeps the prompt stream open until the usage read is released
       prompt: (async function* () { await idle; })(),
-      options: { cwd: process.cwd() },
+      options: { cwd: process.cwd(), ...EPHEMERAL_QUERY_OPTIONS },
     });
-    const result = await readQueryUsageLimits(query);
-    if (result.limits) ephemeralCache = { at: Date.now(), limits: result.limits };
-    return result;
+    return await readQueryUsageLimits(query);
   } catch {
     return { limits: null, reason: 'error' };
   } finally {

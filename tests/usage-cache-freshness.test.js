@@ -155,11 +155,11 @@ assert.equal(breakdown.rows[1].cost.estimatedUsd, 0.2);
 const wfHtml = renderWorkflowBreakdownHtml(breakdown, { t: (k) => k, lang: 'en' });
 assert.match(wfHtml, /usage\.workflowCostOrigin/);
 
-// Keyboard: scrollable regions are focusable and the chat select is native.
+// Keyboard: scrollable regions are focusable and the chat select uses cr-searchable-select.
 assert.match(wfHtml, /tabindex="0"/);
 const { readFileSync } = await import('node:fs');
 const indexHtml = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-assert.match(indexHtml, /<select id="usage-cache-chat-select"/);
+assert.match(indexHtml, /<cr-searchable-select id="usage-cache-chat-select"/);
 
 // Shared cache view: a pure core over a chat row plus an async loader that reads the chat store.
 {

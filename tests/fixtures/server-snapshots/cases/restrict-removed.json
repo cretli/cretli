@@ -1,0 +1,23 @@
+{
+  "description": "restrict removed → high restriction lost",
+  "previous": [],
+  "current": [
+    {
+      "op": "remove",
+      "path": "authorizedKeys.accounts[user=alice].files[0].keys[1].options.restrict"
+    }
+  ],
+  "fires": [
+    "grant-restriction-lost"
+  ],
+  "notFires": [
+    "grant-options-changed"
+  ],
+  "details": {
+    "grant-restriction-lost": {
+      "lost": [
+        "restrict"
+      ]
+    }
+  }
+}

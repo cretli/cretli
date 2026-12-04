@@ -1,3 +1,6 @@
+import { createChatReadStatePatcher } from './services/chatReadState.js';
+import { isNativePreviewChat } from '../native-subagents/nativeSubagentModel.js';
+import { chatArchiveBatch } from './chatArchiveBatch.js';
 import { normalizeSdkMode } from '../../../lib/sdk/sdk-mode.ts';
 import { isOperatorChat } from './operatorChat.js';
 import { normalizeSdkUiMode } from '../../../lib/sdk/sdk-ui-mode.ts';
@@ -524,6 +527,7 @@ export function createChatController(deps) {
    *   preferChatId: string,
    *   includeArchived: boolean,
    *   archiveWorkspace?: string,
+   *   archiveWorkspaceFolder?: string,
    * }} opts
    */
   function applyListLoadClientEffects(opts) {
@@ -546,7 +550,7 @@ export function createChatController(deps) {
     updateChatBarSelect();
     if (!opts.skipAutoSelect && getActiveChatId()) selectChat(getActiveChatId());
     // A scoped archive load must not pull every archived row from IDB into RAM.
-    if (opts.includeArchived && !opts.archiveWorkspace && typeof onArchiveCatalogHydrate === 'function') {
+    if (opts.includeArchived && !opts.archiveWorkspace && !opts.archiveWorkspaceFolder && typeof onArchiveCatalogHydrate === 'function') {
       void onArchiveCatalogHydrate();
     }
   }
@@ -607,6 +611,7 @@ export function createChatController(deps) {
       includeArchived,
       pinnedTo: normalized.pinnedTo,
       archiveWorkspace: normalized.archiveWorkspace,
+      archiveWorkspaceFolder: normalized.archiveWorkspaceFolder,
     });
     const preferChatId = normalized.preferChatId;
     const hydrationCtrl = getChatBootListHydrationController();
@@ -626,6 +631,7 @@ export function createChatController(deps) {
         preferChatId,
         includeArchived,
         archiveWorkspace: normalized.archiveWorkspace,
+        archiveWorkspaceFolder: normalized.archiveWorkspaceFolder,
       });
       return Promise.resolve();
     }
@@ -647,7 +653,7 @@ export function createChatController(deps) {
     chatsLoadPromise = api.getChats(apiQuery).then(async (data) => {
       const hydrationCtrl = getChatBootListHydrationController();
       const applySession = typeof getBootActivitySession === 'function' ? getBootActivitySession() : {};
-      if (!isChatListLoadApplyTokenFresh(loadApplyToken, applySession, hydrationCtrl.getListRevision())) {
+      if (chatArchiveBatch.isPending() || !isChatListLoadApplyTokenFresh(loadApplyToken, applySession, hydrationCtrl.getListRevision())) {
         return;
       }
       if (!data.ok || !Array.isArray(data.chats)) return;
@@ -704,6 +710,7 @@ export function createChatController(deps) {
         presenceDirtyIds,
       };
       const isApplyFresh = () => {
+        if (chatArchiveBatch.isPending()) return false;
         const sessionNow = typeof getBootActivitySession === 'function' ? getBootActivitySession() : {};
         return isChatListLoadApplyTokenFresh(
           loadApplyTokenForReconcile,
@@ -732,8 +739,8 @@ export function createChatController(deps) {
         nextChats.push(...liveOrphans);
       }
       let mergedRows = nextChats;
-      if (loadArchiveWorkspace) {
-        mergedRows = mergeRuntimeChatListAfterScopedArchiveLoad(chats, nextChats, loadArchiveWorkspace);
+      if (loadArchiveWorkspace || normalized.archiveWorkspaceFolder) {
+        mergedRows = mergeRuntimeChatListAfterScopedArchiveLoad(chats, nextChats, loadArchiveWorkspace, normalized.archiveWorkspaceFolder);
       } else if (!includeArchived && !normalized.pinnedTo) {
         mergedRows = retainArchivedRowsAfterLiveLoad(chats, nextChats);
       }
@@ -880,40 +887,16 @@ export function createChatController(deps) {
     return true;
   }
 
-  /**
-   * Applies one `chatsChanged` reason:'read' frame in place. The sidebar row repaint is the
-   * caller's job (a status refresh), so no list render happens here.
-   *
-   * @param {string} chatId
-   * @param {string} lastFinishedAt
-   * @param {string} lastSeenAt
-   * @param {string} [autoArchivePostponedAt] omitted by an older server frame: left as it is
-   * @returns {boolean} false when this client has no such row, so the caller reloads the list
-   */
-  function patchChatReadState(chatId, lastFinishedAt, lastSeenAt, autoArchivePostponedAt) {
-    const id = typeof chatId === 'string' ? chatId.trim() : '';
-    if (!id) return false;
-    const chat = getChats().find((entry) => entry?.id === id);
-    if (!chat) return false;
-    if (lastFinishedAt) chat.lastFinishedAt = lastFinishedAt;
-    else delete chat.lastFinishedAt;
-    if (lastSeenAt) chat.lastSeenAt = lastSeenAt;
-    else delete chat.lastSeenAt;
-    if (typeof autoArchivePostponedAt === 'string') {
-      if (autoArchivePostponedAt) chat.autoArchivePostponedAt = autoArchivePostponedAt;
-      else delete chat.autoArchivePostponedAt;
-    }
-    persistChatListBootCache();
-    return true;
-  }
+  const patchChatReadState = createChatReadStatePatcher({ getChats, persistChatListBootCache });
 
   function selectChatController(id) {
     const chats = getChats();
     const chat = chats.find((c) => c.id === id);
     if (chat && !isViewContextScopedAccessAllowed()) return;
+    if (chat && isNativePreviewChat(chat)) chat._nativePreviewOnly = true;
     if (chat) openTerminal(chat);
     setActiveChatId(id);
-    if (chat?.cursorSessionId && chat.pane) ensureChatConnection(chat);
+    if (chat?.cursorSessionId && chat.pane && !chat._nativePreviewOnly) ensureChatConnection(chat);
     if (typeof localStorage !== 'undefined' && isAutoSelectableChat(chat)) {
       try {
         writeStorageValueWithAlias(localStorage, LAST_CHAT_ID_KEY, id);

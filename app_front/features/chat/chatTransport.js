@@ -1,4 +1,6 @@
+import { createChatSocketReuse, detachChatSocket, bumpChatSocketGeneration } from './transport/socketReuse.js';
 
+import { isNativePreviewChat } from '../native-subagents/nativeSubagentModel.js';
 import { normalizeSdkMode } from '../../../lib/sdk/sdk-mode.ts';
 import { beginSdkHistoryHydration, finishSdkHistoryHydration, isSdkOpenTerminalHydrating } from './sdkEventReplayGuard.js';
 
@@ -14,7 +16,7 @@ import {
   buildSocketDiagnostics,
   shouldIgnoreDuplicateCatchUp as shouldIgnoreDuplicateCatchUpFrame,
 } from './transport/connection.js';
-import { dispatchTodoReconnectEvent } from './transport/events.js';
+import { dispatchReconnectEvents } from './transport/events.js';
 import { createTransportQueues } from './transport/queue.js';
 import { createSocketMessageHandler } from './transport/socketMessages.js';
 import {
@@ -43,8 +45,9 @@ import { canOpenChatWebSocketNow, isSdkSetupErrorCoolingDown, resolveBackgroundR
 
 import { setChatHistorySyncInFlight, markHistorySyncInFlightForWsReplay } from './chatHistoryConvergence.js';
 import { normalizeHarnessTransport } from './sdk-transport-labels.js';
-import { canSteerSdkChat, isSdkSteerCapable } from './services/sdkPendingSteer.js';
+import { canSteerSdkChat, isSdkSteerCapable, STEER_TRANSPORTS } from './services/sdkPendingSteer.js';
 import { extractModelIdFromLaunchCommandLine, formatDurationSeconds } from './chatTransportFormat.js';
+import { readSdkViewOrderMeta } from './chatTransportViewOrder.js';
 
 export function createChatTransport(deps) {
   const {
@@ -95,7 +98,7 @@ export function createChatTransport(deps) {
   }
 
   function syncSdkSteerComposerUi(chat) {
-    if (!chat || !['sdk', 'claude', 'codex'].includes(chat.agentTransport)) return;
+    if (!chat || !STEER_TRANSPORTS.has(chat.agentTransport)) return;
     chat._sdkRichView?.setQueuedSteerable?.(isSdkSteerCapable(chat), canSteerSdkChat(chat));
     const sendBar = chat.pane?._sendBar;
     if (!sendBar || chat.archivedAt || typeof sendBar.setPlaceholder !== 'function') return;
@@ -159,19 +162,6 @@ export function createChatTransport(deps) {
     processAgentOutput(chat, chunk);
     chat.term.write(chunk);
     scrollChatTerminalToBottom(chat.term);
-  }
-
-  /**
-   * @param {Record<string, unknown> | null | undefined} msg
-   * @returns {{ historySeq: number, roomEventSeq: number, eventStreamId: string }}
-   */
-  function readSdkViewOrderMeta(msg) {
-    const eventStreamId = typeof msg?.eventStreamId === 'string' ? msg.eventStreamId.trim() : '';
-    return {
-      historySeq: Number(msg?.historySeq) || 0,
-      roomEventSeq: Number(msg?.roomEventSeq) || 0,
-      eventStreamId,
-    };
   }
 
   function markChatConnectionHealthy(chat) {
@@ -317,6 +307,8 @@ export function createChatTransport(deps) {
     });
   }
 
+  const reuseChatSocket = createChatSocketReuse({ startGlobalChatPingLoop, appLogger });
+
   let chatPingIntervalId = null;
   /** @type {Set<object>} */
   const openPingChats = new Set();
@@ -399,19 +391,6 @@ export function createChatTransport(deps) {
     chat._sdkReplayFallbackTimer = setTimeout(() => {
       fireSdkWsReplayFallback(chat);
     }, MOBILE_WS_REPLAY_FALLBACK_MS);
-  }
-
-  function detachChatSocket(socket) {
-    if (!socket) return;
-    socket.onmessage = null;
-    socket.onopen = null;
-    socket.onclose = null;
-    socket.onerror = null;
-  }
-
-  function bumpChatSocketGeneration(chat) {
-    chat._wsGeneration = (Number(chat._wsGeneration) || 0) + 1;
-    return chat._wsGeneration;
   }
 
   function applyPingState(chat, next) {
@@ -767,34 +746,38 @@ export function createChatTransport(deps) {
     if (chat.id === getActiveChatId()) setChatStatus('disconnected');
   }
 
-  function ensureChatConnection(chat) {
+  /**
+   * Open (or keep) the agent WebSocket of a chat.
+   * Returns a short outcome code so callers can report why nothing was opened.
+   * @param {any} chat
+   * @param {{ userInitiated?: boolean }} [opts]
+   * @returns {string}
+   */
+  function ensureChatConnection(chat, opts = {}) {
+    if (isNativePreviewChat(chat)) return 'native-preview';
     // Blocked persisted local chats have no usable SDK runtime: never open a socket
     // (auto-select, recovery, or background), never leave a reconnect timer armed, and
     // cleanly detach/close any socket that was already open before the state blocked.
     if (isBlockingPersistedLocalChatHarnessState(chat)) {
       teardownBlockedChatRuntime(chat);
       renderChatTerminalState(chat);
-      return;
+      return 'blocked-local-harness';
     }
-    if (!shouldKeepChatSocket(chat, getChats())) return;
-    if (!chat?.cursorSessionId) return;
+    if (!shouldKeepChatSocket(chat, getChats())) return 'not-listed';
+    if (!chat?.cursorSessionId) return 'no-session';
     if (isSdkSetupErrorCoolingDown(chat)) {
       if (!chat._reconnectTimer) scheduleSdkSetupErrorRetry(chat);
-      return;
+      return 'setup-error-cooldown';
     }
     if (
       getMaintainSessionsEnabled() &&
       chat.id !== getActiveChatId()
     ) {
       const wsChatIds = selectBackgroundWsChatIds(getChats(), getActiveChatId, getChatActivityAt);
-      if (!wsChatIds.has(chat.id)) return;
+      if (!wsChatIds.has(chat.id)) return 'background-slot-full';
     }
-    if (chat.ws && chat.ws.readyState === WebSocket.OPEN) {
-      startGlobalChatPingLoop();
-      return;
-    }
-    if (chat.ws && chat.ws.readyState === WebSocket.CONNECTING) return;
-    if (chat.ws && chat.ws.readyState === WebSocket.CLOSING) return;
+    const reuseState = reuseChatSocket(chat, opts);
+    if (reuseState) return reuseState;
     if (chat._reconnectTimer) {
       clearTimeout(chat._reconnectTimer);
       chat._reconnectTimer = null;
@@ -818,7 +801,7 @@ export function createChatTransport(deps) {
         activeWsConnectCount,
         queued: pendingConnectQueue.size,
       });
-      return;
+      return 'deferred';
     }
     chat._wsConnectSlotHeld = true;
     activeWsConnectCount += 1;
@@ -834,6 +817,7 @@ export function createChatTransport(deps) {
     const socket = widgetAccessToken
       ? new WebSocket(buildAgentWsUrl(chat, WS_PATH_AGENT_SDK), ['cretli-widget', widgetAccessToken])
       : new WebSocket(buildAgentWsUrl(chat, WS_PATH_AGENT_SDK));
+    socket._crCreatedAt = Date.now();
     socket.onmessage = createSocketMessageHandler(chat, socket, {
       appendSdkQueuedPromptLine,
       appendSdkTermChunk,
@@ -953,7 +937,7 @@ export function createChatTransport(deps) {
       // lifetime let three open chats queue every other chat forever (stuck `connecting` rows).
       if (chat.ws === socket) releaseWsConnectSlot(chat);
       const reconnected = (chat._reconnectAttempts || 0) > 0 || chat._connectionStatus === 'reconnecting';
-      if (reconnected) dispatchTodoReconnectEvent();
+      if (reconnected) dispatchReconnectEvents();
       // Attempts are not zeroed here: the schedule resets only after a connection that lasts >= 30 s.
       if (chat._reconnectSchedule) recordReconnectOpen(chat._reconnectSchedule, Date.now());
       if (!reconnected) chat._reconnectAttempts = 0;
@@ -984,6 +968,7 @@ export function createChatTransport(deps) {
     chat._wsConnectingSince = Date.now();
     bumpChatSocketGeneration(chat);
     chat.ws = socket;
+    return 'opening';
   }
 
   function completeSdkHistoryHydration(chat, records) {

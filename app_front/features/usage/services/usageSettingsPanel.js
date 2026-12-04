@@ -21,9 +21,19 @@ import {
 } from '../usageLimitResumeView.js';
 import { formatInteger } from '../usageCharts.js';
 import { renderUsage } from '../usageDom.js';
+import { html } from 'lit';
 
 /** @param {string} id @returns {any} */
 const byId = (id) => document.getElementById(id);
+
+/** Badge tone per Claude transcript directory status. */
+const RETENTION_STATUS_TONE = Object.freeze({
+  managed: 'ok',
+  user: 'muted',
+  external: 'muted',
+  invalid: 'warn',
+  unwritable: 'error',
+});
 
 /**
  * @param {number} bytes
@@ -73,11 +83,19 @@ function paintUsageSettingsForm(payload) {
   if (claudeRetentionEl) claudeRetentionEl.value = String(settings.claudeTranscriptRetentionDays ?? 365);
   const claudeStatus = byId('usage-claude-retention-status');
   if (claudeStatus) {
-    claudeStatus.textContent = (payload?.claudeTranscriptRetention || []).map(row => {
-      const name = row.directory.split(/[\\/]/).pop();
+    const rows = Array.isArray(payload?.claudeTranscriptRetention) ? payload.claudeTranscriptRetention : [];
+    renderUsage(claudeStatus, rows.map((row) => {
+      const name = String(row.directory || '').split(/[\\/]/).pop();
       const size = row.projectsBytes == null ? '—' : formatBytes(row.projectsBytes);
-      return `${name}: ${t(`usage.claudeRetentionStatus.${row.status}`)} · ${row.cleanupPeriodDays ?? '—'} · ${size}`;
-    }).join('\n');
+      const days = row.cleanupPeriodDays == null
+        ? '—'
+        : t('usage.claudeRetentionDays', { days: formatInteger(row.cleanupPeriodDays, getCurrentLang()) });
+      return html`<li class="usage-retention-dir">
+        <span class="usage-retention-dir-name" title=${String(row.directory || '')}>${name}</span>
+        <span class="usage-badge" data-tone=${RETENTION_STATUS_TONE[row.status] || 'muted'}>${t(`usage.claudeRetentionStatus.${row.status}`)}</span>
+        ${row.cleanupPeriodDays == null && row.projectsBytes == null ? '' : html`<span class="usage-retention-dir-meta">${days} · ${size}</span>`}
+      </li>`;
+    }));
   }
   const thresholdEl = byId('usage-alert-plan-threshold');
   if (thresholdEl) thresholdEl.value = String(alerts.planLimitThresholdPercent ?? 80);

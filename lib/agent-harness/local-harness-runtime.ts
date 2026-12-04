@@ -46,6 +46,7 @@ import { randomUUID } from 'node:crypto';
 import { parseKnownAgentTransport } from '../agent-transport.js';
 import { loadSettings } from '../persist/settings.js';
 import { noteRoomRunFinishedForAutoTitle } from '../chat-title-dispatcher.js';
+import { noteRoomRunFinishedForQuickReplies } from '../chat-quick-reply-suggestions.js';
 import { notifyAgentFinished } from '../agent-finished-push.js';
 import { resolveProjectPath } from '../runtime-paths.js';
 import {
@@ -537,6 +538,7 @@ function watchRunFinishedForSideEffects(ws: WebSocket, chat: { id?: string, titl
         const type = payload && typeof payload === 'object' ? payload.type : undefined;
         if (type === 'sdkRunFinished') {
           noteRoomRunFinishedForAutoTitle({ chatId }, payload);
+          noteRoomRunFinishedForQuickReplies({ chatId }, payload);
           notifyAgentFinished(
             {
               chatId,

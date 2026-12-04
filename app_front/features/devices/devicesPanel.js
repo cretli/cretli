@@ -4,6 +4,9 @@ import { readCurrentWorkspaceScope } from '../tasks/state/workspaceScope.js';
 import { createDevicesApi } from '../../core/api/devices.js';
 import '../../components/ui/index.js';
 import './devices-panel.scss';
+import './esp32OtaPanel.js';
+import './androidPanel.js';
+import './desktopPanel.js';
 import { startRunsOnTargets } from './deviceRunActions.js';
 import {
   statusBadge, runBadge, canRun, comparisonRows, crossDeviceRows, groupRunsByScript, latestPerDevice, shortHash, scriptChoices,
@@ -333,17 +336,17 @@ function tabButton(tab, key) {
 function paint() {
   const root = document.getElementById('devices-root');
   if (!root) return;
-  render(html`<div class="devices-root cr-page-body">
+  render(html`<div class="devices-root">
     <div class="devices-header">
       <span class="cr-status" role="status" data-tone=${state.tone}>${state.message}</span>
       <span class="devices-spacer"></span>
-      <cr-bar-button data-refresh ?disabled=${isBusy('refresh')} @click=${() => guarded('refresh', () => load())}>${t('devices.refresh')}</cr-bar-button>
-      <cr-bar-button variant="primary" data-add @click=${() => openDialog(null)}>${t('devices.add')}</cr-bar-button>
+      ${!['esp32', 'android', 'desktop'].includes(state.tab) ? html`<cr-bar-button data-refresh ?disabled=${isBusy('refresh')} @click=${() => guarded('refresh', () => load())}>${t('devices.refresh')}</cr-bar-button>
+      <cr-bar-button variant="primary" data-add @click=${() => openDialog(null)}>${t('devices.add')}</cr-bar-button>` : nothing}
     </div>
     ${state.error ? html`<p class="cr-status" role="alert" data-tone="error">${state.error}</p>` : nothing}
     ${!state.loaded ? html`<p class="cr-hint">${t('devices.loading')}</p>` : nothing}
-    <div class="cr-tabs devices-tabs" role="tablist" aria-label=${t('devices.tabsAria')}>${tabButton('devices', 'devices.tabDevices')}${tabButton('runs', 'devices.tabRuns')}</div>
-    <div class="devices-tab-body">${state.tab === 'runs' ? runsTab() : devicesTab()}</div>
+    <div class="cr-tabs devices-tabs" role="tablist" aria-label=${t('devices.tabsAria')}>${tabButton('devices', 'devices.tabDevices')}${tabButton('runs', 'devices.tabRuns')}${tabButton('desktop', 'desktop.tab')}${tabButton('android', 'android.tab')}${tabButton('esp32', 'esp32Ota.tab')}</div>
+    <div class="devices-tab-body">${state.tab === 'desktop' ? html`<cr-desktop-panel></cr-desktop-panel>` : state.tab === 'android' ? html`<cr-android-panel .workspace=${state.folder}></cr-android-panel>` : state.tab === 'esp32' ? html`<cr-esp32-ota .workspace=${state.folder}></cr-esp32-ota>` : state.tab === 'runs' ? runsTab() : devicesTab()}</div>
     ${deviceDialog()}
   </div>`, root);
 }
@@ -357,7 +360,7 @@ export function initDevicesPanel() {
   window.addEventListener('cretli:workspace-changed', () => { syncScope(); if (panelVisible()) void load(); });
   if (timer) clearInterval(timer);
   timer = setInterval(() => {
-    if (!panelVisible() || state.dialog || state.busy.size) return;
+    if (!panelVisible() || ['esp32', 'android', 'desktop'].includes(state.tab) || state.dialog || state.busy.size) return;
     ticks += 1;
     void load({ statuses: ticks % STATUS_EVERY_TICKS === 0 });
   }, POLL_MS);

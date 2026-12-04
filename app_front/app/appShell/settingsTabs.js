@@ -123,10 +123,14 @@ export function refreshSettingsTabPanels(tabId) {
   if (tabId === 'connection-certificates') {
     void import('../../features/settings/tlsSettings.js').then(({ refreshTlsSettings }) => refreshTlsSettings());
   }
+  if (tabId === 'interface-browser') {
+    void import('../../features/settings/chromeExtSettings.js').then(({ refreshChromeExtSettings }) => refreshChromeExtSettings());
+  }
   if (tabId === 'connection-network') {
     void import('../../features/settings/supervisorSettings.js').then(({ refreshSupervisorSettings }) => refreshSupervisorSettings());
     void import('../../features/settings/autostartSettings.js').then(({ refreshAutostartSettings }) => refreshAutostartSettings());
     void import('../../features/settings/networkSettings.js').then(({ refreshNetworkSettings }) => refreshNetworkSettings());
+    void import('../../features/settings/companionSettings.js').then(({ refreshCompanionSettings }) => refreshCompanionSettings());
   }
   void loadDeferredSettings().then((mod) => mod.refreshDeferredSettingsTab(tabId));
   if (tabId === 'widgets') {

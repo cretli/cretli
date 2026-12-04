@@ -56,6 +56,9 @@ function externalFixture(options = {}) {
   const manager = new BrowserSessionManager({
     driver,
     driverStatus: { status: 'available', mode: 'external-cdp', connected: 'unknown' },
+    // These cover the explicit external contract; the implicit default (auto)
+    // would fall back to a built-in session instead of surfacing the refusal.
+    defaultMode: options.defaultMode ?? 'external',
     externalMaxSessions: options.externalMaxSessions ?? 1,
     resolvePolicy: options.resolvePolicy || (() => ({ allowedOrigins: ['https://example.com'], blockedPorts: [], unblockedPorts: [], allowExternalBrowser: true })),
     proxyProbe: options.proxyProbe,
@@ -330,4 +333,27 @@ test('the CDP driver reuses one live connection across sessions', async () => {
   live = false;
   await driver.connect();
   assert.equal(connects, 2, 'a dropped connection is re-established');
+});
+
+
+test('CDP reconnect discovers the new browser id and shares concurrent connection attempts', async () => {
+  let id = 'before-restart';
+  let disconnect;
+  const endpoints = [];
+  const chromium = { connectOverCDP: async (endpoint, options) => {
+    endpoints.push(endpoint);
+    assert.ok(options.timeout > 0);
+    return { isConnected: () => true, on: (_event, handler) => { disconnect = handler; } };
+  } };
+  const driver = await createCdpDriver(chromium, {
+    url: 'http://127.0.0.1:9222',
+    fetch: async () => ({ ok: true, json: async () => ({ webSocketDebuggerUrl: `ws://127.0.0.1:9222/devtools/browser/${id}` }) }),
+  });
+  const first = await Promise.all([driver.connect(), driver.connect()]);
+  assert.equal(first[0], first[1]);
+  assert.equal(endpoints.length, 1);
+  disconnect();
+  id = 'after-restart';
+  await Promise.all([driver.connect(), driver.connect()]);
+  assert.deepEqual(endpoints, ['ws://127.0.0.1:9222/devtools/browser/before-restart', 'ws://127.0.0.1:9222/devtools/browser/after-restart']);
 });

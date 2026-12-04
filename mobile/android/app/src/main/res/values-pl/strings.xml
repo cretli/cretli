@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="companion_running">Działa Cretli Companion</string>
+    <string name="companion_capture">Zrób zrzut ekranu</string>
+    <string name="companion_description">Opisz problem</string>
+    <string name="companion_save_idea">Zapisz jako pomysł</string>
+    <string name="companion_send">Wyślij jako gotowe</string>
+    <string name="companion_error">Nie udało się wysłać zgłoszenia.</string>
+    <string name="companion_project_required">Najpierw wybierz projekt.</string>
+    <string name="companion_sent">Zgłoszenie wysłane.</string>
+    <string name="companion_queued">Zgłoszenie zapisane w kolejce wysyłki.</string>
+    <string name="companion_editor">Edytor zaznaczeń na zrzucie</string>
+    <string name="companion_rectangle">Prostokąt</string>
+    <string name="companion_arrow">Strzałka</string>
+    <string name="companion_brush">Pędzel</string>
+    <string name="companion_pin">Pinezka</string>
+    <string name="companion_undo">Cofnij</string>
+    <string name="companion_pin_note">Notatka pinezki</string>
+    <string name="companion_add_capture">Dodaj kolejny zrzut (wróć do bąbelka)</string>
+    <string name="companion_image_limit">Zgłoszenie może zawierać maksymalnie 10 zrzutów.</string>
+    <string name="companion_image_number">Zrzut %1$d z %2$d</string>
+    <string name="companion_dictate">Dyktuj do szkicu</string>
+    <string name="companion_speech_error">Dyktowanie niedostępne. Sprawdź zgodę na mikrofon i usługę rozpoznawania mowy. Możesz wpisać tekst.</string>
+    <string name="companion_listening">Słucham…</string>
+</resources>

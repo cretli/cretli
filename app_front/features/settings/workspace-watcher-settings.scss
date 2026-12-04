@@ -467,22 +467,6 @@
   flex-wrap: wrap;
 }
 
-.watcher-tl-range {
-  padding: 0.1875rem 0.625rem;
-  border: 1px solid var(--cr-border, #444);
-  border-radius: 999px;
-  background: var(--cr-surface-2, #2a2a2a);
-  color: inherit;
-  font-size: var(--cr-font-size-xs);
-  cursor: pointer;
-}
-
-.watcher-tl-range[data-active='true'] {
-  background: var(--cr-accent, #2e7d32);
-  color: #fff;
-  border-color: var(--cr-accent, #2e7d32);
-}
-
 .watcher-tl-lanes {
   margin-left: auto;
   font-size: var(--cr-font-size-xs);

@@ -1,0 +1,76 @@
+#!/bin/sh
+# Cretli read-only server agent: forced SSH command of the cretli-audit account.
+#
+# It reads only SSH_ORIGINAL_COMMAND, splits it on spaces without eval or
+# pathname expansion and accepts a fixed grammar. Every privileged read goes
+# through the root helper, which validates the same arguments again. Program
+# and file locations are fixed in the block below; tests replace only that block.
+# BEGIN BIN
+BIN_SUDO=/usr/bin/sudo
+HELPER=/usr/local/lib/cretli-agent/root-helper
+LOG_UNITS=/etc/cretli-agent/log-units
+# END BIN
+
+CRETLI_AGENT_VERSION=1
+set -f
+IFS=' '
+umask 077
+
+bad() { printf '%s\n' '{"error":"bad-request"}'; exit 2; }
+
+[ "${SSH_ORIGINAL_COMMAND+x}" = x ] || bad
+raw=$SSH_ORIGINAL_COMMAND
+[ "${#raw}" -le 256 ] || bad
+case "$raw" in ''|*[!A-Za-z0-9:._@\ -]*) bad;; esac
+# shellcheck disable=SC2086 # deliberate split on spaces; globbing is off
+set -- $raw
+[ "$#" -ge 1 ] && [ "$#" -le 4 ] || bad
+for word do
+  [ "${#word}" -le 64 ] || bad
+  case "$word" in
+    unit:*) case "$word" in *[!A-Za-z0-9:._@-]*) bad;; esac;;
+    -*|*[!a-z0-9:._-]*) bad;;
+  esac
+done
+
+case "$1" in
+  version)
+    [ "$#" -eq 1 ] || bad
+    printf '{"version":"%s"}\n' "$CRETLI_AGENT_VERSION";;
+  snapshot)
+    [ "$#" -eq 1 ] || bad
+    exec "$BIN_SUDO" -n -- "$HELPER" snapshot;;
+  ops-history)
+    [ "$#" -eq 2 ] || bad
+    case "$2" in ''|*[!0-9]*) bad;; esac
+    [ "${#2}" -le 12 ] || bad
+    exec "$BIN_SUDO" -n -- "$HELPER" ops-history "$2";;
+  logs)
+    [ "$#" -eq 4 ] || bad
+    source=$2; since=$3; lines=$4
+    case "$source" in
+      auth|sshd|fail2ban) ;;
+      unit:*)
+        name=${source#unit:}
+        case "$name" in ''|-*|*[!A-Za-z0-9:._@-]*) bad;; esac
+        allowed=0
+        if [ -f "$LOG_UNITS" ]; then
+          while read -r entry; do
+            [ "$entry" = "$name" ] && allowed=1
+          done < "$LOG_UNITS"
+        fi
+        [ "$allowed" = 1 ] || bad;;
+      *) bad;;
+    esac
+    case "$since" in
+      *h) n=${since%h}; max=168;;
+      *d) n=${since%d}; max=7;;
+      *) bad;;
+    esac
+    case "$n" in ''|0*|*[!0-9]*) bad;; esac
+    [ "${#n}" -le 3 ] && [ "$n" -le "$max" ] || bad
+    case "$lines" in ''|0*|*[!0-9]*) bad;; esac
+    [ "${#lines}" -le 3 ] && [ "$lines" -le 500 ] || bad
+    exec "$BIN_SUDO" -n -- "$HELPER" journal "$source" "$since" "$lines";;
+  *) bad;;
+esac

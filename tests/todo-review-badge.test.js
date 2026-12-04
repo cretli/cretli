@@ -265,10 +265,25 @@ test('manual accept targets: PASS rows of a pending/failed round, newest flagged
     { delegationId: 'd3', attemptId: 'a3', latest: true },
   ]);
   assert.equal(resolveManualAcceptTargets({ ...pending, state: 'failed' }).length, 2);
-  for (const state of ['passed', 'manual', 'stale', 'unknown', 'none']) {
+  for (const state of ['passed', 'manual', 'stale', 'none']) {
     assert.deepEqual(resolveManualAcceptTargets({ ...pending, state }), [], state);
   }
   assert.deepEqual(resolveManualAcceptTargets(null), []);
+});
+
+test('manual accept targets: an unknown round offers only usable PASS rows', () => {
+  const unknown = { state: 'unknown', stateReason: 'no_verdict', reviewers: [
+    reviewer({ delegationId: 'd1', attemptId: 'a1', verdict: 'unspecified', usable: false }),
+    reviewer({ delegationId: 'd2', attemptId: 'a2', usable: true, finishedAt: '2026-01-01T10:00:00Z' }),
+    reviewer({ delegationId: 'd3', attemptId: 'a3', usable: false }),
+    reviewer({ delegationId: 'd4', attemptId: 'a4', finishedAt: '2026-01-01T12:00:00Z' }),
+    reviewer({ delegationId: 'd5', attemptId: 'a5', usable: true, finishedAt: '2026-01-01T11:00:00Z' }),
+  ] };
+  assert.deepEqual(resolveManualAcceptTargets(unknown), [
+    { delegationId: 'd2', attemptId: 'a2', latest: false },
+    { delegationId: 'd5', attemptId: 'a5', latest: true },
+  ]);
+  assert.deepEqual(resolveManualAcceptTargets({ ...unknown, reviewers: [unknown.reviewers[0]] }), []);
 });
 
 test('pair-pending hint explains a policy that changed mid-round', () => {

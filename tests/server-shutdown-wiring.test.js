@@ -24,7 +24,8 @@ const finishIdx = serverSource.indexOf('await finishProcessLifecycleStop(');
 const childBeginIdx = serverSource.indexOf('beginChildProcessShutdown()');
 const childFinishIdx = serverSource.indexOf('await finishChildProcessShutdown()');
 const browserIdx = serverSource.indexOf('await browserManager.closeAll');
-const delegationIdx = serverSource.indexOf('await shutdownDelegationRuntime(');
+// The delegation teardown runs inside a timed shutdown step, alongside (not before) the browser close.
+const delegationIdx = serverSource.indexOf('shutdownDelegationRuntime({ timeoutMs');
 assert.ok(beginIdx > 0, 'server.js must call each provider processLifecycle.beginStop');
 assert.ok(finishIdx > 0, 'server.js must await each provider processLifecycle.finishStop');
 assert.ok(childBeginIdx > 0, 'server.js must call beginChildProcessShutdown');

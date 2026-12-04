@@ -1,11 +1,16 @@
+import { getMobileBridge } from '../../core/mobileBridge.js';
+import { uploadFile } from '../../core/api/uploadFile.js';
 import { initDropdown } from '../../lib/dropdown.js';
-import { initModal } from '../../lib/modal.js';
 import { getCurrentLang, t } from '../../i18n/index.js';
 import { readStorageValueWithAlias, writeStorageValueWithAlias } from '../../lib/storageKeyAlias.js';
 import { escapeHtml } from '../chat/chatHtmlUtils.js';
 import { DICTATION_LANGS, nextFinalSegment } from '../voice/browserSpeechInput.js';
 import { createMicRecorder, isMediaRecorderAvailable } from '../voice/recorder.js';
+import { attachCrejtVoiceMic } from '../voice/crejtVoiceTrigger.js';
 import { applyPagePickMenuVisibility } from './sendBarPagePickMenu.js';
+import { crAlert } from '../../lib/crDialogs.js';
+import { createSendBarClipboardSuggestion, rememberClipboardImage } from './sendBarClipboardSuggestion.js';
+import { showScreenshotError } from './sendBarScreenshotError.js';
 
 const DICTATION_RESUME_AFTER_SEND_STORAGE_KEY = 'cretli-dictation-resume-after-send';
 
@@ -48,6 +53,8 @@ export function createSendBarMedia(options) {
     finishUploadingAttachment,
     removePendingAttachment,
     setPageSelectionAttachment,
+    clipboardSuggestionHost = null,
+    onContextLayoutChange = null,
   } = options;
 
   let dictationResumeAfterSend = getStoredDictationResumeAfterSend();
@@ -63,6 +70,13 @@ export function createSendBarMedia(options) {
   let accumulatedTranscript = [];
   let lastCumulative = '';
   let dictationPrefix = '';
+
+  /** Listening state on the mic: the CSS class drives the look, aria-pressed tells assistive tech. */
+  function setMicListening(on) {
+    if (!micBtn) return;
+    micBtn.classList.toggle('listening', on);
+    micBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
 
   function updateLiveInput(interimTranscript) {
     const el = getInputElement();
@@ -100,7 +114,7 @@ export function createSendBarMedia(options) {
       micBtn.title = t('voice.dictateServerTitle');
     }
     if (!result.ok) {
-      alert(`${t('voice.transcribeFailed')}: ${result.error || ''}`.trim());
+      void crAlert(`${t('voice.transcribeFailed')}: ${result.error || ''}`.trim());
       return;
     }
     appendDictatedText(result.text);
@@ -129,7 +143,7 @@ export function createSendBarMedia(options) {
     userRequestedStop = false;
     micListening = true;
     if (micBtn) {
-      micBtn.classList.add('listening');
+      setMicListening(true);
       micBtn.title = t('sendBar.dictatingTitle');
     }
     updateLiveInput('');
@@ -154,8 +168,16 @@ export function createSendBarMedia(options) {
   }
 
   if (micBtn && typeof window !== 'undefined') {
-    const SpeechRecognitionAPI = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (SpeechRecognitionAPI) {
+    setMicListening(false);
+    // Registered first: when the option is on it swallows the tap before the browser dictation.
+    attachCrejtVoiceMic({
+      micBtn,
+      getInputElement,
+      listeningTitle: () => t('voice.crejtVoiceListeningTitle'),
+      idleTitle: () => t('voice.crejtVoiceTitle'),
+    });
+    const SpeechRecognitionAPI = /** @type {Window & {SpeechRecognition?: any, webkitSpeechRecognition?: any}} */ (window).SpeechRecognition || /** @type {any} */ (window).webkitSpeechRecognition;
+    if (SpeechRecognitionAPI && !getMobileBridge()) {
       recognition = new SpeechRecognitionAPI();
       recognition.lang = DICTATION_LANGS[getCurrentLang()] || DICTATION_LANGS.en;
       recognition.continuous = true;
@@ -181,7 +203,7 @@ export function createSendBarMedia(options) {
         micListening = false;
         userRequestedStop = false;
         if (!micBtn) return;
-        micBtn.classList.remove('listening');
+        setMicListening(false);
         micBtn.title = t('sendBar.dictateTitle');
       };
 
@@ -199,7 +221,7 @@ export function createSendBarMedia(options) {
           userRequestedStop = false;
           skipFlushToInput = false;
           if (micBtn) {
-            micBtn.classList.remove('listening');
+            setMicListening(false);
             micBtn.title = t('sendBar.dictateTitle');
           }
           return;
@@ -223,7 +245,7 @@ export function createSendBarMedia(options) {
       micRecorder = createMicRecorder({
         getLang: () => getCurrentLang(),
         onStateChange: (isRecording) => {
-          micBtn.classList.toggle('listening', isRecording);
+          setMicListening(isRecording);
           micBtn.title = isRecording ? t('voice.recordingTitle') : t('voice.dictateServerTitle');
         },
       });
@@ -235,7 +257,7 @@ export function createSendBarMedia(options) {
         }
         void micRecorder.start().then((result) => {
           if (result.ok) return;
-          alert(`${t('voice.recordFailed')}: ${result.error || ''}`.trim());
+          void crAlert(`${t('voice.recordFailed')}: ${result.error || ''}`.trim());
         });
       });
     } else {
@@ -244,8 +266,9 @@ export function createSendBarMedia(options) {
     }
   }
 
+  let screenshotControls = null;
   if (showScreenshotButton && typeof uploadScreenshot === 'function') {
-    initScreenshotControls({
+    screenshotControls = initScreenshotControls({
       root,
       uploadScreenshot,
       uploadVideo: typeof uploadVideo === 'function' ? uploadVideo : null,
@@ -259,6 +282,8 @@ export function createSendBarMedia(options) {
       finishUploadingAttachment,
       removePendingAttachment,
       setPageSelectionAttachment,
+      clipboardSuggestionHost,
+      onContextLayoutChange,
     });
   }
 
@@ -274,6 +299,7 @@ export function createSendBarMedia(options) {
     clearResumeAfterSend,
     getDictationResumeAfterSend,
     setDictationResumeAfterSend,
+    destroy: () => screenshotControls?.destroy(),
   };
 }
 
@@ -292,11 +318,13 @@ function initScreenshotControls(options) {
     finishUploadingAttachment,
     removePendingAttachment,
     setPageSelectionAttachment,
+    clipboardSuggestionHost = null,
+    onContextLayoutChange = null,
   } = options;
 
   const attachBtn = root.querySelector('.send-keys-screenshot-btn');
   const screenshotInput = root.querySelector('.send-keys-screenshot-input');
-  if (!attachBtn || !screenshotInput) return;
+  if (!attachBtn || !screenshotInput) return null;
 
   let cameraInput = root.querySelector('.send-keys-camera-input');
   if (!cameraInput) {
@@ -324,7 +352,7 @@ function initScreenshotControls(options) {
   const uploadAndHandle = async (task, uploadMeta = {}) => {
     setAttachLoading(true);
     try {
-      const uploadingId = addUploadingAttachment(uploadMeta.previewUrl || '', uploadMeta.name || '', uploadMeta.kind || 'image');
+      const uploadingId = addUploadingAttachment(uploadMeta.previewUrl || '', uploadMeta.name || '', uploadMeta.kind || 'image', uploadMeta.file || null);
       try {
         const result = await task();
         if (result.ok && result.path) {
@@ -590,13 +618,13 @@ function initScreenshotControls(options) {
         return uploadAndHandle(async () => {
           const result = await uploadVideo(file);
           return { ...result, file };
-        }, { previewUrl: URL.createObjectURL(file), name: file.name, kind: 'video' });
+        }, { previewUrl: URL.createObjectURL(file), name: file.name, kind: 'video', file });
       }
-      const previewUrl = URL.createObjectURL(file);
+      const previewUrl = file.type.startsWith('image/') ? URL.createObjectURL(file) : '';
       return uploadAndHandle(async () => {
-        const result = await uploadScreenshot(file);
+        const result = await (file.type.startsWith('image/') ? uploadScreenshot(file) : uploadFile(file));
         return { ...result, file };
-      }, { previewUrl, name: file.name });
+      }, { previewUrl, name: file.name, kind: file.type.startsWith('image/') ? 'image' : 'file', file });
     });
     await Promise.all(uploads);
   };
@@ -620,16 +648,74 @@ function initScreenshotControls(options) {
     if (e.target !== el && !el.contains(e.target)) return;
     const files = e.clipboardData && e.clipboardData.files;
     if (!files || files.length === 0) return;
-    const file = Array.from(files).find((f) => f.type.startsWith('image/'));
-    if (!file) return;
+    const pastedFiles = Array.from(files).filter((f) => f instanceof File);
+    if (pastedFiles.length === 0) return;
     e.preventDefault();
-    const previewUrl = URL.createObjectURL(file);
-    await uploadAndHandle(async () => {
-      const result = await uploadScreenshot(file);
-      return { ...result, file };
-    }, { previewUrl, name: file.name });
+    pastedFiles.forEach((file) => {
+      if (file.type.startsWith('image/')) void rememberClipboardImage(file);
+    });
+    await Promise.all(pastedFiles.map((file) => {
+      if (file.type.startsWith('video/') && uploadVideo) {
+        return uploadAndHandle(async () => {
+          const result = await uploadVideo(file);
+          return { ...result, file };
+        }, { previewUrl: URL.createObjectURL(file), name: file.name, kind: 'video', file });
+      }
+      const isImage = file.type.startsWith('image/');
+      const previewUrl = isImage ? URL.createObjectURL(file) : '';
+      return uploadAndHandle(async () => {
+        const result = await (isImage ? uploadScreenshot(file) : uploadFile(file));
+        return { ...result, file };
+      }, { previewUrl, name: file.name, kind: isImage ? 'image' : 'file', file });
+    }));
   };
   document.addEventListener('paste', onPaste);
+
+  const clipboardSuggestion = clipboardSuggestionHost
+    ? createSendBarClipboardSuggestion({
+      host: clipboardSuggestionHost,
+      root,
+      getInputElement,
+      onLayoutChange: () => { if (typeof onContextLayoutChange === 'function') onContextLayoutChange(); },
+      onAccept: (file) => {
+        void uploadAndHandle(async () => {
+          const result = await uploadScreenshot(file);
+          return { ...result, file };
+        }, { previewUrl: URL.createObjectURL(file), name: file.name, kind: 'image', file });
+      },
+    })
+    : null;
+
+  return {
+    destroy() {
+      document.removeEventListener('paste', onPaste);
+      clipboardSuggestion?.destroy();
+    },
+  };
+}
+
+/** Capture-only uploader: the caller uploads the file itself. */
+const keepFileOnly = async (file) => ({ ok: true, path: '', file });
+
+/**
+ * Clipboard image as a File for composers that upload on their own (new-chat dialog).
+ * @returns {Promise<{ ok: boolean, file?: File, error?: string }>}
+ */
+export function captureClipboardImageFile() {
+  return captureClipboardScreenshot(keepFileOnly);
+}
+
+/**
+ * One frame of a shared screen/tab as a File (desktop browsers with getDisplayMedia).
+ * @returns {Promise<{ ok: boolean, file?: File, error?: string }>}
+ */
+export function captureScreenImageFile() {
+  return captureChromeScreenshot(keepFileOnly);
+}
+
+/** @returns {boolean} true where a screen/tab capture can be offered. */
+export function canCaptureScreen() {
+  return typeof navigator?.mediaDevices?.getDisplayMedia === 'function' && !isMobileLikeDevice();
 }
 
 async function captureClipboardScreenshot(uploadScreenshot) {
@@ -662,6 +748,7 @@ async function captureClipboardScreenshot(uploadScreenshot) {
       const imageType = (item.types || []).find((type) => type.startsWith('image/'));
       if (!imageType) continue;
       const blob = await item.getType(imageType);
+      void rememberClipboardImage(blob);
       const file = new File([blob], `clipboard-${Date.now()}.png`, {
         type: blob.type || imageType || 'image/png',
       });
@@ -852,81 +939,6 @@ function imageBitmapToPngFile(bitmap) {
       resolve(new File([blob], `chrome-screen-${Date.now()}.png`, { type: 'image/png' }));
     }, 'image/png');
   });
-}
-
-let screenshotErrorModalApi = null;
-let screenshotErrorTextEl = null;
-
-function ensureScreenshotErrorModal() {
-  if (typeof document === 'undefined') return null;
-  if (screenshotErrorModalApi) return screenshotErrorModalApi;
-
-  const modal = document.createElement('div');
-  modal.className = 'chat-settings-modal sendbar-error-modal';
-  modal.hidden = true;
-  modal.innerHTML =
-    '<div class="chat-settings-backdrop" aria-hidden="true"></div>' +
-    '<div class="chat-settings-dialog sendbar-error-dialog" role="dialog" aria-modal="true" aria-label="'
-    + escapeHtml(t('sendBar.screenshotError')) + '">' +
-    '<h3 class="chat-settings-title">' + escapeHtml(t('sendBar.screenshotError')) + '</h3>' +
-    '<p class="settings-hint sendbar-error-text"></p>' +
-    '<div class="chat-settings-actions">' +
-    '<button type="button" class="chat-settings-btn-primary sendbar-error-close-btn">OK</button>' +
-    '</div>' +
-    '</div>';
-  document.body.appendChild(modal);
-  screenshotErrorTextEl = modal.querySelector('.sendbar-error-text');
-  screenshotErrorModalApi = initModal(modal, {
-    backdropSelector: '.chat-settings-backdrop',
-  });
-  const closeBtn = modal.querySelector('.sendbar-error-close-btn');
-  if (closeBtn) {
-    closeBtn.addEventListener('click', (e) => {
-      e.preventDefault();
-      screenshotErrorModalApi?.close();
-    });
-  }
-  return screenshotErrorModalApi;
-}
-
-function showScreenshotError(errorPayload) {
-  const modalMessage = formatScreenshotError(errorPayload);
-  if (!modalMessage) return;
-  const modalApi = ensureScreenshotErrorModal();
-  if (!modalApi || !screenshotErrorTextEl) return;
-  screenshotErrorTextEl.textContent = modalMessage;
-  modalApi.open();
-}
-
-function formatScreenshotError(errorPayload) {
-  const errorText =
-    typeof errorPayload === 'string'
-      ? errorPayload
-      : String(errorPayload?.error || '').trim();
-  if (!errorText) return '';
-  const debug = errorPayload && typeof errorPayload === 'object' ? errorPayload.debug : null;
-  const prefix = t('sendBar.screenshotPrefix');
-  if (!debug || typeof debug !== 'object') return prefix + errorText;
-
-  const lines = [prefix + errorText, '', t('sendBar.diagnostics')];
-  const orderedKeys = [
-    'reason',
-    'errorName',
-    'errorMessage',
-    'isSecureContext',
-    'protocol',
-    'origin',
-    'host',
-    'hasMediaDevices',
-    'hasGetDisplayMedia',
-    'documentHasFocus',
-    'visibilityState',
-  ];
-  for (const key of orderedKeys) {
-    if (!(key in debug)) continue;
-    lines.push('- ' + key + ': ' + String(debug[key]));
-  }
-  return lines.join('\n');
 }
 
 function isMobileLikeDevice() {

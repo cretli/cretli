@@ -859,6 +859,7 @@ function applyCodeReviewFinishPatch(delegation, workflow) {
     'This is the first code review of this leaf. Perform a full scoped audit against the leaf acceptance criteria below.',
     'Record every in-scope finding with a stable ID (for example F1, F2) and a priority (P1 blocking, P2/P3 non-blocking).',
     'Mark observations outside this leaf scope as OUT_OF_SCOPE; they must not change your VERDICT.',
+    'A check that needs the running app (served from the main checkout, not this leaf), a real browser or device, or a human step is POST_INTEGRATION: record it as FOLLOW_UP with priority P3 and a summary starting "POST_INTEGRATION:" (this also reclassifies such a prior finding); it never changes VERDICT.',
     'Do not perform a closure-only pass; inspect the implementation and tests needed to judge the leaf criteria.',
     '[LEAF ACCEPTANCE CRITERIA]\nAcceptance line',
     'Tell the orchestrator to create separate todos for any OUT_OF_SCOPE follow-ups instead of fixing them in this leaf.',
@@ -871,6 +872,7 @@ function applyCodeReviewFinishPatch(delegation, workflow) {
     'Re-check regressions introduced by the fix. New findings block VERDICT: PASS only when they are P1 or a regression caused by the fix.',
     'Other new findings belong in a FOLLOW_UP section and must not change VERDICT when all audit findings are FIXED.',
     'Record a non-blocking P3 as FOLLOW_UP, not STILL_OPEN; a STILL_OPEN P1/P2 (or STILL_OPEN with no priority) forces VERDICT: FAIL.',
+    'A check that needs the running app (served from the main checkout, not this leaf), a real browser or device, or a human step is POST_INTEGRATION: record it as FOLLOW_UP with priority P3 and a summary starting "POST_INTEGRATION:" (this also reclassifies such a prior finding); it never changes VERDICT.',
     'Tell the orchestrator to create separate todos for FOLLOW_UP and OUT_OF_SCOPE items instead of expanding this leaf.',
     '[OPEN FINDINGS]\nF1 open',
   ].join('\n'));

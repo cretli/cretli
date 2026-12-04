@@ -30,20 +30,23 @@ export function archiveNoticeProgress(countdown) {
 /**
  * @param {ArchiveCountdown | null} countdown
  * @param {(key: string, params?: Record<string, any>) => string} t
- * @param {{ pending?: boolean, hint?: string }} [state]
+ * @param {{ pending?: boolean, hint?: string, canCheckCompletion?: boolean, canArchiveNow?: boolean }} [state]
  * @returns {string} empty when nothing should be shown
  */
 export function renderChatArchiveNoticeHtml(countdown, t, state = {}) {
   if (!countdown) return '';
   const percent = (archiveNoticeProgress(countdown) * 100).toFixed(1);
   const hint = String(state.hint || '');
+  const disabledAttr = state.pending ? ' disabled' : '';
   return `<div class="chat-resume-advice chat-archive-notice" role="status" data-archive-notice data-tone="${escapeHtml(countdown.tone)}">`
     + `<cr-icon-button class="chat-resume-advice-dismiss" data-archive-notice-action="dismiss" aria-label="${escapeHtml(t('chat.archiveNoticeDismiss'))}"><span class="mdi mdi-close" aria-hidden="true"></span></cr-icon-button>`
     + `<p class="chat-resume-advice-text">${escapeHtml(t('chat.archiveNoticeText', { time: countdown.label }))}</p>`
     + `<div class="chat-archive-notice-bar" aria-hidden="true"><span class="chat-archive-notice-bar-fill" style="width:${percent}%"></span></div>`
     + (hint ? `<p class="chat-resume-advice-hint" data-tone="error">${escapeHtml(hint)}</p>` : '')
     + `<div class="chat-resume-advice-actions">`
-    + `<cr-bar-button variant="primary" data-archive-notice-action="postpone"${state.pending ? ' disabled' : ''}>${escapeHtml(t('chat.archiveNoticePostpone'))}</cr-bar-button>`
+    + `<cr-bar-button variant="primary" data-archive-notice-action="postpone"${disabledAttr}>${escapeHtml(t('chat.archiveNoticePostpone'))}</cr-bar-button>`
+    + (state.canCheckCompletion ? `<cr-bar-button data-archive-notice-action="check"${disabledAttr}>${escapeHtml(t('chat.archiveNoticeCheck'))}</cr-bar-button>` : '')
+    + (state.canArchiveNow ? `<cr-bar-button data-archive-notice-action="archive"${disabledAttr}>${escapeHtml(t('chat.archiveNoticeArchiveNow'))}</cr-bar-button>` : '')
     + `</div></div>`;
 }
 
@@ -53,6 +56,8 @@ export function renderChatArchiveNoticeHtml(countdown, t, state = {}) {
  *   getHost: (chat: any) => HTMLElement | null,
  *   resolveCountdown: (chat: any) => ArchiveCountdown | null,
  *   postpone: (chat: any) => Promise<{ ok: boolean, error?: string }>,
+ *   checkCompletion?: (chat: any) => unknown,
+ *   archiveNow?: (chat: any) => unknown,
  * }} deps
  */
 export function createChatArchiveNoticeController(deps) {
@@ -115,7 +120,12 @@ export function createChatArchiveNoticeController(deps) {
       paint(host, '');
       return;
     }
-    paint(host, renderChatArchiveNoticeHtml(countdown, deps.t, { pending: pending.has(id), hint: hints.get(id) }));
+    paint(host, renderChatArchiveNoticeHtml(countdown, deps.t, {
+      pending: pending.has(id),
+      hint: hints.get(id),
+      canCheckCompletion: typeof deps.checkCompletion === 'function',
+      canArchiveNow: typeof deps.archiveNow === 'function',
+    }));
     if (host.dataset.archiveNoticeBound === '1') return;
     host.dataset.archiveNoticeBound = '1';
     host.addEventListener('click', (event) => {
@@ -128,6 +138,10 @@ export function createChatArchiveNoticeController(deps) {
         sync(current);
       } else if (action === 'postpone') {
         void postpone(current);
+      } else if (action === 'check' && typeof deps.checkCompletion === 'function') {
+        void deps.checkCompletion(current);
+      } else if (action === 'archive' && typeof deps.archiveNow === 'function') {
+        void deps.archiveNow(current);
       }
     });
   }

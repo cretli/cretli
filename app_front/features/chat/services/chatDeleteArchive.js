@@ -5,7 +5,8 @@ import { hasActiveAgentRun, hasLiveHarnessWork } from '../chatStatusMeta.js';
 import { shouldSkipChatDeleteConfirm } from '../chatDeleteConfirm.js';
 import { closeChatSettingsModal } from '../views/chatSettingsModal.js';
 import { initModal } from '../../../lib/modal.js';
-import { findLastLiveSelectableChatId, markForkSubtreeArchived, resolveArchiveSwitchId as resolveArchiveSwitchTargetId, isChatArchived, isForkSubtreeBusy } from '../../../../lib/chat-tree.js';
+import { findLastLiveSelectableChatId, markForkSubtreeArchived, resolveArchiveSwitchId as resolveArchiveSwitchTargetId, isChatArchived, isForkSubtreeBusy, collectForkSubtreeIds } from '../../../../lib/chat-tree.js';
+import { completionCheckWaitMs } from './chatCompletionCheck.js';
 import { countArchiveSubtree, buildArchiveConfirmMessage } from '../chatArchiveConfirm.js';
 import * as api from '../../../core/api/index.js';
 import { refreshRelatedChatHistoryLinks } from './harnessSwitch.js';
@@ -21,6 +22,29 @@ import { showChoiceDialog } from '../../../lib/choiceDialog.js';
 import { chatShell } from '../state/chatShellState.js';
 import { chatHost } from './chatHost.js';
 import { getChatsForCurrentWorkspace } from './chatWorkspaceContext.js';
+import { chatArchiveBatch } from '../chatArchiveBatch.js';
+import { crAlert } from '../../../lib/crDialogs.js';
+
+const archiveReloadIds = new Set();
+
+function scheduleArchiveReload(chatIds) {
+  for (const id of chatIds) archiveReloadIds.add(id);
+  chatArchiveBatch.scheduleReload(async () => {
+    const ids = [...archiveReloadIds];
+    archiveReloadIds.clear();
+    chatListExplicitReloadGuard.begin(ids);
+    try {
+      await loadChatsFromServer({
+        includeArchived: true,
+        archiveWorkspace: archiveReloadWorkspace(ids),
+        forceRefresh: true,
+        skipAutoSelect: true,
+      });
+    } finally {
+      chatListExplicitReloadGuard.end(ids);
+    }
+  });
+}
 
 /**
  * An archive or restore reload only needs the workspace of the changed chats.
@@ -219,12 +243,15 @@ export async function requestArchiveChat(chatId, options = {}) {
   if (!chatId) return false;
   // The operator thread is pinned: no archive from any entry point (the server answers 409 as well).
   if (!operatorChatActions(chats.find((c) => c.id === chatId)).archive) return false;
+  if (isChatArchived(chats.find((c) => c.id === chatId))) return false;
+  const settleBatch = chatArchiveBatch.begin();
   const suppressListReloadChatId = String(chatId).trim();
   chatListExplicitReloadGuard.begin([suppressListReloadChatId]);
   try {
     return await requestArchiveChatInner(chatId, options);
   } finally {
     chatListExplicitReloadGuard.end([suppressListReloadChatId]);
+    settleBatch();
   }
 }
 
@@ -248,7 +275,7 @@ export async function requestArchiveChatInner(chatId, options) {
   const rollbackOptimistic = () => {
     for (const id of optimisticIds) {
       const row = chats.find((entry) => entry.id === id);
-      if (row && previousStamps.has(id)) {
+      if (row?.archivedAt === optimisticStamp && previousStamps.has(id)) {
         if (previousStamps.get(id) === undefined) delete row.archivedAt;
         else row.archivedAt = previousStamps.get(id);
       }
@@ -263,15 +290,16 @@ export async function requestArchiveChatInner(chatId, options) {
   }
   if (!data?.ok) {
     rollbackOptimistic();
+    scheduleArchiveReload(optimisticIds);
     const message = data?.code === 'CHAT_ARCHIVE_BUSY'
       ? t('chat.archiveBusy')
       : (data?.error || t('chat.archiveFailed'));
-    alert(message);
+    void crAlert(message);
     return false;
   }
   const stamp = typeof data?.chat?.archivedAt === 'string' && data.chat.archivedAt.trim()
     ? data.chat.archivedAt.trim() : optimisticStamp;
-  const finished = finishArchivedChat(chatId, stamp, options, relatedParentIds);
+  const finished = finishArchivedChat(chatId, stamp, { ...options, optimistic: true }, relatedParentIds);
   // Offer a quick undo: an accidental archive (e.g. a swipe) must be reversible.
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('cretli:toast', {
@@ -295,6 +323,7 @@ export function finishArchivedChat(chatId, stamp = new Date().toISOString(), opt
   relatedParentIds ||= [row?.forkParentChatId, row?.delegationParentChatId].filter(Boolean);
   const archivedIds = new Set(markForkSubtreeArchived(chats, chatId, stamp));
   archivedIds.add(String(chatId).trim());
+  const activeWasArchived = archivedIds.has(chatRuntime.activeChatId);
   const switchToChatId = resolveArchiveFallbackId({
     requestedId: options.switchToChatId,
     archivedIds,
@@ -307,25 +336,17 @@ export function finishArchivedChat(chatId, stamp = new Date().toISOString(), opt
       skipApiDelete: true,
       keepRow: true,
       switchToChatId,
+      byUser: true,
       render: false,
     });
   }
-  renderChatList();
-  if (switchToChatId && chats.some((entry) => entry.id === switchToChatId && !entry.archivedAt)) {
+  if (!options.optimistic) renderChatList();
+  if ((activeWasArchived || options.switchToChatId) && switchToChatId && chatRuntime.activeChatId !== switchToChatId
+    && chats.some((entry) => entry.id === switchToChatId && !entry.archivedAt)) {
     // Automatic fallback: an operator-equivalent switch, never a link conflict.
     selectChat(switchToChatId, { byUser: true });
   }
-  // Reconcile with the server in the background so rapid successive archives never
-  // queue behind a full list reload (the joined in-flight load merges their queries).
-  const reloadGuardIds = [...archivedIds];
-  chatListExplicitReloadGuard.begin(reloadGuardIds);
-  void loadChatsFromServer({
-    includeArchived: true,
-    archiveWorkspace: archiveReloadWorkspace(archivedIds),
-    forceRefresh: true,
-    preferChatId: switchToChatId || undefined,
-    skipAutoSelect: !switchToChatId,
-  }).catch(() => {}).finally(() => chatListExplicitReloadGuard.end(reloadGuardIds));
+  scheduleArchiveReload(archivedIds);
   relatedParentIds.forEach((id) => {
     refreshRelatedChatHistoryLinks(chats.find((entry) => entry.id === id));
   });
@@ -349,11 +370,13 @@ export async function requestArchiveSettledChats(chatIds, options = {}) {
       .filter(Boolean)
   )];
   if (!ids.length) return { ok: true, archived: 0, failed: 0 };
+  const settleBatch = chatArchiveBatch.begin();
   chatListExplicitReloadGuard.begin(ids);
   try {
     return await requestArchiveSettledChatsInner(ids, options);
   } finally {
     chatListExplicitReloadGuard.end(ids);
+    settleBatch();
   }
 }
 
@@ -392,23 +415,20 @@ export async function requestArchiveSettledChatsInner(ids, options) {
     archivedIds,
     activeChatId: chatRuntime.activeChatId,
   });
+  const activeWasArchived = archivedIds.has(chatRuntime.activeChatId);
   for (const id of archivedIds) {
     closeChat(id, {
       skipApiDelete: true,
       keepRow: true,
       switchToChatId,
+      byUser: true,
       render: false,
     });
   }
   renderChatList();
-  await loadChatsFromServer({
-    includeArchived: true,
-    archiveWorkspace: archiveReloadWorkspace(archivedIds),
-    forceRefresh: true,
-    preferChatId: switchToChatId || undefined,
-    skipAutoSelect: !switchToChatId,
-  });
-  if (switchToChatId && chats.some((entry) => entry.id === switchToChatId && !entry.archivedAt)) {
+  scheduleArchiveReload(ids);
+  if ((activeWasArchived || options.switchToChatId) && switchToChatId && chatRuntime.activeChatId !== switchToChatId
+    && chats.some((entry) => entry.id === switchToChatId && !entry.archivedAt)) {
     // Automatic fallback: an operator-equivalent switch, never a link conflict.
     selectChat(switchToChatId, { byUser: true });
   }
@@ -465,8 +485,16 @@ export function syncArchiveMenuUi(chat = null) {
   const check = /** @type {HTMLButtonElement | null} */ (document.getElementById('chat-check-archive-menu-btn'));
   if (check) {
     check.hidden = !chat || archived || !operatorChatActions(chat).archive;
-    check.disabled = blocked;
-    check.setAttribute('aria-disabled', String(blocked));
+    // Stays clickable: the server refusal costs no model call and names the exact gate.
+    // The dimmed state and tooltip only warn ahead of time.
+    const family = chat ? collectForkSubtreeIds(chats, chat.id) : new Set();
+    const waitMs = Math.max(0, ...chats.filter((entry) => family.has(entry.id)).map((entry) => completionCheckWaitMs(entry)));
+    const hint = blocked ? t('settings.archivistCheckUnavailableRunning')
+      : waitMs > 0 ? t('settings.archivistCheckUnavailableRecent', { minutes: Math.ceil(waitMs / 60000) }) : '';
+    const label = t('settings.archivistCheckArchive');
+    check.classList.toggle('chat-toolbar-actions-item--unavailable', Boolean(hint));
+    check.setAttribute('aria-disabled', String(Boolean(hint)));
+    check.title = hint ? `${label} — ${hint}` : label;
   }
   const key = archived ? 'chat.restore' : (blocked ? 'chat.archiveBusy' : 'chat.archive');
   const label = t(key);
@@ -500,7 +528,7 @@ export async function requestRestoreChat(chatId) {
       data = null;
     }
     if (!data?.ok) {
-      alert(data?.error || t('chat.restoreFailed'));
+      void crAlert(data?.error || t('chat.restoreFailed'));
       return false;
     }
     await loadChatsFromServer({
