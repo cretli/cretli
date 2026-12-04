@@ -1,3 +1,4 @@
+import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';

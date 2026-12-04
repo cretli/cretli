@@ -1,3 +1,4 @@
+import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import { takeStreamDelta } from '../app_front/lib/sdk-chat-format.js';
 import {

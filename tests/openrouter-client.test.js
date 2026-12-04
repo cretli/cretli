@@ -1,3 +1,4 @@
+import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import { parseOpenRouterSseDataLine } from '../lib/providers/openrouter/openrouter-client.ts';
 import { buildAgentHelloPayload } from '../lib/sdk/sdk-ws-handshake.ts';

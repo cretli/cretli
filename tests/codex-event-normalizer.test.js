@@ -1,3 +1,4 @@
+import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import { normalizeCodexThreadEvent, readCodexThreadId } from '../lib/agent-harness/codex-event-normalizer.ts';
 

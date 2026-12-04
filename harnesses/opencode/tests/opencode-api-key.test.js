@@ -1,3 +1,4 @@
+import '../../../tests/helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import {
   getEffectiveOpenCodeApiKey,

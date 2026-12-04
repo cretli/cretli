@@ -1,3 +1,4 @@
+import '../../../tests/helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import { createHash } from 'crypto';
 import { resolveOpenCodeRuntimeHome } from '../opencode-server-manager.js';
