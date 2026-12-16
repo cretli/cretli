@@ -3,6 +3,7 @@
  */
 import assert from 'node:assert/strict';
 
+import { createDefaultSchedulerYieldDeps } from '../app_front/lib/schedulerYield.js';
 import { runHistoryReplayAsyncTail } from '../app_front/lib/chatHistoryReplayAsyncLoop.js';
 import {
   createChatHistoryReplayLifecycle,
@@ -156,6 +157,8 @@ __resetUiFreezeCountersForTest();
   const tail = 5;
   const total = HISTORY_REPLAY_SYNC_HEAD + tail;
   const records = Array.from({ length: total }, (_, index) => ({ id: index }));
+  // Keep the slice clock independent of OS preemption and real telemetry time.
+  let sliceMs = 0;
   let applied = HISTORY_REPLAY_SYNC_HEAD;
   const run = lifecycle.beginReplay({
     source: 'http',
@@ -169,9 +172,11 @@ __resetUiFreezeCountersForTest();
     startIndex: HISTORY_REPLAY_SYNC_HEAD,
     replayGeneration: run.generation,
     lifecycle,
+    deps: { ...createDefaultSchedulerYieldDeps(), now: () => sliceMs },
     scheduleFrame: (cb) => cb(),
     applyHistoryRecord: () => {
       spinForMs(1);
+      sliceMs += 1;
       applied += 1;
     },
     finalizeTail: () => {},
@@ -191,6 +196,8 @@ __resetUiFreezeCountersForTest();
   const tailLength = 19;
   const total = HISTORY_REPLAY_SYNC_HEAD + tailLength;
   const records = Array.from({ length: total }, (_, index) => ({ id: index }));
+  // Keep the slice clock independent of OS preemption and real telemetry time.
+  let sliceMs = 0;
   let applied = HISTORY_REPLAY_SYNC_HEAD;
   const run = lifecycle.beginReplay({
     source: 'http',
@@ -204,9 +211,10 @@ __resetUiFreezeCountersForTest();
     startIndex: HISTORY_REPLAY_SYNC_HEAD,
     replayGeneration: run.generation,
     lifecycle,
+    deps: { ...createDefaultSchedulerYieldDeps(), now: () => sliceMs },
     scheduleFrame: (cb) => cb(),
     applyHistoryRecord: () => {
-      spinForMs(2);
+      sliceMs += 2;
       applied += 1;
     },
     finalizeTail: () => {},

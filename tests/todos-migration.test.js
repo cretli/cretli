@@ -544,6 +544,16 @@ describe('server startup/shutdown service: backend chosen by the marker, fail-cl
   /** Thread count of this process (Linux), to prove the storage worker thread is gone after close. */
   const threads = () => (fs.existsSync('/proc/self/task') ? fs.readdirSync('/proc/self/task').length : null);
 
+  // The worker exit event can precede removal of its task from procfs.
+  async function assertThreadsRestored(base, message) {
+    if (base === null) return;
+    const deadline = performance.now() + 2000;
+    while (threads() !== base && performance.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(threads(), base, message);
+  }
+
   /** A data dir with one workspace bound to a real folder (the facade derives keys from folders). */
   function setup(name) {
     const dataDir = mkTmp(name);
@@ -588,7 +598,7 @@ describe('server startup/shutdown service: backend chosen by the marker, fail-cl
 
     const closed = await closeTodosService();
     assert.deepEqual(closed, { closed: true, backendKind: 'sqlite' });
-    if (baseThreads !== null) assert.equal(threads(), baseThreads, 'the storage worker thread exited');
+    await assertThreadsRestored(baseThreads, 'the storage worker thread exited');
     // A clean close checkpoints the WAL: the store file alone is consistent.
     const walBytes = fs.existsSync(path.join(dataDir, `${TODOS_SQLITE_FILE}-wal`)) ? fs.statSync(path.join(dataDir, `${TODOS_SQLITE_FILE}-wal`)).size : 0;
     assert.equal(walBytes, 0);
@@ -622,7 +632,7 @@ describe('server startup/shutdown service: backend chosen by the marker, fail-cl
     fs.writeFileSync(file, Buffer.alloc(8192, 0x5a));
     const baseThreads = threads();
     await assert.rejects(openTodosService({ dataDir, controlDir }), (e) => typeof e.code === 'string');
-    if (baseThreads !== null) assert.equal(threads(), baseThreads, 'a failed open leaves no worker thread behind');
+    await assertThreadsRestored(baseThreads, 'a failed open leaves no worker thread behind');
     assert.ok(fs.readFileSync(file).equals(Buffer.alloc(8192, 0x5a)), 'the corrupt file is not replaced');
     await assert.rejects(getTodo(dataDir, folder, doc.items[0].id), (e) => e.code === 'todos_backend_unavailable');
   });

@@ -97,7 +97,7 @@ describe('code candidates (three-way, per path)', () => {
   });
 
   it('plans under a minimal environment against checkouts owned by another uid, without touching global git config', (t) => {
-    if (typeof process.getuid !== 'function' || process.getuid() !== 0) t.skip('needs root to create a differently owned fixture');
+    if (typeof process.getuid !== 'function' || process.getuid() !== 0) return t.skip('needs root to create a differently owned fixture');
     const w = makeCodeWorld();
     for (const dir of [w.main, w.work]) execFileSync('chown', ['-R', '1000:1000', dir]);
     const saved = { ...process.env };
