@@ -1,3 +1,4 @@
+import { resolveCodexProfileContext, buildCodexProfileEnv, CODEX_API_PROFILE_METHOD, type CodexProfileRef, type CodexProfileDeps } from './codex-profile.ts';
 /**
  * Constructor / thread options for @openai/codex-sdk.
  */
@@ -33,7 +34,7 @@ export interface CodexClientOptions {
   apiKey?: string;
   env: Record<string, string>;
   codexPathOverride?: string;
-  config?: Record<string, number>;
+  config?: Record<string, any>;
   threadOptions: {
     workingDirectory: string;
     skipGitRepoCheck: true;
@@ -45,6 +46,8 @@ export interface CodexClientOptions {
 }
 
 export function buildCodexClientOptions(input: {
+  credentialProfile?: CodexProfileRef;
+  profileDeps?: CodexProfileDeps;
   cwd: string;
   model?: string;
   sdkMode?: string;
@@ -55,8 +58,9 @@ export function buildCodexClientOptions(input: {
   // `input.env` is the resolved delegation env (workspace-scoped); process.env when omitted.
   const cwd = String(input?.cwd || '').trim();
   const selection = resolveCodexModelSelection(input?.model);
-  const env = buildCodexProcessEnv();
-  env.CODEX_HOME = ensureCodexHomeDir();
+  const profile = resolveCodexProfileContext(input.credentialProfile, input.profileDeps);
+  const env = profile.legacy ? buildCodexProcessEnv() : buildCodexProfileEnv(input.env || process.env, profile, input.profileDeps);
+  if (profile.legacy) env.CODEX_HOME = ensureCodexHomeDir();
   const options: CodexClientOptions = {
     env,
     threadOptions: {
@@ -71,7 +75,7 @@ export function buildCodexClientOptions(input: {
       approvalPolicy: 'never',
     },
   };
-  if (getCodexAuthMode() === 'api-key' && env.CODEX_API_KEY) {
+  if ((profile.legacy ? getCodexAuthMode() === 'api-key' : profile.authMethod === CODEX_API_PROFILE_METHOD) && env.CODEX_API_KEY) {
     options.apiKey = env.CODEX_API_KEY;
   }
   if (selection.modelReasoningEffort) {
@@ -87,5 +91,6 @@ export function buildCodexClientOptions(input: {
   if (Object.keys(codexConfig).length > 0) {
     options.config = codexConfig;
   }
+  if (!profile.legacy) options.config = { ...options.config, cli_auth_credentials_store: profile.authMethod === CODEX_API_PROFILE_METHOD ? 'ephemeral' : 'file' };
   return options;
 }

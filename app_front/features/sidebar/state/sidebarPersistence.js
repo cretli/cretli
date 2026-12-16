@@ -1,4 +1,5 @@
 import { readStorageValueWithAlias, writeStorageValueWithAlias } from '../../../lib/storageKeyAlias.js';
+import { publishSidebarPref } from '../sidebarPrefsSync.js';
 
 export const SIDEBAR_OPEN_KEY = 'cretli-sidebar-open';
 export const SIDEBAR_COLLAPSE_KEY = 'cretli-sidebar-collapsed';
@@ -39,9 +40,15 @@ export const writeOpenFlag = (value) => writeFlag(SIDEBAR_OPEN_KEY, value);
 export const readPinFlag = () => readFlag(SIDEBAR_PIN_KEY);
 export const writePinFlag = (value) => writeFlag(SIDEBAR_PIN_KEY, value);
 export const readPinActiveWorkspaceFlag = () => readFlag(SIDEBAR_PIN_ACTIVE_WORKSPACE_KEY);
-export const writePinActiveWorkspaceFlag = (value) => writeFlag(SIDEBAR_PIN_ACTIVE_WORKSPACE_KEY, value);
+export const writePinActiveWorkspaceFlag = (value) => {
+  writeFlag(SIDEBAR_PIN_ACTIVE_WORKSPACE_KEY, value);
+  publishSidebarPref('pinActiveWorkspace');
+};
 export const readWatcherShowAllFlag = () => readFlag(SIDEBAR_WATCHER_SHOW_ALL_KEY);
-export const writeWatcherShowAllFlag = (value) => writeFlag(SIDEBAR_WATCHER_SHOW_ALL_KEY, value);
+export const writeWatcherShowAllFlag = (value) => {
+  writeFlag(SIDEBAR_WATCHER_SHOW_ALL_KEY, value);
+  publishSidebarPref('watcherShowAll');
+};
 /**
  * Sidebar view mode: `workspaces` (grouped, default), `all` (one flat recent list) or
  * `agents` (workspace watchers). A missing key migrates from the old flat flag once.
@@ -83,8 +90,14 @@ export function writeViewMode(mode) {
   if (typeof localStorage === 'undefined' || !SIDEBAR_VIEW_MODES.includes(concrete)) return;
   try {
     writeStorageValueWithAlias(localStorage, SIDEBAR_VIEW_MODE_KEY, concrete);
-    if (concrete !== 'agents') writeFlag(SIDEBAR_GROUP_BY_WORKSPACE_KEY, concrete === 'workspaces');
     cachedViewMode = /** @type {any} */ (concrete);
+    if (concrete === 'agents') return;
+    // The view mode itself stays per device (the Agents tab); only the group
+    // flag it implies is synced, and only when it actually flips.
+    const grouped = concrete === 'workspaces';
+    const before = readStorageValueWithAlias(localStorage, SIDEBAR_GROUP_BY_WORKSPACE_KEY, '');
+    writeFlag(SIDEBAR_GROUP_BY_WORKSPACE_KEY, grouped);
+    if (before !== (grouped ? '1' : '0')) publishSidebarPref('groupByWorkspace');
   } catch (_) {}
 }
 
@@ -109,6 +122,7 @@ export function readGroupByWorkspaceFlag() {
 export function writeGroupByWorkspaceFlag(value) {
   writeFlag(SIDEBAR_GROUP_BY_WORKSPACE_KEY, value);
   if (readViewMode() !== 'agents') writeViewMode(value ? 'workspaces' : 'all');
+  publishSidebarPref('groupByWorkspace');
 }
 
 /** Tab of the view switch: `agents`, or `chats` for both chat layouts. */
@@ -146,7 +160,10 @@ export const writeArchiveOpenSet = (values) => writeSet(SIDEBAR_ARCHIVE_OPEN_KEY
 export const readSubchatExpandedSet = () => readSet(SIDEBAR_SUBCHAT_EXPANDED_KEY);
 export const writeSubchatExpandedSet = (values) => writeSet(SIDEBAR_SUBCHAT_EXPANDED_KEY, values);
 export const readHiddenWorkspacesSet = () => readSet(SIDEBAR_HIDDEN_WORKSPACES_KEY, normalizePath);
-export const writeHiddenWorkspacesSet = (values) => writeSet(SIDEBAR_HIDDEN_WORKSPACES_KEY, values, normalizePath);
+export const writeHiddenWorkspacesSet = (values) => {
+  writeSet(SIDEBAR_HIDDEN_WORKSPACES_KEY, values, normalizePath);
+  publishSidebarPref('hiddenWorkspaces');
+};
 
 export function readSidebarWidth() {
   if (typeof localStorage === 'undefined') return 0;

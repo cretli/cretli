@@ -3,17 +3,24 @@ import { getCurrentLang, t } from '../../../../i18n/index.js';
 import { acceptTodoScopeRequest, rejectTodoScopeRequest, deferTodo, getTodo, invalidateTodoListCache, patchTodo } from '../../../../core/api/index.js';
 import { cretliApiFetch, onCretliApiWrite } from '../../../../lib/cretliApiRequest.js';
 import { adoptGlobalMdiStyles } from '../../../../lib/adoptGlobalMdiStyles.js';
+import { initDropdown } from '../../../../lib/dropdown.js';
 import '../../../../components/ui/cr-bar-button.js';
 import '../../../../components/ui/cr-todo-review-badge.js';
-import { buildTodoWidgetCard, isTodoPlanEntryStale, mergeTodoWidgetItems, todoWidgetStartSnapshot } from './todoWidgetModel.js';
+import { buildTodoWidgetCard, isTodoPlanEntryStale, mergeTodoWidgetItems, needsUnapprovedStartConfirm, todoWidgetStartSnapshot } from './todoWidgetModel.js';
+import { crConfirm } from '../../../../lib/crDialogs.js';
+import { resolveTodoWidgetActionText } from '../../history/services/historyApply.js';
 import { approveAndRunTodo, approveTodoPlan, recordTodoWidgetAction } from './todoWidgetActions.js';
 import { renderTodoWidgetBody } from './todoWidgetView.js';
+import { needsIntegrationDecision, resolveIntegrationConfirm, sendIntegrationConfirm } from './todoWidgetIntegration.js';
+import { formatDecisionSendError } from '../../../decisions/decisionLogic.js';
 import { preloadMarkdown } from '../../../../lib/render-markdown.js';
+import { readTodoRows, todoResolverUrl, widgetScope } from '../widgetRead.js';
 import { createTodoWidgetRefreshCoordinator } from './todoWidgetRefresh.js';
 import { onWidgetResync } from '../widgetResync.js';
+import { WidgetReadError, widgetDataCache } from '../widgetDataCache.js';
 import { aiSummaryStyles } from '../../../decisions/aiSummary.js';
-import { CHAT_WIDGET_PREFS_EVENT, getChatWidgetCrossWorkspaceMode } from '../../chatSettingsPrefs.js';
-import { getTodoWorkspaceFile, getTodoWorkspaceFolder, scopeTodoPayload, todoWorkspaceMatches } from '../../../todo/todoWorkspaceScope.js';
+import { CHAT_WIDGET_PREFS_EVENT } from '../../chatSettingsPrefs.js';
+import { getTodoWorkspaceFolder, scopeTodoPayload } from '../../../todo/todoWorkspaceScope.js';
 
 /** One coordinator for all widgets on the page: one invalidation and one shared re-read per burst. */
 const refresh = createTodoWidgetRefreshCoordinator({
@@ -53,6 +60,7 @@ export class CrTodoWidget extends LitElement {
     _planSource: { state: true },
     _workflowById: { state: true },
     _feedbackById: { state: true },
+    _integrationById: { state: true },
   };
 
   static styles = [aiSummaryStyles, css`
@@ -110,15 +118,14 @@ export class CrTodoWidget extends LitElement {
     .plan-toolbar .toggle { margin-top: 0; font-size: var(--cr-font-size-sm, 0.8rem); }
     .toggle { margin-top: var(--cr-space-1); padding: 0; border: 0; background: none; color: var(--cr-accent); font: inherit; cursor: pointer; }
     .toggle:focus-visible { outline: 1px solid var(--cr-accent); }
-    .actions[data-actions-row] { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+    .actions[data-actions-row] { align-items: center; }
     .actions[data-actions-row] > * { flex: 0 0 auto; }
     .more { position: relative; }
-    .more-toggle { list-style: none; display: inline-flex; align-items: center; height: var(--cr-control-height, 1.75rem); padding: 0 var(--cr-space-2); border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-sm); color: var(--cr-text); cursor: pointer; user-select: none; white-space: nowrap; }
-    .more-toggle::-webkit-details-marker { display: none; }
+    .more-toggle { display: inline-flex; align-items: center; height: var(--cr-control-height, 1.75rem); padding: 0 var(--cr-space-2); border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-sm); background: var(--cr-surface); color: var(--cr-text); font: inherit; cursor: pointer; user-select: none; white-space: nowrap; }
     .more-toggle::after { content: '▾'; margin-left: var(--cr-space-1); color: var(--cr-text-muted); }
     .more-toggle:focus-visible { outline: 1px solid var(--cr-accent); }
-    .more[open] .menu { display: flex; }
-    .menu { display: none; flex-direction: column; margin-top: var(--cr-space-1); padding: var(--cr-space-1); min-width: 12rem; border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-sm); background: var(--cr-surface); }
+    .menu { position: fixed; inset: auto; z-index: 1000; display: flex; flex-direction: column; box-sizing: border-box; margin: 0; padding: var(--cr-space-1); min-width: 12rem; max-width: calc(100vw - 1rem); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-sm); background: var(--cr-surface); color: var(--cr-text); box-shadow: var(--cr-shadow-elevated); }
+    .menu[hidden] { display: none; }
     .menu-item { padding: var(--cr-space-1) var(--cr-space-2); border: 0; border-radius: var(--cr-radius-sm); background: none; color: var(--cr-text); font: inherit; text-align: left; cursor: pointer; }
     .menu-item:hover:not([disabled]), .menu-item:focus-visible { background: var(--cr-bg); outline: none; }
     .menu-item[disabled] { color: var(--cr-text-muted); cursor: default; }
@@ -126,6 +133,7 @@ export class CrTodoWidget extends LitElement {
     .stage { padding: 0 var(--cr-space-2); border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-lg); color: var(--cr-text-muted); white-space: nowrap; }
     .stage[data-stage-status='done'] { color: var(--cr-success); border-color: var(--cr-success); }
     .stage[data-stage-status='current'] { color: var(--cr-accent); border-color: var(--cr-accent); font-weight: 600; }
+    .stage[data-stage-status='skipped'] { border-style: dashed; text-decoration: line-through; opacity: 0.75; }
     .track { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-space-1) var(--cr-space-2); font-size: var(--cr-font-size-sm, 0.8rem); }
     .track-label { display: inline-flex; align-items: center; gap: var(--cr-space-1); }
     .track-select { height: var(--cr-control-height, 1.75rem); padding: 0 var(--cr-space-1); border: 1px solid var(--cr-field-border, var(--cr-border-strong)); border-radius: var(--cr-radius-sm); background: var(--cr-field-bg, var(--cr-bg)); color: var(--cr-text); font: inherit; }
@@ -175,13 +183,21 @@ export class CrTodoWidget extends LitElement {
     /** Result of the last action per card ("approved", "started in chat X"). */
     /** @type {Record<string, import('./todoWidgetView.js').TodoWidgetFeedback>} */
     this._feedbackById = {};
+    /** Confirm option of the pending `integration` decision card, per todo. */
+    /** @type {Record<string, import('./todoWidgetIntegration.js').TodoWidgetIntegrationConfirm>} */
+    this._integrationById = {};
+    this._integrationSeq = 0;
+    this._onDecisions = () => { void this._syncIntegration(); };
     /** Revision each workflow state was read at, so a card re-reads it only after a change. */
     /** @type {Record<string, string>} */
     this._workflowRev = {};
     /** Refs explicitly revealed by the user in `ask` cross-workspace mode. */
     /** @type {Set<string>} */
     this._revealed = new Set();
+    this._resolverUrl = '';
     this._loadSeq = 0;
+    /** @type {Map<HTMLElement, ReturnType<typeof initDropdown>>} */
+    this._menus = new Map();
     /** Per-todo token of the newest plan read, so an older response never replaces a newer one. */
     /** @type {Record<string, number>} */
     this._planSeq = {};
@@ -195,7 +211,8 @@ export class CrTodoWidget extends LitElement {
         const nextEntries = this._entries.map((entry) => {
           if (entry?.state !== 'found' || !Array.isArray(entry.items)) return entry;
           const touchesEntry = entry.items.some((row) => updateIds.has(String(row?.id || '').trim()));
-          if (!touchesEntry) return entry;
+          // A blocker can change through rows this card does not hold: read it again below.
+          if (!touchesEntry || entry.startBlock) return entry;
           const merged = mergeTodoWidgetItems(entry.items, updates);
           if (merged !== entry.items) {
             changed = true;
@@ -208,6 +225,7 @@ export class CrTodoWidget extends LitElement {
           this._loadError = false;
           this._syncOpenPlans();
           this._syncWorkflows();
+          void this._syncIntegration();
           return;
         }
       }
@@ -226,71 +244,158 @@ export class CrTodoWidget extends LitElement {
     super.connectedCallback();
     this._unsubscribeRefresh = refresh.subscribe(this._onRefresh);
     window.addEventListener(CHAT_WIDGET_PREFS_EVENT, this._onPrefs);
+    window.addEventListener('cr-decisions-changed', this._onDecisions);
     void this.load();
   }
 
   disconnectedCallback() {
+    for (const menu of this._menus.values()) menu.destroy();
+    this._menus.clear();
     this._unsubscribeRefresh?.();
     this._unsubscribeRefresh = null;
     window.removeEventListener(CHAT_WIDGET_PREFS_EVENT, this._onPrefs);
+    window.removeEventListener('cr-decisions-changed', this._onDecisions);
     super.disconnectedCallback();
   }
 
+  updated() {
+    for (const [trigger, menu] of this._menus) {
+      if (!trigger.isConnected) {
+        menu.destroy();
+        this._menus.delete(trigger);
+      }
+    }
+  }
+
+  /** Shared dropdown navigation and viewport positioning, with a top-layer panel to avoid clipping. */
+  _toggleMenu(event) {
+    const trigger = event.currentTarget;
+    const panel = trigger?.parentElement?.querySelector('.menu');
+    if (!(trigger instanceof HTMLElement) || !(panel instanceof HTMLElement)) return;
+    const focusFirst = () => {
+      const option = panel.querySelector('button:not([disabled])');
+      if (option instanceof HTMLElement) option.focus({ preventScroll: true });
+    };
+    let menu = this._menus.get(trigger);
+    if (!menu) {
+      menu = initDropdown({
+        triggerEl: trigger,
+        floatingEl: panel,
+        placement: 'bottom-end',
+        minWidthPx: 220,
+        maxHeightPx: 320,
+        triggerKeyboardNavigation: false,
+        onOpen: () => { panel.showPopover?.(); focusFirst(); },
+        onClose: (reason) => {
+          panel.hidePopover?.();
+          if (reason === 'escape' || reason === 'select' || reason === 'tab') trigger.focus({ preventScroll: true });
+        },
+      });
+      panel.onkeydown = (keyEvent) => {
+        if (keyEvent.key === 'Tab') menu.close('tab');
+        if (keyEvent.key === 'Escape') {
+          keyEvent.stopPropagation();
+          keyEvent.preventDefault();
+          menu.close('escape');
+        }
+      };
+      this._menus.set(trigger, menu);
+    }
+    if (event.type === 'keydown') {
+      menu.open();
+      focusFirst();
+    } else menu.toggle();
+  }
+
   /**
-   * Manual refresh (the card's refresh button): re-read the todos (the resolver is uncached) and
-   * the loop state of every card, even when their revision did not change.
+   * Manual refresh (the card's refresh button): bypass both caches and re-read
+   * the todos and loop state of every card, even when their revision did not change.
    */
   async refresh() {
     this._workflowRev = {};
-    await this.load();
+    await this.load({ force: true });
   }
 
   /**
    * Resolve referenced todos against the chat's own workspace first, then other registered
    * workspaces according to the user's cross-workspace chat widget setting.
    */
-  async load() {
+  async load({ force = false } = {}) {
     const ids = Array.isArray(this.todoIds) ? this.todoIds.map((v) => String(v || '').trim()).filter(Boolean) : [];
+    const seq = ++this._loadSeq;
     if (!ids.length) {
+      this._resolverUrl = '';
       this._entries = [];
       this._loadError = false;
       return;
     }
-    // Only the newest read may land: a slow earlier response must not overwrite a fresher list.
-    const seq = ++this._loadSeq;
+    const url = todoResolverUrl(widgetScope(this.chatId), ids, this._revealed);
+    if (this._resolverUrl !== url) {
+      this._resolverUrl = url;
+      this._entries = null;
+    }
+    const key = `todo:${this.chatId}:${url}`;
+    const cached = widgetDataCache.peek(key);
+    if (cached && this._entries === null) {
+      this._entries = cached;
+      this._loadError = false;
+      this._syncOpenPlans();
+      this._syncWorkflows();
+      void this._syncIntegration();
+    }
+    if (!force && widgetDataCache.isFresh(key)) return;
     try {
-      const params = new URLSearchParams();
-      params.set('ids', ids.join(','));
-      if (this.chatId) params.set('chatId', this.chatId);
-      const folder = getTodoWorkspaceFolder();
-      const file = getTodoWorkspaceFile();
-      if (folder) params.set('workspaceFolder', folder);
-      if (file) params.set('workspaceFile', file);
-      params.set('crossWorkspace', getChatWidgetCrossWorkspaceMode());
-      if (this._revealed.size) params.set('reveal', [...this._revealed].join(','));
-      const response = await cretliApiFetch(`/api/chat-widgets/todo-resolve?${params.toString()}`, { cache: 'no-store' });
-      const data = await response.json().catch(() => null);
+      const rows = await readTodoRows(url, force);
       if (seq !== this._loadSeq) return;
-      if (!response.ok || !data || !Array.isArray(data.entries)) throw new Error('todo_list_unavailable');
-      // The resolver omits scope proposals and approval history. Read only the displayed targets,
-      // never locked references or the entire descendant tree.
-      const entries = await Promise.all(data.entries.map(async (entry) => {
-        if (entry.state !== 'found' || !entry.id) return entry;
-        const detail = entry.workspaceFolder
-          ? await getTodo(entry.id, entry.workspaceFolder, { explicitWorkspace: true, workspaceId: entry.workspaceId || undefined })
-          : await getTodo(entry.id);
-        if (!detail?.item) throw new Error('todo_detail_unavailable');
-        return { ...entry, items: mergeTodoWidgetItems(entry.items, [detail.item]) };
-      }));
+      if (this._entries === null) {
+        this._entries = rows;
+        this._loadError = false;
+      }
+      // An invalidation during resolution must not promote old rows into the new detail cache.
+      const current = widgetDataCache.peek(url) === rows && widgetDataCache.isFresh(url);
+      const entries = current
+        ? await widgetDataCache.read(key, () => this._readEntries(rows), { force })
+        : (await this._readEntries(rows)).value;
       if (seq !== this._loadSeq) return;
       this._entries = entries;
       this._loadError = false;
       this._syncOpenPlans();
       this._syncWorkflows();
+      void this._syncIntegration();
     } catch {
       if (seq !== this._loadSeq) return;
       this._loadError = true;
     }
+  }
+
+  /**
+   * Resolver rows plus the detail of each displayed target.
+   *
+   * @param {Record<string, any>[]} rows
+   * @returns {Promise<{ value: Record<string, any>[], partial: boolean }>}
+   */
+  async _readEntries(rows) {
+    // The resolver omits scope proposals and approval history. Read only the displayed targets,
+    // never locked references or the entire descendant tree.
+    let partial = false;
+    const entries = await Promise.all(rows.map(async (entry) => {
+      if (entry.state !== 'found' || !entry.id) return entry;
+      try {
+        const detail = entry.workspaceFolder
+          ? await getTodo(entry.id, entry.workspaceFolder, { explicitWorkspace: true, workspaceId: entry.workspaceId || undefined })
+          : await getTodo(entry.id);
+        if (detail?.item) return { ...entry, items: mergeTodoWidgetItems(entry.items, [detail.item]) };
+      } catch {
+        // Handled like an empty detail below.
+      }
+      // One slow detail read must not fail the whole card: show the resolver row (plus the detail
+      // already on screen, while the todo is unchanged) and read again next time.
+      partial = true;
+      const shown = (this._entries || []).find((old) => old?.id === entry.id)?.items || [];
+      const unchanged = shown.filter((old) => entry.items?.some((row) => row.id === old.id && row.updatedAt === old.updatedAt));
+      return unchanged.length ? { ...entry, items: mergeTodoWidgetItems(entry.items, unchanged) } : entry;
+    }));
+    return { value: entries, partial };
   }
 
   /**
@@ -313,6 +418,7 @@ export class CrTodoWidget extends LitElement {
    * @param {string} id
    */
   async _onAction(action, id) {
+    for (const menu of this._menus.values()) menu.close('select');
     if (action === 'reveal') {
       const ref = String(id || '').trim();
       if (ref) {
@@ -354,6 +460,18 @@ export class CrTodoWidget extends LitElement {
       this._planSource = next;
       return;
     }
+    if (action === 'smartMerge' || action === 'verifyIntegration') {
+      const item = this._findEntryForTodo(id)?.items.find((row) => String(row?.id || '') === id);
+      if (!item) return;
+      try {
+        const menu = await import('../../../todo/views/todoRowMenu.js');
+        if (action === 'smartMerge') menu.openSmartMergePicker(item, []);
+        else menu.openVerifyIntegrationPicker(item);
+      } catch {
+        this._errorById = { ...this._errorById, [id]: t('chatWidgets.todo.actionError') };
+      }
+      return;
+    }
     if (action === 'openChat') {
       const activeItem = (entry?.items || []).find((row) => String(row?.id || '') === id);
       const chatId = String(this._feedbackById[id]?.chatId || activeItem?.activeStart?.chatId || '').trim();
@@ -362,13 +480,24 @@ export class CrTodoWidget extends LitElement {
     }
     const card = buildTodoWidgetCard(entry?.items, id);
     if (!card.found || this._busyId) return;
+    if (action === 'confirmIntegration') {
+      await this._confirmIntegration(card);
+      return;
+    }
     if (action === 'continue') {
       const chatId = card.runChatId || String(this._workflowById[id]?.parentChatId || '').trim();
       if (chatId) void this._openChat(chatId);
       else void this._onAction('open', id);
       return;
     }
-    if (action === 'buildPlan' || action === 'reviewPlan' || action === 'moreRound' || action === 'run' || action === 'startHere') {
+    if (action === 'buildPlan' || action === 'buildPlanHere' || action === 'reviewPlan' || action === 'moreRound' || action === 'run' || action === 'startHere') {
+      if (needsUnapprovedStartConfirm(card, action)) {
+        const confirmed = await crConfirm(t('chatWidgets.todo.startUnapprovedMessage'), {
+          heading: t('chatWidgets.todo.startUnapprovedHeading'),
+          confirmLabel: t('chatWidgets.todo.startUnapprovedConfirm'),
+        });
+        if (!confirmed) return;
+      }
       await this._startWork(action, card);
       return;
     }
@@ -435,6 +564,72 @@ export class CrTodoWidget extends LitElement {
     }
   }
 
+  /**
+   * Read the pending decision cards of every workspace that has a card waiting for integration.
+   * A failed read leaves the card with its regular actions.
+   */
+  async _syncIntegration() {
+    const seq = ++this._integrationSeq;
+    /** @type {Map<string, string[]>} workspace folder to todo ids */
+    const wanted = new Map();
+    for (const entry of this._entries || []) {
+      if (entry?.state !== 'found') continue;
+      const card = buildTodoWidgetCard(entry.items, String(entry.id || ''));
+      if (!needsIntegrationDecision(card)) continue;
+      const folder = String(entry.workspaceFolder || '').trim() || getTodoWorkspaceFolder();
+      wanted.set(folder, [...(wanted.get(folder) || []), String(entry.id)]);
+    }
+    /** @type {Record<string, import('./todoWidgetIntegration.js').TodoWidgetIntegrationConfirm>} */
+    const next = {};
+    await Promise.all([...wanted].map(async ([folder, ids]) => {
+      try {
+        const query = folder ? `?${new URLSearchParams({ workspaceFolder: folder })}` : '';
+        const items = await widgetDataCache.read(`todo-integration:${folder}`, async () => {
+          const response = await cretliApiFetch(`/api/decisions${query}`, { cache: 'no-store' });
+          if (!response.ok) throw new WidgetReadError(`HTTP ${response.status}`, { status: response.status });
+          return { value: (await response.json()).items || [] };
+        });
+        for (const id of ids) {
+          const confirm = resolveIntegrationConfirm(items, id);
+          if (confirm) next[id] = confirm;
+        }
+      } catch {
+        // The Decisions panel still offers the card.
+      }
+    }));
+    if (seq === this._integrationSeq) this._integrationById = next;
+  }
+
+  /** @param {import('./todoWidgetModel.js').TodoWidgetCard} card */
+  async _confirmIntegration(card) {
+    const id = card.id;
+    const confirm = this._integrationById[id];
+    if (!confirm) return;
+    this._busyId = id;
+    this._busyAction = 'confirmIntegration';
+    this._errorById = { ...this._errorById, [id]: '' };
+    try {
+      const result = await sendIntegrationConfirm(confirm, cretliApiFetch);
+      if (result.ok) {
+        this._record({ todoId: id, action: 'confirmIntegration', revision: card.updatedAt });
+      } else {
+        const message = result.body?.code === 'DETAILS_REQUIRED'
+          ? t('chatWidgets.todo.confirmNeedsDetails')
+          : formatDecisionSendError(result.status, result.body, t);
+        this._errorById = { ...this._errorById, [id]: message };
+      }
+      // A refused answer advances the card revision too: drop the cached card either way.
+      widgetDataCache.delete(`todo-integration:${confirm.decision.workspaceFolder}`);
+      // The shared coordinator drops the todo caches and re-reads every card on the page.
+      window.dispatchEvent(new CustomEvent('cretli:todo-changed'));
+    } catch {
+      this._errorById = { ...this._errorById, [id]: t('chatWidgets.todo.actionError') };
+    } finally {
+      this._busyId = '';
+      this._busyAction = '';
+    }
+  }
+
   /** @param {Record<string, any> | null | undefined} result */
   _applyResult(result) {
     const updates = Array.isArray(result?.affectedItems) && result.affectedItems.length
@@ -452,13 +647,14 @@ export class CrTodoWidget extends LitElement {
   }
 
   /**
-   * One chat note per action (`meta/todoWidgetAction`), so the agent of this chat sees the click.
+   * One chat message per action, so the agent of this chat sees and answers the click.
    *
    * @param {{ todoId: string, action: string, targetChatId?: string, track?: string, revision?: string }} input
    */
   _record(input) {
     if (!this.chatId) return;
-    void recordTodoWidgetAction({ chatId: this.chatId, ...input }, {
+    const displayText = resolveTodoWidgetActionText(JSON.stringify(input));
+    void recordTodoWidgetAction({ chatId: this.chatId, ...input, displayText }, {
       post: async (body) => {
         const response = await cretliApiFetch('/api/chat-widgets/todo-action', {
           method: 'POST',
@@ -473,8 +669,8 @@ export class CrTodoWidget extends LitElement {
   /** @param {string} chatId */
   async _openChat(chatId) {
     try {
-      const { selectChat } = await import('../../services/chatSelection.js');
-      selectChat(chatId, { byUser: true });
+      const { openChatById } = await import('../../services/chatSelection.js');
+      await openChatById(chatId);
     } catch {
       // Opening the chat is a convenience; the link text still names it.
     }
@@ -499,7 +695,7 @@ export class CrTodoWidget extends LitElement {
     this._busyAction = '';
     this._errorById = { ...this._errorById, [id]: '' };
     try {
-      const result = await patchTodo(id, { track, expectedUpdatedAt: card.updatedAt, ...scopeFields }, { itemOnly: true, explicitWorkspace });
+      const result = await patchTodo(id, { preset: track, expectedUpdatedAt: card.updatedAt, ...scopeFields }, { itemOnly: true, explicitWorkspace });
       if (!result?.ok) {
         this._errorById = { ...this._errorById, [id]: String(result?.error || t('chatWidgets.todo.actionError')) };
         // The select already shows the new value: re-render it from the unchanged data.
@@ -519,16 +715,16 @@ export class CrTodoWidget extends LitElement {
   /**
    * Hand the todo to an agent through the Todo panel's own start paths: a plan draft, the plan
    * review-and-refine chat (optionally lifting a round cap first), the orchestrator in a new chat,
-   * or this chat (a `cretli-ref todo=` message). The started chat is shown on the card and noted
+   * or this chat (a `cretli-ref todo=` message, for execution or for the plan draft). The started chat is shown on the card and noted
    * in this chat.
    *
-   * @param {'buildPlan' | 'reviewPlan' | 'moreRound' | 'run' | 'startHere'} action
+   * @param {'buildPlan' | 'buildPlanHere' | 'reviewPlan' | 'moreRound' | 'run' | 'startHere'} action
    * @param {import('./todoWidgetModel.js').TodoWidgetCard} card
    */
   async _startWork(action, card) {
     const id = card.id;
     this._errorById = { ...this._errorById, [id]: '' };
-    const recordAction = action === 'startHere' ? 'run' : action;
+    const recordAction = action === 'startHere' ? 'run' : action === 'buildPlanHere' ? 'buildPlan' : action;
     const onStarted = (/** @type {{ chatId?: string, chatTitle?: string }} */ result) => {
       const chatId = String(result?.chatId || '');
       this._setFeedback(id, {
@@ -546,7 +742,7 @@ export class CrTodoWidget extends LitElement {
       }
     };
     try {
-      if (action === 'startHere') {
+      if (action === 'startHere' || action === 'buildPlanHere') {
         const [{ chats }, composer] = await Promise.all([
           import('../../state/chatRuntimeState.js'),
           import('../../services/chatComposer.js'),
@@ -561,15 +757,30 @@ export class CrTodoWidget extends LitElement {
           this._errorById = { ...this._errorById, [id]: t('chatWidgets.todo.startHereBlocked', { title: blocked.title || blocked.chatId }) };
           return;
         }
-        composer.continueTodoInActiveChat(chat, card.item);
+        composer.continueTodoInActiveChat(chat, card.item, action === 'buildPlanHere' ? t('sendBar.todoPlanPrompt') : undefined);
         onStarted({ chatId: this.chatId });
         return;
       }
       const starts = await import('../../../todo/services/todoAgentStart.js');
-      if (action === 'buildPlan') await starts.openTodoPlanPicker(card.item, { onStarted });
-      else if (action === 'reviewPlan') starts.openTodoRefinePicker(card.item, { onStarted });
-      else if (action === 'moreRound') starts.openTodoRefinePicker(card.item, { onStarted, resumeRounds: true });
-      else await starts.openTodoFullPicker(card.item, { onStarted });
+      const entry = this._findEntryForTodo(id);
+      const reviewOptions = {
+        onStarting: () => {
+          this._setFeedback(id, { kind: 'starting', action: /** @type {any} */ (recordAction) });
+        },
+        onStarted,
+        onFailed: () => {
+          // Drop the optimistic "starting" box; the status/dialog of the start path already said why.
+          const { [id]: pending, ...rest } = this._feedbackById;
+          if (pending?.kind === 'starting') this._feedbackById = rest;
+          this._errorById = { ...this._errorById, [id]: t('chatWidgets.todo.actionError') };
+        },
+        sourceWorkspaceFolder: String(entry?.workspaceFolder || '').trim(),
+        sourceWorkspaceFile: String(entry?.workspaceFile || entry?.workspaceId || '').trim(),
+      };
+      if (action === 'buildPlan') await starts.openTodoPlanPicker(card.item, { ...reviewOptions });
+      else if (action === 'reviewPlan') starts.openTodoRefinePicker(card.item, reviewOptions);
+      else if (action === 'moreRound') starts.openTodoRefinePicker(card.item, { ...reviewOptions, resumeRounds: true });
+      else await starts.openTodoFullPicker(card.item, { ...reviewOptions });
     } catch {
       this._errorById = { ...this._errorById, [id]: t('chatWidgets.todo.actionError') };
     }
@@ -725,9 +936,11 @@ export class CrTodoWidget extends LitElement {
         planSource: this._planSource,
         workflowById: this._workflowById,
         feedbackById: this._feedbackById,
+        integrationById: this._integrationById,
         onTrack: (/** @type {string} */ id, /** @type {string} */ track) => { void this._onTrack(id, track); },
         activeWorkspaceFolder: getTodoWorkspaceFolder(),
         onAction: (/** @type {any} */ action, /** @type {string} */ id) => { void this._onAction(action, id); },
+        onMore: (event) => this._toggleMenu(event),
         expanded: this._expanded,
         onToggle: (/** @type {string} */ key) => this._toggleNode(key),
       },

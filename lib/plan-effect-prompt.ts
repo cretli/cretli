@@ -1,0 +1,2 @@
+/** Shared contract for the deterministic plan approval card context. */
+export const PLAN_EFFECT_PROMPT = 'Start the plan with a ## Effect block containing three lines: Area: / Change: / Risk: (Polish labels Dotyczy: / Zmieni: / Może zepsuć: are also accepted). Write values in the communication language, about 200 characters each: affected area/files, user-facing effect, and concrete regression risks. For a pure refactor explicitly say behavior stays unchanged.';

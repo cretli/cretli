@@ -11,16 +11,17 @@
 </head>
 <body>
   <main>
+    <img class="logo" src="icon.svg" alt="" width="64" height="64">
     <h1 data-i18n="title"></h1>
     <p data-i18n="hint"></p>
     <form>
       <label for="server" data-i18n="server"></label>
       <input id="server" type="url" inputmode="url" autocomplete="url" autocapitalize="off" spellcheck="false" placeholder="https://your-pc:3011" required>
-      <button type="submit" data-i18n="connect"></button>
+      <button type="submit" class="primary" data-i18n="connect"></button>
     </form>
     <p id="status" role="status" aria-live="polite"></p>
     <div class="actions">
-      <button id="retry" data-i18n="retry" hidden></button>
+      <button id="retry" class="primary" data-i18n="retry" hidden></button>
       <button id="configure" data-i18n="configure" hidden></button>
       <button id="back" data-i18n="back" hidden></button>
     </div>

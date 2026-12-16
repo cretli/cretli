@@ -245,7 +245,24 @@ assert.equal(installBegin.allowed, true);
 endUpdateOperation(installBegin.operationId);
 assert.deepEqual(
   resolveServerRestartGate({ action: SERVER_RESTART_ACTION, env: { NODE_ENV: 'development' } }),
-  { allowed: true, status: 202, activeDelegations: 0 },
+  { allowed: true, status: 202, activeDelegations: 0, awaitingHumanChats: 0 },
+);
+// With the update slot released, a chat waiting for a human answer still
+// refuses the restart (forceable), like a live delegation would.
+assert.deepEqual(
+  resolveServerRestartGate({
+    action: SERVER_RESTART_ACTION,
+    awaitingHumanChats: 2,
+    env: { NODE_ENV: 'development' },
+  }),
+  {
+    allowed: false,
+    status: 409,
+    errorKey: 'dev.restartAwaitingHuman',
+    activeDelegations: 0,
+    awaitingHumanChats: 2,
+    canForce: true,
+  },
 );
 
 // After the operation a start passes the update gate and reaches normal

@@ -27,6 +27,12 @@ Cards that ask the owner to judge a situation share one context format, defined 
 
 Only `triage_proposal` options carry allowlisted action packages. None of the other kinds above has an option that maps to an allowlisted action, so none is routed to the triage executor; dispatch in `executeDecision` stays by kind, an allowlisted action id sent to a human-only card changes nothing, and gate cards refuse it as `unknown_option`. Human-only kinds keep their risk, human channel and the absence of gestures, push tokens, timeouts and automatic decisions. Not covered: the `integration` card created by a triage closing action keeps its producer summary (the closing reason) and evidence, because `lib/decisions/triage-proposal.js` is outside this change; it is deduplicated with the todo-adapter card, so whichever is created first is shown. Scope requests (`needs_rescope`) have no card of their own; they reach the owner through `extend_scope` in operator or triage proposals.
 
+## Messages between existing chats
+
+Use `chat_send({ chat, text, idempotency_key })` with an ID from `chat_list` or `chat_show` (at least eight characters). A recipient in another project requires explicit `scope: "all"`. Copy the returned `cretli-widget id=…` line into the answer. The `chat_send` card displays the exact trimmed message as plain text, up to 4000 characters. Only the human can choose `send` or `cancel`. Approval covers transmission only. It can start a turn in the destination chat.
+
+A busy recipient receives the message through the persistent mailbox when idle. Repeat the same arguments to check delivery. A delivered message means the recipient accepted the turn. It does not imply the agent completed any work. A different message needs a new key.
+
 ## Server risk policy
 
 | Kind | Minimum risk | Reversible | Human only |
@@ -103,17 +109,30 @@ The JSON, SQLite overlay and legacy rollback backends run the same receipt-aware
 
 The UI resolution route accepts a valid cookie session with a valid CSRF token and rejects `isAgentSessionRequest(req)`. This matches the current plan approval and integration confirmation boundary. Existing `requireAuth` returns 401 without a session and 403 for a missing or invalid CSRF token. Bearer MCP, widget tokens, and agent sessions pass `requireAuth` but the decision route returns 403. `decidedBy` is set by the server from this channel, never from the request body. A single route helper owns this check so later hardening can change it in one place.
 
+**Spoken answers.** A request from the owner's tab may carry `source: 'voice'` (voice tools: `manage` `card_confirm`, car-view `confirm_choice`). The marker is client-asserted and never grants anything: after the checks above the route only adds refusals for it (`evaluateVoiceDecisionRequest` in `lib/voice/voice-decision-policy.js`): touch-only matters (`doc_proposal`, push/merge to a protected or main branch, real data, secrets, grants, kill switch) always, and `plan_approval` / `integration` / `policy_upgrade` unless the owner's opt-in full voice authority is on and the request carries a passphrase-verified, name-confirmed binding to the card id, revision and workspace read aloud within 60 s. Attempts are audited in `data/voice/authority-audit.jsonl`, decided cards carry `source: 'voice'` in `decisionMeta` and `decisions-audit.jsonl`. Details: [voice-control-coverage.md](voice-control-coverage.md) §11 and [operator-internal-decision.md](operator-internal-decision.md) §10 (owner amendment).
+
 An agent with shell access cannot normally call the resolution route without a human session cookie. Session cookies are persisted in `data/sessions.json`; the host permission classifier treats that file as secret. Residual risk remains for harnesses without the host permission gate: they may read the session file and impersonate the human. This is a pre-existing risk across human-only routes. Step-up verification and protection against a stolen cookie are tracked separately as todo `491d57e3`.
 
 ## Claims and crash recovery
 
 Resolving a card first claims it with a database compare-and-swap (`pending` to `deciding`, stored with `claimedAt`); only the winner runs the side effect, then moves the card to `decided`, or to `stale` when the subject changed, or back to `pending` when the effect failed without a conflict. A `deciding` card is persistent and is **never reset automatically**: the owner may be another request or another server process still running the effect, and a process-local liveness set cannot tell. If the owner crashes between the claim and the outcome, the card stays `deciding` (hidden from the pending list) until a human calls `POST /api/decisions/:id/reopen {expectedRevision}` (same human-channel check as resolution), which is accepted only after a lease (5 minutes) from `claimedAt`. Re-running the effect afterwards is safe because every effect re-checks the subject compare-and-swap: if it already took effect, the retry ends as `stale` instead of applying twice. The tradeoff is that a crashed claim needs one manual action instead of silently retrying.
 
+## Post-response effects and performance
+
+A human resolve (`POST /api/decisions/:id`, also `resolve-by-token`) answers as soon as the `decided` transition is durable. The heavy follow-up work runs afterwards in `lib/decisions/decision-effects.js`:
+
+- The `decided` write carries a `postEffects` marker (`{ status: 'pending', effects: ['continuation', 'sync'], done: [], attempts, queuedAt }`) in the same transaction, so an answer can never exist without a record of its unfinished effects.
+- After the response the runner applies the continuation (see "Decision graph foundation and continuation") and then a coalesced card sync of the workspace (one running plus at most one queued sync per workspace, shared with `GET /api/decisions`). A continuation that finishes within ~150 ms still appears in the response; otherwise the response shows `continuationState.status: 'saved'` with `running: true` and `retryable: false` (the runner is still applying it, so the UI offers no "Retry"; reads of the card while the runner works show the same) and the client sees the outcome through `decisionsChanged`. Status codes are unchanged. Todo change notifications use the same coalesced workspace sync.
+- A failed effect sets `postEffects.status: 'failed'` with `lastError`, `lastErrorAt` and `attempts`, appends a `post_effect_failed` event to the card and is retried with backoff (1 s, 5 s, 30 s, 2 min, 10 min). After 5 failed attempts (`DEFAULT_MAX_EFFECT_ATTEMPTS`) the marker stays `failed` with `terminal: true`: no timer, no restart replay, no more revision bumps or broadcasts. Only a human retry re-arms it with `attempts: 0` (`POST /api/decisions/:id/effects/retry`, also done by `POST /api/decisions/:id/continuation/retry`; event `post_effect_retry`). Effects are idempotent (continuation claim compare-and-swap, sync is a reconciliation). A finished run sets `status: 'done'`.
+- After a restart, unsettled non-terminal markers (`pending`/`failed`) are replayed in pages of 200 by `seq` cursor (each page settles, or waits at most 30 s, before the next is read; the whole backlog in one pass) on the first decisions request or 10 s after start, whichever comes first (`CRETLI_DECISION_EFFECTS_REPLAY=0` disables it). A stopped runner writes nothing more, so the next process owns the replay.
+
+Hot routes never load the decided history. The open-card list is an index range on `(workspace_key, status)`. The anti-reflex state, the autonomy streaks and the rejected-plan check come from `decisions.summary`, computed in the storage worker from a per-workspace projection of decided cards; continuation reconcile reads decided cards by continuation status from the same projection and by primary key. The projection is patched by the worker's own writes and dropped when the store revision, the connection's `PRAGMA data_version` (which only changes on commits of other connections) or an unconfirmed patch (a write that died before its revision bump) shows a change it did not track; the `data_version` check closes the revision ABA of a rolled back bump followed by exactly one foreign write (`tests/decisions-list-perf.test.js`).
+
 ## Periodic stale-decision archiving
 
 A background periodic job (`decision_stale_archive` in `lib/decisions/decision-stale-archive-worker.js`, registered at delegation runtime boot on the shared `lib/periodic-job-runner.js` every 60 s with 5 s jitter) sweeps all workspaces that have `pending` cards and archives deterministically stale ones without waiting for the Decisions panel to be opened:
 
-- **Deterministic criteria only (no LLM, no option/timeout execution):** a pending card is archived when it has a valid `expiresAt <= now` (`staleReason: "expired"`) or when the strict freshness check (`loadDecisionFreshness(..., { strict: true })`) confirms a staleness reason (`todo_missing`, `todo_done`, `todo_status_changed`, `integration_changed`, `blocker_cleared`, `scope_changed`). Read errors propagate in strict mode and are counted as errors rather than falsely treated as `todo_missing`. Cards without expiry and without stale todo relations stay untouched; integration cards raised for already-done todos remain current.
+- **Deterministic criteria only (no LLM, no option/timeout execution):** a pending card is archived when it has a valid `expiresAt <= now` (`staleReason: "expired"`) or when the strict freshness check (`loadDecisionFreshness(..., { strict: true })`) confirms a staleness reason (`todo_missing`, `todo_done`, `todo_status_changed`, `integration_changed`, `blocker_cleared`, `scope_changed`, `plan_approved`). Read errors propagate in strict mode and are counted as errors rather than falsely treated as `todo_missing`. For ordinary chat questions without expiry or todo links, the worker also checks the latest 200 history records. Two manual prompts after the question with a successfully completed turn between them retire it as `chat_continued`. This never selects an option. Host gates, high-risk questions and human-only decisions are excluded. Other cards without expiry and without stale todo relations stay untouched; integration cards raised for already-done todos remain current.
 - **Atomic CAS and audit:** transitions use `changeDecision(..., 'stale', { staleReason, archivedAt, archivedBy: { kind: 'periodic-worker' } }, 'pending', { key: 'archived:periodic-worker', type: 'stale_archived', ... })`. A lost CAS is skipped cleanly; `deciding` cards (including those with expired leases) are never touched.
 - **Health metrics:** `/api/health` (`periodicJobs`) reports only aggregate counts (`scanned`, `archived`, `skipped`, `errors`), never card titles or ids.
 
@@ -257,8 +276,10 @@ scope; `{ lang }` in the body) and shows two things under the card:
    card was raised for; a todo that was already done when the card was created,
    such as the leaf of an integration card, is current), `integration_changed` (same rule for the integration
    state), and `blocker_cleared` (a structured `needs_human` card whose todo is
-   still `idea` but no longer has a `blocked_reason`). This is shown even when
-   AI explanations are off.
+   still `idea` but no longer has a `blocked_reason`), and `plan_approved` (a
+   plan-bound card whose todos were all approved after it was raised, see
+   "Closing plan questions on approval"). This is shown even when AI
+   explanations are off.
 2. **AI explanation, advisory only.** Four short sections: `origin` (where it
    comes from), `about` (what is being decided), `options` (what each option
    does) and `freshness` (restates step 1, never contradicts it). The model gets
@@ -333,17 +354,43 @@ Source changes schedule coalesced, best-effort card synchronization; failure lea
 ## Closing plan questions on approval
 
 All plan approval writes (Todo PATCH, external operator `operator_plan_approve`
-and the `plan_approval` card) run `afterTodoPlanWrite`. It closes pending plan
-cards in the approved subtree: kind `plan_approval`, or `needs_human` with an
-exact `plan_approval:<subjectTodoId>` blocker key. A card must predate `approvedAt`
-and every subject todo must now have an approval according to
-`resolveTodoPlanGateApproval`. Feedback descendants still need their own approval.
-The pending/revision CAS sets `staleReason: "plan_approved"` and
-`archivedBy: { kind: "plan-approval" }`. A lost CAS or missing card is a no-op.
-The approving card itself is already `deciding` and completes as `decided`.
-Other blocker keys, legacy questions without the key, deciding cards and cards
-created at or after approval remain untouched. Closed questions disappear from
+and the `plan_approval` card) run `afterTodoPlanWrite`, which calls
+`closeApprovedPlanDecisions`. It closes pending **plan-bound** cards in the
+approved subtree. A card is plan-bound (`isPlanBoundDecision` in
+`lib/decisions/decision-explain.js`) when it is:
+
+- kind `plan_approval`;
+- `needs_human` with an exact `plan_approval:<subjectTodoId>` blocker key;
+- `needs_human` recorded with `relations.planUnapprovedAtCreation: true`.
+  `createWatcherHumanDecision` records this flag on every Watcher card: `true`
+  when every related todo still had a closed plan gate
+  (`resolveTodoPlanGateApproval`) at creation, `false` otherwise;
+- a legacy `needs_human` card without that flag whose origin cycle was a
+  plan-only Watcher cycle (`cycleChats[].mode === "plan"` or an active
+  `planOnly` cycle).
+
+The card is closed only when every related todo now has an open gate and every
+gated todo was approved strictly after the card's `createdAt` (feedback
+descendants still need their own approval; with the gate disabled, the chain
+approval written after the card counts). The pending/revision CAS sets
+`staleReason: "plan_approved"` and `archivedBy: { kind: "plan-approval" }`; a
+lost CAS or missing card is a no-op. When at least one card was archived, the
+helper nudges the Watcher (`scheduleWorkspaceWatcherAutopilot`) so the leaf is
+claimed on the next tick. The approving card itself is already `deciding` and
+completes as `decided`.
+
+The same predicate is the `plan_approved` freshness reason, so the periodic
+`decision_stale_archive` worker archives such a card (`archivedBy: {
+kind: "periodic-worker" }`) when an approval bypassed the helper. Cards raised
+at or after approval (`planUnapprovedAtCreation: false`, e.g. a later
+`fix_base:*` question), legacy cards from other origins, cards of other todos
+and deciding cards remain untouched. Closed questions disappear from
 `todo_show.pending_decision` and the next Watcher selection.
+
+When every startable candidate waits for plan approval but a ready leaf with an
+already open plan gate is held by an open card, the Watcher decision reports
+`reason: "awaiting_human_decision"` with `pendingDecisionId` and a rejection
+entry carrying `pending_decision`, instead of `awaiting_plan_approval`.
 
 Waiting for approval in a plan-only cycle uses the Todo widget. The server stores
 an incorrectly reported `needs_human`/`plan_approval:*` wait without creating a

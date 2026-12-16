@@ -1,0 +1,20 @@
+cr-android-usb-helper {
+  display: block;
+  overflow-wrap: anywhere;
+  .android-usb-helper { display: flex; flex-direction: column; gap: var(--cr-space-2); min-width: 0; }
+  .android-usb-helper > .cr-section-title, .android-usb-helper > .cr-hint, .android-usb-helper > .cr-status, .android-usb-helper > .android-usb-endpoint { margin: 0; }
+  .android-usb-endpoint { font-family: var(--cr-font-mono); overflow-wrap: anywhere; }
+  .android-usb-role-hint {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cr-space-2);
+    padding: var(--cr-space-3);
+    background: var(--cr-surface);
+    border: 1px solid var(--cr-border-strong);
+    border-radius: var(--cr-radius-sm);
+    > p { margin: 0; }
+  }
+  .android-usb-role-hint-title { font-weight: 600; color: var(--cr-text-strong); }
+  .android-usb-role-hint-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-space-2); }
+  .android-usb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-space-2); }
+}

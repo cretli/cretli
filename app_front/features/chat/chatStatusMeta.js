@@ -1,4 +1,5 @@
 import { normalizeSdkRunStatus } from '../../../lib/sdk/sdk-run-outcome.ts';
+import { pendingDecisionCountForChat } from '../decisions/pendingDecisionChats.js';
 
 /**
  * Harness chat status badge (SDK / OpenCode / OpenRouter).
@@ -90,7 +91,8 @@ function readQueuedCount(value) {
 export function readHarnessPendingFlags(chat) {
   const hasPendingQuestion =
     chat?._opencodePendingQuestion != null
-    || Number(chat?._sdkServerPendingQuestionCount || 0) > 0;
+    || Number(chat?._sdkServerPendingQuestionCount || 0) > 0
+    || pendingDecisionCountForChat(/** @type {any} */ (chat)?.id) > 0;
   const hasPendingPermission =
     chat?._opencodePendingPermission != null
     || Number(chat?._sdkServerPendingPermissionCount || 0) > 0;

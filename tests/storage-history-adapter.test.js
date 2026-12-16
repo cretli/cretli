@@ -454,3 +454,47 @@ describe('stale generation / epoch, fencing and startup barrier', () => {
     assert.equal((await parts.adapter.getChatHistorySince(chat, 0, 10)).events.length, 1);
   });
 });
+
+it('filters and bounds worker pages before dispatch and propagates worker errors', async () => {
+  const calls = [];
+  let fail = false;
+  const { adapter } = await boot({ wrapStore: (store) => ({
+    ...store,
+    readPages(pages) {
+      calls.push(pages.map((page) => page.chatId));
+      if (fail) throw new Error('worker unavailable');
+      return store.readPages(pages);
+    },
+  }) });
+  const ids = Array.from({ length: 34 }, (_, index) => chatIdOf(index));
+  const rows = [{ id: 'denied' }, { id: ids[0] }, ...ids.map((id) => ({ id }))];
+  assert.deepEqual(await adapter.readChatHistoryBatch([], ids), {});
+  assert.deepEqual(await adapter.readChatHistoryBatch(rows, []), {});
+  assert.equal(calls.length, 0);
+  const batch = await adapter.readChatHistoryBatch(rows, ids);
+  assert.deepEqual(calls[0], ids.slice(0, 32));
+  assert.deepEqual(Object.keys(batch), ids.slice(0, 32));
+  assert.deepEqual(batch[ids[0]], await adapter.getChatHistorySince(ids[0]));
+  assert.ok(calls.length >= 4 && calls.length <= 32);
+  fail = true;
+  await assert.rejects(adapter.readChatHistoryBatch(rows, ids), /worker unavailable/);
+});
+
+it('splits pages above the worker result budget without dropping or shortening events', async () => {
+  const calls = [];
+  const { adapter } = await boot({ wrapStore: (store) => ({
+    ...store,
+    async readPages(pages) {
+      const result = await store.readPages(pages);
+      calls.push(result.length);
+      return result;
+    },
+  }) });
+  const ids = [chatIdOf(81), chatIdOf(82)];
+  for (const id of ids) {
+    await adapter.appendChatHistoryEvents(id, '', [{ rec: userRec(id + 'z'.repeat(2 * 1024 * 1024)) }]);
+  }
+  const batch = await adapter.readChatHistoryBatch(ids.map((id) => ({ id })), ids);
+  assert.deepEqual(calls, [1, 1]);
+  for (const id of ids) assert.deepEqual(batch[id], await adapter.getChatHistorySince(id));
+});

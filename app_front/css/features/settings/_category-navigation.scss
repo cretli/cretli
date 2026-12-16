@@ -9,6 +9,7 @@ body[data-sidebar-mode="settings"] {
   .header-settings-title {
     display: block; flex: 1; min-width: 0; padding: 0 var(--cr-space-2);
     font-size: var(--cr-font-size-sm); color: var(--cr-text);
+    overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
   }
 }
 #settings-panel .settings-category-sidebar {
@@ -70,6 +71,8 @@ body[data-sidebar-mode="settings"] {
     border: 0; padding: 0; pointer-events: none;
   }
   #settings-panel .settings-nav { display: none; }
+  // The Usage tree leaves switch Usage sub-views directly; hide the duplicate inline bar.
+  #settings-panel .settings-usage-views { display: none; }
 }
 #sidebar-settings-tree[hidden] { display: none; }
 // The settings tree mirrors the sidebar chat views: each group is an
@@ -87,7 +90,6 @@ body[data-sidebar-mode="settings"] {
 
   ul { list-style: none; margin: 0; padding: 0; }
   [hidden] { display: none !important; }
-  .sidebar-settings-group.is-advanced .sidebar-settings-list { opacity: 0.8; }
   // Group headers are labels, not controls.
   .sidebar-settings-group-header {
     cursor: default;
@@ -169,4 +171,80 @@ body[data-sidebar-mode="settings"] {
     padding: var(--cr-space-3) var(--cr-space-4) 0;
   }
   &[hidden] { display: none; }
+}
+
+// Context header of a provider page. It sits inside .settings-sections, which already
+// provides the column and its padding, so it only follows the section width.
+#settings-harness-context {
+  box-sizing: border-box;
+  width: 100%;
+  overflow-wrap: anywhere;
+  &[hidden] { display: none; }
+
+  > * { margin: 0 0 var(--cr-space-1); }
+}
+.settings-harness-context-title { font-size: var(--cr-font-size-lg); }
+.settings-harness-context-state,
+.settings-harness-context-note { font-size: var(--cr-font-size-sm); }
+.settings-harness-context-state {
+  color: var(--cr-warn);
+  &[data-state='ready'] { color: var(--cr-success); }
+  &[data-state='checking'],
+  &[data-state='unverified'] { color: var(--cr-text-muted); }
+}
+.settings-harness-context-note { color: var(--cr-text-muted); }
+.settings-harness-context-warning {
+  padding: var(--cr-space-2);
+  border: 1px solid var(--cr-warn-border);
+  border-radius: var(--cr-radius-md);
+  background: var(--cr-warn-bg);
+  color: var(--cr-warn);
+  font-size: var(--cr-font-size-sm);
+  &[hidden] { display: none; }
+}
+
+// Host container for full-stage ops/diagnostic panels opened from the Settings tree.
+#settings-embedded-panel-host {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+
+  &[hidden] { display: none; }
+
+  > .panel.is-settings-embedded.active {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    width: 100%;
+    height: 100%;
+  }
+}
+
+// Inline sub-tab bar on the MCP Operator page (kept out of the tree to stay <= 2 levels).
+.settings-mcp-operator-inline-tabs {
+  margin-bottom: var(--cr-space-3);
+  border-bottom: 1px solid var(--cr-border);
+}
+
+#settings-harness-context .settings-provider-pages {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 0;
+  margin-block: var(--cr-space-2);
+
+  > .cr-tab {
+    padding-inline: var(--cr-space-1);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-height: 2.75rem;
+  }
+
+  @media (max-width: 480px) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

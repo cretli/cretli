@@ -111,10 +111,10 @@ mcp__cretli_bridge__mcp__cretli_builtincretl__browser_dom / browser_console / br
 Testy e2e nadal chodzą na projektowych konfiguracjach Playwright. Pełny opis:
 skill `cretli-browser` (`.agents/skills/cretli-browser/SKILL.md`).
 
-## Workspace Watcher (autopilot)
+## Watcher projektu (autopilot; Workspace Watcher)
 
 Watcher to **deterministyczny strażnik po stronie serwera, bez LLM**, jeden na
-workspace. W trybie `autopilot` sam decyduje i startuje **jeden krótkotrwały
+projekt (workspace; słownik: `docs/terminology-project.md`). W trybie `autopilot` sam decyduje i startuje **jeden krótkotrwały
 chat-orkiestrator na cykl**; tryby `off` i `observe` nie startują żadnego
 agenta. Domyślnie `maxParallel = 1`, więc cykle są sekwencyjne.
 
@@ -148,7 +148,7 @@ agenta. Domyślnie `maxParallel = 1`, więc cykle są sekwencyjne.
   działającego w jego imieniu — agenci uruchamiani przez Cretli tych narzędzi nie widzą). Zatwierdzenie planu na przodku (w tym na korzeniu) odblokowuje
   całe poddrzewo — bliższy niezatwierdzony szkic nie trzyma liścia w bramce.
 - Sterowanie i podgląd: `watcher_show` / `watcher_update`
-  (MCP) oraz Settings → Workspace Watcher. Debugowanie decyzji: `GET
+  (MCP) oraz Settings → Watcher projektu (Project Watcher). Debugowanie decyzji: `GET
   /api/workspace-watcher/decisions` albo „Why?" w zakładce Todo — pełny opis w
   `docs/workspace-watcher.md`.
 - Powiadomienia wynikają z faktycznego stanu w kodzie: `idle_with_work` raz na

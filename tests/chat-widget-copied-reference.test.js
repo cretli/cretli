@@ -58,6 +58,8 @@ try {
   assert.deepEqual(copied.body.item, { id: decision.id, chatId: 'receiving-chat', type: 'decision', props: decision.props, state: 'live' });
   assert.deepEqual(store.get(decision.id), decision, 'reading a copied marker never changes its source');
   assert.deepEqual(store.list('receiving-chat'), [], 'projection does not persist another instance');
+  const combinedDecision = await read(decision.id, { query: { chatId: 'receiving-chat', includeData: '1' } });
+  assert.equal(combinedDecision.body.resolved.decision.id, 'decision-a');
   decisions.get('decision-a').status = 'decided';
   assert.equal((await read(decision.id)).body.item.state, 'done', 'copied decision follows its current status');
   decisions.get('decision-a').status = 'expired';
@@ -66,6 +68,9 @@ try {
   assert.equal(copiedTodo.statusCode, 200);
   assert.equal(copiedTodo.body.item.chatId, 'receiving-chat');
   assert.deepEqual(copiedTodo.body.item.props, todo.props);
+  const combined = await read(todo.id, { query: { chatId: 'receiving-chat', includeData: '1' } });
+  assert.equal(combined.body.resolved.entries[0].ref, todoId);
+  assert.equal(combined.body.resolved.entries[0].workspaceFolder, workspaceFolder);
   for (const widget of [foreignDecision, missingDecision, mixedTodo, usage, consent]) {
     assert.equal((await read(widget.id)).statusCode, 404, widget.type);
   }

@@ -8,7 +8,8 @@
  * `clusterGapMs` count as a single hit. No I/O.
  */
 
-import { summarizeUsageGroup } from './usage-top.ts';
+import { sumUsageTokenBuckets } from './usage-insights.ts';
+import { freshTokenCount } from './usage-top.ts';
 
 export const LIMIT_BURN_DEFAULT_LOOKBACK_MS = 5 * 60 * 60 * 1000;
 export const LIMIT_BURN_CLUSTER_GAP_MS = 10 * 60 * 1000;
@@ -82,6 +83,7 @@ export function attributeLimitBurn(input: Partial<{ events: Record<string, any>[
   const lookbackMs = Number.isFinite(input.lookbackMs) && input.lookbackMs > 0 ? input.lookbackMs : LIMIT_BURN_DEFAULT_LOOKBACK_MS;
   const top = Number.isInteger(input.top) && input.top > 0 ? input.top : LIMIT_BURN_DEFAULT_TOP;
   const clusters = clusterLimitHits(events);
+  if (!clusters.length) return { lookbackMs, clusters: 0, rawHits: 0, recent: [], culprits: [] };
   // Parse each event once and index it per harness by time, so every cluster
   // slices its look-back window instead of rescanning the whole ledger.
   const byHarness = new Map();
@@ -90,23 +92,24 @@ export function attributeLimitBurn(input: Partial<{ events: Record<string, any>[
     const ms = Date.parse(text(e.at));
     if (!Number.isFinite(ms)) continue;
     const harness = text(e.harness) || 'other';
-    (byHarness.get(harness) || byHarness.set(harness, []).get(harness)).push({ ms, e });
+    // Overlapping look-back windows share the same per-event token partition.
+    const fresh = freshTokenCount(sumUsageTokenBuckets([e]));
+    (byHarness.get(harness) || byHarness.set(harness, []).get(harness)).push({ ms, fresh, chatId: text(e.chatId) || '(no chat)' });
   }
   for (const list of byHarness.values()) list.sort((a, b) => a.ms - b.ms);
   const overall = new Map();
   const recent = clusters.map((cluster) => {
     const list = byHarness.get(cluster.harness) || [];
-    const inWindow = list
-      .slice(firstAfter(list, cluster.atMs - lookbackMs), firstAfter(list, cluster.atMs))
-      .map((entry) => entry.e);
-    const byChat = new Map();
-    for (const e of inWindow) {
-      const key = text(e.chatId) || '(no chat)';
-      (byChat.get(key) || byChat.set(key, []).get(key)).push(e);
+    const end = firstAfter(list, cluster.atMs);
+    const byChat = new Map<string, number>();
+    let total = 0;
+    for (let i = firstAfter(list, cluster.atMs - lookbackMs); i < end; i += 1) {
+      const { chatId, fresh } = list[i];
+      byChat.set(chatId, (byChat.get(chatId) || 0) + fresh);
+      total += fresh;
     }
-    const total = summarizeUsageGroup(inWindow).fresh;
     const culprits = [...byChat]
-      .map(([chatId, list]) => ({ chatId, label: input.labels?.get(chatId) || null, fresh: summarizeUsageGroup(list).fresh }))
+      .map(([chatId, fresh]) => ({ chatId, label: input.labels?.get(chatId) || null, fresh }))
       .sort((a, b) => b.fresh - a.fresh);
     for (const c of culprits) {
       const agg = overall.get(`${cluster.harness}|${c.chatId}`) || { harness: cluster.harness, chatId: c.chatId, label: c.label, fresh: 0, hitsBlamed: 0 };

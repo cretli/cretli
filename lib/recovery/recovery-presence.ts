@@ -88,17 +88,18 @@ export function scanPresenceRuns(store?: Record<string, any>): Record<string, an
  * @returns {Record<string, object>}
  */
 export function buildRecoveryPresenceMap(chatIds: string[] | null | undefined, store?: Record<string, any>): Record<string, Record<string, any>> {
-  const wanted = [...new Set((Array.isArray(chatIds) ? chatIds : []).map(text).filter(Boolean))];
-  if (wanted.length === 0) return {};
-  const wantedSet = new Set(wanted);
-  let runs: Record<string, any>[] = [];
+  if (!Array.isArray(chatIds) || chatIds.length === 0) return {};
+  let scanned: Record<string, any>[] = [];
   try {
-    runs = scanPresenceRuns(store).filter((run) => wantedSet.has(text(run?.chatId)));
+    scanned = scanPresenceRuns(store);
   } catch {
     return {};
   }
+  if (scanned.length === 0) return {};
+  const wantedSet = new Set(chatIds.map(text).filter(Boolean));
+  if (wantedSet.size === 0) return {};
   const out: Record<string, Record<string, any>> = {};
-  for (const run of runs) {
+  for (const run of scanned) {
     const chatId = text(run?.chatId);
     if (!chatId || !wantedSet.has(chatId)) continue;
     const previous = out[chatId];

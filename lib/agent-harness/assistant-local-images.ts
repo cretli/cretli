@@ -18,13 +18,32 @@ export const MAX_LOCAL_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_LOCAL_IMAGES_PER_RUN = 6;
 const MAX_TRACKED_TEXT_CHARS = 200_000;
 
-const PATH_RE = /(?:^|[\s`'"([<*:=])((?:\/(?!\/)|\.{1,2}\/|[\w.-]+\/)[^\s`'"<>()[\]*]*\.(?:png|jpe?g|webp|gif))(?=$|[\s`'"<>)\],.;:!?*])/gim;
+const PATH_RE = /(?:^|[\s`'"([<*:=])((?:file:\/\/(?:localhost)?(?=\/)|\/(?!\/)|\.{1,2}\/|[\w.-]+\/)[^\s`'"<>()[\]*]*\.(?:png|jpe?g|webp|gif)(?:[?#][^\s`'"<>()[\]*]*)?)(?=$|[\s`'"<>)\],.;:!?*])/gim;
+
+function normalizeCandidatePath(raw: string): string | null {
+  const value = String(raw || '').trim();
+  if (!value) return null;
+  const fileMatch = value.match(/^file:\/\/(?:localhost)?(\/.*)$/i);
+  if (fileMatch) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(fileMatch[1].split(/[?#]/)[0]);
+    } catch {
+      return null;
+    }
+    if (/^\/[A-Za-z]:\//.test(decoded)) decoded = decoded.slice(1);
+    return !decoded || /[\0\r\n\\]/.test(decoded) ? null : decoded;
+  }
+  const clean = value.split(/[?#]/)[0];
+  return !clean || /[\0\r\n]/.test(clean) ? null : clean;
+}
 
 /** Pure: unique path candidates in order of last mention, newest first. */
 export function extractImagePathCandidates(text: string): string[] {
   const found: string[] = [];
   for (const match of String(text || '').matchAll(PATH_RE)) {
-    const value = match[1];
+    const value = normalizeCandidatePath(match[1]);
+    if (!value) continue;
     const at = found.indexOf(value);
     if (at !== -1) found.splice(at, 1);
     found.push(value);

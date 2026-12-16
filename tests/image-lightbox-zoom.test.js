@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { initImageLightboxZoom } from '../app_front/features/chat/history/services/imageLightboxZoom.js';
 
-function harness() {
+function harness(handlers) {
   const makeTarget = () => {
     const handlers = new Map();
     return {
@@ -29,7 +29,7 @@ function harness() {
   const previousWindow = globalThis.window;
   const win = makeTarget();
   globalThis.window = win;
-  const zoom = initImageLightboxZoom(viewport, image);
+  const zoom = initImageLightboxZoom(viewport, image, handlers);
   globalThis.window = previousWindow;
   const pointer = (type, pointerId, clientX, clientY = 190) => viewport.emit(type, { pointerId, clientX, clientY });
   const pinch = () => {
@@ -90,4 +90,41 @@ test('double-click zooms toward the clicked point and resets on the next double-
   assert.equal(h.image.style.transform, 'translate(50px, 0px) scale(2)');
   h.viewport.emit('dblclick', { clientX: 120, clientY: 190 });
   assert.equal(h.image.style.transform, 'translate(0px, 0px) scale(1)');
+});
+
+test('a single tap fires onTap once; double tap and drags do not', async (context) => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  let taps = 0;
+  const h = harness({ onTap: () => { taps += 1; } });
+  const tap = () => { h.pointer('pointerdown', 1, 120); h.pointer('pointerup', 1, 120); };
+  tap();
+  context.mock.timers.tick(300);
+  assert.equal(taps, 1);
+  tap();
+  tap();
+  h.viewport.emit('dblclick', { clientX: 120, clientY: 190 });
+  context.mock.timers.tick(300);
+  h.pointer('pointerdown', 1, 120);
+  h.pointer('pointermove', 1, 180);
+  h.pointer('pointerup', 1, 180);
+  h.pinch();
+  h.pointer('pointerup', 1, 70);
+  h.pointer('pointerup', 2, 270);
+  context.mock.timers.tick(300);
+  assert.equal(taps, 1);
+});
+
+test('a horizontal flick of the fitted image steps the gallery, not when zoomed', () => {
+  const steps = [];
+  const h = harness({ onSwipe: (step) => steps.push(step) });
+  const flick = (from, to) => {
+    h.pointer('pointerdown', 1, from);
+    h.pointer('pointermove', 1, to);
+    h.pointer('pointerup', 1, to);
+  };
+  flick(220, 100);
+  flick(100, 220);
+  h.viewport.emit('dblclick', { clientX: 170, clientY: 190 });
+  flick(220, 100);
+  assert.deepEqual(steps, [1, -1]);
 });

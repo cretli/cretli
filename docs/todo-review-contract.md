@@ -313,6 +313,17 @@ warning (`reason: same_base_model`) up front.
 The host classifies failing ids against the leaf's `leafMaterial.baseCommit`
 (`lib/review-verify-baseline.js`): ids that also fail at the base are
 `preexistingFailures`, ids that pass or are absent at the base are `newFailures`.
+When the checkout's HEAD moved past the base with inherited target content, the
+inherited commit is `merge-base(HEAD, target)`, where target is HEAD of the
+checkout a target refresh merges from (the leaf's live, standalone worktree
+record: `repoRoot`, else `workspaceFolder`; never guessed, so a tree leaf, a
+project-mode leaf or a missing record has none): content proven reachable from the target,
+whether it arrived by fast-forward or a `Cretli target refresh` merge, including
+other todos' checkpoints. A commit only on the leaf branch is never in it, and a
+range carrying the leaf's own checkpoint is refused. A new id that also fails on
+that commit is moved to `preexistingFailures` and recorded in
+`baseline.inheritedCommit` / `baseline.inheritedFailures`; any doubt (no such
+commit, failing control, budget) keeps it new (`baseline.inheritedReason`).
 Status is `failed` only when `newFailures` is non-empty. A `passed` verify with
 `preexistingFailures` keeps the round `passed` with `stateReason:
 verify_preexisting_failures`; the optional reviewer field `verifyPreexisting`

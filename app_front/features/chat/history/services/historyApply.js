@@ -1,3 +1,4 @@
+import { ensureChatWidget } from '../../widgets/ensureChatWidget.js';
 import { probeSync } from '../../../../lib/perfProbe.js';
 import { presentSdkActivityTrayStatus } from '../../../../../lib/sdk/sdk-run-outcome.ts';
 import { parseExplicitSdkMode, shouldRenderModeChange } from '../../../../../lib/sdk/sdk-mode.ts';
@@ -41,6 +42,7 @@ const TODO_WIDGET_ACTION_KEYS = {
   reviewPlan: 'chatWidgets.todo.record.reviewPlan',
   moreRound: 'chatWidgets.todo.record.moreRound',
   track: 'chatWidgets.todo.record.track',
+  confirmIntegration: 'chatWidgets.todo.record.confirmIntegration',
 };
 
 /**
@@ -91,6 +93,7 @@ export function installHistoryApply(rv) {
     const content = line instanceof HTMLElement ? line.querySelector('.sdk-rich-line__content') : null;
     if (!(content instanceof HTMLElement)) return;
     const host = document.createElement('cr-chat-widget');
+    ensureChatWidget(host);
     host.setAttribute('data-widget-id', widgetId);
     host.setAttribute('data-chat-id', chatId);
     content.appendChild(host);
@@ -344,7 +347,8 @@ export function installHistoryApply(rv) {
       }
       // A human turn must always render; drop any stale echo so renderUserTurn does not skip it.
       if (!origin) chat._sdkLastLocalUserEcho = '';
-      rv.renderUserTurn(rec.text, createdAt, origin);
+      // The request id lets a replayed `sdkPromptStarted` recognise this turn instead of adding a copy.
+      rv.renderUserTurn(rec.text, createdAt, origin, requestId);
       // Arm echo suppression so the persisted SDK user event for this prompt does not render twice.
       if (!origin && !parsed.hasSeed && !inherited.wrapped) chat._sdkLastLocalUserEcho = raw;
       rv.scrollToBottom();
@@ -386,6 +390,9 @@ export function installHistoryApply(rv) {
     }
     const payload = typeof rec.payload === 'string' ? rec.payload : '';
     if (variant === 'banner') {
+      // Replay shows at most one banner row; the server does not store them, but legacy records may exist.
+      if (rv.connectedBannerShown === true) return;
+      rv.connectedBannerShown = true;
       rv.lineMeta(
         'sdk-rich-line--ok',
         `<span class="sdk-rich-badge sdk-rich-badge--ok">SDK</span> ${escapeHtml(t('sdkView.connected'))}`,

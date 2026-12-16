@@ -2,7 +2,7 @@
  * Stable list keys and Lit host markup for sidebar workspaces (stage 6.4).
  */
 
-/** @typedef {'chat' | 'native-subagents' | 'subchat-group' | 'archive' | 'more' | 'empty' | 'date-separator'} SidebarListEntryKind */
+/** @typedef {'chat' | 'native-subagents' | 'subchat-group' | 'archive' | 'more' | 'empty' | 'date-separator' | 'archive-day' | 'archive-day-limit'} SidebarListEntryKind */
 
 /**
  * @typedef {object} SidebarListEntry
@@ -15,6 +15,12 @@
  * @property {string} [sidebarKey]
  * @property {number} [hiddenCount]
  * @property {string} [label] Day separator text
+ * @property {string} [bucket] Day of a separator
+ * @property {string} [day] Day of an archive row
+ * @property {boolean} [open]
+ * @property {boolean} [loading]
+ * @property {number} [count]
+ * @property {number} [shown]
  */
 
 /**

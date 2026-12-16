@@ -3,7 +3,7 @@
  *
  * A SIGTERM/SIGINT on its own is not proof of a planned restart: it may be a
  * user stop, and a SIGKILL/crash never reaches any handler at all. The proof a
- * restart was planned is a durable shutdown intent whose reason is
+ * restart or prepared external stop was planned is a durable shutdown intent whose reason is
  * `planned_restart`, written by the shutdown handler into the recovery store
  * (`recovery_meta`, key `restartIntent`). The next boot reads it, attaches it
  * to the boot evidence of the runs it classifies, and deletes it only after
@@ -12,9 +12,9 @@
  * liveness alone (`unknown` / `server_restart`), never as planned.
  *
  * The reason is decided from the signal *and* the explicit scheduled-restart
- * flag (`serverRestartScheduled` / `resolveRestartScheduled()`): a graceful
- * SIGTERM/SIGINT is `planned_restart` only when a restart was already
- * scheduled; otherwise it is `user_stop`. No intent is written for fatal
+ * flag (`serverRestartScheduled` / `resolveRestartScheduled()`) or a completed
+ * external-stop preparation: a graceful SIGTERM/SIGINT is `planned_restart`
+ * only then; otherwise it is `user_stop`. No intent is written for fatal
  * events (crash, server error), so SIGKILL-like paths leave no planned mark.
  *
  * Boundaries:
@@ -99,13 +99,13 @@ export function resolveShutdownIntentReason(input: { signal?: string, restartSch
  * must always be explicit.
  *
  * @param {{
- *   reason?: string, signal?: string, now?: number, deadlineMs?: number,
+ *   reason?: string, signal?: string, source?: string, now?: number, deadlineMs?: number,
  *   instance?: { instanceId: string, generation: number, pid: number },
  *   store?: object,
  * }} [input]
  * @returns {object} the written intent
  */
-export function writeRestartIntent(input: { reason?: string, signal?: string, now?: number, deadlineMs?: number, instance?: { instanceId: string, generation: number, pid: number }, store?: Record<string, any>, } = {}): Record<string, any> {
+export function writeRestartIntent(input: { reason?: string, signal?: string, source?: string, now?: number, deadlineMs?: number, instance?: { instanceId: string, generation: number, pid: number }, store?: Record<string, any>, } = {}): Record<string, any> {
   const reason = RESTART_INTENT_REASONS.includes(text(input.reason)) ? text(input.reason) : 'user_stop';
   const now = Number.isFinite(input.now) ? Number(input.now) : Date.now();
   const instance = input.instance || getProcessInstance();
@@ -113,6 +113,7 @@ export function writeRestartIntent(input: { reason?: string, signal?: string, no
   const intent = {
     schemaVersion: RESTART_INTENT_SCHEMA_VERSION,
     reason,
+    source: input.source === 'external_stop' ? 'external_stop' : 'restart',
     signal: text(input.signal),
     instanceId: instance.instanceId,
     generation: instance.generation,
@@ -149,7 +150,10 @@ export function evaluateRestartIntent(intent: unknown, options: { now?: number, 
   // Written in the future relative to boot: clock skew or tampering.
   if (writtenAt > now + 1000) return { valid: false, reason: 'from_future' };
   // Boot happens after the process died; the bound covers shutdown plus restart.
-  if (now > deadlineAt + RESTART_INTENT_DEFAULT_DEADLINE_MS) return { valid: false, reason: 'stale' };
+  // External stops remain evidence of their origin even when the next boot is late;
+  // the separate participant deadline controls whether continuation is automatic.
+  if ((record.source !== 'external_stop' || record.reason !== 'planned_restart')
+    && now > deadlineAt + RESTART_INTENT_DEFAULT_DEADLINE_MS) return { valid: false, reason: 'stale' };
   return { valid: true, reason: 'valid' };
 }
 

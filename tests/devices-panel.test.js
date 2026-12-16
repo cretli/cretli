@@ -13,7 +13,8 @@ test('Devices registers in routes, offline allowlist, shell, lazy loader and rou
   assert.equal(parseSpaRoute('/devices').panel, 'devices');
   assert.equal(buildSpaPath({ panel: 'devices' }), '/devices');
   assert.match(read('public/sw-routes.js'), /'devices'/);
-  assert.match(read('public/index.html'), /class="tab" data-panel="devices"/);
+  assert.match(read('public/index.html'), /id="tabs-more-btn"/);
+  assert.match(read('app_front/app/appShell/tabsMoreMenu.js'), /panel:\s*'devices'/);
   assert.match(read('public/index.html'), /id="devices-panel"[\s\S]*id="devices-root"/);
   assert.match(read('app_front/app/appShell/lazyPanelModules.js'), /devices: \(\) => import\([^)]*features\/devices\/index\.js/);
   assert.match(read('app_front/app/appShell/panelLoader.js'), /initDevicesPanel/);

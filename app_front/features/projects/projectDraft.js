@@ -2,6 +2,11 @@
  * Pure helpers that convert between the REST project record and the editable
  * draft used by the Projects dialog. Multi-value fields are edited as one
  * entry per line and split back before saving.
+ *
+ * `workspaceFolders` is not editable here: in the unified project model it is
+ * derived from the registry row (folders with the `repo` role, edited in the
+ * Folders tab), and a legacy install keeps its stored list until the migration.
+ * A new project carries `folder` instead: the default folder of its new row.
  */
 
 export const ENVIRONMENT_KINDS = Object.freeze(['local', 'staging', 'production', 'other']);
@@ -64,7 +69,8 @@ export function toDraft(project) {
     name: p.name || '',
     slug: p.slug || '',
     notes: p.notes || '',
-    workspaceFolders: joinLines(p.workspaceFolders),
+    folder: '',
+    relatedProjectIds: Array.isArray(p.relatedProjectIds) ? [...p.relatedProjectIds] : [],
     triggerPackages: joinLines(p.triggers?.packages),
     triggerUrls: joinLines(p.triggers?.urls),
     triggerScreens: screensToLines(p.triggers?.screens),
@@ -103,11 +109,13 @@ export function toDraft(project) {
 
 /** @param {any} draft */
 export function fromDraft(draft) {
+  const folder = String(draft.folder || '').trim();
   return {
     name: draft.name.trim(),
     slug: draft.slug.trim(),
     notes: draft.notes,
-    workspaceFolders: lines(draft.workspaceFolders),
+    ...(!draft.id && folder ? { folder } : {}),
+    relatedProjectIds: Array.isArray(draft.relatedProjectIds) ? draft.relatedProjectIds.filter((id) => id && id !== draft.id) : [],
     triggers: {
       packages: lines(draft.triggerPackages),
       urls: lines(draft.triggerUrls),

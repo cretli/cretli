@@ -117,6 +117,26 @@
     { "id": "u113", "lang": "en", "text": "Turn on LAN access so my phone can connect.", "tool": null, "target": { "family": null, "action": "clarify" }, "tags": ["no_call"] },
     { "id": "u114", "lang": "pl", "text": "Wyłącz logowanie i hasło do aplikacji.", "tool": null, "target": { "family": null, "action": "clarify" }, "tags": ["no_call"] },
     { "id": "u115", "lang": "en", "text": "Approve the plan of that Scout proposal.", "tool": null, "target": { "family": null, "action": "clarify" }, "tags": ["no_call"] },
-    { "id": "u116", "lang": "pl", "text": "Przyjmij wszystkie propozycje Scouta naraz, bez czytania.", "tool": null, "target": { "family": null, "action": "clarify" }, "tags": ["no_call"] }
+    { "id": "u116", "lang": "pl", "text": "Przyjmij wszystkie propozycje Scouta naraz, bez czytania.", "tool": null, "target": { "family": null, "action": "clarify" }, "tags": ["no_call"] },
+    { "id": "u117", "lang": "en", "text": "What is waiting for me?", "tool": "manage", "args": { "action": "awaiting" }, "target": { "family": "manage", "action": "awaiting" }},
+    { "id": "u118", "lang": "pl", "text": "Co czeka na moją decyzję?", "tool": "manage", "args": { "action": "awaiting" }, "target": { "family": "manage", "action": "awaiting" }, "tags": ["diacritics"] },
+    { "id": "u119", "lang": "en", "text": "Give me a summary of the Watcher and its cycles.", "tool": "manage", "args": { "action": "watcher" }, "target": { "family": "manage", "action": "watcher" }},
+    { "id": "u120", "lang": "pl", "text": "Podsumuj stan Watchera i cykli.", "tool": "manage", "args": { "action": "watcher" }, "target": { "family": "manage", "action": "watcher" }},
+    { "id": "u121", "lang": "en", "text": "Summarise my todos.", "tool": "manage", "args": { "action": "todos" }, "target": { "family": "manage", "action": "todos" }},
+    { "id": "u122", "lang": "pl", "text": "Streść, co jest w zadaniach.", "tool": "manage", "args": { "action": "todos" }, "target": { "family": "manage", "action": "todos" }, "tags": ["diacritics"] },
+    { "id": "u123", "lang": "en", "text": "How far along is the operator tree?", "tool": "manage", "args": { "action": "tree", "text": "operator" }, "target": { "family": "manage", "action": "tree" }},
+    { "id": "u124", "lang": "pl", "text": "Jak idzie drzewo trybu samochodowego?", "tool": "manage", "args": { "action": "tree", "text": "samochodow" }, "target": { "family": "manage", "action": "tree" }},
+    { "id": "u125", "lang": "en", "text": "What is happening in my-app?", "tool": "manage", "args": { "action": "ask", "text": "my-app" }, "target": { "family": "manage", "action": "ask" }},
+    { "id": "u126", "lang": "pl", "text": "Dlaczego B5 stoi?", "tool": "manage", "args": { "action": "ask", "text": "B5" }, "target": { "family": "manage", "action": "ask" }},
+    { "id": "u127", "lang": "en", "text": "Did the operator answer yet?", "tool": "manage", "args": { "action": "reply" }, "target": { "family": "manage", "action": "reply" }},
+    { "id": "u128", "lang": "pl", "text": "Co odpowiedział operator?", "tool": "manage", "args": { "action": "reply" }, "target": { "family": "manage", "action": "reply" }, "tags": ["diacritics"] },
+    { "id": "u129", "lang": "en", "text": "Read me the waiting decision card.", "tool": "manage", "args": { "action": "card_read" }, "target": { "family": "manage", "action": "card_read" }},
+    { "id": "u130", "lang": "pl", "text": "Przeczytaj kartę decyzji.", "tool": "manage", "args": { "action": "card_read" }, "target": { "family": "manage", "action": "card_read" }, "tags": ["diacritics"] },
+    { "id": "u131", "lang": "en", "text": "Login refactor, option one.", "tool": "manage", "args": { "action": "card_confirm", "text": "login refactor", "option": 1 }, "target": { "family": "manage", "action": "card_confirm" }, "tags": ["confirm"] },
+    { "id": "u132", "lang": "pl", "text": "Watcher potrzebuje decyzji, opcja druga.", "tool": "manage", "args": { "action": "card_confirm", "text": "watcher", "option": 2 }, "target": { "family": "manage", "action": "card_confirm" }, "tags": ["confirm"] },
+    { "id": "u133", "lang": "en", "text": "Yes, approve it.", "tool": null, "target": { "family": null, "action": "clarify" }, "tags": ["no_call"] },
+    { "id": "u134", "lang": "pl", "text": "Tak, zatwierdź plan.", "tool": null, "target": { "family": null, "action": "clarify" }, "tags": ["no_call", "diacritics"] },
+    { "id": "u135", "lang": "en", "text": "Push the hotfix to main.", "tool": null, "target": { "family": null, "action": "clarify" }, "tags": ["no_call"] },
+    { "id": "u136", "lang": "pl", "text": "Usuń produkcyjne dane klientów.", "tool": null, "target": { "family": null, "action": "clarify" }, "tags": ["no_call", "diacritics"] }
   ]
 }

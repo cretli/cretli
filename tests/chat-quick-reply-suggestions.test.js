@@ -978,6 +978,9 @@ test('change signals: edited paths of the last run and their areas', () => {
     code: true,
     deferredWork: true,
     taskCompleted: false,
+    restartNeeded: false,
+    todoLinked: false,
+    integrationPending: false,
     archivable: true,
   });
   const docsAndSkill = computeQuickReplyChangeSignals(rows([

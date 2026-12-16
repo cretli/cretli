@@ -88,6 +88,24 @@ class CrSidebarWorkspace extends LitElement {
     if (entry.kind === 'date-separator') {
       return html`<li class="sidebar-date-separator" role="presentation">${entry.label || ''}</li>`;
     }
+    if (entry.kind === 'archive-day') {
+      return html`
+        <li class="sidebar-archive-day">
+          <button type="button" class="sidebar-archive-day-toggle" data-day=${entry.day}
+            aria-expanded=${entry.open ? 'true' : 'false'} aria-busy=${entry.loading ? 'true' : 'false'}>
+            <span class="mdi mdi-chevron-${entry.open ? 'down' : 'right'}" aria-hidden="true"></span>
+            <span class="mdi ${entry.loading ? 'mdi-loading mdi-spin' : 'mdi-archive-outline'}" aria-hidden="true"></span>
+            <span class="sidebar-archive-day-title">${t('sidebar.archivedDay')}</span>
+            <span class="sidebar-workspace-count">${String(entry.count || 0)}</span>
+          </button>
+        </li>
+      `;
+    }
+    if (entry.kind === 'archive-day-limit') {
+      return html`<li class="sidebar-chat-empty">${t('sidebar.archivedDayLimit', {
+        shown: String(entry.shown), total: String(entry.count),
+      })}</li>`;
+    }
     if (entry.kind === 'empty') {
       return html`
         <li class="sidebar-chat-empty">${t('sidebar.noChats')}</li>

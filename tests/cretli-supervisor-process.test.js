@@ -10,6 +10,10 @@ import { processAlive } from '../lib/cretli-supervisor.js';
 
 const entry = new URL('../scripts/cretli-supervisor.mjs', import.meta.url);
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const running = (pid) => {
+  try { return processAlive(pid) && !/^\S+ \([^)]*\) Z /.test(fs.readFileSync(`/proc/${pid}/stat`, 'utf8')); }
+  catch { return false; }
+};
 async function waitFor(check, description) {
   const deadline = Date.now() + 8000;
   while (Date.now() < deadline) { const value = check(); if (value) return value; await delay(20); }
@@ -51,6 +55,11 @@ process.on('SIGTERM', () => server.close(() => process.exit(0)));
     supervisor.stderr.on('data', (chunk) => { stderr += chunk; });
     const exit = once(supervisor, 'exit');
     const first = await waitFor(() => ready(), 'first child ready'); childPids.add(first.pid);
+    if (process.platform === 'linux') {
+      const stat = fs.readFileSync(`/proc/${first.pid}/stat`, 'utf8');
+      const pgrp = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[2]);
+      assert.equal(pgrp, first.pid, 'terminal Ctrl+C must reach the supervisor before its server child');
+    }
     assert.equal(first.supervisor, String(supervisor.pid)); assert.equal(first.ripgrep, './node_modules/.bin/rg');
     assert.equal(first.token, 'supervisor-test-token'); assert.equal(first.bind, '0.0.0.0');
     assert.equal(first.nodeEnv, undefined); assert.equal(first.log, path.join(dataDir, 'supervisor.log'));
@@ -104,6 +113,76 @@ process.on('SIGTERM', () => server.close(() => process.exit(0)));
       if (supervisor.exitCode === null && supervisor.signalCode === null) supervisor.kill('SIGKILL');
     }
     for (const pid of childPids) { try { process.kill(pid, 'SIGKILL'); } catch {} }
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test('a crashed detached server cannot leave its separately detached child running', { timeout: 15_000 }, async () => {
+  if (process.platform !== 'linux') return;
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-supervisor-orphan-'));
+  const fixture = path.join(temporary, 'child.mjs');
+  const readyPath = path.join(temporary, 'ready.json');
+  fs.writeFileSync(fixture, `import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+const descendant = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: true });
+fs.writeFileSync(process.env.FIXTURE_READY, JSON.stringify({ server: process.pid, descendant: descendant.pid }));
+setTimeout(() => process.exit(1), 200);
+`);
+  const env = { ...process.env, CRETLI_SUPERVISOR_TEST_MODE: '1',
+    CRETLI_SUPERVISOR_TEST_LOCK: path.join(temporary, 'lock'), CRETLI_DATA_DIR: path.join(temporary, 'state'),
+    CRETLI_SUPERVISOR_TEST_CHILD: fixture, FIXTURE_READY: readyPath, CRETLI_SUPERVISOR_CRASH_LIMIT: '1',
+    USE_HTTPS: '0' };
+  let supervisor; let descendant;
+  try {
+    supervisor = spawn(process.execPath, [entry.pathname], { env, stdio: 'ignore' });
+    const row = await waitFor(() => { try { return JSON.parse(fs.readFileSync(readyPath, 'utf8')); } catch { return null; } }, 'descendant spawned');
+    descendant = row.descendant;
+    assert.ok(running(descendant), 'fixture child lives before server crash');
+    await waitFor(() => !running(row.server), 'server crashed');
+    await waitFor(() => !running(descendant), 'orphan group reaped');
+  } finally {
+    if (supervisor && running(supervisor.pid)) {
+      supervisor.kill('SIGTERM');
+      await Promise.race([once(supervisor, 'exit'), delay(1000)]);
+      if (running(supervisor.pid)) supervisor.kill('SIGKILL');
+    }
+    if (descendant && running(descendant)) process.kill(descendant, 'SIGKILL');
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+});
+
+test('a second supervisor signal reaps a separately detached grandchild', { timeout: 15_000 }, async () => {
+  if (process.platform !== 'linux') return;
+  const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-supervisor-double-'));
+  const fixture = path.join(temporary, 'child.mjs');
+  const readyPath = path.join(temporary, 'ready.json');
+  fs.writeFileSync(fixture, `import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+const descendant = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: true });
+fs.writeFileSync(process.env.FIXTURE_READY, JSON.stringify({ server: process.pid, descendant: descendant.pid }));
+process.on('SIGTERM', () => {});
+setInterval(() => {}, 1000);
+`);
+  const env = { ...process.env, CRETLI_SUPERVISOR_TEST_MODE: '1',
+    CRETLI_SUPERVISOR_TEST_LOCK: path.join(temporary, 'lock'), CRETLI_DATA_DIR: path.join(temporary, 'state'),
+    CRETLI_SUPERVISOR_TEST_CHILD: fixture, FIXTURE_READY: readyPath, USE_HTTPS: '0' };
+  let supervisor; let serverPid; let descendant;
+  try {
+    supervisor = spawn(process.execPath, [entry.pathname], { env, stdio: 'ignore' });
+    const row = await waitFor(() => { try { return JSON.parse(fs.readFileSync(readyPath, 'utf8')); } catch { return null; } }, 'descendant spawned');
+    serverPid = row.server; descendant = row.descendant;
+    assert.ok(running(descendant));
+    await delay(50);
+    supervisor.kill('SIGTERM');
+    await delay(250);
+    assert.ok(running(serverPid), 'first signal still allows the graceful phase');
+    assert.ok(running(descendant), 'first signal does not kill harness descendants');
+    supervisor.kill('SIGTERM');
+    await waitFor(() => !running(serverPid) && !running(descendant), 'both detached processes reaped');
+  } finally {
+    if (supervisor && running(supervisor.pid)) supervisor.kill('SIGKILL');
+    if (serverPid && running(serverPid)) process.kill(serverPid, 'SIGKILL');
+    if (descendant && running(descendant)) process.kill(descendant, 'SIGKILL');
     fs.rmSync(temporary, { recursive: true, force: true });
   }
 });

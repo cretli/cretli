@@ -1,3 +1,6 @@
+import { resolveRunTelemetry } from '../usage/run-telemetry-state.js';
+import { planProfileFields } from '../usage/plan-profile-scope.js';
+import { resolveRunProfile } from '../usage/run-profile.js';
 /**
  * Shared WebSocket room helpers for agent harnesses (broadcast, event log,
  * persist buffer, empty-room grace shutdown, replay, heartbeat).
@@ -13,6 +16,7 @@ import { markAgentPresenceDirty } from '../agent-presence-hooks.js';
 import { noteChatRunFinished } from '../chat-run/chat-run-recovery.ts';
 import { initAgentPresenceBus } from '../agent-presence-bus.js';
 import { appendChatHistoryEvents } from '../persist/chat-history-service.js';
+import { noteUserPromptRecord } from '../chat-prompt-mark.js';
 import { createHistoryFlusher } from '../persist/history-room-flusher.js';
 import { noteRoomPayloadForLocalImages } from './assistant-local-images.ts';
 import { buildServerProducerId } from '../persist/history-pending-buffer.js';
@@ -65,6 +69,17 @@ import {
   resolveHarnessSourceSessionId,
 } from '../usage/harness-usage.ts';
 import { captureRunEnd } from '../usage/run-end-snapshot.js';
+import { runLimitScope } from '../usage/run-profile.js';
+
+/**
+ * Host limit binding merged with the run's frozen profile scope. A profiled run
+ * never inherits the host wallet's account id: only the snapshot may name one.
+ */
+function mergeLimitBinding(binding: Record<string, unknown>, scope: Record<string, unknown>): Record<string, unknown> {
+  if (!scope.credentialProfileId) return binding;
+  const { accountId: _hostAccount, ...rest } = binding || {};
+  return { ...rest, ...scope };
+}
 
 export const ROOM_EMPTY_GRACE_MS = 90_000;
 export const MAX_EVENT_LOG = 1200;
@@ -396,6 +411,7 @@ export function createAgentRoomKernel(options: AgentRoomKernelOptions) {
       );
       return;
     }
+    room = resolveRunTelemetry(room, payload.runId);
     if (payload.type === 'sdkEvent') {
       noteHarnessFirstOutput(room, payload);
       const event = payload.event;
@@ -404,7 +420,8 @@ export function createAgentRoomKernel(options: AgentRoomKernelOptions) {
         noteHarnessCallUsage(room, transport, event);
       }
       if (event && typeof event === 'object' && event.type === 'usage') {
-        recordHarnessUsageDelta(room, transport, event, recordUsage);
+        // The event's own run id (not the room's current run) selects the frozen profile.
+        recordHarnessUsageDelta(room, transport, event, recordUsage, { runId: typeof payload.runId === 'string' ? payload.runId : '' });
       }
       return;
     }
@@ -441,8 +458,10 @@ export function createAgentRoomKernel(options: AgentRoomKernelOptions) {
     if (!room?.chatId || !room?.sessionKey) return;
     if (room._persistDiscarded) return;
     if (!Array.isArray(room._persistBuf)) room._persistBuf = [];
-    room._persistBuf.push({ rec: { ...rec, createdAt: new Date().toISOString() } });
+    const createdAt = new Date().toISOString();
+    room._persistBuf.push({ rec: { ...rec, createdAt } });
     historyFlusher.enqueue(room);
+    noteUserPromptRecord(String(room.chatId), rec as Record<string, unknown>, createdAt);
     if (flushNow) {
       void flushPersistBuffer(room);
       return;
@@ -481,26 +500,41 @@ export function createAgentRoomKernel(options: AgentRoomKernelOptions) {
   function broadcastRoom(room: Room, payload: Record<string, any>, broadcastOptions: { log?: boolean } = {}): void {
     const localImages = noteRoomPayloadForLocalImages(room, payload);
     if (localImages) broadcastRoom(room, { type: 'sdkEvent', event: localImages });
+    // One run-context decision for every consumer below (measurement identity,
+    // history stamping, fallback usage, run-end capture, plan-limit scope).
+    // A late payload of an earlier run resolves to that run's own frozen state
+    // object, never to the active room, so it can neither read run B's
+    // model/session/epoch nor mutate them. The state object is a stable
+    // reference, so async callbacks keep run A's context too.
+    const sourceRunId = payload && typeof payload === 'object' ? String(payload.runId ?? '').trim() : '';
+    // A KNOWN earlier run (its state exists) arriving while another run is
+    // active must not drive run B's lifecycle (push, hold, final report, pause).
+    const lateEarlierRun = Boolean(sourceRunId && room?._runId && sourceRunId !== String(room._runId)
+      && room._usageRunStates?.has(sourceRunId));
+    // An id this room never started is not a known earlier run: the kernel keeps
+    // the room context for it (transports may omit the id on run start), while
+    // the usage ledger path isolates it and bills nothing to the host.
+    const runRoom = (lateEarlierRun ? resolveRunTelemetry(room, sourceRunId) : room) as Room;
     // Usage events get their contract metadata once, before WS fan-out and history
     // persistence, so both carry the same provenance/epoch/eligibility facts.
     if (payload && typeof payload === 'object' && payload.type === 'sdkEvent' && payload.event) {
       // Model/session change is detected on every usage-shaped event, before the
       // epoch is stamped, so the event that reveals it already belongs to the new epoch.
-      noteRoomMeasurementIdentity(room, payload.event, resolveHarnessSourceSessionId(room));
-      const stamped = stampUsageHistoryEvent(room, transport, payload.event);
+      noteRoomMeasurementIdentity(runRoom, payload.event, resolveHarnessSourceSessionId(runRoom));
+      const stamped = stampUsageHistoryEvent(runRoom, transport, payload.event);
       if (stamped !== payload.event) payload = { ...payload, event: stamped };
     }
     // The quiet-stop rewrite runs first so notify and usage see the final status.
-    if (payload && typeof payload === 'object' && payload.type === 'sdkRunFinished') {
+    if (payload && typeof payload === 'object' && payload.type === 'sdkRunFinished' && !lateEarlierRun) {
       applyDelegationFinalReportRunFinished(room, payload);
     }
-    if (payload && typeof payload === 'object' && payload.type === 'sdkEvent') {
+    if (payload && typeof payload === 'object' && payload.type === 'sdkEvent' && !lateEarlierRun) {
       applyDelegationFinalReportSdkEvent(room, payload);
     }
     // Fire before `afterBroadcast`/noteDelegationRoomEvent, which clears
     // room.serverHold for a server-started run. The shared notifier dedupes on
     // the room so a second finish for the same run never pushes twice.
-    if (payload && typeof payload === 'object' && payload.type === 'sdkRunFinished') {
+    if (payload && typeof payload === 'object' && payload.type === 'sdkRunFinished' && !lateEarlierRun) {
       if (!shouldSuppressAgentFinishedPush(room)) {
         notifyRunFinished({
           chatId: room.chatId,
@@ -516,34 +550,36 @@ export function createAgentRoomKernel(options: AgentRoomKernelOptions) {
     if (payload?.type === 'sdkRunFinished') {
       // Codex may only have per-call context usage. Materialise that fallback
       // before the snapshot so its *Known fields describe the final evidence.
-      recordHarnessFallbackUsage(room, transport, recordUsage);
+      recordHarnessFallbackUsage(runRoom, transport, recordUsage);
       const errorCandidates = [
         ...(Array.isArray(payload.lastErrorMessages) ? payload.lastErrorMessages : []),
         payload.result,
       ]
         .map((value: unknown) => (typeof value === 'string' ? value.trim() : ''))
         .filter(Boolean);
+      const runScope = runLimitScope(room, payload.runId);
       captureRunEndHook({
-        room,
+        room: runRoom,
         harness: transport,
-        model: room?.modelId || room?.model || '',
-        sessionId: room?.sessionKey || room?.sessionId || room?.chatId || '',
+        model: runRoom?.modelId || runRoom?.model || '',
+        sessionId: runRoom?.sessionKey || runRoom?.sessionId || runRoom?.chatId || '',
         payload: {
           ...payload,
           lastErrorMessage: payload.lastErrorMessage || payload.result,
           ...(errorCandidates.length ? { lastErrorMessages: errorCandidates } : {}),
         },
         ...(transport === 'claude' ? { authMode: getClaudeAuthMode() } : {}),
-        limitBinding: resolveHarnessLimitBinding(transport, { dataDir: usageDataDir }),
+        limitBinding: mergeLimitBinding(resolveHarnessLimitBinding(transport, { dataDir: usageDataDir }), runLimitScope(room, payload.runId)),
         dataDir: usageDataDir,
         onUsageLimit: (_snapshot: object, runError: any) => {
           // The row is resolved first (async store read); arming stays best-effort and never throws.
-          void getChatByIdAsync(room.chatId).then((chat: any) => armChatUsageLimitPause({
+          void getChatByIdAsync(runRoom.chatId).then((chat: any) => armChatUsageLimitPause({
             chat: chat || undefined,
-            chatId: room.chatId,
+            chatId: runRoom.chatId,
             harness: transport,
             model: runError.model,
-            subjectModel: room?.modelId || room?.model || '',
+            subjectModel: runRoom?.modelId || runRoom?.model || '',
+            ...runScope,
           }, {
             dataDir: usageDataDir,
             getLimit: getHarnessUsageLimit,
@@ -556,7 +592,7 @@ export function createAgentRoomKernel(options: AgentRoomKernelOptions) {
     }
     noteRoomUsageTelemetry(room, payload);
     // A new run or a user Stop supersedes any armed usage-limit pause.
-    if (room?.chatId && (payload?.type === 'sdkPromptStarted'
+    if (room?.chatId && !lateEarlierRun && (payload?.type === 'sdkPromptStarted'
       || (payload?.type === 'sdkRunFinished' && payload.status === 'cancelled'))) {
       cancelSubjectUsageLimitPauses({
         subjectType: 'chat',
@@ -574,19 +610,21 @@ export function createAgentRoomKernel(options: AgentRoomKernelOptions) {
     if (planLimit) {
       noteHarnessPlanLimit({
         ...planLimit,
-        model: room?.modelId || room?.model || '',
+        ...planProfileFields(resolveRunProfile(room, payload.runId)),
+        model: runRoom?.modelId || runRoom?.model || '',
         dataDir: usageDataDir,
       });
       if (isPlanLimitLockout(planLimit)) {
         noteHarnessUsageLimit({
           harness: transport,
-          model: room?.modelId || room?.model || '',
+          model: runRoom?.modelId || runRoom?.model || '',
           source: 'rate-limit-event',
           status: planLimit.status,
           resetAt: planLimit.resetsAt,
           rateLimitType: planLimit.rateLimitType,
           authMode: planLimit.authMode,
           code: planLimit.rateLimitType ? `rate_limit_${planLimit.rateLimitType}` : 'rate_limit_rejected',
+          ...runLimitScope(room, payload.runId),
           dataDir: usageDataDir,
         });
       }
@@ -596,10 +634,14 @@ export function createAgentRoomKernel(options: AgentRoomKernelOptions) {
     // it, so the bridge can await a durable flush and snapshot the exact
     // session boundary. Client broadcast ordering is unchanged.
     persistRoomEventFromPayload(room, outgoing);
-    if (afterBroadcast) afterBroadcast(room, outgoing);
+    // A stale finish of an earlier run is persisted and shown, but it must not
+    // release run B's hold/lifecycle or trigger title/quick replies for B.
+    if (afterBroadcast && !(lateEarlierRun && payload?.type === 'sdkRunFinished')) afterBroadcast(room, outgoing);
     broadcastToRoomClients(room, outgoing);
-    noteRoomRunFinishedForAutoTitle(room, outgoing);
-    noteRoomRunFinishedForQuickReplies(room, outgoing);
+    if (!(lateEarlierRun && payload?.type === 'sdkRunFinished')) {
+      noteRoomRunFinishedForAutoTitle(room, outgoing);
+      noteRoomRunFinishedForQuickReplies(room, outgoing);
+    }
   }
 
   /**

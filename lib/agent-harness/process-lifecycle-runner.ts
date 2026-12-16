@@ -9,6 +9,7 @@
  */
 
 import type { HarnessProcessLifecycle } from './harness-plugin-contract.ts';
+import { withTimeout } from '../with-timeout.js';
 
 export interface LifecycleProvider {
   processLifecycle: HarnessProcessLifecycle;
@@ -65,13 +66,18 @@ export async function finishProcessLifecycleStop(
     signal: string,
     record: (event: string, detail: object) => void,
     error?: (line: string) => void,
+    deadlineAt?: number,
   },
 ): Promise<void> {
   const error = options.error || console.error;
   for (const { processLifecycle } of providers) {
     let result = null;
     try {
-      result = processLifecycle.finishStop ? await processLifecycle.finishStop() : null;
+      result = processLifecycle.finishStop
+        ? await (Number.isFinite(options.deadlineAt)
+          ? withTimeout(processLifecycle.finishStop(), Math.max(1, options.deadlineAt! - Date.now()), 'shutdown_deadline')
+          : processLifecycle.finishStop())
+        : null;
     } catch (err) {
       error(`[cretli] ${options.signal}: ${processLifecycle.label} shutdown phase error: ${(err as Error | undefined)?.message || err}`);
     }

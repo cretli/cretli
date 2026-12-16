@@ -32,6 +32,7 @@ import {
   ownerOfRunFamily,
 } from './recovery-contract.ts';
 import { isRecoveryId } from './recovery-ids.ts';
+import { normalizeCredentialProfileSnapshot, profileSnapshotFields } from '../integration-profiles/contract.js';
 import type { ThrownLike } from './recovery-types.ts';
 
 /**
@@ -746,6 +747,7 @@ function buildRunIntent(input: Record<string, any>): Record<string, any> {
     sessionId: text(src.sessionId),
     harness: text(src.harness),
     model: text(src.model),
+    credentialProfile: normalizeCredentialProfileSnapshot(src.credentialProfile),
     instanceToken: text(src.instanceToken),
     now: normalizeNow(src.now),
   };
@@ -788,6 +790,7 @@ export function writeRunIntent(input: Record<string, any>, store: Record<string,
     sessionId: intent.sessionId,
     harness: intent.harness,
     model: intent.model,
+    ...profileSnapshotFields(intent.credentialProfile),
     instanceToken: intent.instanceToken,
     reason: '',
     infraOutcome: 'none',
@@ -809,6 +812,7 @@ export function writeRunIntent(input: Record<string, any>, store: Record<string,
     cause: 'initial',
     harness: intent.harness,
     model: intent.model,
+    ...profileSnapshotFields(intent.credentialProfile),
     sessionId: intent.sessionId,
     instanceToken: intent.instanceToken,
     createdAt: intent.now,

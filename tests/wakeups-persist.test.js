@@ -77,3 +77,20 @@ test('list and newest-for-subject', () => {
   assert.equal(listWakeups({ state: 'resumed' }, { dataDir }).length, 0);
   assert.equal(newestWakeupForSubject('usage_limit_resume', 'chat', 'c1', { dataDir }).id, 'b');
 });
+
+test('active condition checks survive later usage-limit pauses and unknown-kind overflow', () => {
+  for (const unknown of [false, true]) {
+    const dataDir = tmp();
+    const checks = Array.from({ length: 100 }, (_, i) => row({ id: `c${i}`, kind: 'condition_check', state: i % 2 ? 'armed' : 'resuming' }));
+    saveWakeups(checks, { dataDir, now: NOW });
+    if (unknown) {
+      const others = Array.from({ length: 150 }, (_, i) => row({ id: `u${i}`, kind: 'future_kind' }));
+      saveWakeups([...others, ...loadWakeups({ dataDir })], { dataDir, now: NOW });
+    } else {
+      for (let i = 0; i < 250; i += 1) armWakeup(row({ id: `pause${i}`, pausedAt: new Date(NOW + i).toISOString() }), { dataDir, now: NOW + i });
+    }
+    const saved = loadWakeups({ dataDir });
+    assert.equal(saved.filter((r) => r.kind === 'condition_check').length, 100);
+    assert.equal(saved.length, unknown ? 250 : 200);
+  }
+});

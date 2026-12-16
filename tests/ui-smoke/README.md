@@ -52,3 +52,20 @@ the evidence todo before returning `{ ok: true }`. The existing Watcher pause
 view supplies the resume control. That adapter is intentionally outside this
 leaf's `lib/integration/` scope; until it is wired, a browser failure reports
 `smoke_failure_handler_missing` and does not reject or publish the leaf.
+
+## Account management flow
+
+With current frontend bundles, run the focused mocked account flow against a fresh,
+loopback-only server (no provider login or agent run):
+
+```sh
+CRETLI_UI_SMOKE_DIR=$(mktemp -d /tmp/cretli-accounts-ui-XXXXXX) node node_modules/playwright/cli.js test --config tests/ui-smoke/accounts.config.js
+```
+
+This renders Settings account states/capabilities, selects a new-chat account through
+its dropdown, checks the POST payload and pinned header, then changes the account in
+the fork modal and checks its localized refusal. It also checks account-scoped status
+requests and fails on page errors. Runtime, HOME, auth, screenshots and failure traces
+stay under the temporary directory. The `.spec.js` suite is a Playwright command,
+not a Node `delegation_verify` entry. `accounts-ui`, `accounts-production-routes` and
+`integration-accounts` are discovered by the audited Node catalog.

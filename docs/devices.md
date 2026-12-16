@@ -1,8 +1,10 @@
 # Devices
 
 A server-side registry of test devices (phones and computers) that agents can
-read through MCP and use for consent-gated measurement runs. There is no
-Devices management panel; measurement consent cards appear in the chat.
+read through MCP and use for consent-gated measurement runs. The Devices panel
+has an Android view (see [Android in Devices](android-devices.md)); registry
+entries are managed through the REST API below, and measurement consent cards
+appear in the chat.
 
 ## Registry
 
@@ -14,7 +16,24 @@ scope (empty = global), notes and hardware facts (GPU, CPU cores, DPR, model) re
 `hardwareConcurrency`) after a successful probe; a failed refresh keeps the
 previous facts. The adb transport is always `host:port`; a stored serial that
 differs from it is rejected, so adb never targets an unvalidated endpoint. Only whitelisted fields are
-stored; the ADB pairing code is typed by a human and is never persisted.
+stored; ADB pairing codes and QR passwords are never persisted (even when pairing through the Android Lab pairing API).
+
+Android entries (schemaVersion 2) also carry the fleet fields used by the
+[Android fleet](android-devices.md#android-fleet) access policy:
+
+- `formFactor`: `phone`, `tablet` or `auto` (default). `auto` resolves to
+  `tablet` when the measured smallest width is at least 600 dp.
+- `testPool` (default `false`): only pool members may be driven by agents or
+  the test runner.
+- `personal` (default `true`): a personal device additionally needs an open
+  human-release window.
+- `androidFacts`: model, Android version, SDK level, ABI list, `wm size`,
+  `wm density`, smallest width (dp) and battery, refreshed with fixed
+  `getprop` / `wm` / `dumpsys battery` argv. Facts are written only by the
+  refresh action, never through the create/update API.
+
+A schemaVersion 1 file loads unchanged: every stored field is kept and Android
+entries get the defaults above; the next write stores schemaVersion 2.
 
 ## Connection assistant
 

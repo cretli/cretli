@@ -24,6 +24,7 @@ class CrSdkBlock extends LitElement {
     queued: { type: Boolean, reflect: true },
     steerable: { type: Boolean, reflect: true },
     steerReady: { type: Boolean, attribute: false },
+    held: { type: Boolean, reflect: true },
     queueCanMoveUp: { type: Boolean, attribute: false },
     queueCanMoveDown: { type: Boolean, attribute: false },
     running: { type: Boolean, reflect: true },
@@ -157,6 +158,11 @@ class CrSdkBlock extends LitElement {
       height: 0.82rem;
     }
 
+    .action-btn--hold.is-held {
+      color: var(--cr-warn);
+      border-color: var(--cr-warn-border);
+    }
+
     .action-btn--force:hover {
       color: var(--cr-warn);
       border-color: var(--cr-warn-border);
@@ -177,6 +183,11 @@ class CrSdkBlock extends LitElement {
     }
 
     .action-btn--move:hover:not(:disabled) {
+      color: var(--cr-accent);
+      border-color: var(--cr-accent);
+    }
+
+    .action-btn--edit:hover {
       color: var(--cr-accent);
       border-color: var(--cr-accent);
     }
@@ -321,6 +332,7 @@ class CrSdkBlock extends LitElement {
     this.queued = false;
     this.steerable = false;
     this.steerReady = false;
+    this.held = false;
     this.queueCanMoveUp = false;
     this.queueCanMoveDown = false;
     this.running = false;
@@ -414,6 +426,22 @@ class CrSdkBlock extends LitElement {
       composed: true,
       detail: { direction },
     }));
+  }
+
+  handleHoldClick(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.dispatchEvent(new CustomEvent('cr-sdk-block-hold', {
+      bubbles: true,
+      composed: true,
+      detail: { held: this.held !== true },
+    }));
+  }
+
+  handleEditQueuedClick(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    this.dispatchEvent(new CustomEvent('cr-sdk-block-edit-queued', { bubbles: true, composed: true }));
   }
 
   handleRemoveClick(event) {
@@ -706,6 +734,29 @@ class CrSdkBlock extends LitElement {
             : null}
           ${this.queued
             ? html`
+                <button
+                  type="button"
+                  class="action-btn action-btn--edit"
+                  title=${t('sdkBlock.editQueued')}
+                  aria-label=${t('sdkBlock.editQueued')}
+                  @click=${this.handleEditQueuedClick}
+                  @mousedown=${(event) => event.stopPropagation()}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
+                </button>
+                <button
+                  type="button"
+                  class="action-btn action-btn--hold ${this.held ? 'is-held' : ''}"
+                  title=${this.held ? t('sdkBlock.releaseQueued') : t('sdkBlock.holdQueued')}
+                  aria-label=${this.held ? t('sdkBlock.releaseQueued') : t('sdkBlock.holdQueued')}
+                  aria-pressed=${this.held ? 'true' : 'false'}
+                  @click=${this.handleHoldClick}
+                  @mousedown=${(event) => event.stopPropagation()}
+                >
+                  ${this.held
+                    ? html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>`
+                    : html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>`}
+                </button>
                 <button
                   type="button"
                   class="action-btn action-btn--force"

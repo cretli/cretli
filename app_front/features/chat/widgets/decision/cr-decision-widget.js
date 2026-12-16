@@ -2,13 +2,15 @@ import { LitElement, css, html, nothing } from 'lit';
 import { t } from '../../../../i18n/index.js';
 import { cretliApiFetch } from '../../../../lib/cretliApiRequest.js';
 import '../../../../components/ui/cr-bar-button.js';
-import { getTodoWorkspaceFile, getTodoWorkspaceFolder, todoWorkspaceMatches } from '../../../todo/todoWorkspaceScope.js';
-import { CHAT_WIDGET_PREFS_EVENT, getChatWidgetCrossWorkspaceMode } from '../../chatSettingsPrefs.js';
+import { getTodoWorkspaceFolder, todoWorkspaceMatches } from '../../../todo/todoWorkspaceScope.js';
+import { CHAT_WIDGET_PREFS_EVENT } from '../../chatSettingsPrefs.js';
 import { DecisionCardHostMixin, decisionCardStyles } from '../../../decisions/decisionCardHost.js';
 import { decisionWidgetState } from '../../../../../lib/chat-widgets/types/decision.js';
 import { resolveDecisionWidgetView } from './decisionWidgetModel.js';
 import { decisionOutcomeView } from '../../../decisions/decisionOptionsModel.js';
+import { decisionResolverUrl, widgetScope } from '../widgetRead.js';
 import { onWidgetResync } from '../widgetResync.js';
+import { WidgetReadError, isTransientWidgetError, retryWidgetRead, widgetDataCache } from '../widgetDataCache.js';
 
 /** `decisionsChanged` frames come in bursts (claim, decide, continuation); one re-read per burst. */
 const CHANGE_DEBOUNCE_MS = 150;
@@ -101,57 +103,62 @@ export class CrDecisionWidget extends DecisionCardHostMixin(LitElement) {
 
   /** Manual refresh (the card's refresh button). */
   refresh() {
-    return this.load();
+    return this.load({ force: true });
   }
 
-  async load() {
+  async load({ force = false } = {}) {
     if (!this.decisionId) { this.loadError = 'not_found'; return; }
     const seq = ++this._loadSeq;
+    const url = decisionResolverUrl(widgetScope(this.chatId), this.decisionId, this._revealed);
+    const cached = widgetDataCache.peek(url);
+    if (cached && !this.decision) this._applyResolved(cached);
+    if (!force && widgetDataCache.isFresh(url)) return;
     try {
-      const params = new URLSearchParams();
-      if (this.chatId) params.set('chatId', this.chatId);
-      const folder = getTodoWorkspaceFolder();
-      const file = getTodoWorkspaceFile();
-      if (folder) params.set('workspaceFolder', folder);
-      if (file) params.set('workspaceFile', file);
-      params.set('crossWorkspace', getChatWidgetCrossWorkspaceMode());
-      if (this._revealed) params.set('reveal', '1');
-      const response = await cretliApiFetch(
-        `/api/chat-widgets/decision-resolve/${encodeURIComponent(this.decisionId)}?${params.toString()}`,
-        { cache: 'no-store' },
-      );
+      const body = await widgetDataCache.read(url, () => retryWidgetRead(async (signal) => {
+        const response = await cretliApiFetch(url, { cache: 'no-store', signal });
+        if (response.status === 404) return { value: { state: 'not_found' } };
+        if (!response.ok) throw new WidgetReadError(`HTTP ${response.status}`, { status: response.status });
+        return { value: await response.json() };
+      }), { force });
       if (seq !== this._loadSeq) return;
-      if (response.status === 404) { this.decision = null; this._workspaceMeta = null; this.loadError = 'not_found'; return; }
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const body = await response.json();
+      this._applyResolved(body);
+    } catch (error) {
       if (seq !== this._loadSeq) return;
-      if (body?.state === 'cross_workspace_locked') {
-        this.decision = null;
-        this._workspaceMeta = {
-          workspaceName: String(body.workspaceName || ''),
-          workspaceFolder: String(body.workspaceFolder || ''),
-          crossWorkspace: true,
-        };
-        this.loadError = 'cross_workspace_locked';
-        return;
-      }
-      if (body?.state !== 'found' || !body.decision) {
-        this.decision = null;
-        this._workspaceMeta = null;
-        this.loadError = 'not_found';
-        return;
-      }
-      this.decision = body.decision;
+      // A slow or unreachable server must not replace a painted card with an error.
+      if (this.decision && isTransientWidgetError(error)) return;
+      widgetDataCache.delete(url);
+      this.decision = null;
+      this.loadError = 'load_failed';
+    }
+  }
+
+  /** @param {Record<string, any>} body resolver answer */
+  _applyResolved(body) {
+    if (body?.state === 'cross_workspace_locked') {
+      this.decision = null;
       this._workspaceMeta = {
         workspaceName: String(body.workspaceName || ''),
         workspaceFolder: String(body.workspaceFolder || ''),
-        crossWorkspace: body.crossWorkspace === true,
+        crossWorkspace: true,
       };
-      this.loadError = '';
-      this._notifyIfSettled();
-    } catch {
-      if (seq === this._loadSeq) this.loadError = 'load_failed';
+      this.loadError = 'cross_workspace_locked';
+      return;
     }
+    if (body?.state !== 'found' || !body.decision) {
+      this.decision = null;
+      this._workspaceMeta = null;
+      this.loadError = 'not_found';
+      return;
+    }
+    this.decision = body.decision;
+    this.autonomy = body.autonomy || null;
+    this._workspaceMeta = {
+      workspaceName: String(body.workspaceName || ''),
+      workspaceFolder: String(body.workspaceFolder || ''),
+      crossWorkspace: body.crossWorkspace === true,
+    };
+    this.loadError = '';
+    this._notifyIfSettled();
   }
 
   _reveal() {

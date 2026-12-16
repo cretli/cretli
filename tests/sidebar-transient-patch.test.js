@@ -258,7 +258,7 @@ test('a status frame repaints the sidebar transient state even with the chat-lis
     'function updateChatListModalStates()',
     'const chatListStateRefresh = createRafDebouncer',
   );
-  const hookIdx = body.indexOf('sidebarTransientPatchHook()');
+  const hookIdx = body.indexOf('sidebarTransientPatchHook(');
   const bailIdx = body.indexOf('if (!modal || modal.hidden || !listEl) return;');
   assert.ok(hookIdx >= 0, 'the active-row/summary hook is wired');
   assert.ok(bailIdx > hookIdx, 'the hook must run before the modal short-circuit');

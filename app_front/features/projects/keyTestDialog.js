@@ -4,7 +4,7 @@ import '../../components/ui/cr-dialog.js';
 import '../../components/ui/cr-bar-select.js';
 import '../../components/ui/cr-bar-button.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
-import { SSH_ERRORS, keyOptions, resultTone } from './sshKeys.js';
+import { keyOptions, resultTone, sshErrorMessage } from './sshKeys.js';
 
 const headers = { 'Content-Type': 'application/json' };
 
@@ -77,8 +77,8 @@ class CrKeyTestDialog extends LitElement {
 
   /** @param {any} body */
   describeError(body) {
-    const code = SSH_ERRORS.includes(body?.error) ? body.error : 'sshKeyStorageUnavailable';
-    return `${t(`projects.keys.errors.${code}`)}${body?.field ? ` (${body.field})` : ''}`;
+    const { key, vars } = sshErrorMessage(body?.error);
+    return `${t(key, vars)}${body?.field ? ` (${body.field})` : ''}`;
   }
 
   async run() {

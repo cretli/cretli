@@ -60,6 +60,23 @@ for (const type of ['text', 'image', 'file']) test(`${type} waits for exact serv
   release(); assert.equal(mobileComposer('exact-chat'), null);
 });
 
+for (const method of ['activate', 'sharePending']) test(`failed ${method} probe stays silent and allows a later share`, async () => {
+  const { bridge, calls } = native();
+  const original = bridge[method];
+  const errors = [];
+  const flow = createMobileShareFlow({
+    bridge, origin, choose: async () => ({ origin, chatId: 'target' }),
+    deliver: async () => {}, onError: (error) => errors.push(error),
+  });
+  bridge[method] = async () => { throw new Error('timeout'); };
+  await flow.receive();
+  assert.deepEqual(errors, []);
+  assert.deepEqual(calls, []);
+  bridge[method] = original;
+  await flow.receive();
+  assert.deepEqual(calls, ['confirm', 'complete']);
+});
+
 test('cancel sends nothing, deletes payload; closing the page cancels a pending dialog', async () => {
   const state = native('file'); let delivered = 0;
   await createMobileShareFlow({ bridge: state.bridge, origin, choose: async () => null, deliver: async () => delivered++ }).receive();

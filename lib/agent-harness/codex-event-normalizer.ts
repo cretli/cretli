@@ -4,6 +4,13 @@
 
 import { readPlanModeShellCommand } from '../sdk/sdk-plan-guard.ts';
 import { buildAssistantDeltaEvent, buildToolCallEvent } from './event-normalizer.ts';
+import { attachBridgeUi, type BridgeUiResolver } from './bridge-ui-attach.ts';
+
+/** Per-call options of the Codex normalizer. */
+export interface CodexNormalizeOptions {
+  /** Claims the MCP Apps View recorded by the bridge for a completed MCP tool call. */
+  resolveUi?: BridgeUiResolver | null;
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object') return null;
@@ -179,7 +186,7 @@ function readToolPayload(itemType: string, item: Record<string, unknown>): { nam
   };
 }
 
-function normalizeItem(item: unknown, status: 'running' | 'completed'): Array<Record<string, unknown>> {
+function normalizeItem(item: unknown, status: 'running' | 'completed', options: CodexNormalizeOptions = {}): Array<Record<string, unknown>> {
   const rec = asRecord(item);
   if (!rec) return [];
   const itemType = readItemType(rec);
@@ -220,10 +227,11 @@ function normalizeItem(item: unknown, status: 'running' | 'completed'): Array<Re
     args: payload.args,
     result: status === 'completed' ? payload.result : undefined,
   });
-  return [event];
+  // Only MCP calls can carry a View; a failed call never does.
+  return [itemType === 'mcp_tool_call' ? attachBridgeUi(event, options.resolveUi) : event];
 }
 
-export function normalizeCodexThreadEvent(event: unknown): Array<Record<string, unknown>> {
+export function normalizeCodexThreadEvent(event: unknown, options: CodexNormalizeOptions = {}): Array<Record<string, unknown>> {
   let rec: Record<string, unknown> | null = asRecord(event);
   if (!rec) return [];
   if (typeof rec.method === 'string') {
@@ -258,7 +266,7 @@ export function normalizeCodexThreadEvent(event: unknown): Array<Record<string, 
     return [{ kind: 'error', message, threadId }];
   }
   if (type === 'item.started') {
-    return normalizeItem(rec.item, 'running');
+    return normalizeItem(rec.item, 'running', options);
   }
   if (type === 'item.updated') {
     const item = asRecord(rec.item);
@@ -266,10 +274,10 @@ export function normalizeCodexThreadEvent(event: unknown): Array<Record<string, 
     const status = itemStatus === 'completed' || itemStatus === 'failed' || itemStatus === 'error'
       ? 'completed'
       : 'running';
-    return normalizeItem(item, status);
+    return normalizeItem(item, status, options);
   }
   if (type === 'item.completed') {
-    return normalizeItem(rec.item, 'completed');
+    return normalizeItem(rec.item, 'completed', options);
   }
   return [];
 }

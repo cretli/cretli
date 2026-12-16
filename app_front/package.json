@@ -20,6 +20,7 @@
     "@xterm/addon-canvas": "^0.7.0",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.4.0",
+    "emojibase-data": "^18.0.0",
     "esp-web-tools": "10.5.2",
     "esptool-js": "0.7.1",
     "highlight.js": "^11.11.1",

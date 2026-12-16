@@ -4,14 +4,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { Worker } from 'node:worker_threads';
 import { makeTempDir } from './helpers/temp-dir.js';
 import express from 'express';
 import { ISOLATED_DATA_DIR as dataDir } from './helpers/isolated-data-dir.js';
 import { setPassword, createSession, getCsrfTokenForSessionToken, AUTH_CSRF_HEADER, requireAuth } from '../lib/auth.js';
 import { mintMcpIntegrationToken } from '../lib/mcp/mcp-integration-token.js';
 import { createWidgetInstallation, createWidgetAccessToken } from '../lib/widget/widget-installations.ts';
-import { addTodo, getTodo, updateTodo } from '../lib/persist/todos-store.js';
-import { createDecision, listPendingDecisions, closeDecisionStores } from '../lib/decisions/decision-store.js';
+import { addTodo, getTodo, updateTodo, getActiveTodosBackend, setTodosBackend, withTodoChangeNotificationsSuppressed } from '../lib/persist/todos-store.js';
+import { upsertWorkspaceWatcher, getWorkspaceWatcher, mutateWorkspaceWatcherRow } from '../lib/persist/workspace-watchers-persist.js';
+import { createDecision, changeDecision, getDecision, getDecisionHistorySummary, listPendingDecisions, closeDecisionStores } from '../lib/decisions/decision-store.js';
+import { createWatcherHumanDecision } from '../lib/decisions/decision-request.js';
+import { DECISION_SYNC_SUMMARY, syncDecisionCards } from '../lib/decisions/decision-adapters.js';
+import { antiReflexFromSummary, evaluatePolicyUpgrades, readAutonomyState, writeAutonomyState } from '../lib/decisions/decision-autonomy.js';
 import { registerDecisionsRoutes } from '../lib/routes/decisions-routes.js';
 import { CretliApiClient } from '../lib/remote-api-client.js';
 import { subscribeChatListUpdates, unsubscribeChatListUpdates } from '../lib/chat-list-updates.js';
@@ -244,8 +249,14 @@ test('parallel POSTs on one card run the effect once and the losers get 409', as
   const listed = await request('GET', '/api/decisions', humanHeaders);
   const card = listed.body.items.find((item) => item.subject.todoId === created.item.id);
   assert.ok(card);
+  const polling = Promise.all(Array.from({ length: 4 }, () => request('GET', '/api/decisions', humanHeaders)));
   const results = await Promise.all(Array.from({ length: 5 }, () => request('POST', `/api/decisions/${card.id}`, humanHeaders, payload(card, 'reject', { reason: 'race-marker' }))));
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 409, 409, 409, 409]);
+  assert.ok((await polling).every((r) => r.status === 200));
+  const fresh = await request('GET', '/api/decisions', humanHeaders);
+  assert.ok(fresh.body.revision > listed.body.revision);
+  assert.equal(fresh.body.items.some((item) => item.id === card.id), false);
+  assert.equal((await request('GET', '/api/decisions?scope=all', { cookie: cookie(agentSession) })).status, 403);
   const todo = await getTodo(dataDir, cwd, created.item.id);
   assert.equal(todo.changelog.filter((event) => String(event.text).includes('race-marker')).length, 1);
 });
@@ -257,7 +268,9 @@ test('a stale effect leaves the claim as stale', async () => {
   // A missing todo makes the effect stale and must release the claim.
   const refused = await request('POST', `/api/decisions/${orphan.id}`, humanHeaders, payload(orphan, 'a'));
   assert.equal(refused.status, 409);
-  assert.equal((await listDecisions(dataDir, cwd)).find((item) => item.id === orphan.id).status, 'stale');
+  assert.equal((await listDecisions(dataDir, cwd, { includeStale: true })).find((item) => item.id === orphan.id).status, 'stale');
+  // The default list leaves closed history out (reply budget of the storage worker).
+  assert.equal((await listDecisions(dataDir, cwd)).some((item) => item.id === orphan.id), false);
 
 });
 
@@ -375,5 +388,410 @@ test('concurrent resolves cannot exceed the daily gesture cap or skip a control 
     assert.deepEqual([(await first).status, (await second).status], [200, 200]);
   } finally {
     await request('PUT', '/api/decisions/policy', humanHeaders, original);
+  }
+});
+
+test('parallel review polls return the oldest local triage card and consistent counts', async () => {
+  const create = (workspaceFolder) => createDecision(dataDir, {
+    kind: 'triage_proposal', workspaceFolder, subject: { findingId: randomUUID(), updatedAt: '1' },
+    title: 'Review', dedupeKey: randomUUID(),
+    options: [{ id: 'a', label: 'A', effect: 'A' }, { id: 'b', label: 'B', effect: 'B' }],
+  });
+  await create(makeTempDir('cretli-other-review-'));
+  const oldest = await create(cwd);
+  await create(cwd);
+  const responses = await Promise.all(Array.from({ length: 3 }, () => request('GET', '/api/decisions?review=1', humanHeaders)));
+  for (const { body } of responses) {
+    assert.deepEqual(body.review, { headId: oldest.id, pending: 2 });
+    assert.deepEqual(body.items.map((row) => row.id), [oldest.id]);
+  }
+});
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+/**
+ * Intercepts storage worker requests on `Worker.prototype.postMessage` until `restore()` is called,
+ * providing both a per-workspace `decisions.summary` read counter and deterministic reply barriers.
+ */
+function instrumentWorkerQueries(targetWorkspace) {
+  const origPostMessage = Worker.prototype.postMessage;
+  let summaryReads = 0;
+  const waiters = [];
+  Worker.prototype.postMessage = function wrappedPostMessage(message, ...rest) {
+    if (message && message.type === 'request') {
+      let payload = null;
+      try { payload = typeof message.payloadJson === 'string' ? JSON.parse(message.payloadJson) : null; } catch { /* ignore */ }
+      if (message.kind === 'query' && message.name === 'decisions.summary'
+        && (!targetWorkspace || payload?.workspaceFolder === targetWorkspace)) {
+        summaryReads += 1;
+      }
+      for (let i = waiters.length - 1; i >= 0; i -= 1) {
+        const waiter = waiters[i];
+        if (!waiter.predicate(message, payload)) continue;
+        waiters.splice(i, 1);
+        const onMessage = (reply) => {
+          if (reply?.id !== message.id) return;
+          this.off('message', onMessage);
+          setImmediate(() => waiter.resolve({ message, payload, reply }));
+        };
+        this.on('message', onMessage);
+      }
+    }
+    return origPostMessage.call(this, message, ...rest);
+  };
+  return {
+    getSummaryReads: () => summaryReads,
+    resetSummaryReads: () => { summaryReads = 0; },
+    waitForReply: (predicate) => new Promise((resolve) => { waiters.push({ predicate, resolve }); }),
+    restore: () => { Worker.prototype.postMessage = origPostMessage; },
+  };
+}
+
+test('F2-ROUTE-BARRIER: overlapping POST /continuation/retry and GET /api/decisions reconcile apply once (saved and after failure)', async () => {
+  const ws = makeTempDir('cretli-decisions-f2-route-');
+  const qs = `?workspaceFolder=${encodeURIComponent(ws)}`;
+  const contOptions = [
+    { id: 'go', label: 'Go on', effect: 'Resume the task', continuation: 'resume' },
+    { id: 'park', label: 'Park', effect: 'Defer the task', continuation: 'defer' },
+  ];
+  const makeDecidedCard = async (title, blockerKey) => {
+    const todo = (await withTodoChangeNotificationsSuppressed(() => addTodo(dataDir, ws, { title, status: 'idea' }))).item;
+    await withTodoChangeNotificationsSuppressed(() => updateTodo(dataDir, ws, todo.id, { blockedReason: `needs_human: ${title}` }));
+    upsertWorkspaceWatcher(ws, { mode: 'autopilot' }, { dataDir });
+    mutateWorkspaceWatcherRow(ws, () => ({
+      blockedBackoff: { [todo.id]: { count: 2, until: new Date(Date.now() + 60_000).toISOString() } },
+      failures: { [todo.id]: 2 },
+    }), { dataDir });
+    const card = (await createWatcherHumanDecision(dataDir, ws, {
+      chatId: `chat-${blockerKey}`, cycleId: `cycle-${randomUUID()}`, reportId: `r-${randomUUID()}`, todoIds: [todo.id],
+      message: 'blocked', options: contOptions, recommended: 'go', why: 'because', blockerKey, question: `Question ${title}?`,
+    })).decision;
+    const claimed = await changeDecision(dataDir, card.id, card.revision, 'deciding');
+    const decided = await changeDecision(dataDir, card.id, claimed.revision, 'decided', {
+      optionId: 'go',
+      decidedAt: new Date().toISOString(),
+      decidedBy: { kind: 'human-session' },
+      continuation: {
+        status: 'saved', intent: 'resume', todoIds: card.relations.todoIds, scopeVersion: card.relations.scopeVersion,
+        answer: { optionId: 'go', label: 'Go on', effect: 'Resume the task', text: '' },
+      },
+    }, 'deciding');
+    return { todo, card: decided };
+  };
+
+  // Part 1: GET reconcile holds the barrier on a `saved` continuation while POST /continuation/retry overlaps.
+  const first = await makeDecidedCard('Route overlap saved', 'f2-route-saved');
+  const entered1 = deferred();
+  const release1 = deferred();
+  let calls1 = 0;
+  const previousBackend = getActiveTodosBackend();
+  const spy = instrumentWorkerQueries(ws);
+  setTodosBackend({
+    ...previousBackend,
+    async updateTodo(dir, folder, id, patch) {
+      if (folder === ws && id === first.todo.id && patch?.status === 'ready') {
+        calls1 += 1;
+        entered1.resolve();
+        await release1.promise;
+      }
+      return previousBackend.updateTodo(dir, folder, id, patch);
+    },
+  });
+  try {
+    const getPromise = request('GET', `/api/decisions${qs}`, humanHeaders);
+    await entered1.promise;
+    const retrySawCard = spy.waitForReply((msg, p) => msg.name === 'decisions.get' && p?.id === first.card.id);
+    const retryPromise = request('POST', `/api/decisions/${first.card.id}/continuation/retry${qs}`, humanHeaders, {});
+    await retrySawCard;
+    release1.resolve();
+    const [getRes, retryRes] = await Promise.all([getPromise, retryPromise]);
+    assert.equal(getRes.status, 200);
+    assert.equal(retryRes.status, 200);
+    assert.equal(retryRes.body.decision.continuationState.status, 'waiting');
+    assert.equal(calls1, 1);
+  } finally {
+    release1.resolve();
+    setTodosBackend(previousBackend);
+  }
+  const todo1 = await getTodo(dataDir, ws, first.todo.id);
+  assert.equal(todo1.status, 'ready');
+  assert.equal(todo1.blockedReason ?? null, null);
+  assert.equal((todo1.changelog || []).filter((e) => String(e.text || '').includes(`Resumed by human decision ${first.card.id}.`)).length, 1);
+  assert.equal(getWorkspaceWatcher(ws, { dataDir }).blockedBackoff?.[first.todo.id], undefined);
+  assert.equal((await getDecision(dataDir, first.card.id)).continuation.status, 'waiting');
+  const events1 = await request('GET', `/api/decisions/${first.card.id}/events${qs}`, humanHeaders);
+  assert.equal(events1.status, 200);
+  assert.equal(events1.body.items.filter((e) => e.type === 'continuation_waiting').length, 1);
+
+  // Part 2: after an earlier failure (`failed`), POST /continuation/retry holds the barrier while GET reconcile overlaps.
+  const second = await makeDecidedCard('Route overlap after failure', 'f2-route-failed');
+  let failOnce = true;
+  let calls2 = 0;
+  const entered2 = deferred();
+  const release2 = deferred();
+  setTodosBackend({
+    ...previousBackend,
+    async updateTodo(dir, folder, id, patch) {
+      if (folder === ws && id === second.todo.id && patch?.status === 'ready') {
+        calls2 += 1;
+        if (failOnce) {
+          failOnce = false;
+          throw new Error('simulated route retry failure');
+        }
+        entered2.resolve();
+        await release2.promise;
+      }
+      return previousBackend.updateTodo(dir, folder, id, patch);
+    },
+  });
+  try {
+    const failedRes = await request('POST', `/api/decisions/${second.card.id}/continuation/retry${qs}`, humanHeaders, {});
+    assert.equal(failedRes.status, 200);
+    assert.equal(failedRes.body.decision.continuationState.status, 'failed');
+    assert.equal((await getTodo(dataDir, ws, second.todo.id)).status, 'idea');
+
+    const retryPromise = request('POST', `/api/decisions/${second.card.id}/continuation/retry${qs}`, humanHeaders, {});
+    await entered2.promise;
+    const reconcileRead = spy.waitForReply(
+      (msg, p) => msg.name === 'decisions.list' && p?.workspaceFolder === ws && p?.status === 'decided',
+    );
+    const getPromise = request('GET', `/api/decisions${qs}`, humanHeaders);
+    await reconcileRead;
+    release2.resolve();
+    const [retryRes, getRes] = await Promise.all([retryPromise, getPromise]);
+    assert.equal(retryRes.status, 200);
+    assert.equal(getRes.status, 200);
+    assert.equal(retryRes.body.decision.continuationState.status, 'waiting');
+    assert.equal(calls2, 2);
+  } finally {
+    release2.resolve();
+    spy.restore();
+    setTodosBackend(previousBackend);
+  }
+  const todo2 = await getTodo(dataDir, ws, second.todo.id);
+  assert.equal(todo2.status, 'ready');
+  assert.equal(todo2.blockedReason ?? null, null);
+  assert.equal((todo2.changelog || []).filter((e) => String(e.text || '').includes(`Resumed by human decision ${second.card.id}.`)).length, 1);
+  assert.equal(getWorkspaceWatcher(ws, { dataDir }).blockedBackoff?.[second.todo.id], undefined);
+  assert.equal((await getDecision(dataDir, second.card.id)).continuation.status, 'waiting');
+  const events2 = await request('GET', `/api/decisions/${second.card.id}/events${qs}`, humanHeaders);
+  assert.equal(events2.status, 200);
+  assert.equal(events2.body.items.filter((e) => e.type === 'continuation_failed').length, 1);
+  assert.equal(events2.body.items.filter((e) => e.type === 'continuation_waiting').length, 1);
+});
+
+test('F2-SYNC-SUMMARY: DECISION_SYNC_SUMMARY avoids repeat reads when unchanged and refreshes on revision, auto-decision, or streak reset', async () => {
+  const ws = makeTempDir('cretli-decisions-summary-reuse-');
+  const qs = `?workspaceFolder=${encodeURIComponent(ws)}`;
+  const originalAutonomy = readAutonomyState(dataDir);
+  const opts = [{ id: 'yes', label: 'Yes', effect: 'Yes', risk: 'low', reversible: true }, { id: 'no', label: 'No', effect: 'No' }];
+  const spy = instrumentWorkerQueries(ws);
+
+  try {
+    writeAutonomyState(dataDir, {
+      policy: { ...originalAutonomy.policy, upgradeThreshold: 5, dailyGestureLimit: 20, controlEvery: 5, autoDecideKinds: [] },
+      streakResetAt: {},
+    });
+    // Seed 2 human-decided scout_finding cards (one gesture today) and 1 pending question card.
+    for (let i = 0; i < 2; i += 1) {
+      const c = await createDecision(dataDir, {
+        kind: 'scout_finding', workspaceFolder: ws, title: `Decided ${i}`,
+        subject: { findingId: `sf-${i}`, updatedAt: '1' }, dedupeKey: `sf-${i}`, options: opts, recommended: 'yes',
+      });
+      const claimed = await changeDecision(dataDir, c.id, c.revision, 'deciding', {});
+      await changeDecision(dataDir, c.id, claimed.revision, 'decided', {
+        optionId: 'yes', decidedAt: new Date().toISOString(), decidedBy: { kind: 'human-session' },
+        decisionMeta: { gesture: i === 0, detailsOpened: true },
+      }, 'deciding');
+    }
+    const openQuestion = await createDecision(dataDir, {
+      kind: 'question', workspaceFolder: ws, title: 'Open Q',
+      subject: { chatId: `q-chat-${randomUUID()}`, updatedAt: '1' }, dedupeKey: `q-${randomUUID()}`, options: opts, recommended: 'yes',
+    });
+
+    // 1. Adapter + evaluatePolicyUpgrades: unchanged revision & streakResetAt => 1 summary read total, non-enumerable symbol.
+    spy.resetSummaryReads();
+    const synced = await syncDecisionCards(dataDir, ws);
+    assert.equal(spy.getSummaryReads(), 1);
+    assert.ok(synced[DECISION_SYNC_SUMMARY]);
+    assert.equal(synced[DECISION_SYNC_SUMMARY].summary.revision, synced.revision);
+    assert.equal(Object.prototype.propertyIsEnumerable.call(synced, DECISION_SYNC_SUMMARY), false);
+    const evaluated = await evaluatePolicyUpgrades(dataDir, ws, { preloadedSummary: synced[DECISION_SYNC_SUMMARY] });
+    assert.equal(spy.getSummaryReads(), 1, 'evaluatePolicyUpgrades must reuse DECISION_SYNC_SUMMARY without a second read');
+    const independent1 = await getDecisionHistorySummary(dataDir, ws, { since: readAutonomyState(dataDir).streakResetAt });
+    assert.equal(evaluated.summary.revision, independent1.revision);
+    assert.equal(evaluated.summary.humanDecided, independent1.humanDecided);
+    assert.equal(evaluated.summary.gesturesToday, independent1.gesturesToday);
+    assert.deepEqual(evaluated.summary.streaks, independent1.streaks);
+
+    // 2. Route GET /api/decisions: 1 summary read per unchanged request, API contract preserved.
+    spy.resetSummaryReads();
+    const get1 = await request('GET', `/api/decisions${qs}`, humanHeaders);
+    assert.equal(get1.status, 200);
+    assert.equal(spy.getSummaryReads(), 1, 'GET /api/decisions must reuse DECISION_SYNC_SUMMARY on unchanged revision and streakResetAt');
+    assert.deepEqual(Object.keys(get1.body).sort(), ['autonomy', 'items', 'revision']);
+    assert.deepEqual(get1.body.autonomy, antiReflexFromSummary(independent1, readAutonomyState(dataDir).policy));
+    assert.equal(get1.body.revision, independent1.revision);
+    assert.ok(get1.body.items.some((item) => item.id === openQuestion.id));
+
+    spy.resetSummaryReads();
+    const get2 = await request('GET', `/api/decisions${qs}`, humanHeaders);
+    assert.equal(get2.status, 200);
+    assert.equal(spy.getSummaryReads(), 1);
+    assert.deepEqual(get2.body.autonomy, get1.body.autonomy);
+    assert.equal(get2.body.revision, get1.body.revision);
+
+    // 3. Revision change during sync (new plan_approval card created): DECISION_SYNC_SUMMARY omitted, route re-reads fresh summary.
+    const planTodo = (await withTodoChangeNotificationsSuppressed(() => addTodo(dataDir, ws, { title: 'Plan rev bump' }))).item;
+    await withTodoChangeNotificationsSuppressed(() => updateTodo(dataDir, ws, planTodo.id, {
+      plan: { markdown: 'Draft v1', updatedAt: new Date().toISOString() },
+    }));
+    spy.resetSummaryReads();
+    const syncedWithWrite = await syncDecisionCards(dataDir, ws);
+    assert.equal(syncedWithWrite[DECISION_SYNC_SUMMARY], undefined, 'sync must not attach stale summary after writing cards');
+    assert.equal(spy.getSummaryReads(), 1);
+
+    const planTodo2 = (await withTodoChangeNotificationsSuppressed(() => addTodo(dataDir, ws, { title: 'Plan rev bump 2' }))).item;
+    await withTodoChangeNotificationsSuppressed(() => updateTodo(dataDir, ws, planTodo2.id, {
+      plan: { markdown: 'Draft v2', updatedAt: new Date().toISOString() },
+    }));
+    spy.resetSummaryReads();
+    const afterRevChange = await request('GET', `/api/decisions${qs}`, humanHeaders);
+    assert.equal(afterRevChange.status, 200);
+    assert.equal(spy.getSummaryReads(), 2, 'GET /api/decisions must perform a fresh summary read when sync bumped revision');
+    const independentAfterRev = await getDecisionHistorySummary(dataDir, ws, { since: readAutonomyState(dataDir).streakResetAt });
+    const pendingAfterRev = await listPendingDecisions(dataDir, ws);
+    assert.equal(afterRevChange.body.revision, pendingAfterRev.revision);
+    assert.deepEqual(afterRevChange.body.autonomy, antiReflexFromSummary(independentAfterRev, readAutonomyState(dataDir).policy));
+
+    // Also verify freshness after a human resolve (gesture) bumps revision and updates anti-reflex counts.
+    const resolved = await request('POST', `/api/decisions/${openQuestion.id}${qs}`, humanHeaders,
+      payload(openQuestion, 'yes', { gesture: true, detailsOpened: true }));
+    assert.equal(resolved.status, 200);
+    spy.resetSummaryReads();
+    const afterResolve = await request('GET', `/api/decisions${qs}`, humanHeaders);
+    assert.equal(afterResolve.status, 200);
+    assert.equal(spy.getSummaryReads(), 1);
+    const independentAfterResolve = await getDecisionHistorySummary(dataDir, ws, { since: readAutonomyState(dataDir).streakResetAt });
+    assert.equal(afterResolve.body.revision, independentAfterResolve.revision);
+    assert.equal(afterResolve.body.autonomy.gesturesLeft, get1.body.autonomy.gesturesLeft - 1);
+    assert.deepEqual(afterResolve.body.autonomy, antiReflexFromSummary(independentAfterResolve, readAutonomyState(dataDir).policy));
+
+    // 4a. Successful automatic decision during GET /api/decisions invalidates preloaded summary and returns fresh state.
+    writeAutonomyState(dataDir, {
+      policy: { ...readAutonomyState(dataDir).policy, autoDecideKinds: ['question'] },
+      streakResetAt: {},
+    });
+    const autoBase = await createDecision(dataDir, {
+      kind: 'question', workspaceFolder: ws, title: 'Auto low risk',
+      subject: { chatId: `auto-chat-${randomUUID()}`, updatedAt: '1' }, dedupeKey: `auto-ok-${randomUUID()}`, options: opts, recommended: 'yes',
+    });
+    await changeDecision(dataDir, autoBase.id, autoBase.revision, 'pending', {
+      risk: 'low', reversible: true, humanOnly: false,
+      options: [{ id: 'yes', label: 'Yes', effect: 'Yes', risk: 'low', reversible: true }, { id: 'no', label: 'No', effect: 'No', risk: 'low', reversible: true }],
+    });
+    spy.resetSummaryReads();
+    const afterAuto = await request('GET', `/api/decisions${qs}`, humanHeaders);
+    assert.equal(afterAuto.status, 200);
+    assert.equal(spy.getSummaryReads(), 2, 'auto-decision must discard preloaded summary and trigger a fresh read');
+    assert.equal(afterAuto.body.items.some((item) => item.id === autoBase.id), false);
+    const storedAuto = await getDecision(dataDir, autoBase.id);
+    assert.equal(storedAuto.status, 'decided');
+    assert.equal(storedAuto.decidedBy.kind, 'auto');
+    const independentAfterAuto = await getDecisionHistorySummary(dataDir, ws, { since: readAutonomyState(dataDir).streakResetAt });
+    assert.equal(afterAuto.body.revision, independentAfterAuto.revision);
+    assert.deepEqual(afterAuto.body.autonomy, antiReflexFromSummary(independentAfterAuto, readAutonomyState(dataDir).policy));
+
+    // 4b. Failed automatic decision (reverted deciding -> pending) also bumps store & card revision; GET must return fresh state.
+    const autoFailChat = await createDecision(dataDir, {
+      kind: 'question', workspaceFolder: ws, title: 'Auto fail chat',
+      subject: { chatId: `auto-fail-chat-${randomUUID()}`, updatedAt: '1' }, dedupeKey: `auto-fail-chat-${randomUUID()}`, options: opts, recommended: 'yes',
+    });
+    await changeDecision(dataDir, autoFailChat.id, autoFailChat.revision, 'pending', {
+      risk: 'low', reversible: true, humanOnly: false,
+      options: [{ id: 'yes', label: 'Yes', effect: 'Yes', risk: 'low', reversible: true }, { id: 'no', label: 'No', effect: 'No', risk: 'low', reversible: true }],
+    });
+    const { setChatHistoryAdapterForTests } = await import('../lib/persist/chat-history-service.js');
+    setChatHistoryAdapterForTests({ backendKind: 'test', appendChatNotice: async () => { throw new Error('chat backend down'); } });
+    let afterFailedAuto;
+    try {
+      spy.resetSummaryReads();
+      afterFailedAuto = await request('GET', `/api/decisions${qs}`, humanHeaders);
+    } finally {
+      setChatHistoryAdapterForTests(null);
+    }
+    assert.equal(afterFailedAuto.status, 200);
+    const independentAfterFailedAuto = await listPendingDecisions(dataDir, ws);
+    const storedFailedAuto = await getDecision(dataDir, autoFailChat.id);
+    assert.equal(storedFailedAuto.status, 'pending');
+    assert.equal(afterFailedAuto.body.revision, independentAfterFailedAuto.revision, 'GET must return fresh store revision after a reverted auto-decision');
+    const returnedFailedCard = afterFailedAuto.body.items.find((item) => item.id === autoFailChat.id);
+    assert.ok(returnedFailedCard);
+    assert.equal(returnedFailedCard.revision, storedFailedAuto.revision, 'GET must return fresh card revision after a reverted auto-decision');
+    assert.equal(spy.getSummaryReads(), 2, 'reverted auto-decision must invalidate preloaded summary');
+
+    // 5. streakResetAt reset invalidates DECISION_SYNC_SUMMARY (both adapter and mid-request route).
+    writeAutonomyState(dataDir, {
+      policy: { ...readAutonomyState(dataDir).policy, upgradeThreshold: 2, autoDecideKinds: [] },
+      streakResetAt: {},
+    });
+    const syncedBeforeReset = await syncDecisionCards(dataDir, ws);
+    assert.equal(syncedBeforeReset[DECISION_SYNC_SUMMARY].summary.streaks.scout_finding, 2);
+    const resetIso = new Date(Date.now() + 60_000).toISOString();
+    writeAutonomyState(dataDir, {
+      policy: readAutonomyState(dataDir).policy,
+      streakResetAt: { scout_finding: resetIso },
+    });
+    spy.resetSummaryReads();
+    const afterResetEval = await evaluatePolicyUpgrades(dataDir, ws, { preloadedSummary: syncedBeforeReset[DECISION_SYNC_SUMMARY] });
+    assert.equal(spy.getSummaryReads(), 1, 'streakResetAt change must reject preloadedSummary and re-read');
+    assert.deepEqual(afterResetEval.created, []);
+    const independentAfterReset = await getDecisionHistorySummary(dataDir, ws, { since: readAutonomyState(dataDir).streakResetAt });
+    assert.equal(afterResetEval.summary.streaks.scout_finding, 0);
+    assert.deepEqual(afterResetEval.summary.streaks, independentAfterReset.streaks);
+
+    // Mid-request streakResetAt change between syncDecisionCards and evaluatePolicyUpgrades on GET /api/decisions.
+    writeAutonomyState(dataDir, {
+      policy: { ...readAutonomyState(dataDir).policy, upgradeThreshold: 2, autoDecideKinds: [] },
+      streakResetAt: {},
+    });
+    const resetApp = express();
+    resetApp.use(express.json());
+    resetApp.use(requireAuth);
+    registerDecisionsRoutes(resetApp, {
+      dataDir,
+      getCurrentCwd: () => ws,
+      effectsReplayDelayMs: 60_000,
+      syncDecisionCards: async (dir, folder) => {
+        const res = await syncDecisionCards(dir, folder);
+        writeAutonomyState(dir, {
+          policy: readAutonomyState(dir).policy,
+          streakResetAt: { scout_finding: resetIso },
+        });
+        return res;
+      },
+    });
+    const resetServer = await new Promise((resolve) => { const s = resetApp.listen(0, '127.0.0.1', () => resolve(s)); });
+    try {
+      spy.resetSummaryReads();
+      const response = await fetch(`http://127.0.0.1:${resetServer.address().port}/api/decisions${qs}`, { headers: humanHeaders });
+      const body = await response.json();
+      assert.equal(response.status, 200);
+      assert.equal(spy.getSummaryReads(), 2, 'mid-request streakResetAt reset must force a fresh summary read');
+      assert.equal(body.items.some((item) => item.kind === 'policy_upgrade' && item.subject?.findingId === 'scout_finding'), false);
+      const independentMidReset = await getDecisionHistorySummary(dataDir, ws, { since: readAutonomyState(dataDir).streakResetAt });
+      assert.equal(body.revision, independentMidReset.revision);
+      assert.deepEqual(body.autonomy, antiReflexFromSummary(independentMidReset, readAutonomyState(dataDir).policy));
+    } finally {
+      await new Promise((resolve) => resetServer.close(resolve));
+    }
+  } finally {
+    spy.restore();
+    writeAutonomyState(dataDir, originalAutonomy);
   }
 });

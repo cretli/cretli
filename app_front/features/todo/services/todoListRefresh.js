@@ -2,7 +2,7 @@ import * as api from '../../../core/api/index.js';
 import { probeSync, probeStart, probeEnd } from '../../../lib/perfProbe.js';
 import { offlineRetryDelay } from '../todoOfflineState.js';
 import { t } from '../../../i18n/index.js';
-import { getTodoWorkspaceFolder, todoWorkspaceMatches } from '../todoWorkspaceScope.js';
+import { getTodoWorkspaceFolder, isTodoAllWorkspacesScope, todoWorkspaceMatches } from '../todoWorkspaceScope.js';
 import {
   getViewContextState,
   isViewContextScopedAccessAllowed,
@@ -37,7 +37,7 @@ export function setListLoading(loading) {
   refreshBtn?.classList.toggle('todo-refresh--loading', loading);
   refreshBtn?.setAttribute('aria-busy', loading ? 'true' : 'false');
   S.listEl?.setAttribute('aria-busy', loading ? 'true' : 'false');
-  if (!loading || !S.listEl || S.listEl.querySelector('.todo-rows')) return;
+  if (!loading || !S.listEl || S.listEl.querySelector('.todo-rows, .todo-ws-groups')) return;
   S.listEl.replaceChildren(createListSkeleton(LIST_SKELETON_ROWS, t('todo.loading')));
 }
 
@@ -49,7 +49,7 @@ export function setListLoading(loading) {
  */
 export function isUnchangedListPayload(data) {
   if (!S.listEl || !Array.isArray(data?.items) || !data.items.length) return false;
-  if (!S.latestItems.length || !S.listEl.querySelector('.todo-rows')) return false;
+  if (!S.latestItems.length || !S.listEl.querySelector('.todo-rows, .todo-ws-groups')) return false;
   if (data.items.length !== S.latestItems.length) return false;
   // The server hashes the whole payload into `rev`; equal revisions mean equal rows.
   return typeof data.rev === 'string' && data.rev !== '' && data.rev === S.latestListRev;
@@ -60,9 +60,16 @@ export function refreshTodoList() {
     return Promise.resolve();
   }
   const generation = ++S.refreshGeneration;
+  const allScope = isTodoAllWorkspacesScope();
   const folder = getTodoWorkspaceFolder();
   resetTodoWorkspaceView();
-  const isCurrent = () => generation === S.refreshGeneration && todoWorkspaceMatches(folder);
+  if (allScope && S.batchSelectionMode) {
+    S.batchSelectionMode = false;
+    S.onTodoViewOptionsChanged?.();
+  }
+  const isCurrent = () => generation === S.refreshGeneration
+    && isTodoAllWorkspacesScope() === allScope
+    && (allScope || todoWorkspaceMatches(folder));
   loadCollapsed();
   loadStatusFilter();
   loadReviewFilter();
@@ -72,12 +79,14 @@ export function refreshTodoList() {
   syncTodoSortTrigger();
   void refreshWatcherPanel();
   // Restore the banner and the poll loop after a reload or workspace switch.
-  const batchListToken = batchListGate.next();
-  void api.getIntegrateBatch(folder).then((data) => {
-    if (!isCurrent() || !batchListGate.isLatest(batchListToken) || !data?.ok) return;
-    syncTrackedBatch(data.batches);
-    applyIntegrationLock(data.lock);
-  }).catch(() => {});
+  if (!allScope) {
+    const batchListToken = batchListGate.next();
+    void api.getIntegrateBatch(folder).then((data) => {
+      if (!isCurrent() || !batchListGate.isLatest(batchListToken) || !data?.ok) return;
+      syncTrackedBatch(data.batches);
+      applyIntegrationLock(data.lock);
+    }).catch(() => {});
+  }
   // Readiness only flips once per server start; re-ask only while it is not ready.
   if (!S.sdkReady) {
     void api.getAgentSdkStatus().then((data) => {
@@ -87,7 +96,7 @@ export function refreshTodoList() {
   setListLoading(true);
   const fetchSpan = probeStart('todo.fetch');
   return api
-    .getTodos(folder, { slim: true })
+    .getTodos(folder, { slim: true, scope: allScope ? 'all' : 'workspace' })
     .finally(() => {
       probeEnd(fetchSpan);
       if (generation !== S.refreshGeneration) return;
@@ -97,7 +106,7 @@ export function refreshTodoList() {
     })
     .then((data) => {
       if (!isCurrent()) return;
-      if (data?.cwd && folder && !todoWorkspaceMatches(data.requestedFolder || data.cwd, folder)) return;
+      if (!allScope && data?.cwd && folder && !todoWorkspaceMatches(data.requestedFolder || data.cwd, folder)) return;
       if (!data?.ok) {
         setStatus(data?.error || t('todo.loadFailed'), true);
         if (S.hintEl) S.hintEl.textContent = '';

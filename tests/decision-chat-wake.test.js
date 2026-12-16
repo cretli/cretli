@@ -1,7 +1,7 @@
 import './helpers/isolated-data-dir.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDecisionAnswerPrompt, formatDecisionAnswerShort, wakeChatWithDecisionAnswer } from '../lib/decisions/decision-chat-wake.js';
+import { buildDecisionAnswerPrompt, formatDecisionAnswerShort, wakeChatWithDecisionAnswer, wakeChatWithHumanAnswer } from '../lib/decisions/decision-chat-wake.js';
 
 const card = { id: 'd-1', kind: 'question', title: 'Desktop: H.264 mode', question: 'Which stream format?' };
 const option = { id: 'jpeg', label: 'Keep JPEG', effect: 'No new dependency' };
@@ -50,6 +50,17 @@ test('a busy chat queues the answer in the mailbox for the idle drain', async ()
   assert.deepEqual(result, { ok: true, delivery: 'queued' });
   assert.equal(calls.enqueue[0].kind, 'decision');
   assert.equal(calls.enqueue[0].idempotencyKey, 'decision:d-1');
+});
+
+test('a progress note for a busy chat is dropped, not queued', async () => {
+  const { calls, deps: d } = deps({
+    startChatRun: async () => { throw Object.assign(new Error('busy'), { code: 'recipient_busy' }); },
+  });
+  const result = await wakeChatWithHumanAnswer({
+    chatId: 'chat-1', requestId: 'play:1:approved', prompt: 'p', displayText: 'd', queueWhenBusy: false, deps: d,
+  });
+  assert.deepEqual(result, { ok: true, delivery: 'skipped_busy' });
+  assert.equal(calls.enqueue.length, 0);
 });
 
 test('a replayed answer already in the mailbox never starts a second run', async () => {

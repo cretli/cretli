@@ -112,3 +112,68 @@ test('queued origin prompt is promoted with its origin and request id, leaving o
     if (priorHTMLElement === undefined) delete globalThis.HTMLElement; else globalThis.HTMLElement = priorHTMLElement;
   }
 });
+
+test('a replayed prompt start after a reconnect does not add another copy of the sent prompt', async () => {
+  const { installUserBlocks } = await import('../app_front/features/chat/history/views/userBlocks.js');
+  const { installViewApiHead } = await import('../app_front/features/chat/history/services/viewApiHead.js');
+  class FakeNode {
+    constructor(tag = 'div') {
+      this.localName = tag;
+      this.children = [];
+      this.classList = { values: new Set(), add: (v) => this.classList.values.add(v), remove: (v) => this.classList.values.delete(v) };
+    }
+    appendChild(child) { this.children.push(child); return child; }
+    addEventListener() {}
+  }
+  const priorDocument = globalThis.document;
+  const priorHTMLElement = globalThis.HTMLElement;
+  globalThis.document = { createElement: (tag) => new FakeNode(tag) };
+  globalThis.HTMLElement = FakeNode;
+  try {
+    const nodes = [];
+    const chat = { id: 'replay-dup' };
+    const rv = {
+      chat,
+      mountEl: new FakeNode(),
+      hooks: { appendPlain() {} },
+      stream: { children: nodes },
+      uiMode: 'full',
+      compactStatusLines: new Set(),
+      appendStreamChild(node) { nodes.push(node); },
+      scrollToBottom() {},
+      applyMessageSourceActions() {},
+      stopTimeoutProgressSeries() {},
+      openLiveTurn() {},
+    };
+    installUserBlocks(rv);
+    const view = installViewApiHead(rv) || rv;
+    const api = rv.viewPublicApi || view.viewPublicApi || view;
+    chat._sdkRichView = api;
+    const optimistic = ['check the transfers'];
+    const helpers = {
+      appendSdkUserPromptLine: (c, text, opts) => c._sdkRichView.appendUserPrompt(text, { ...opts, silent: true }),
+      consumeOptimisticSdkPrompt: (_c, text) => {
+        const idx = optimistic.indexOf(text);
+        if (idx === -1) return false;
+        optimistic.splice(idx, 1);
+        return true;
+      },
+      consumeOptimisticSdkQueuedPrompt: () => false,
+      logSdkVerbose: () => {},
+      setAgentState: () => {},
+    };
+    // Optimistic echo after Send.
+    api.appendUserPrompt('check the transfers', { silent: true });
+    assert.equal(nodes.length, 1);
+    const start = { type: 'sdkPromptStarted', text: 'check the transfers', requestId: 'req-1', remaining: 0 };
+    handleSdkPromptLifecycleMessage(chat, { ...start }, helpers);
+    assert.equal(nodes[0].originRequestId, 'req-1', 'the live start binds its request id to the echo');
+    // The phone resumes twice; each socket replays the room event log.
+    handleSdkPromptLifecycleMessage(chat, { ...start, replay: true }, helpers);
+    handleSdkPromptLifecycleMessage(chat, { ...start, replay: true }, helpers);
+    assert.equal(nodes.length, 1, 'still exactly one card');
+  } finally {
+    if (priorDocument === undefined) delete globalThis.document; else globalThis.document = priorDocument;
+    if (priorHTMLElement === undefined) delete globalThis.HTMLElement; else globalThis.HTMLElement = priorHTMLElement;
+  }
+});

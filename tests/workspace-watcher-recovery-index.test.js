@@ -4,6 +4,7 @@
  * the caller's arrays, never retained), so freshness means "a second call sees
  * the changed input".
  */
+import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import {
   buildDelegationIndex,
@@ -200,4 +201,34 @@ console.log('workspace-watcher-recovery-index: ok');
   const b = resolveWorkspaceTodoExecutionIdentity(item, new Map(), delegations, buildDelegationIndex(delegations));
   assert.deepEqual(a, b);
   assert.equal(a.delegationId, 'd2');
+}
+
+// Fast-path when only doing parents exist (no doing leaves): parents classify as dependency
+// without scanning delegations by controller or invoking probe.
+{
+  let probeCalls = 0;
+  const items = [
+    { id: 'parent-1', status: 'doing', claimedByChatId: 'chat-parent' },
+    { id: 'child-ready', parentId: 'parent-1', status: 'ready' },
+    { id: 'child-done', parentId: 'parent-1', status: 'done' },
+  ];
+  const delegations = Object.freeze([
+    Object.freeze({ id: 'd-parent', leafId: 'parent-1', controllerChatId: 'chat-parent', status: 'running' }),
+  ]);
+  const indexed = classifyWorkspaceDoingTodos(base({
+    items,
+    delegations,
+    probe: () => { probeCalls += 1; return { known: true, busy: false, reason: 'idle' }; },
+  }));
+  assert.equal(probeCalls, 0);
+  assert.equal(indexed.length, 1);
+  assert.equal(indexed[0].todoId, 'parent-1');
+  assert.equal(indexed[0].state, 'dependency');
+  assert.equal(indexed[0].reason, 'aggregates_children');
+  // Frozen array memoization reuses the index for the same frozen reference, while a new array sees updates.
+  assert.strictEqual(buildDelegationIndex(delegations), buildDelegationIndex(delegations));
+  const nextFrozen = Object.freeze([
+    Object.freeze({ id: 'd-next', leafId: 'parent-1', controllerChatId: 'chat-parent', status: 'completed' }),
+  ]);
+  assert.notStrictEqual(buildDelegationIndex(delegations), buildDelegationIndex(nextFrozen));
 }

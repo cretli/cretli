@@ -20,7 +20,7 @@ Workspace Docs (root setup, external-root consent, state store and REST API) are
 | `public/` | Static assets served by Express, including `login.html` |
 | `data/` | Runtime data (gitignored): `auth.json`, `config.json`, `mcp.json`, `mcp-secrets.json`, `mcp-tx.json`, `chats.json`, `todos/`, `uploads/`, `dsh-home/`, `qwen-home/`, `claude-home/`, `codex-home/`, TLS certs |
 | `scripts/` | SSL cert generation, WSL port-forward, manual test/capture helpers |
-| `docs/` | Architecture, setup, and the [modernization backlog](MODERNIZATION_PLAN.md); which Settings are global, workspace or folder scoped: [settings-scope.md](settings-scope.md) |
+| `docs/` | Architecture, setup, and the [modernization backlog](MODERNIZATION_PLAN.md); which Settings are global, project (workspace) or folder scoped: [settings-scope.md](settings-scope.md); Project vs workspace wording (UI and MCP say *Project*, internal identifiers stay `workspace*`): [terminology-project.md](terminology-project.md) |
 | `tests/` | Unit/integration tests + Playwright E2E (`tests/e2e/`) |
 
 ## Key `lib/` modules
@@ -502,6 +502,7 @@ Model windows come from a static prefix table in `lib/sdk/sdk-context-advisory.t
 | GET | `/api/chats/agent-states` | Compact busy/waiting/attention map (`?ids=` optional; omit for all allowed chats; idle omitted) |
 | GET | `/api/chats` / POST `/api/chats` | Chat list / create |
 | GET | `/api/chats/page` | Additive bounded keyset page of the chat list (`limit` default 50, clamped to 1..500, `cursor`, `archived=include\|exclude\|only\|tree`, `workspaceFolder`, `workspaceFile`, `view=list` for the lightweight DTO, widget-only `pinnedTo`: separate `linkedChat` field searched within the widget controller scope incl. archived rows, independent of paging, omitted with `view=list`). Scope (widget installation + controller scope, workspace) is applied before the limit. Cursors use `last_activity_at DESC, id DESC`, remain valid across revisions, and malformed cursors return **400**. Rows carry `onWorktree` like `GET /api/chats`; `harnessState` is resolved for persisted local transports (full rows only). Default `archived=tree` matches the live-only `GET /api/chats` (live rows plus archived ancestors of live rows, so the sidebar never shows orphaned children); `archived=exclude` is strict and drops those ancestors. `archivedCounts` is computed over the same scope (workspace/widget), whereas non-widget `GET /api/chats` counts globally. An invalid `archived` value is **400** `INVALID_ARGUMENT`. Details: [architecture-chat-catalog-contract.md](architecture-chat-catalog-contract.md). Response includes `sync` (`<epoch>.<seq>`). Contract: [architecture-list-sync-contract.md](architecture-list-sync-contract.md) |
+| GET | `/api/chats/search` | Ranked full-text chat search on the chat search index (same contract and scope rules as MCP `chat_find`; widget access limited to its own chats; `400 VALIDATION_ERROR`, `403 OUT_OF_SCOPE`, `503 index_unavailable`). `GET /api/chats/content-search` (voice) answers from the same index when it is ready and falls back to the bounded scan. See [chat-search.md](chat-search.md) |
 | GET | `/api/chats/sync` | Delta since `since=<epoch>.<seq>`: `mode` `delta` (upserted DTOs + removed ids, <= 100 rows and <= 128 KiB), `noop`, or explicit `resync` (`no-since`, `epoch`, `gap`, `ahead`, `too-large`) after which the client walks `/api/chats/page?view=list`. Same scope policy as `/api/chats/page`; read-only |
 | PATCH | `/api/chats/:id` | Update chat fields (`archived`, `title`, `model`, ...; CSRF header required) |
 | DELETE | `/api/chats/:id` | Delete chat + history (runs disposable-room cleanup first) |
@@ -573,6 +574,10 @@ prefix or unique title substring).
   [Browser run ownership](browser-runtime.md#browser-run-ownership). Tools are scoped to the calling chat
   workspace, not the UI global folder. `chat_list` / `chat_show` / `chat_history` / `chat_event`
   default to that workspace; pass `scope=all` to reach another workspace by id.
+  `chat_find` finds chats (live and archived) by what was said in them on the full-text
+  chat search index, ranked, with `cretli-ref` pointers, synonym `groups`, the same scope
+  rules (`OUT_OF_SCOPE` without `scope=all`), an 8 KB answer cap and `index_unavailable`
+  when the index is down; contract in [chat-search.md](chat-search.md).
   `chat_history` pages events by seq (optional tool payloads). `chat_event` reads a UTF-16
   slice of one event field. A UI copy-ref line `cretli-ref chat=<uuid> seq=<n>` is that
   event with `field="text"` (full UUID, exact seq, no neighbor). Standalone stdio requires
@@ -844,6 +849,29 @@ so the app stays usable during the conversation; `voiceSessionState.js` publishe
 session status to the header button, which then pulses green and reopens the same panel, so
 a hidden session is never invisible.
 
+## Chat widgets
+
+A chat widget is an interactive card inside a chat. Instances (`{ id, chatId, type, props, state, createdBy }`) live in the server-side widget store (`lib/chat-widgets/store.js`, `data/chat-widgets.json`) and carry only small references; the type registry is `lib/chat-widgets/registry.js`. Full contract, props and history behaviour: [chat-widgets.md](chat-widgets.md).
+
+Kinds:
+
+- **Native Cretli widgets** (`todo`, `decision`, `usage`, `settings`, `archive`, and the server-only `consent` and `secret_request`). An agent calls the builtin MCP tool `widget_show`, which creates the instance on the server and returns a `cretli-widget id=<id>` marker; the chat renders the marker as a card. A `cretli-ref todo=<id>` line renders a todo card without any tool call. Because creation happens in the server-side MCP handler, it works for every harness that can reach the Cretli MCP bridge. Actions are human clicks on the same REST routes the panels use; no agent tool approves a plan.
+- **App widgets** (`app`): a registry app as a status card, or its declared `embed` view framed from the Cretli widget proxy (`lib/chat-widgets/app-proxy.js`). See [apps-and-ports.md](apps-and-ports.md).
+- **Custom packages** (`custom:<id>`): `.cretli/widgets/<id>/` of a workspace or the user's data directory, rendered only after the human approves that exact version, from its approved snapshot.
+- **MCP Apps** (`mcp-app`): `ui://` Views shipped by external MCP servers. Server-only: `widget_show` refuses the type. See [mcp-apps.md](mcp-apps.md).
+
+Sandbox and consent model (shared by every iframe widget type, `lib/chat-widgets/security/`): the View runs in a double iframe without `allow-same-origin`, so it has an opaque origin with no access to Cretli cookies, storage or DOM; the proxy page carries the CSP built from the declared domains, with Cretli's own origin and loopback addresses stripped. Before framing, the server's trust gate checks the per-server UI allowlist (empty by default), the HTML size cap (2 MiB), consent for declared CSP and permissions bound to the content hash (a changed hash asks again; custom packages always ask), and a per-chat limit on active widgets; it then issues a per-widget session token. Tools reachable from widgets (`tools/call`) pass one shared gate: MCP App tools must be visible to the app on their own server, builtin tools for app embeds and custom widgets must be on a deny-by-default allowlist pinned to the widget's workspace, with schema validation, Plan/Ask mode checks, a result size cap and host-path sanitizing of results. Audit entries redact confidential arguments.
+
+Harness coverage:
+
+| Harness group | Cretli widgets | `ui://` Views |
+| --- | --- | --- |
+| Managed (`openrouter`, `mistral`, `zai`, `mimo`) | yes, through the server-side MCP tool | yes: `runLlmToolLoop` creates the `mcp-app` instance from `callTool` |
+| Core bridge harnesses (`claude`, `codex`, `sdk`) | yes | yes: the MCP bridge route records the resolved View, the harness normalizer claims it for the matching completed tool event |
+| Plugin harnesses (`opencode`, `codebuddy`, `deepseek`, `qwen`, `antigravity`) | expected to work when enabled | not supported (see the table in [mcp-apps.md](mcp-apps.md)) |
+
+Per-harness results of the end-to-end matrix (`tests/e2e/chat-widgets-matrix.spec.js`) are recorded in the "Cross-harness verification matrix" section of [chat-widgets.md](chat-widgets.md). The spec generates its cells from the harness registry and separates credential-free managed pipeline and replay tests from the maintainer's model-driven `npm run test:e2e:harness` run (core and plugin bridge harnesses). Outstanding cells must not be reported as supported and verified.
+
 ## Frontend
 
 - Entry: `app_front/App.js` → `index.bundle.js`. xterm.js for terminal/tasks; Lit
@@ -1057,7 +1085,8 @@ in the Todo panel is read-only. Contract, limits and the one-off rollout script
 
 ## Workspace Watcher
 
-One deterministic guard per workspace (normalized folder key) that keeps an eye
+User-facing name: **Project Watcher** ([terminology-project.md](terminology-project.md)).
+One deterministic guard per project (workspace; normalized folder key) that keeps an eye
 on todos, chats and delegations and, when autopilot is enabled, starts the next
 agent. It is the hybrid from the design note: a cheap server-side watcher (no
 LLM) plus a short-lived LLM orchestrator started only when a cycle is needed.

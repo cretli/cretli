@@ -90,6 +90,7 @@ export function openWorkspaceAppearanceDialog({ name, color: initialColor, icon:
     document.createElement('cr-dialog')
   );
   dialog.heading = t('workspace.appearanceDialogTitle');
+  dialog.style.setProperty('--cr-dialog-max-width', '25rem');
 
   const content = document.createElement('div');
   content.className = 'settings-workspace-appearance-modal';
@@ -154,7 +155,7 @@ export function openWorkspaceAppearanceDialog({ name, color: initialColor, icon:
     document.createElement('cr-bar-input')
   );
   iconInput.setAttribute('aria-label', t('workspace.iconLabel'));
-  iconInput.setAttribute('maxlength', '8');
+  iconInput.setAttribute('maxlength', '16');
   iconInput.placeholder = t('workspace.iconPlaceholder');
   // The text field and emoji picker only hold emoji; an image token is shown in the preview instead.
   const emojiValue = () => (workspaceIconImageUrl(currentIcon) ? '' : currentIcon);

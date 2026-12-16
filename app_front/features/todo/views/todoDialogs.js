@@ -200,3 +200,49 @@ export function askDeferDetails(offerMoveToLater = false) {
     dialog.show();
   });
 }
+
+/**
+ * Asks which project (registered workspace) a todo should move to.
+ *
+ * @param {{ value: string, label: string }[]} options Candidate projects, the current one already excluded.
+ * @returns {Promise<string | null>} The chosen workspace ref, or `null` when cancelled.
+ */
+export function askTargetProject(options) {
+  return new Promise((resolve) => {
+    const dialog = /** @type {any} */ (document.createElement('cr-dialog'));
+    dialog.heading = t('todo.moveProjectDialogTitle');
+    dialog.style.setProperty('--cr-dialog-max-width', '28rem');
+    const content = document.createElement('div');
+    content.className = 'cr-form';
+    const hint = document.createElement('p');
+    hint.className = 'cr-hint';
+    hint.textContent = t('todo.moveProjectDialogHint');
+    const select = /** @type {any} */ (document.createElement('cr-bar-select'));
+    select.options = options;
+    select.value = options[0]?.value || '';
+    select.setAttribute('aria-label', t('todo.moveProjectTargetLabel'));
+    content.append(hint, select);
+    dialog.appendChild(content);
+    const actions = document.createElement('div');
+    actions.setAttribute('slot', 'actions');
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      dialog.remove();
+      resolve(value);
+    };
+    const cancel = document.createElement('cr-bar-button');
+    cancel.textContent = t('todo.deferCancel');
+    cancel.addEventListener('click', () => finish(null));
+    const confirm = document.createElement('cr-bar-button');
+    confirm.setAttribute('variant', 'primary');
+    confirm.textContent = t('todo.moveProjectConfirm');
+    confirm.addEventListener('click', () => finish(String(select.value || '') || null));
+    actions.append(cancel, confirm);
+    dialog.appendChild(actions);
+    dialog.addEventListener('cr-dialog-close', () => finish(null), { once: true });
+    document.body.appendChild(dialog);
+    dialog.show();
+  });
+}

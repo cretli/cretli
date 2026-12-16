@@ -43,6 +43,16 @@ assert.equal(effortRow.label, 'Opus 5.5 · sdkBlock.effortLevel.high');
 assert.equal(effortRow.variantOf, 'claude\u0000claude-opus-5-5');
 assert.equal(effortRow.variantLabel, 'sdkBlock.effortShort.high');
 assert.equal(effortRow.variantRank, 2);
+// Antigravity effort variants collapse the same way across low/medium/high/xhigh.
+const agRows = buildNewChatModelOptions([{ id: 'antigravity', label: 'Antigravity', ready: true, models: [
+  { value: 'gemini-4-neon::effort=low', label: 'Gemini 4 Neon — LOW' },
+  { value: 'gemini-4-neon::effort=medium', label: 'Gemini 4 Neon — MEDIUM', isDefault: true },
+  { value: 'gemini-4-neon::effort=high', label: 'Gemini 4 Neon — HIGH' },
+  { value: 'gemini-4-neon::effort=xhigh', label: 'Gemini 4 Neon — XHIGH' },
+] }], [], translate);
+assert.ok(agRows.every((row) => row.variantOf === 'antigravity\u0000gemini-4-neon'));
+assert.ok(agRows.every((row) => row.name === 'Gemini 4 Neon'));
+assert.deepEqual(agRows.map((row) => row.variantRank).sort((a, b) => a - b), [0, 1, 2, 3]);
 const [plainRow] = buildNewChatModelOptions([{ id: 'codex', label: 'Codex', ready: true,
   models: [{ value: 'model-y', label: 'Model Y' }] }], [], translate);
 assert.equal(plainRow.variantOf, undefined, 'a model without effort is never collapsed');

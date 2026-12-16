@@ -1,3 +1,4 @@
+import { resolveCodexProfileContext, codexProfileRefOf, assertCodexSessionProfile, assertCodexProfileLive, acquireCodexProfileLock } from './codex-profile.ts';
 /**
  * Codex adapter for the common native-subagent model (`lib/native-subagents`).
  *
@@ -191,6 +192,8 @@ export interface CodexHistoryClient {
 
 export interface CodexHistoryParent {
   id: string;
+  credentialProfileId?: string;
+  credentialProfileGeneration?: number;
   codexThreadId?: string;
   workspaceFolder?: string;
   existing?: Rec[];
@@ -198,8 +201,14 @@ export interface CodexHistoryParent {
 
 /** Starts a short-lived app-server in the server-owned CODEX_HOME. No login, no thread/start. */
 export async function openCodexHistoryClient(parent: CodexHistoryParent): Promise<CodexHistoryClient> {
-  const options = buildCodexClientOptions({ cwd: parent.workspaceFolder || process.cwd() });
-  const client = new CodexAppServer({ cli: options.codexPathOverride, env: options.env as NodeJS.ProcessEnv, apiKey: options.apiKey, requestTimeoutMs: 15000 });
+  const profile = resolveCodexProfileContext(codexProfileRefOf(parent));
+  assertCodexSessionProfile(parent, profile);
+  const release = await acquireCodexProfileLock(profile);
+  let options;
+  try { assertCodexProfileLive(profile); options = buildCodexClientOptions({ credentialProfile: codexProfileRefOf(parent), cwd: parent.workspaceFolder || process.cwd() }); } catch (error) { release(); throw error; }
+  let client: CodexAppServer;
+  try { client = new CodexAppServer({ profile, cli: options.codexPathOverride, env: options.env as NodeJS.ProcessEnv, apiKey: options.apiKey, requestTimeoutMs: 15000 }); } catch (error) { release(); throw error; }
+  void client.closed.then(release);
   try { await client.handshake(); if (options.apiKey) await client.request('account/login/start', { type: 'apiKey', apiKey: options.apiKey }); } catch (error) { client.close(); throw error; }
   return client;
 }

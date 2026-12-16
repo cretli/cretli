@@ -47,7 +47,7 @@ export default defineConfig({
   },
   outputDir: 'test-results/playwright',
   webServer: {
-    command: `mkdir -p "${e2eDataDir}" && HOME="${e2eHomeDir}" CURSOR_RIPGREP_PATH=./node_modules/.bin/rg USE_HTTPS=0 PORT=${resolvedPort} CRETLI_DATA_DIR="${e2eDataDir}" CURSOR_REMOTE_DATA_DIR="${e2eDataDir}" CURSOR_REMOTE_TEST_DATA_DIR="${e2eAuthDir}" bash ./scripts/start-server-node22.sh`,
+    command: `mkdir -p "${e2eDataDir}" && HOME="${e2eHomeDir}" CURSOR_RIPGREP_PATH=./node_modules/.bin/rg USE_HTTPS=0 CRETLI_TEST_SECRET_REQUEST_HOOK=1 PORT=${resolvedPort} CRETLI_DATA_DIR="${e2eDataDir}" CURSOR_REMOTE_DATA_DIR="${e2eDataDir}" CURSOR_REMOTE_TEST_DATA_DIR="${e2eAuthDir}" bash ./scripts/start-server-node22.sh`,
     url: `${baseUrl}/api/health`,
     timeout: 180_000,
     reuseExistingServer: !process.env.CI,

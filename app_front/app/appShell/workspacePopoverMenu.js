@@ -16,6 +16,7 @@ import {
   writeSidebarOnlyActiveWorkspaceFlag,
 } from '../../features/sidebar/sidebarOnlyActiveFilter.js';
 import {
+  buildFolderOwnerIndex,
   chatBelongsToWorkspaceGroup,
   listCloneFoldersForWorkspaceFile,
 } from '../../features/sidebar/workspaceChatMatch.js';
@@ -188,6 +189,7 @@ export function attachSidebarWorkspaceMenu(options) {
       (chat) => chat && chat.archived !== true && !chat.archivedAt,
     );
     const cloneFoldersCache = new Map();
+    const folderOwners = buildFolderOwnerIndex(workspaces, (key) => resolveFolderForWorkspaceSelection(key));
     const countChatsForWorkspace = (workspace) => {
       const workspaceFile = normalizePath(workspace.workspaceFile);
       if (!workspaceFile) return 0;
@@ -206,6 +208,7 @@ export function attachSidebarWorkspaceMenu(options) {
           groupFolder,
           isClone: workspace.isClone === true,
           cloneFolders,
+          folderOwners,
         })) count += 1;
       }
       return count;

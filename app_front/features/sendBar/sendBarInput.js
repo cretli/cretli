@@ -272,6 +272,42 @@ export function createSendBarInput(options) {
     getInputElement()?.focus();
   }
 
+  /**
+   * Programmatically fill the composer input. When the text contains newlines
+   * and the field is still a single-line <input>, promote it to a <textarea>
+   * so line breaks are preserved.
+   *
+   * @param {string} value
+   * @param {{ focus?: boolean }} [opts]
+   * @returns {boolean}
+   */
+  function setValue(value, opts = {}) {
+    let el = getInputElement();
+    if (!el || el.disabled || el.readOnly) return false;
+    const nextValue = value == null ? '' : String(value);
+    if (nextValue.includes('\n') && el.tagName !== 'TEXTAREA') {
+      const lineCount = nextValue.split('\n').length;
+      const textarea = createTextareaInput(el.placeholder ?? currentBasePlaceholder, nextValue);
+      textarea.classList.remove('send-keys-input-fullwidth');
+      textarea.rows = Math.min(6, Math.max(2, lineCount));
+      el.replaceWith(textarea);
+      if (inputElementOverride === el) inputElementOverride = textarea;
+      attachInputKeydown(textarea);
+      el = textarea;
+    } else {
+      el.value = nextValue;
+    }
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    if (opts.focus !== false) {
+      el.focus();
+      if (typeof el.setSelectionRange === 'function') {
+        const end = el.value.length;
+        el.setSelectionRange(end, end);
+      }
+    }
+    return true;
+  }
+
   function setPlaceholder(placeholder) {
     currentBasePlaceholder = placeholder ?? '';
     updateInputPlaceholder();
@@ -292,6 +328,7 @@ export function createSendBarInput(options) {
   return {
     getInputElement,
     focusInput,
+    setValue,
     bindSendShortcut,
     setPlaceholder,
     getBasePlaceholder,

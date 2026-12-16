@@ -24,6 +24,7 @@ import { createNewChatHarnessPersist } from '../newChatHarnessPersist.js';
 import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 import { newChatModalState } from '../state/newChatModalState.js';
 import { chatHost } from './chatHost.js';
+import { syncNewChatAccountRow, readHarnessAccountSelector, loadAccountListing } from '../../accounts/newChatAccount.js';
 
 /**
  * Open the “New chat” modal. Workspace comes from the header/sidebar context,
@@ -401,6 +402,20 @@ export async function refreshNewChatUsageLimits() {
     if (sequence !== newChatModalState.newChatUsageCheckSequence) return;
     if (!result?.ok || !Array.isArray(result.lockouts)) throw new Error('Limit check failed');
     newChatUsageLockouts = result.lockouts;
+    // Warm picker rows use the same selected/default account as status and models,
+    // even before their harness is selected. Host quota must never block that choice.
+    await loadAccountListing();
+    if (sequence !== newChatModalState.newChatUsageCheckSequence) return;
+    for (const harness of ['claude', 'codex']) {
+      const account = readHarnessAccountSelector(harness);
+      if (!account) continue;
+      newChatUsageLockouts = newChatUsageLockouts.filter((row) => row.harness !== harness);
+      try {
+        const scoped = await api.getUsagePlanLimits({ lockoutsOnly: true, profile: account });
+        if (sequence !== newChatModalState.newChatUsageCheckSequence) return;
+        if (scoped?.ok && Array.isArray(scoped.lockouts)) newChatUsageLockouts = [...newChatUsageLockouts, ...scoped.lockouts.filter((row) => row.harness === harness)];
+      } catch { /* Unknown account quota never falls back to the host. */ }
+    }
   } catch {
     if (sequence !== newChatModalState.newChatUsageCheckSequence) return;
     newChatUsageCheckFailed = true;
@@ -519,7 +534,9 @@ function applyLocalChatHarnessOptions(catalog) {
  */
 export async function refreshLocalChatHarnessOptions() {
   try {
-    const catalog = await api.getHarnessCatalog();
+    const harness = getSelectedNewChatHarness();
+    const profile = readHarnessAccountSelector(harness);
+    const catalog = await api.getHarnessCatalog(profile ? { harness, profile } : {});
     applyLocalChatHarnessOptions(catalog);
   } catch {
     // Keep the previous allowlist.
@@ -595,6 +612,7 @@ export function syncNewChatHarnessUi(harness = getSelectedNewChatHarness()) {
   const resolvedHarness = normalizeNewChatHarness(harness);
   const readiness = getNewChatHarnessReadiness(resolvedHarness);
   renderNewChatHarnessUi(resolvedHarness, readiness);
+  syncNewChatAccountRow(resolvedHarness);
   return readiness;
 }
 

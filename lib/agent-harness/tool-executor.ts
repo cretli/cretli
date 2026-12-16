@@ -96,6 +96,12 @@ export interface ToolExecutionResult {
   ok: boolean;
   output: string;
   error?: string;
+  /** Original MCP CallToolResult fields needed by MCP Apps Views. */
+  content?: unknown[];
+  structuredContent?: unknown;
+  isError?: boolean;
+  /** MCP Apps View of an external MCP call (`lib/mcp/mcp-app-resources.js`); absent otherwise. */
+  ui?: Record<string, unknown>;
 }
 
 function parseToolArgs(value: unknown): Record<string, unknown> {
@@ -200,10 +206,16 @@ export async function executeTool(
       mcpToolName,
       parsedArgs,
     );
+    const ui = (result as { ui?: unknown }).ui;
+    const raw = (result as { raw?: Record<string, unknown> }).raw;
     return {
       ok: result.ok !== false,
       output: String(result.output || ''),
       error: result.error,
+      ...(Array.isArray(raw?.content) ? { content: raw.content } : {}),
+      ...(raw && Object.prototype.hasOwnProperty.call(raw, 'structuredContent') ? { structuredContent: raw.structuredContent } : {}),
+      ...(typeof raw?.isError === 'boolean' ? { isError: raw.isError } : {}),
+      ...(ui && typeof ui === 'object' ? { ui: ui as Record<string, unknown> } : {}),
     };
   }
   if (operatorRun) {

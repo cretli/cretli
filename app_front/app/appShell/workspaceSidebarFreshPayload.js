@@ -16,7 +16,11 @@ export function snapshotDraftEntry(entry) {
  * @returns {string[]}
  */
 export function listDirtyDraftKeys(draft, baseline) {
-  return Object.keys(draft).filter((key) => snapshotDraftEntry(draft[key]) !== baseline[key]);
+  // Baseline keys count too: deleting a card (e.g. a workspace clone) drops its key
+  // from the draft, and that deletion must reach the server instead of being
+  // restored from fresh state.
+  const keys = new Set([...Object.keys(draft), ...Object.keys(baseline)]);
+  return [...keys].filter((key) => snapshotDraftEntry(draft[key]) !== baseline[key]);
 }
 
 /**

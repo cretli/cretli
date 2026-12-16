@@ -247,8 +247,12 @@ export function installRelatedChatCards(rv) {
     if (!(content instanceof HTMLElement)) return;
     const title = data.title || chatId.slice(0, 8);
     const label = data.role === 'parent'
-      ? t('chat.relatedChatParent', { title })
-      : t('chat.relatedChatChild', { title });
+      ? data.reason === 'source-ref'
+        ? t('chat.relatedChatSource', { title })
+        : t('chat.relatedChatParent', { title })
+      : data.reason === 'source-ref'
+        ? t('chat.relatedChatFromHere', { title })
+        : t('chat.relatedChatChild', { title });
     content.replaceChildren();
     const textEl = document.createElement('strong');
     textEl.textContent = label;

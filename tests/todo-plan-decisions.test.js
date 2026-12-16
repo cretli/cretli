@@ -18,6 +18,10 @@ import { upsertWorkspaceWatcher } from '../lib/persist/workspace-watchers-persis
 import { snapshotWorkspaceWatcher, decideWorkspaceWatcherAction } from '../lib/workspace-watcher.js';
 import { setPassword, createSession, getCsrfTokenForSessionToken, AUTH_CSRF_HEADER } from '../lib/auth.js';
 import { FEEDBACK_ROOT_MARKER } from '../lib/feedback-marker.js';
+import { createWatcherHumanDecision } from '../lib/decisions/decision-request.js';
+import { listPendingDecisionsByTodo } from '../lib/decisions/decision-continuation.js';
+import { computeDecisionFreshness, loadDecisionFreshness } from '../lib/decisions/decision-explain.js';
+import { sweepStaleDecisions } from '../lib/decisions/decision-stale-archive-worker.js';
 
 setBuiltinMcpRuntimeDeps({ dataDir });
 setPassword('test-plan-approval');
@@ -178,4 +182,160 @@ test('approval succeeds and remains saved when the decision store throws', async
   assert.ok(saved.plan.approvedAt);
   assert.equal(result.items.find((row) => row.id === item.id).plan.approvedAt, saved.plan.approvedAt);
   assert.equal(saved.plan.markdown, '# Plan');
+});
+
+// --- plan_approved for needs_human cards raised while the plan was unapproved (todo 8fed455d) ---
+
+const watcherOptions = [
+  { id: 'approve_plan', label: 'Approve', effect: 'Approve the plan', continuation: 'resume' },
+  { id: 'park', label: 'Park', effect: 'Defer the task', continuation: 'defer' },
+];
+async function watcherCard(workspaceFolder, todoIds, blockerKey, extra = {}) {
+  const { decision } = await createWatcherHumanDecision(dataDir, workspaceFolder, {
+    chatId: `cycle-chat-${randomUUID()}`, cycleId: `cycle-${randomUUID()}`, reportId: randomUUID(), todoIds,
+    message: 'blocked', options: watcherOptions, recommended: 'approve_plan', why: 'The draft is ready',
+    blockerKey, question: 'Approve the draft plan?', ...extra,
+  });
+  return decision;
+}
+
+for (const path of ['UI PATCH', 'operator MCP']) test(`(a) ${path}: approval stales a needs_human card raised before it`, async () => {
+  const { workspaceFolder, todo } = await fixture();
+  const question = await watcherCard(workspaceFolder, [todo.id], `plan_draft:${todo.id}`);
+  assert.equal(question.relations.planUnapprovedAtCreation, true);
+  assert.equal((await listPendingDecisionsByTodo(dataDir, workspaceFolder))[todo.id].id, question.id);
+  assert.equal((await loadDecisionFreshness(dataDir, question)).freshness.stale, false);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  if (path === 'UI PATCH') {
+    await routes(registerTodosRoutes, workspaceFolder)('patch', '/api/todos/:id', {
+      params: { id: todo.id }, body: { expectedUpdatedAt: todo.updatedAt, plan: { approvedAt: future() } },
+    });
+  } else {
+    const result = await callExternalOperatorTool({ mode: 'operator', id: 'test', name: 'Test', workspaceFolder }, 'operator_plan_approve', { todo_id: todo.id, expected_updated_at: todo.updatedAt });
+    assert.equal(result.isError, false, JSON.stringify(result));
+  }
+  const stored = await getDecision(dataDir, question.id);
+  assert.equal(stored.status, 'stale');
+  assert.equal(stored.staleReason, 'plan_approved');
+  assert.deepEqual(stored.archivedBy, { kind: 'plan-approval' });
+  assert.equal((await listPendingDecisionsByTodo(dataDir, workspaceFolder))[todo.id], undefined);
+});
+
+test('afterTodoPlanWrite nudges the Watcher only when it archived a card', async () => {
+  for (const withCard of [false, true]) {
+    const { workspaceFolder, todo } = await fixture();
+    if (withCard) await watcherCard(workspaceFolder, [todo.id], `plan_draft:${todo.id}`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await updateTodo(dataDir, workspaceFolder, todo.id, { plan: { approvedAt: new Date().toISOString() } });
+    // The todo adapter may raise its own plan_approval card for the wait; close it so "no card" holds.
+    if (!withCard) {
+      for (const row of await listDecisions(dataDir, workspaceFolder)) await changeDecision(dataDir, row.id, row.revision, 'decided');
+    }
+    const nudges = [];
+    await afterTodoPlanWrite({ dataDir, workspaceFolder, todoId: todo.id, markdownChanged: false }, { schedule: (input) => nudges.push(input) });
+    assert.deepEqual(nudges, withCard ? [{ workspaceFolder, dataDir }] : [], `withCard=${withCard}`);
+  }
+});
+
+test('(b)(c) a card raised after approval and a card of another todo stay pending', async () => {
+  const { workspaceFolder, todo } = await fixture();
+  const other = (await addTodo(dataDir, workspaceFolder, { title: 'Other', status: 'ready' })).item;
+  await updateTodo(dataDir, workspaceFolder, other.id, { plan: { markdown: '# Other plan' } });
+  const otherCard = await watcherCard(workspaceFolder, [other.id], `plan_draft:${other.id}`);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await updateTodo(dataDir, workspaceFolder, todo.id, { plan: { approvedAt: new Date().toISOString() } });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const after = await watcherCard(workspaceFolder, [todo.id], `fix_base:${todo.id}`);
+  assert.equal(after.relations.planUnapprovedAtCreation, false);
+  // A later approval write (e.g. a re-save) must not close a question raised after the first approval.
+  await updateTodo(dataDir, workspaceFolder, todo.id, { plan: { approvedAt: future() } });
+  await afterTodoPlanWrite({ dataDir, workspaceFolder, todoId: todo.id, markdownChanged: false });
+  const swept = await sweepStaleDecisions({ dataDir, listWorkspaces: async () => [workspaceFolder] });
+  assert.equal(swept.archived, 0);
+  assert.equal((await getDecision(dataDir, after.id)).status, 'pending');
+  assert.equal((await getDecision(dataDir, otherCard.id)).status, 'pending');
+  const byTodo = await listPendingDecisionsByTodo(dataDir, workspaceFolder);
+  assert.equal(byTodo[todo.id].id, after.id);
+  assert.equal(byTodo[other.id].id, otherCard.id);
+});
+
+test('periodic worker archives a pre-approval card with plan_approved when approval bypassed the helper', async () => {
+  const { workspaceFolder, todo } = await fixture();
+  const question = await watcherCard(workspaceFolder, [todo.id], `plan_draft:${todo.id}`);
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await updateTodo(dataDir, workspaceFolder, todo.id, { plan: { approvedAt: new Date().toISOString() } });
+  const { freshness } = await loadDecisionFreshness(dataDir, question);
+  assert.equal(freshness.reason, 'plan_approved');
+  assert.deepEqual(freshness.reasons[0], { code: 'plan_approved', todoId: todo.id });
+  const first = await sweepStaleDecisions({ dataDir, listWorkspaces: async () => [workspaceFolder] });
+  // A `plan_approval` card the Watcher adapter may have raised for the same wait is archived too.
+  assert.ok(first.archived >= 1);
+  for (const row of await listDecisions(dataDir, workspaceFolder, { includeStale: true })) assert.equal(row.staleReason, 'plan_approved');
+  const stored = await getDecision(dataDir, question.id);
+  assert.equal(stored.status, 'stale');
+  assert.equal(stored.staleReason, 'plan_approved');
+  assert.deepEqual(stored.archivedBy, { kind: 'periodic-worker' });
+  const second = await sweepStaleDecisions({ dataDir, listWorkspaces: async () => [workspaceFolder] });
+  assert.equal(second.archived, 0);
+  assert.equal((await listPendingDecisionsByTodo(dataDir, workspaceFolder))[todo.id], undefined);
+});
+
+test('legacy cards: only a plan-only cycle origin makes a keyless card plan-bound', async () => {
+  const { workspaceFolder, todo } = await fixture();
+  const planCycle = `cycle-${randomUUID()}`;
+  upsertWorkspaceWatcher(workspaceFolder, { cycleChats: [{ id: 'plan-chat', cycleId: planCycle, mode: 'plan' }] }, { dataDir });
+  const legacy = (extra) => createDecision(dataDir, { workspaceFolder, kind: 'needs_human', title: 'Legacy',
+    subject: { chatId: randomUUID(), todoIds: [todo.id], updatedAt: '1' }, options, dedupeKey: randomUUID(), ...extra });
+  const fromPlanCycle = await legacy({ origin: { kind: 'watcher_report', cycleId: planCycle }, relations: { todoIds: [todo.id], cycleId: planCycle } });
+  const fromOtherCycle = await legacy({ origin: { kind: 'watcher_report', cycleId: 'cycle-impl' }, relations: { todoIds: [todo.id], cycleId: 'cycle-impl' } });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  await updateTodo(dataDir, workspaceFolder, todo.id, { plan: { approvedAt: future() } });
+  await afterTodoPlanWrite({ dataDir, workspaceFolder, todoId: todo.id, markdownChanged: false });
+  assert.equal((await getDecision(dataDir, fromPlanCycle.id)).staleReason, 'plan_approved');
+  assert.equal((await getDecision(dataDir, fromOtherCycle.id)).status, 'pending');
+});
+
+test('computeDecisionFreshness: plan_approved needs plan-bound cards, approval after creation and every gate open', () => {
+  const createdAt = '2026-12-01T10:00:00.000Z';
+  const card = { kind: 'needs_human', status: 'pending', createdAt, relations: { todoIds: ['a', 'b'], planUnapprovedAtCreation: true } };
+  const todos = { a: { status: 'ready' }, b: { status: 'ready' } };
+  const later = '2026-12-01T11:00:00.000Z';
+  const gates = (a, b) => new Map([['a', { gated: true, approvedAt: a }], ['b', { gated: true, approvedAt: b }]]);
+  assert.deepEqual(computeDecisionFreshness(card, { todos, planGates: gates(later, later) }).reasons.map((r) => r.code), ['plan_approved', 'plan_approved']);
+  assert.equal(computeDecisionFreshness(card, { todos, planGates: gates(later, '') }).stale, false, 'one gate still closed');
+  assert.equal(computeDecisionFreshness(card, { todos, planGates: gates(later, createdAt) }).stale, false, 'approved at creation');
+  assert.equal(computeDecisionFreshness(card, { todos }).stale, false, 'no gate state passed');
+  const after = { ...card, relations: { ...card.relations, planUnapprovedAtCreation: false } };
+  assert.equal(computeDecisionFreshness(after, { todos, planGates: gates(later, later) }).stale, false, 'raised after approval');
+  assert.equal(computeDecisionFreshness({ ...card, kind: 'question' }, { todos, planGates: gates(later, later) }).stale, false);
+  // Feedback leaves: the chain approval of an ancestor does not open a gated todo.
+  const feedback = new Map([['a', { gated: true, approvedAt: '', chainApprovedAt: later }], ['b', { gated: true, approvedAt: later }]]);
+  assert.equal(computeDecisionFreshness(card, { todos, planGates: feedback }).stale, false);
+  // Gate disabled: the chain approval written after the card still counts as the approval event.
+  const ungated = new Map([['a', { gated: false, approvedAt: '', chainApprovedAt: later }], ['b', { gated: false, approvedAt: '', chainApprovedAt: '' }]]);
+  assert.equal(computeDecisionFreshness(card, { todos, planGates: ungated }).reason, 'plan_approved');
+});
+
+test('(d) Watcher names the card when an approved leaf is held and the rest waits for plan approval', () => {
+  const approved = { id: 'leaf-approved', status: 'ready', title: 'approved', updatedAt: 'u1', plan: { markdown: '# A', approvedAt: '2026-12-01T00:00:00.000Z' } };
+  const waiting = { id: 'leaf-waiting', status: 'ready', title: 'waiting', updatedAt: 'u2', plan: { markdown: '# B' } };
+  const ref = { id: 'dec-1', title: 'Approve the draft plan?', recommended: 'approve_plan', createdByChatId: 'cycle-chat' };
+  // The draft of the waiting leaf was already requested, so it waits for a human instead of a new plan cycle.
+  const watcher = { mode: 'autopilot', enabled: true, policy: { requirePlanApproval: true, cooldownMs: 0 }, planRequests: { [waiting.id]: '2026-12-01T00:00:00.000Z' } };
+  const snapshot = (held) => ({
+    items: [approved, waiting], readyLeaves: [approved, waiting], readyTodoIds: [approved.id, waiting.id], readyTodoCount: 2,
+    pendingDecisionTodoIds: held ? [approved.id] : [], pendingDecisionsByTodo: held ? { [approved.id]: ref } : {},
+  });
+  const heldDecision = decideWorkspaceWatcherAction({ watcher, snapshot: snapshot(true), now: Date.now() });
+  assert.equal(heldDecision.kind, 'wait_plan_approval');
+  assert.equal(heldDecision.reason, 'awaiting_human_decision');
+  assert.equal(heldDecision.pendingDecisionId, ref.id);
+  assert.deepEqual(heldDecision.rejections.find((row) => row.id === approved.id), { id: approved.id, filter: 'awaiting_human_decision', pending_decision: ref });
+  assert.equal(heldDecision.rejections.find((row) => row.id === waiting.id).filter, 'awaiting_plan_approval');
+  // A genuinely closed gate with no card holding an approved leaf keeps the plan-approval reason.
+  const waitDecision = decideWorkspaceWatcherAction({
+    watcher, snapshot: { ...snapshot(false), items: [waiting], readyLeaves: [waiting], readyTodoIds: [waiting.id], readyTodoCount: 1 }, now: Date.now(),
+  });
+  assert.equal(waitDecision.reason, 'awaiting_plan_approval');
+  assert.equal(waitDecision.pendingDecisionId, undefined);
 });

@@ -6,7 +6,7 @@ const harness = buildSync({
   stdin: { resolveDir: process.cwd(), contents: "import { initDevicesPanel } from './app_front/features/devices/devicesPanel.js'; initDevicesPanel();" },
   bundle: true, write: false, format: 'iife', platform: 'browser', loader: { '.scss': 'empty' },
 }).outputFiles[0].text;
-const styles = ['app_front/css/cr-recipes.scss', 'app_front/features/devices/devices-panel.scss']
+const styles = ['app_front/css/tokens.scss', 'app_front/css/cr-recipes.scss', 'app_front/features/devices/desktop-panel.scss', 'app_front/features/devices/devices-panel.scss']
   .map((path) => compile(path).css).join('\n');
 
 test('actual devices shell scrolls from controls to the bottom of a portrait desktop', async ({ page }) => {
@@ -21,9 +21,15 @@ test('actual devices shell scrolls from controls to the bottom of a portrait des
       <div class="panel-toolbar">Test devices</div><div id="devices-root" class="cr-page-body"></div>
     </div></div><script src="/__devices-scroll.js"></script>` }));
   await page.route('**/__devices-scroll.js', (route) => route.fulfill({ contentType: 'text/javascript', body: harness }));
+  const jpeg = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 108;
+    canvas.height = 226;
+    return canvas.toDataURL('image/jpeg').split(',')[1];
+  });
   await page.route('**/api/desktop/**', (route) => {
     const action = route.request().url().split('/').at(-1);
-    if (action === 'frame') return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="2256"/>' });
+    if (action === 'frame') return route.fulfill({ contentType: 'image/jpeg', body: Buffer.from(jpeg, 'base64') });
     return route.fulfill({ json: action === 'status' ? { enabled: true, supported: true }
       : action === 'start' ? { id: 'scroll-test' } : action === 'displays' ? { displays: [] } : { ok: true } });
   });
@@ -31,8 +37,8 @@ test('actual devices shell scrolls from controls to the bottom of a portrait des
   await page.locator('[data-tab="desktop"]').click();
   const panel = page.locator('cr-desktop-panel');
   await panel.getByRole('button', { name: /Connect to desktop|Połącz z pulpitem/ }).click();
-  await panel.getByRole('button', { name: /Enable control|Włącz sterowanie/ }).click();
-  await expect(panel.locator('img')).toBeVisible();
+  await panel.locator('cr-bar-button').getByRole('button', { name: /Enable control|Włącz sterowanie/ }).click();
+  await expect(panel.locator('.desktop-canvas')).toBeVisible();
   const root = page.locator('#devices-root');
   const before = await root.evaluate((el) => el.scrollTop);
   const cdp = await page.context().newCDPSession(page);
@@ -43,5 +49,5 @@ test('actual devices shell scrolls from controls to the bottom of a portrait des
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   }
   await expect.poll(() => root.evaluate((el) => el.scrollTop)).toBeGreaterThan(before + 100);
-  await expect.poll(() => panel.locator('.viewport').evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(844);
+  await expect.poll(() => panel.locator('.desktop-viewport').evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(844);
 });

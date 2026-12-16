@@ -4,9 +4,10 @@
  */
 import {
   TODO_MAX_DEPTH,
-  readTodoExecutionState,
   isTodoBlockedByPlanGate,
   buildTodoIndex,
+  buildTodoChildrenIndex,
+  filterBlockedTodoBranches,
   collectTodoSubtreeIds,
   isTodoBranchBlocked,
   listReadyTodoLeaves,
@@ -15,7 +16,9 @@ import {
   todoSubtreeHeight,
   wouldCreateTodoParentCycle,
 } from '../../../lib/todo-tree.js';
+import { buildTodoTreeIndex, isTodoWaitingForPlan } from '../../../lib/todo-plan-gate.js';
 import { todoIntegrationSummaryMatchesFilter } from '../../../lib/todo-integration-state.js';
+import { passMemo } from './todoPassCache.js';
 
 /** Top and bottom bands of a row are reorder; the middle nests. */
 export const TODO_DROP_EDGE_RATIO = 0.28;
@@ -132,23 +135,22 @@ export function filterTodoItemsByRootStatus(items, statusFilter) {
   const list = Array.isArray(items) ? items : [];
   if (!statusFilter || statusFilter.size === 0) return list;
   const byId = buildTodoIndex(list);
-  const known = new Set(byId.keys());
-  /** @type {string[]} */
-  const rootIds = [];
-  list.forEach((item) => {
-    if (!item?.id) return;
-    const parentId = readTodoParentId(item);
-    const isRoot = !parentId || !known.has(parentId);
-    if (isRoot) rootIds.push(String(item.id));
-  });
-  /** @type {Set<string>} */
+  // Traverse all matching trees with one index, even when the sidebar
+  // contains thousands of unrelated roots from different workspaces.
+  const children = buildTodoChildrenIndex(list);
+  const pending = [];
+  for (const [id, root] of byId) {
+    const parentId = readTodoParentId(root);
+    if (parentId && byId.has(parentId)) continue;
+    if (statusFilter.has(normalizeTodoItemStatus(root.status))) pending.push(id);
+  }
   const visibleIds = new Set();
-  rootIds.forEach((rootId) => {
-    const root = byId.get(rootId);
-    if (!root) return;
-    if (!statusFilter.has(normalizeTodoItemStatus(root.status))) return;
-    collectTodoSubtreeIds(list, rootId).forEach((id) => visibleIds.add(id));
-  });
+  while (pending.length) {
+    const id = pending.pop();
+    if (visibleIds.has(id)) continue;
+    visibleIds.add(id);
+    for (const child of children.get(id) || []) pending.push(String(child.id));
+  }
   return list.filter((item) => item?.id && visibleIds.has(String(item.id)));
 }
 
@@ -609,7 +611,10 @@ export function filterTodoItemsBySearch(items, query) {
  *   snapshot: unknown[][],
  *   index: Map<string, object>,
  *   readyIds: Set<string>,
- *   blocked: Map<string, boolean>,
+ *   blocked?: Map<string, boolean>,
+ *   childrenIndex?: Map<string, any>,
+ *   blockedRows?: Set<object> | null,
+ *   planIndex?: any,
  * }>}
  */
 const rowContextCache = new WeakMap();
@@ -662,14 +667,23 @@ function isSnapshotCurrent(snapshot, list) {
  */
 function readTodoRowContext(items) {
   const list = Array.isArray(items) ? items : [];
+  // Inside a paint pass the list cannot change, so it is validated only once.
+  return passMemo(list, 'rowContext', () => readValidatedRowContext(list));
+}
+
+/** @param {object[]} list */
+function readValidatedRowContext(list) {
   let context = rowContextCache.get(list);
   if (!context || !isSnapshotCurrent(context.snapshot, list)) {
     context = {
       list,
       snapshot: list.map(snapshotRowFields),
       index: buildTodoIndex(list),
+      childrenIndex: buildTodoChildrenIndex(list),
       readyIds: new Set(listReadyTodoLeaves(list).map((row) => String(row.id))),
-      blocked: new Map(),
+      // Built on first use; both cover the whole list in one pass.
+      blockedRows: null,
+      planIndex: null,
     };
     rowContextCache.set(list, context);
   }
@@ -682,13 +696,11 @@ function readTodoRowContext(items) {
  * @returns {boolean}
  */
 function isRowBranchBlocked(context, item) {
-  const id = String(item.id);
-  let blocked = context.blocked.get(id);
-  if (blocked === undefined) {
-    blocked = isTodoBranchBlocked(context.list, item, context.index);
-    context.blocked.set(id, blocked);
-  }
-  return blocked;
+  if (!context.blockedRows) context.blockedRows = new Set(filterBlockedTodoBranches(context.list));
+  if (context.blockedRows.has(item)) return true;
+  // A copy of a row (not the listed object) is answered on its own.
+  if (context.index.get(String(item.id)) === item) return false;
+  return isTodoBranchBlocked(context.list, item, context.index, context.childrenIndex);
 }
 
 /**
@@ -718,8 +730,9 @@ export function readTodoRowGateMark(items, item, policy) {
   const mark = readTodoRowMark(items, item);
   if (!policy || !item || (mark !== 'ready' && mark !== 'blocked')) return mark;
   const context = readTodoRowContext(items);
-  if (readTodoExecutionState(context.list, item, policy) !== 'waiting_plan') return mark;
-  if (mark === 'blocked' && !isTodoBlockedByPlanGate(context.list, item, context.index)) return mark;
+  context.planIndex ||= buildTodoTreeIndex(context.list);
+  if (!isTodoWaitingForPlan(context.list, item, policy, context.planIndex)) return mark;
+  if (mark === 'blocked' && !isTodoBlockedByPlanGate(context.list, item, context.index, context.childrenIndex)) return mark;
   return 'waiting_plan';
 }
 
@@ -817,6 +830,7 @@ export function resolveTodoDrop(input) {
  */
 export function canAddTodoChild(items, parentId) {
   const id = String(parentId || '').trim();
-  if (!id || !buildTodoIndex(items).has(id)) return false;
-  return todoNodeDepth(items, id) + 1 <= TODO_MAX_DEPTH;
+  const index = passMemo(items, 'index', () => buildTodoIndex(items));
+  if (!id || !index.has(id)) return false;
+  return todoNodeDepth(items, id, index) + 1 <= TODO_MAX_DEPTH;
 }

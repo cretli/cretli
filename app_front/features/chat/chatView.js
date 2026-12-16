@@ -1,3 +1,4 @@
+import { syncChatAccountBadge } from '../accounts/newChatAccount.js';
 import { sortChatsByDate } from './chatListSort.js';
 import { hasLiveHarnessWork, resolveChatListDotState } from './chatStatusMeta.js';
 import {
@@ -62,6 +63,7 @@ export function createChatView(deps) {
     if (label) label.textContent = title;
     const embedLabel = document.getElementById('embed-chat-switcher-label');
     if (embedLabel) embedLabel.textContent = title;
+    syncChatAccountBadge(current);
   }
 
   function resolveChatListAgentState(chat) {

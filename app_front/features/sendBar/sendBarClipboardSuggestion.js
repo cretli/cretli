@@ -1,4 +1,5 @@
 import { getCurrentLang, t } from '../../i18n/index.js';
+import { getMobileBridge } from '../../core/mobileBridge.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 
 /**
@@ -98,8 +99,27 @@ export async function rememberClipboardImage(blob) {
   for (const instance of instances) instance.hide();
 }
 
+/**
+ * The Android app wraps the page in a WebView, where navigator.clipboard.read() is not
+ * usable; the native layer reads the clipboard itself while the app is in front.
+ * @returns {Promise<Blob|null>} the first clipboard image, or null.
+ */
+export async function readNativeClipboardImage(bridge = getMobileBridge()) {
+  if (!bridge?.clipboardImages) return null;
+  try {
+    const { images } = await bridge.clipboardImages();
+    const first = Array.isArray(images) ? images[0] : null;
+    if (!first?.data) return null;
+    const bytes = Uint8Array.from(atob(first.data), (char) => char.charCodeAt(0));
+    return new Blob([bytes], { type: String(first.type || 'image/png') });
+  } catch {
+    return null;
+  }
+}
+
 /** @returns {Promise<string>} permission state, or 'unsupported' when it cannot be queried. */
 export async function getClipboardReadState(nav = globalThis.navigator) {
+  if (nav === globalThis.navigator && getMobileBridge()?.clipboardImages) return 'granted';
   if (typeof nav?.clipboard?.read !== 'function') return 'unsupported';
   if (typeof nav?.permissions?.query !== 'function') return 'unsupported';
   try {
@@ -118,6 +138,7 @@ export async function isClipboardReadGranted(nav = globalThis.navigator) {
 
 /** @returns {Promise<Blob|null>} the first image on the clipboard, or null. */
 export async function readClipboardImage(nav = globalThis.navigator) {
+  if (nav === globalThis.navigator && getMobileBridge()?.clipboardImages) return readNativeClipboardImage();
   const items = await nav.clipboard.read();
   for (const item of items || []) {
     const type = (item.types || []).find((value) => value.startsWith('image/'));

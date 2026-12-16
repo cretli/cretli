@@ -260,7 +260,9 @@ test('duplicate review 404 clears only its optional panel and preserves Todo ren
   const loader = panel.slice(loadStart, loadEnd);
   assert.match(loader, /if \(res\.status === 404\)\s*\{\s*currentDuplicateProposals = \[\];\s*paintDuplicateProposals\(\);\s*return;\s*\}/);
   assert.doesNotMatch(loader, /window\.alert|watcherLoadError/);
-  assert.match(todoRefresh, /\.getTodos\(folder, \{ slim: true \}\)[\s\S]*?if \(!data\?\.ok\)[\s\S]*?renderList\(data\)/);
+  // The list fetch may carry extra options (e.g. the all-workspaces `scope`); it must stay slim,
+  // and a failed payload must still render an empty list before the success path renders data.
+  assert.match(todoRefresh, /\.getTodos\(folder, \{ slim: true(?:, [^}]*)? \}\)[\s\S]*?if \(!data\?\.ok\)\s*\{[\s\S]*?renderList\(\{ items: \[\] \}\);\s*return;\s*\}[\s\S]*?renderList\(data\)/);
   assert.match(todoRefresh, /void refreshWatcherPanel\(\);[\s\S]*?return api\s*\.getTodos/);
   assert.match(todoRefresh, /\.catch\(\(error\) => \{[\s\S]*?setStatus\(t\('todo\.loadError'\), true\);\s*renderList\(\{ items: \[\] \}\);/);
 });

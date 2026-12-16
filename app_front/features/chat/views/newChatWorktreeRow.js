@@ -9,6 +9,7 @@ import {
 } from '../services/newChatLocation.js';
 import { chatRuntime } from '../state/chatRuntimeState.js';
 import { newChatModalState } from '../state/newChatModalState.js';
+import { syncNewChatTodoWorktreeRow } from './newChatTodoWorktreeRow.js';
 
 
 /**
@@ -16,6 +17,7 @@ import { newChatModalState } from '../state/newChatModalState.js';
  * chat's worktree is preselected; "no worktree" stays the first option.
  */
 export async function syncNewChatWorktreeRow({ keepSelection = false } = {}) {
+  void syncNewChatTodoWorktreeRow();
   const row = document.getElementById('chat-new-worktree-row');
   const select = document.getElementById('chat-new-worktree-select');
   if (!row || !(select instanceof HTMLSelectElement)) return;

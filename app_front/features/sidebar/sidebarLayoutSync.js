@@ -1,6 +1,8 @@
 /**
- * Server-backed sidebar layout. Local storage stays as a first-paint cache.
- * A remote frame never publishes back to the server.
+ * Server-backed sidebar layout and sort / filter preferences (`prefs`). Local
+ * storage stays as a first-paint cache. A remote frame never publishes back to
+ * the server. The `prefs` channel shares this module's debounced queue; its
+ * storage codec lives in sidebarPrefsSync.js, plugged in through a bridge.
  */
 
 import { getSidebarLayout, patchSidebarLayout } from '../../core/api/index.js';
@@ -30,8 +32,19 @@ const SIDEBAR_LAYOUT_SET_KEYS = new Set([
 const MIGRATED_KEY = 'cretli-sidebar-layout-migrated';
 const PUBLISH_DELAY_MS = 80;
 
-/** @type {Record<string, string[]> | null} */
+/**
+ * @typedef {{
+ *   applyRemote: (prefs: Record<string, any>) => void,
+ *   readLocal: () => Record<string, any>,
+ *   isMigrated: () => boolean,
+ *   markMigrated: () => void,
+ * }} SidebarPrefsBridge
+ */
+
+/** @type {(Record<string, any> & { prefs?: Record<string, any> }) | null} */
 let pending = null;
+/** @type {SidebarPrefsBridge | null} */
+let prefsBridge = null;
 /** @type {ReturnType<typeof setTimeout> | null} */
 let timer = null;
 let suppressPublish = false;
@@ -61,6 +74,87 @@ export function pickSidebarLayoutFields(source) {
     next[key] = source[key].map((item) => String(item || '').trim()).filter(Boolean);
   });
   return next;
+}
+
+/**
+ * @param {unknown} raw
+ * @returns {Record<string, any>}
+ */
+export function pickSidebarPrefsObject(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return { ...raw };
+}
+
+/**
+ * Merge two queued bodies; `prefs` merge key by key, `newer` wins.
+ *
+ * @param {Record<string, any> | null | undefined} older
+ * @param {Record<string, any> | null | undefined} newer
+ * @returns {Record<string, any>}
+ */
+function mergePendingBodies(older, newer) {
+  const merged = { ...(older || {}), ...(newer || {}) };
+  const prefs = { ...pickSidebarPrefsObject(older?.prefs), ...pickSidebarPrefsObject(newer?.prefs) };
+  if (Object.keys(prefs).length) merged.prefs = prefs;
+  else delete merged.prefs;
+  return merged;
+}
+
+/**
+ * Remote prefs after stripping keys this browser is still publishing locally,
+ * so an unsent local change is never overwritten by an older server frame.
+ *
+ * @param {object | null | undefined} message
+ * @param {Record<string, any> | null | undefined} pendingLocal
+ * @returns {Record<string, any>}
+ */
+export function pickEffectiveRemoteSidebarPrefs(message, pendingLocal) {
+  const prefs = pickSidebarPrefsObject(/** @type {any} */ (message)?.prefs);
+  const queued = pickSidebarPrefsObject(pendingLocal?.prefs);
+  Object.keys(queued).forEach((key) => {
+    delete prefs[key];
+  });
+  return prefs;
+}
+
+/**
+ * Prefs to upload once from a browser that never synced them: only keys the
+ * server does not hold yet, so the server wins wherever it has a value.
+ *
+ * @param {unknown} serverPrefs
+ * @param {Record<string, any> | null | undefined} localPrefs
+ * @param {boolean} alreadyMigrated
+ * @returns {Record<string, any> | null}
+ */
+export function buildSidebarPrefsUpload(serverPrefs, localPrefs, alreadyMigrated) {
+  if (alreadyMigrated) return null;
+  const server = pickSidebarPrefsObject(serverPrefs);
+  const local = pickSidebarPrefsObject(localPrefs);
+  /** @type {Record<string, any>} */
+  const upload = {};
+  Object.keys(local).forEach((key) => {
+    if (Object.prototype.hasOwnProperty.call(server, key)) return;
+    if (local[key] === undefined) return;
+    upload[key] = local[key];
+  });
+  return Object.keys(upload).length > 0 ? upload : null;
+}
+
+/**
+ * Plug in the preference codec (sidebarPrefsSync.js). `null` detaches it.
+ *
+ * @param {SidebarPrefsBridge | null} bridge
+ * @returns {void}
+ */
+export function setSidebarPrefsBridge(bridge) {
+  prefsBridge = bridge && typeof bridge.applyRemote === 'function' ? bridge : null;
+}
+
+/**
+ * @returns {boolean} true while a remote apply runs (publishing is suppressed)
+ */
+export function isSidebarLayoutApplyingRemote() {
+  return suppressPublish;
 }
 
 /**
@@ -204,6 +298,7 @@ export function configureSidebarLayoutSync(deps = {}) {
  */
 export function __resetSidebarLayoutSyncForTest() {
   pending = null;
+  prefsBridge = null;
   if (timer != null) clearTimeoutFn(timer);
   timer = null;
   suppressPublish = false;
@@ -247,14 +342,30 @@ function applyLayout(layout) {
 }
 
 /**
- * @param {object} partial
+ * @param {Record<string, any>} prefs
+ * @returns {void}
+ */
+function applyPrefs(prefs) {
+  if (!prefsBridge || !Object.keys(prefs).length) return;
+  suppressPublish = true;
+  try {
+    prefsBridge.applyRemote(prefs);
+  } finally {
+    suppressPublish = false;
+  }
+}
+
+/**
+ * @param {object} partial list fields and/or `prefs`
  * @returns {boolean} false when a remote apply is in progress
  */
 export function publishSidebarLayout(partial) {
   if (suppressPublish) return false;
   const fields = pickSidebarLayoutFields(partial);
-  if (!Object.keys(fields).length) return false;
-  pending = { ...(pending || {}), ...fields };
+  const prefs = pickSidebarPrefsObject(/** @type {any} */ (partial)?.prefs);
+  const hasPrefs = Object.keys(prefs).length > 0;
+  if (!Object.keys(fields).length && !hasPrefs) return false;
+  pending = mergePendingBodies(pending, hasPrefs ? { ...fields, prefs } : fields);
   if (timer != null) clearTimeoutFn(timer);
   timer = setTimeoutFn(() => {
     timer = null;
@@ -281,7 +392,7 @@ export async function flushSidebarLayoutSync() {
     if (typeof saved.updatedAt === 'string') localUpdatedAt = saved.updatedAt;
   } catch (_) {
     flushAttempts += 1;
-    pending = { ...body, ...(pending || {}) };
+    pending = mergePendingBodies(body, pending);
     if (flushAttempts > 3 || timer != null) return;
     timer = setTimeoutFn(() => {
       timer = null;
@@ -303,6 +414,7 @@ export function applyRemoteSidebarLayout(message) {
     if (counters) counters.bump('sidebar.layout.stale');
     return;
   }
+  applyPrefs(pickEffectiveRemoteSidebarPrefs(message, pending));
   const localSnapshot = typeof readLocalHandler === 'function' ? readLocalHandler() : {};
   let fields = pickEffectiveRemoteSidebarLayoutFields(message, pending);
   fields = filterChangedSidebarLayoutFields(fields, localSnapshot);
@@ -332,7 +444,8 @@ function writeMigratedFlag() {
 
 /**
  * Load the server layout. The first successful load on a browser uploads
- * local lists only for fields the server still has empty.
+ * local lists only for fields the server still has empty, and (once, behind its
+ * own flag) local prefs the server does not hold yet.
  *
  * @returns {Promise<void>}
  */
@@ -346,7 +459,12 @@ export async function hydrateSidebarLayout() {
   if (!data?.ok) return;
   const alreadySynced = readMigratedFlag();
   const local = typeof readLocalHandler === 'function' ? readLocalHandler() : {};
-  const upload = buildSidebarLayoutUpload(data, local, alreadySynced);
+  /** @type {Record<string, any> | null} */
+  let upload = buildSidebarLayoutUpload(data, local, alreadySynced);
+  const prefsUpload = prefsBridge
+    ? buildSidebarPrefsUpload(data.prefs, prefsBridge.readLocal(), prefsBridge.isMigrated())
+    : null;
+  if (prefsUpload) upload = { ...(upload || {}), prefs: prefsUpload };
   let next = data;
   if (upload) {
     try {
@@ -358,6 +476,8 @@ export async function hydrateSidebarLayout() {
     }
   }
   writeMigratedFlag();
+  prefsBridge?.markMigrated();
   if (typeof next.updatedAt === 'string') localUpdatedAt = next.updatedAt;
+  applyPrefs(pickEffectiveRemoteSidebarPrefs(next, pending));
   applyLayout(pickSidebarLayoutFields(next));
 }

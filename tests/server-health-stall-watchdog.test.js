@@ -348,21 +348,32 @@ await test('a hung probe triggers a CPU profile and todo through the real worker
 // Integration: block the event loop of a real child process.
 const childSource = `
 import { createStallWatchdog } from ${JSON.stringify(path.join(repoRoot, 'lib/server-health/stall-watchdog.js'))};
+import { createServerDiagnostics } from ${JSON.stringify(path.join(repoRoot, 'lib/server-diagnostics.js'))};
+import { withPerformanceContext } from ${JSON.stringify(path.join(repoRoot, 'lib/server-health/loop-blocks.js'))};
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 const calls = [];
+const directory = mkdtempSync(path.join(os.tmpdir(), 'stall-real-main-'));
+const diagnostics = createServerDiagnostics({ dataDir: directory, serverInstanceToken: 'test', serverStartedAt: Date.now() });
 const wd = createStallWatchdog({
-  thresholdMs: 300, profileMs: 400, heartbeatMs: 50, checkMs: 50, repoRoot: ${JSON.stringify(repoRoot)},
+  thresholdMs: 150, profileMs: 80, heartbeatMs: 50, checkMs: 50,
+  longStallMs: 300, repeatProfileMs: 250, maxStallProfiles: 3, repoRoot: ${JSON.stringify(repoRoot)},
   logger: { warn: (m) => console.error(m) },
   createTodo: async (todo) => { calls.push(todo); },
+  onLongStall: (incident) => diagnostics.record('long-event-loop-stall', incident),
 });
 if (!wd.start()) { console.log(JSON.stringify({ unsupported: true })); process.exit(0); }
 setTimeout(() => {
-  function spinHot() { const end = Date.now() + 2000; let x = 0; while (Date.now() < end) x += Math.sqrt(x + 1); return x; }
-  spinHot();
+  function spinHot() { const end = Date.now() + 1800; let x = 0; while (Date.now() < end) x += Math.sqrt(x + 1); return x; }
+  withPerformanceContext('test-spin', spinHot);
   setTimeout(() => {
-    console.log(JSON.stringify({ calls, state: wd.getState() }));
+    console.log(JSON.stringify({ calls, state: wd.getState(), records: diagnostics.readRecent(10) }));
     wd.stop();
+    diagnostics.stop();
+    rmSync(directory, { recursive: true, force: true });
     process.exit(0);
-  }, 1500);
+  }, 500);
 }, 200);
 `;
 const child = spawnSync(process.execPath, ['--input-type=module', '-e', childSource], {
@@ -376,9 +387,17 @@ if (out.unsupported || /connectToMainThread/.test(child.stderr)) {
 } else {
   assert.equal(out.calls.length, 1, child.stderr);
   assert.ok(out.calls[0].title.startsWith('Event-loop stall:'));
-  // The hot frame may be reported as `(anonymous)` once V8 inlines the spinner, so match the eval source.
-  assert.ok(/spinHot|\[eval1\]/.test(out.calls[0].body), out.calls[0].body);
+  // V8 can attribute an inlined spinner to its async-context wrapper.
+  assert.ok(/spinHot|withPerformanceContext|\[eval1\]/.test(out.calls[0].body), out.calls[0].body);
   assert.match(out.calls[0].idempotencyKey, /^stall-[0-9a-f]{12}-\d{4}-\d{2}-\d{2}$/);
+  assert.match(out.calls[0].body, /## Periodic CPU samples/);
+  assert.match(out.calls[0].body, /Sample 2 at/);
+  assert.equal(out.records.length, 1);
+  assert.equal(out.records[0].event, 'long-event-loop-stall');
+  assert.equal(out.records[0].details.attribution, 'test-spin');
+  assert.ok(out.records[0].details.samples.length >= 2);
+  assert.ok(out.records[0].details.samples.length <= 3);
+  assert.ok(out.records[0].details.startedAt);
   assert.equal(out.state.stalls, 1);
 }
 

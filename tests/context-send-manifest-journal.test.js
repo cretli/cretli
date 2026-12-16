@@ -12,6 +12,8 @@ import {
   listContextSendManifests,
   setContextPreviewMarker,
   JOURNAL_COMPACT_LINES,
+  ASYNC_COMPACT_MIN_BYTES,
+  waitForContextManifestCompaction,
 } from '../lib/persist/context-send-manifests-persist.js';
 
 test.after(() => removeIsolatedDataDir());
@@ -78,4 +80,38 @@ test('compaction bounds the journal and applies retention to old legacy rows', (
   const data = JSON.parse(fs.readFileSync(snap, 'utf8'));
   assert.ok(!('stale' in data.chats));
   assert.ok(data.chats.c3.length > 0);
+});
+
+test('oversized legacy snapshot compacts in a worker and replays writes made during compaction', async () => {
+  const snap = resolveDataPath('context-send-manifests.json');
+  fs.rmSync(`${snap}.journal`, { force: true });
+  fs.rmSync(`${snap}.pre-prune.bak`, { force: true });
+  const old = new Date(Date.now() - 40 * 86_400_000).toISOString();
+  const payload = 'x'.repeat(1024 * 1024);
+  const rows = Array.from({ length: Math.ceil(ASYNC_COMPACT_MIN_BYTES / payload.length) + 1 }, (_, i) => ({
+    sendId: `old-${i}`, recordedAt: old, entries: payload,
+  }));
+  fs.writeFileSync(snap, JSON.stringify({ v: 1, chats: { old: rows }, previews: {} }));
+  listContextSendManifests('old');
+  appendContextSendManifest('new', { sendId: 'live' });
+  let eventLoopTurn = false;
+  setImmediate(() => { eventLoopTurn = true; });
+  await waitForContextManifestCompaction();
+  assert.equal(eventLoopTurn, true, 'large compaction yields to the event loop');
+  const saved = JSON.parse(fs.readFileSync(snap, 'utf8'));
+  assert.equal(saved.chats.old, undefined);
+  assert.equal(saved.chats.new[0].sendId, 'live');
+  assert.ok(fs.existsSync(`${snap}.pre-prune.bak`));
+});
+
+test('a corrupt oversized snapshot is left untouched by the compaction worker', async () => {
+  const snap = resolveDataPath('context-send-manifests.json');
+  fs.rmSync(`${snap}.journal`, { force: true });
+  const corrupt = `{"v":1,"chats":${'x'.repeat(ASYNC_COMPACT_MIN_BYTES)}`;
+  fs.writeFileSync(snap, corrupt);
+  listContextSendManifests('c1');
+  appendContextSendManifest('c1', { sendId: 'after-corruption' });
+  await waitForContextManifestCompaction();
+  assert.equal(fs.statSync(snap).size, Buffer.byteLength(corrupt));
+  assert.ok(fs.readFileSync(`${snap}.journal`, 'utf8').includes('after-corruption'));
 });

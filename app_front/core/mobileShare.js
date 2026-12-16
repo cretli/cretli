@@ -41,7 +41,9 @@ export function createMobileShareFlow({ bridge, origin, choose, deliver, onError
         await deliver({ chatId: target.chatId, text: payload.text || '', files, validate });
         await bridge.shareComplete(payload.token);
       } catch (error) {
-        if (payload?.token) { try { await bridge.shareCancel(payload.token); } catch { /* Native navigation already discarded it. */ } }
+        // Resume and reconnect also probe the bridge when nothing was shared.
+        if (!payload?.token) return;
+        try { await bridge.shareCancel(payload.token); } catch { /* Native navigation already discarded it. */ }
         if (!stopped) onError(error);
       } finally { running = false; dismiss = () => {}; }
     },

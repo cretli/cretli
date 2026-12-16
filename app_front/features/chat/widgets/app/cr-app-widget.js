@@ -4,6 +4,7 @@ import { cretliApiFetch } from '../../../../lib/cretliApiRequest.js';
 import '../../../../components/ui/cr-bar-button.js';
 import { renderAppWidgetBody } from './appWidgetView.js';
 import { onWidgetResync } from '../widgetResync.js';
+import './cr-app-embed.js';
 
 /** `appsChanged` frames come in bursts (starting, started, status); one re-read per burst. */
 const CHANGE_DEBOUNCE_MS = 150;
@@ -20,6 +21,8 @@ export class CrAppWidget extends LitElement {
     appId: { type: String, attribute: 'app-id' },
     chatId: { type: String, attribute: 'chat-id' },
     view: { type: String },
+    widgetId: { type: String, attribute: 'widget-id' },
+    widgetState: { type: String, attribute: 'widget-state' },
     _report: { state: true },
     _loadError: { state: true },
     _busyAction: { state: true },
@@ -49,6 +52,8 @@ export class CrAppWidget extends LitElement {
     this.appId = '';
     this.chatId = '';
     this.view = 'status';
+    this.widgetId = '';
+    this.widgetState = '';
     /** @type {Record<string, any> | null} */
     this._report = null;
     this._loadError = false;
@@ -67,6 +72,8 @@ export class CrAppWidget extends LitElement {
     super.connectedCallback();
     window.addEventListener('cretli:apps-changed', this._onChanged);
     this._stopResync = onWidgetResync(this._onChanged);
+    // The embedded frame found the app stopped: re-read the status so Start shows.
+    this.addEventListener('cr-app-embed-stopped', this._onChanged);
     void this.load();
   }
 
@@ -74,6 +81,7 @@ export class CrAppWidget extends LitElement {
     window.removeEventListener('cretli:apps-changed', this._onChanged);
     this._stopResync?.();
     this._stopResync = null;
+    this.removeEventListener('cr-app-embed-stopped', this._onChanged);
     if (this._changeTimer) clearTimeout(this._changeTimer);
     this._changeTimer = null;
     super.disconnectedCallback();
@@ -115,6 +123,8 @@ export class CrAppWidget extends LitElement {
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok || body?.ok === false) this._error = String(body?.message || body?.error || t('chatWidgets.app.actionError'));
+      // A restarted app gets a fresh proxy instance.
+      else if (action === 'restart') /** @type {any} */ (this.renderRoot?.querySelector('cr-app-embed'))?.reload?.();
     } catch {
       this._error = t('chatWidgets.app.actionError');
     } finally {
@@ -134,6 +144,9 @@ export class CrAppWidget extends LitElement {
         busyAction: this._busyAction,
         error: this._error,
         onAction: (action) => { void this._onAction(action); },
+        widgetId: this.widgetId,
+        chatId: this.chatId,
+        live: this.widgetState === 'live',
       },
     });
   }

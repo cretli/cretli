@@ -1,9 +1,9 @@
-import { normalizeChatEnabledModels } from '../../lib/model-catalog.js';
+import { normalizeAntigravityEnabledModels } from './antigravity-config.js';
 import { patchTrimmedString, patchEnabledModels } from '../../lib/agent-harness/harness-settings-patch.ts';
 export { settingsSchema } from './antigravity-settings-schema.js';
 
 export function readClientSettings(settings) {
-  return { antigravityBin: settings.antigravityBin || '', antigravityChatEnabledModels: normalizeChatEnabledModels(settings.antigravityChatEnabledModels) };
+  return { antigravityBin: settings.antigravityBin || '', antigravityChatEnabledModels: normalizeAntigravityEnabledModels(settings.antigravityChatEnabledModels) };
 }
 
 export function applySettingsPatch(body, settings) {

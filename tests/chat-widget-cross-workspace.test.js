@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  createWidgetStartBlockLoader,
   normalizeCrossWorkspaceMode,
   resolveDecisionWidgetRef,
   resolveTodoWidgetRefs,
@@ -67,6 +68,13 @@ const todoDeps = {
   getChat: async (/** @type {string} */ id) => chatsById.get(id) || null,
   listWorkspaceTodos: async (/** @type {string} */ folder) => todosByFolder.get(path.resolve(folder)) || [],
 };
+
+{
+  await assert.rejects(resolveTodoWidgetRefs({ refs: ['aaaaaaaa'], chatId: 'chat-a' }, {
+    ...todoDeps,
+    listWorkspaceTodos: async () => { const error = new Error('todo repository unavailable'); error.code = 'DOCUMENT_API_UNSUPPORTED'; throw error; },
+  }), { code: 'DOCUMENT_API_UNSUPPORTED' });
+}
 
 {
   const result = await resolveTodoWidgetRefs({ refs: [TODO_A1], chatId: 'chat-a', crossWorkspace: 'block' }, {
@@ -208,7 +216,7 @@ const todoDeps = {
   const routes = {};
   const app = { get(/** @type {string} */ route, /** @type {Function} */ fn) { routes[route] = fn; } };
   registerChatWidgetRoutes(app, {
-    store: { list: () => [], get: () => null },
+    store: { list: () => [], get: () => ({ type: 'todo', props: { todo_ids: [TODO_A1, TODO_B2] } }) },
     getSessionId: (req) => req.sessionId || '',
     resolveTodoRefs: async (input) => resolveTodoWidgetRefs(input, todoDeps),
     resolveDecisionRef: async () => ({ ok: true, state: 'missing' }),
@@ -232,9 +240,36 @@ const todoDeps = {
   assert.equal(okTodo.statusCode, 200);
   assert.equal(okTodo.body.entries[0].state, 'found');
 
+  const req = {
+    sessionId: 's', params: { id: 'todo-card' },
+    query: { chatId: 'chat-a', includeData: '1', crossWorkspace: 'ask', reveal: TODO_B2, ids: TODO_B1 },
+  };
+  const inline = (await call('/api/chat-widgets/:id', req)).body;
+  assert.deepEqual(inline.resolved.entries.map((row) => row.ref), [TODO_A1, TODO_B2]);
+  assert.equal(inline.resolved.entries[0].state, 'found');
+  assert.equal(inline.resolved.entries[1].state, 'cross_workspace_locked');
+  assert.equal(inline.resolved.entries[1].items, undefined);
+  for (const extra of [{ mcpIntegration: {} }, { widgetAccess: true }, { query: { chatId: 'chat-a' } }]) {
+    assert.equal((await call('/api/chat-widgets/:id', { ...req, ...extra })).body.resolved, undefined);
+  }
+
   assert.equal((await call('/api/chat-widgets/decision-resolve/:id', { params: { id: 'dec-a' }, query: {} })).statusCode, 401);
   assert.equal((await call('/api/chat-widgets/decision-resolve/:id', { sessionId: 's', mcpIntegration: { chatId: 'chat-a' }, params: { id: 'dec-a' }, query: {} })).statusCode, 403);
   assert.equal((await call('/api/chat-widgets/decision-resolve/:id', { sessionId: 's', params: { id: 'dec-a' }, query: {} })).statusCode, 200);
+}
+
+// Repeated sibling checks share one snapshot per folder, only within a single request.
+{
+  let calls = 0;
+  const list = async (folder) => {
+    calls++;
+    return { items: todosByFolder.get(folder) };
+  };
+  const check = createWidgetStartBlockLoader(list);
+  await Promise.all([check(WS_B, TODO_B2), check(WS_B, TODO_B1), check(WS_A, TODO_A1)]);
+  assert.equal(calls, 2);
+  await createWidgetStartBlockLoader(list)(WS_B, TODO_B2);
+  assert.equal(calls, 3);
 }
 
 // 7. Frontend view model, badge visibility, locked card rendering, chat-id forwarding, and prefs.

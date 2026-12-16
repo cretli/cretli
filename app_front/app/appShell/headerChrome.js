@@ -134,6 +134,7 @@ export function createHeaderChrome({ embedBridge }) {
     const settingsBtn = document.getElementById('header-settings-btn');
     document.getElementById('header-settings-exit-btn')?.addEventListener('click', leaveSettings);
     document.getElementById('header-decisions-btn')?.addEventListener('click', () => {
+      resetChatFullscreenMode();
       void (/** @type {any} */ (getSharedSpaNavigation()))?.navigate({ panel: 'decisions' }, { explicit: true });
     });
     if (settingsBtn) {

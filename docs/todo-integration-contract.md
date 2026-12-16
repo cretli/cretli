@@ -122,6 +122,20 @@ its guard that the owner worktree `HEAD` is on the branch, so it refuses with
 `target_commit_not_on_branch` (detail: the owner id) instead of attesting a tree
 whose result still sits in its worktree.
 
+`HEAD` reachability alone does not cover a worktree whose result is still
+uncommitted (its `HEAD` is the base). `proof.simple` therefore also compares
+every uncommitted or untracked path of the live worktree with the target commit
+and refuses with `worktree_changes_not_integrated` (detail: the first paths)
+until those files are in `HEAD`; integrate the worktree first. A file that is
+not identical still counts as landed when a three-way merge (base: worktree
+`HEAD`) of the worktree change into the target version is clean and adds
+nothing, which is the case after newer commits changed other parts of that
+file. A conflict, a new file, a binary file or a symlink that differs stays
+pending. A Git failure
+during the check (timeout, lock, crash) answers `git_unavailable` (REST 503),
+never `target_commit_not_on_branch`, which is reserved for Git's own "not an
+ancestor" answer.
+
 ### Target repository in a multi-folder workspace
 
 A todo is stored under one folder (its storage folder), but its code may live in

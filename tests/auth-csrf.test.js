@@ -81,25 +81,28 @@ requireAuth(authedReq, {
 });
 assert.equal(nextCalled, true);
 
-const missingCsrfReq = {
-  method: 'POST',
-  path: '/api/chats',
-  headers: { cookie: cookieHeader },
-};
-let blocked = false;
-requireAuth(missingCsrfReq, {
-  status(code) {
-    this.statusCode = code;
-    return this;
-  },
-  json(body) {
-    blocked = body?.csrfRequired === true;
-    return this;
-  },
-}, () => {
-  blocked = false;
-});
-assert.equal(blocked, true);
+for (const action of ['check', 'dismiss']) {
+  const missingCsrfReq = {
+    method: 'POST',
+    path: `/api/chat-widgets/widget-1/external-action/${action}`,
+    headers: { cookie: cookieHeader },
+  };
+  let blocked = false;
+  requireAuth(missingCsrfReq, {
+    status(code) {
+      assert.equal(code, 403);
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      blocked = body?.csrfRequired === true;
+      return this;
+    },
+  }, () => {
+    blocked = false;
+  });
+  assert.equal(blocked, true);
+}
 assert.equal(verifyCsrfToken({
   headers: {
     cookie: cookieHeader,

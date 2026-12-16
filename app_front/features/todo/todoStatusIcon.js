@@ -1,4 +1,5 @@
-import { collectTodoSubtreeIds } from '../../../lib/todo-tree.js';
+import { buildTodoChildrenIndex, buildTodoIndex } from '../../../lib/todo-tree.js';
+import { passMemo } from './todoPassCache.js';
 import { isTodoAwaitingIntegration } from '../../../lib/todo-integration-state.js';
 
 const WAITING_TONES = new Set(['awaiting', 'approval', 'question', 'textarea', 'choice']);
@@ -26,8 +27,58 @@ export function isTodoReviewedButOpen(item, items = []) {
   if (!item?.id || !OPEN_STATUSES.has(String(item.status || 'idea'))) return false;
   if (!CLOSABLE_REVIEW_STATES.has(String(item?.review?.code?.state || ''))) return false;
   if (isTodoAwaitingIntegration(item)) return false;
-  const id = String(item.id);
-  return !(Array.isArray(items) ? items : []).some((row) => String(row?.parentId || '') === id);
+  return !readParentIds(items).has(String(item.id));
+}
+
+/** @param {object[]} items */
+function readParentIds(items) {
+  return passMemo(items, 'rawParentIds', () => new Set((Array.isArray(items) ? items : []).map((row) => String(row?.parentId || ''))));
+}
+
+/**
+ * The item and its unfinished descendants in list order.
+ *
+ * @param {Record<string, any>[]} items
+ * @param {Record<string, any>} item
+ */
+function collectOpenBranch(items, item) {
+  const index = passMemo(items, 'index', () => buildTodoIndex(items));
+  const children = passMemo(items, 'children', () => buildTodoChildrenIndex(items));
+  const positions = passMemo(items, 'positions', () => new Map((Array.isArray(items) ? items : []).map((row, i) => [row, i])));
+  const rootId = String(item?.id || '').trim();
+  const rows = [];
+  const seen = new Set([rootId]);
+  const queue = index.has(rootId) ? [index.get(rootId)] : [];
+  for (let next = 0; next < queue.length; next += 1) {
+    const row = queue[next];
+    if (row.status !== 'done') rows.push(row);
+    for (const child of children.get(String(row.id)) || []) {
+      const childId = String(child.id);
+      if (seen.has(childId)) continue;
+      seen.add(childId);
+      queue.push(child);
+    }
+  }
+  rows.sort((a, b) => positions.get(a) - positions.get(b));
+  if (!rows.some((row) => row.id === item?.id)) rows.push(item);
+  return rows;
+}
+
+/**
+ * Chats whose state can change a row icon, with that state.
+ *
+ * @param {Record<string, any>[]} chats
+ * @param {(chat: any) => any} getState
+ */
+function collectLiveChats(chats, getState) {
+  return passMemo(chats, getState, () => {
+    const live = [];
+    for (const chat of chats) {
+      const tone = getState(chat)?.tone;
+      if (tone === 'active' || WAITING_TONES.has(tone)) live.push({ chat, tone });
+    }
+    return live;
+  });
 }
 
 /** Resolve activity from live chat state, including collapsed descendants. */
@@ -40,19 +91,17 @@ export function resolveTodoStatusIcon(item, items = [], chats = [], getState = (
     return { icon: 'mdi-source-branch-check', tone: 'integration', spinning: false, labelKey: 'todo.statusIntegrationReady', title: String(item?.title || '') };
   }
   if (status === 'done' || status === 'deferred') return base;
-  const ids = new Set(collectTodoSubtreeIds(items, item?.id));
-  ids.add(String(item?.id || ''));
-  const branch = items.filter((row) => ids.has(row.id) && row.status !== 'done');
-  if (!branch.some((row) => row.id === item?.id)) branch.push(item);
   let waiting = null;
+  // Without a live chat there is nothing to find, so the subtree is not walked.
+  const liveChats = collectLiveChats(chats, getState);
+  const branch = liveChats.length ? collectOpenBranch(items, item) : [];
   for (const row of branch) {
     const linked = new Set(Array.isArray(row?.agentChatIds) ? row.agentChatIds : (row?.chats || []).filter((chat) => !chat.deleted && chat.roles?.some((role) => ['executor', 'delegate', 'orchestrator'].includes(role))).map((chat) => chat.id));
     for (const id of [row?.chatId, row?.orchestratorChatId]) if (id) linked.add(id);
-    for (const chat of chats) {
+    for (const { chat, tone } of liveChats) {
       if (chat.todoId ? chat.todoId !== row?.id : !linked.has(chat.id)) continue;
-      const state = getState(chat);
-      if (state?.tone === 'active') return { icon: 'mdi-cog-outline', tone: 'active', spinning: true, labelKey: 'todo.agentWorking', title: String(row?.title || '') };
-      if (WAITING_TONES.has(state?.tone)) waiting = { icon: 'mdi-pause-circle-outline', tone: 'waiting', spinning: false, labelKey: 'todo.agentWaiting', title: String(row?.title || '') };
+      if (tone === 'active') return { icon: 'mdi-cog-outline', tone: 'active', spinning: true, labelKey: 'todo.agentWorking', title: String(row?.title || '') };
+      waiting = { icon: 'mdi-pause-circle-outline', tone: 'waiting', spinning: false, labelKey: 'todo.agentWaiting', title: String(row?.title || '') };
     }
   }
   if (waiting) return waiting;

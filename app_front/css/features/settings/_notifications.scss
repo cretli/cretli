@@ -717,8 +717,12 @@ body.theme-light {
     margin: 0;
   }
 
-  textarea {
-    font-family: var(--cr-font-mono);
+  #browser-sites {
+    display: grid;
+    gap: var(--cr-space-2);
+    min-width: 0;
+    .cr-row, .cr-list-item { flex-wrap: wrap; }
+    code { flex: 1 1 12rem; overflow-wrap: anywhere; }
   }
 }
 

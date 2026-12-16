@@ -3,27 +3,54 @@
 <head>
   <meta charset="utf-8">
   <title>Cretli extension options</title>
-  <style>
-    body { font: 14px system-ui, sans-serif; max-width: 520px; margin: 24px auto; }
-    label { display: block; margin-top: 12px; }
-    input { width: 100%; padding: 6px; box-sizing: border-box; }
-    button { margin-top: 12px; }
-  </style>
+  <link rel="stylesheet" href="theme.css">
 </head>
 <body>
-  <h1>Cretli extension</h1>
-  <p>In Cretli open Settings, Browser, Chrome extension and press Pair. Paste the code below within two minutes.</p>
-  <label>Server WebSocket URL
-    <input id="url" placeholder="wss://127.0.0.1:3011/ws-chrome-ext">
-  </label>
-  <label>Pairing code
-    <input id="code" maxlength="8" autocomplete="off">
-  </label>
-  <button id="pair">Pair</button>
-  <p id="state" role="status" aria-live="polite"></p>
-  <p><a id="server-link" target="_blank" rel="noopener noreferrer">Open Cretli server</a></p>
-  <p>For a local HTTPS server, open this link in the same Chrome profile and check
-    its certificate before pairing. Allow local network access if Chrome asks.</p>
+  <main class="cr-options-shell">
+    <header class="cr-header">
+      <div class="cr-brand">
+        <svg class="cr-brand-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="36" height="36" aria-hidden="true">
+          <rect width="512" height="512" rx="96" fill="#0d1117"/>
+          <rect x="32" y="32" width="448" height="448" rx="80" fill="none" stroke="#1c2330" stroke-width="2"/>
+          <g fill="none" stroke="#3b82f6" stroke-width="28" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M120 176 L192 256 L120 336"/>
+            <path d="M232 360 L392 360"/>
+          </g>
+        </svg>
+        <div>
+          <h1 class="cr-brand-title">Cretli Chrome extension</h1>
+          <p class="cr-brand-sub">Connect your signed-in Chrome profile to Cretli</p>
+        </div>
+      </div>
+    </header>
+
+    <section class="cr-card">
+      <h2 class="cr-section-title">Pair with Cretli</h2>
+      <p class="cr-hint">In Cretli open Settings → Interface → Browser → Cretli Chrome extension and press Pair. Paste the 8-character code below within two minutes.</p>
+
+      <label class="cr-field">
+        <span class="cr-field-label">Server WebSocket URL</span>
+        <input id="url" class="cr-input cr-input--mono" placeholder="ws://localhost:3012/ws-chrome-ext">
+      </label>
+
+      <label class="cr-field">
+        <span class="cr-field-label">Pairing code</span>
+        <input id="code" class="cr-input cr-input--code" maxlength="8" autocomplete="off" placeholder="ABCD2345">
+      </label>
+
+      <div class="cr-actions">
+        <button id="pair" type="button" class="cr-btn cr-btn--primary">Pair</button>
+        <a id="server-link" class="cr-btn" target="_blank" rel="noopener noreferrer">Open Cretli server</a>
+      </div>
+
+      <p id="state" class="cr-banner" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="cr-card">
+      <h2 class="cr-section-title">Local and remote connections</h2>
+      <p class="cr-hint">Local installations (including Chrome on Windows with Cretli in WSL) connect over <code>ws://localhost:3012/ws-chrome-ext</code> with no HTTPS certificate setup. Remote servers use <code>wss://</code> with a certificate trusted by your operating system.</p>
+    </section>
+  </main>
   <script type="module" src="options.js"></script>
 </body>
 </html>

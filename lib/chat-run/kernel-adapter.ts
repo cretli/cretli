@@ -17,6 +17,7 @@ import {
 import { newRecoveryId } from '../recovery/recovery-ids.ts';
 import { buildStartPromptArgs } from './start-prompt-args.ts';
 import { selectionFromSkillIds } from '../skills/skill-selection.js';
+import { stageRunProfile } from '../usage/run-profile.js';
 
 /** A kernel harness room: a dynamic runtime object that differs per harness. */
 type Room = Record<string, any>;
@@ -98,6 +99,8 @@ export function acceptRoomPrompt(
   let launch: any;
   try {
     room._recoveryRecord = record;
+    // Freeze the profile the run was accepted with; usage and lockouts read it.
+    stageRunProfile(room, record?.run?.credentialProfile);
     // The argument layout is per harness (selection is not always the 5th argument).
     launch = startPrompt.apply(room, buildStartPromptArgs(room, {
       text: startInput.prompt,
@@ -157,6 +160,7 @@ export function bindRoomRecoveryLifecycle({ room, chat, transport }: { room: Roo
         mode: mode || 'agent',
         store: room.recoveryStore,
       });
+      stageRunProfile(room, record?.run?.credentialProfile);
       const launch = prompt.apply(this, args);
       if (record) recordChatRunAccepted({ record, runId: room.currentRun?.id, store: room.recoveryStore });
       if (launch && typeof launch.catch === 'function') {
@@ -380,26 +384,47 @@ export function registerKernelChatRunAdapter(input: {
       }
       room.cancelled = true;
     },
+    async interruptForRestart({ chat, runId, signal }: { chat: Record<string, any>, runId?: string, signal?: AbortSignal }): Promise<'clean' | 'forced' | 'failed'> {
+      const room = rooms.get(String(chat?.cursorSessionId || ''));
+      if (signal?.aborted || !room || !room.busy || waitingForInput(room) || (runId && room.currentRun?.id !== runId)) return 'failed';
+      const interrupt = typeof room.interruptForRestart === 'function' ? room.interruptForRestart : room.cancelCurrentRun;
+      if (typeof interrupt !== 'function') throw new Error('interrupt_unsupported');
+      room._internalRecoveryCancel = true;
+      let pending: Promise<unknown> | unknown;
+      try {
+        pending = interrupt.call(room);
+      } finally {
+        room._internalRecoveryCancel = false;
+      }
+      const outcome = await pending;
+      return outcome === 'clean' || outcome === 'forced' ? outcome : 'failed';
+    },
+    markRestartStopping({ sessionId, runId }: { sessionId: string, runId: string }) {
+      const room = rooms.get(sessionId);
+      if (room?.busy && runId && room.currentRun?.id === runId) room.cancelled = true;
+    },
     /** Live rooms of this process (fast-restart orchestration); never persisted. */
     listLiveRuns() {
-      const out: Array<{ chatId: string, sessionId: string, busy: boolean, canSteer: boolean }> = [];
+      const out: Array<{ chatId: string, sessionId: string, runId: string, busy: boolean, canSteer: boolean, waitingForInput: boolean }> = [];
       for (const [sessionId, room] of rooms) {
         const chatId = String(room?.chatId || '').trim();
         if (!chatId) continue;
         out.push({
           chatId,
           sessionId: String(sessionId || ''),
+          runId: String(room.currentRun?.id || ''),
           busy: !!room.busy || waitingForInput(room),
+          waitingForInput: waitingForInput(room),
           canSteer: typeof room.steerPrompt === 'function',
         });
       }
       return out;
     },
     /** Inject a notice into the live turn. Rejects (throws) when the room cannot steer. */
-    async steerLiveRun({ chat, text }: { chat: Record<string, any>, text: string }) {
+    async steerLiveRun({ chat, text, runId, signal }: { chat: Record<string, any>, text: string, runId?: string, signal?: AbortSignal }) {
       const room = rooms.get(String(chat?.cursorSessionId || ''));
-      if (!room || typeof room.steerPrompt !== 'function' || !room.busy) throw new Error('no_steerable_run');
-      await room.steerPrompt(text, undefined, '', null);
+      if (signal?.aborted || !room || typeof room.steerPrompt !== 'function' || !room.busy || (runId && room.currentRun?.id !== runId)) throw new Error('no_steerable_run');
+      await room.steerPrompt(text, undefined, '', null, signal);
     },
     getState({ chat, runId }: { chat: Record<string, any>, runId?: string }) {
       const room = rooms.get(String(chat?.cursorSessionId || ''));

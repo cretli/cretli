@@ -1,9 +1,11 @@
-/** Settings → MCP → MCP operator prompt overrides and proposal approval. */
+/** Settings → MCP → MCP operator prompt overrides, proposal approval and internal operator grants. */
 
 import { t, getCurrentLang } from '../../i18n/index.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 import { folderOptions, normalizePath } from './mcpOperatorFolders.js';
 import { setSettingsScopeName } from './settingsScopeBadges.js';
+import { mountOperatorGrants } from './operatorGrantsSettings.js';
+import { mountVoiceAuthority } from './voiceAuthoritySettings.js';
 import { getViewContextRuntimeScope, withViewContextQuery } from '../../app/appShell/viewContextBridge.js';
 import '../../components/ui/cr-bar-textarea.js';
 import './mcp-operator-settings.scss';
@@ -15,6 +17,7 @@ const TAB_PANELS = {
   'mcp-operator-playbook': 'playbook',
   'mcp-operator-proposals': 'proposals',
   'mcp-operator-activity': 'activity',
+  'mcp-operator-grants': 'grants',
 };
 const PANELS = Object.values(TAB_PANELS);
 const state = {
@@ -33,6 +36,11 @@ function applyPanel() {
   for (const panel of root.querySelectorAll('[data-mcp-operator-panel]')) {
     /** @type {HTMLElement} */ (panel).hidden = panel.getAttribute('data-mcp-operator-panel') !== state.panel;
   }
+  // Grants are server-wide and always reloaded when their panel is shown.
+  const grants = /** @type {HTMLElement | null} */ (root.querySelector('[data-operator-grants-root]'));
+  if (grants && state.panel === 'grants') mountOperatorGrants(grants);
+  const voice = /** @type {HTMLElement | null} */ (root.querySelector('[data-voice-authority-root]'));
+  if (voice && state.panel === 'grants') mountVoiceAuthority(voice);
 }
 
 /** The pending-proposal count lives on the sub-tab in the settings header. */
@@ -189,6 +197,10 @@ function render() {
       section(t('settings.mcpOperator.journalTitle'), journal.length ? journal : empty('settings.mcpOperator.noJournal')),
       section(t('settings.mcpOperator.sessionsTitle'), sessions.length ? sessions : empty('settings.mcpOperator.noSessions')),
       section(t('settings.mcpOperator.historyTitle'), history.length ? history : empty('settings.mcpOperator.noHistory')),
+    ],
+    grants: [
+      el('div', { class: 'mcp-operator-grants', 'data-operator-grants-root': '1' }),
+      el('div', { class: 'mcp-operator-grants', 'data-voice-authority-root': '1' }),
     ],
   };
   root.replaceChildren(el('div', { class: 'mcp-operator-page' }, [

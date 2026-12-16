@@ -32,6 +32,10 @@ export function handleSdkPromptLifecycleMessage(chat, msg, helpers) {
     chat._sdkRichView?.reorderQueuedPrompts?.(Array.isArray(msg.order) ? msg.order : []);
     return true;
   }
+  if (msg.type === 'sdkQueueHeld') {
+    chat._sdkRichView?.setQueuedPromptHeld?.(text, msg.held === true);
+    return true;
+  }
   if (msg.type === 'sdkQueueRemoved') {
     chat._sdkServerQueuedCount = Math.max(0, (Number(chat._sdkServerQueuedCount) || 1) - 1);
     helpers.removeSdkQueuedPromptLine(chat, text);
@@ -62,12 +66,18 @@ export function handleSdkPromptLifecycleMessage(chat, msg, helpers) {
     helpers.consumeOptimisticSdkQueuedPrompt(chat, text);
     helpers.promoteSdkQueuedPromptLine(chat, text, promptOpts);
   } else {
+    // A replay after a reconnect repeats the start of a turn this view already shows.
+    if (promptOpts.requestId && chat._sdkRichView?.hasUserPromptRequestId?.(promptOpts.requestId)) {
+      helpers.setAgentState(chat, 'active');
+      return true;
+    }
     if (!msg.origin && helpers.consumeOptimisticSdkPrompt(chat, text)) {
+      chat._sdkRichView?.bindUserPromptRequestId?.(text, promptOpts.requestId);
       helpers.setAgentState(chat, 'active');
       return true;
     }
     if (!msg.origin && helpers.consumeOptimisticSdkQueuedPrompt(chat, text)) {
-      helpers.promoteSdkQueuedPromptLine(chat, text);
+      helpers.promoteSdkQueuedPromptLine(chat, text, promptOpts);
       helpers.setAgentState(chat, 'active');
       return true;
     }

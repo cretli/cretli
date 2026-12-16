@@ -22,7 +22,8 @@ export async function getChats(query = {}) {
   const qs = params.toString();
   const basePath = qs ? `/api/chats?${qs}` : '/api/chats';
   const path = withResolvedViewContextRuntimeQuery(basePath);
-  const data = await dedupeGetJson(path, path.includes('?') ? `getChats:${path.slice(path.indexOf('?') + 1)}` : 'getChats');
+  // Conditional: an unchanged list answers 304 from the server revision.
+  const data = await dedupeGetJson(path, path.includes('?') ? `getChats:${path.slice(path.indexOf('?') + 1)}` : 'getChats', { conditional: true });
   // Only the plain list feeds the shared signal; filtered views (archive, pinned) are not the shared list.
   if (!qs) sharedState.publishChats(data);
   return data;
@@ -67,6 +68,30 @@ export async function getChatListPage(query = {}) {
 }
 
 /**
+ * Ranked content search over the chat search index (`GET /api/chats/search`, docs/chat-search.md).
+ * Error answers (400/403/503 with `code`) are returned as JSON, not thrown. Snippets are untrusted text.
+ *
+ * @param {string} queryString prebuilt query (sidebarContentSearchModel.buildContentSearchQuery)
+ */
+export async function searchChatsIndex(queryString) {
+  return apiFetchJson(`/api/chats/search?${queryString}`, undefined, 'searchChatsIndex');
+}
+
+/** Chat search index state and backfill progress (`GET /api/chats/search/index/status`). */
+export async function getChatSearchIndexStatus() {
+  return apiFetchJson('/api/chats/search/index/status', undefined, 'getChatSearchIndexStatus');
+}
+
+/** Rebuild the derived (live) part of the chat search index; the archive stays (server-owned operation). */
+export async function rebuildChatSearchIndex() {
+  return apiFetchJson('/api/chats/search/index/rebuild', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: '{}',
+  }, 'rebuildChatSearchIndex');
+}
+
+/**
  * Bounded content search over the chats of one workspace (voice `chat_ops search`).
  * Results carry untrusted snippet text; the server caps count, time and snippet size.
  *
@@ -87,7 +112,7 @@ export async function getChatContentSearch(query) {
  */
 export async function getChatQuickReplySuggestions(id, options = {}) {
   const qs = options.generate === false ? '?generate=0' : '';
-  return apiFetchJson(`/api/chats/${encodeURIComponent(id)}/quick-replies${qs}`, undefined, 'getChatQuickReplySuggestions');
+  return apiFetchJson(`/api/chats/${encodeURIComponent(id)}/quick-replies${qs}`, undefined, 'getChatQuickReplySuggestions', { conditional: true });
 }
 
 /**
@@ -384,14 +409,21 @@ export async function getQwenModels() {
   return dedupeGetJson('/api/qwen/models', 'getQwenModels');
 }
 
+/** Profile selectors are part of the read URL and therefore the deduplication key. */
+function profileReadQuery(profile) {
+  return profile?.credentialProfileId
+    ? `?credentialProfileId=${encodeURIComponent(profile.credentialProfileId)}&credentialProfileGeneration=${encodeURIComponent(profile.credentialProfileGeneration)}`
+    : '';
+}
+
 /** Claude Agent SDK status (SDK + Anthropic API key). */
-export async function getClaudeStatus() {
-  return dedupeGetJson('/api/claude/status', 'getClaudeStatus');
+export async function getClaudeStatus(profile = null) {
+  return dedupeGetJson(`/api/claude/status${profileReadQuery(profile)}`, 'getClaudeStatus');
 }
 
 /** Claude Agent SDK model catalog. */
-export async function getClaudeModels() {
-  return dedupeGetJson('/api/claude/models', 'getClaudeModels');
+export async function getClaudeModels(profile = null) {
+  return dedupeGetJson(`/api/claude/models${profileReadQuery(profile)}`, 'getClaudeModels');
 }
 
 export async function startClaudePlanLogin() {
@@ -422,13 +454,17 @@ export async function getContextCacheSeries(chatId) {
 }
 
 /** Account plan quotas, read without starting an inference turn. */
-export async function getCodexPlanLimits() {
-  return dedupeGetJson('/api/codex/plan-limits', 'getCodexPlanLimits', { timeoutMs: 12000 });
+export async function getCodexPlanLimits(profile = null) {
+  // A pinned account reads its own limits; the server never answers it with the host account's.
+  const query = profile?.credentialProfileId
+    ? `?credentialProfileId=${encodeURIComponent(profile.credentialProfileId)}&credentialProfileGeneration=${encodeURIComponent(profile.credentialProfileGeneration)}`
+    : '';
+  return dedupeGetJson(`/api/codex/plan-limits${query}`, 'getCodexPlanLimits', { timeoutMs: 12000 });
 }
 
 /** Codex SDK status (SDK + CLI + ChatGPT session or API key). */
-export async function getCodexStatus() {
-  return dedupeGetJson('/api/codex/status', 'getCodexStatus');
+export async function getCodexStatus(profile = null) {
+  return dedupeGetJson(`/api/codex/status${profileReadQuery(profile)}`, 'getCodexStatus');
 }
 
 const CODEX_API_TIMEOUT_MS = 45000;
@@ -436,7 +472,8 @@ const CODEX_API_TIMEOUT_MS = 45000;
 /** Codex SDK model catalog. */
 export async function getCodexModels(params = {}) {
   const refresh = params.refresh === true || params.refresh === '1';
-  const query = refresh ? '?refresh=1' : '';
+  const scope = profileReadQuery(params.profile);
+  const query = refresh ? `${scope}${scope ? '&' : '?'}refresh=1` : scope;
   return dedupeGetJson(`/api/codex/models${query}`, refresh ? 'getCodexModelsRefresh' : 'getCodexModels', {
     timeoutMs: refresh ? CODEX_API_TIMEOUT_MS : undefined,
   });
@@ -504,8 +541,12 @@ export async function getDelegationExecutors() {
   return apiFetchJson('/api/delegations/executors', undefined, 'getDelegationExecutors');
 }
 
-export async function getHarnessCatalog() {
-  return dedupeGetJson('/api/harness-catalog/harnesses', 'getHarnessCatalog');
+export async function getHarnessCatalog(query = {}) {
+  const profile = query.profile;
+  const scope = profileReadQuery(profile);
+  const params = query.chatId ? `?chatId=${encodeURIComponent(query.chatId)}` : scope;
+  const harness = query.harness ? `${params ? '&' : '?'}harness=${encodeURIComponent(query.harness)}` : '';
+  return dedupeGetJson(`/api/harness-catalog/harnesses${params}${harness}`, 'getHarnessCatalog');
 }
 
 /** Mint a single-use action before submitting a direct human executor selection. */
@@ -741,6 +782,16 @@ export async function patchChat(id, data) {
 export async function getChatTitleHistory(id) {
   if (!id) return { ok: false, error: 'Missing chat id' };
   return apiFetchJson(`/api/chats/${encodeURIComponent(id)}/title-history`, {}, `getChatTitleHistory:${id}`);
+}
+
+/** @param {Record<string, string>} params day-grouped archive query */
+export async function getChatArchiveDays(params) {
+  const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value));
+  return apiFetchJson('/api/chats/archive-days?' + query.toString(), {}, 'getChatArchiveDays');
+}
+
+export async function getChatTitleHistoryIndex() {
+  return apiFetchJson('/api/chats/title-history-index', {}, 'getChatTitleHistoryIndex');
 }
 
 export async function regenerateChatTitle(id) {

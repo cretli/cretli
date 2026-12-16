@@ -55,7 +55,7 @@ export function createSendBarSendMenu(options) {
     offsetPx: 6,
     viewportPadding: 8,
     minWidthPx: 230,
-    maxHeightPx: 180,
+    maxHeightPx: 240,
   });
 
   let timer = 0;

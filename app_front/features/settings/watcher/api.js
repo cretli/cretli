@@ -55,7 +55,7 @@ export async function openWatcherChat(chatId) {
   if (!id) return;
   try {
     const mod = await import('../../chat/index.js');
-    if (typeof mod.selectChat === 'function') mod.selectChat(id, { byUser: true });
+    if (typeof mod.openChatById === 'function') await mod.openChatById(id);
   } catch {
     // Chat module unavailable — leave the settings panel as-is.
   }

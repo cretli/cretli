@@ -18,6 +18,7 @@ import {
   writeSidebarOnlyWorktreeFlag,
 } from '../../features/sidebar/sidebarOnlyActiveFilter.js';
 import { syncWorkspaceBarVisibility } from './workspaceBranchBadge.js';
+import { SIDEBAR_PREFS_APPLIED_EVENT } from '../../features/sidebar/sidebarPrefsSync.js';
 
 /**
  * @param {{
@@ -126,5 +127,6 @@ export function initWorkspaceWorktreeBar(deps = {}) {
     if (typeof deps.onFilterChanged === 'function') deps.onFilterChanged();
   });
   window.addEventListener('cr-lang-changed', refresh);
+  window.addEventListener(SIDEBAR_PREFS_APPLIED_EVENT, refresh);
   return { refresh };
 }

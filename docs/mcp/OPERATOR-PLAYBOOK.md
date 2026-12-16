@@ -11,6 +11,11 @@ returned by the `operator_guide` tool; a short summary is sent in the MCP
 
 ## Durable handoff and lease
 
+**Mode first.** Daily work belongs to the internal operator; you, the external
+MCP operator, are the emergency path for diagnosis and restart when Cretli or
+the internal operator fails. Section 12 has the two modes, the lease handover
+and the emergency procedure.
+
 Call `operator_handoff` immediately after connecting and periodically while
 operating. It returns the open journal, operator sessions, and important events
 since this session's previous handoff. Only one session has the workspace lease;
@@ -756,6 +761,149 @@ bouncing a leaf.
   preserving or restoring the file.
 - When a change alters how Cretli is operated, update this playbook in the
   same pass.
+
+## 11. Internal operator grants (G1–G4)
+
+The internal operator (docs/operator-internal.md) observes and proposes. It
+acts only through `operator_act`, and every action needs exactly one grant the
+owner gave it. All grants are **off** by default and are granted one at a time
+(ADR decision 9: per grant ≥ 7 days and ≥ 20 uses with nothing reverted before
+the next one).
+
+| Grant | `operator_act` actions |
+| --- | --- |
+| G1 todo structure | `todo_reserve`, `todo_release`, `todo_defer`, `scope_accept`, `plan_review_start`, `executor_message` (always through the chat mailbox) |
+| G2 local integration | `integrate_tree` (smart merge / branch merge; the integration is still **confirmed by the owner**) |
+| G3 supervised restart | `restart_request` (drain only, supervised server only, no protected-path change since boot) |
+| G4 Watcher settings | `watcher_limits`, `watcher_policy` (non-sensitive fields), `watcher_pause`, `watcher_clear_stop`, `watcher_reset_backoff` |
+
+**You (external operator) manage the grants** only on an explicit owner
+instruction: `operator_settings_get { section: "operatorGrants" }` reads them
+(state, granted/revoked by and when, last use); `operator_settings_set
+{ section: "operatorGrants", patch: { "G1": true }, confirm: true, reason }`
+grants or revokes (lease required). The owner does the same in Settings → MCP
+→ MCP operator → Internal operator grants. Every grant and revoke is written
+to `operator_audit` (`tool=operator_grants`); a revoke applies to the next
+call, nothing is cached.
+
+**Never by the internal operator, regardless of grants** (the server answers
+`FORBIDDEN`/403 and no grant exists for it): plan approval (`plan.approvedAt`),
+confirming/rejecting/invalidating an integration (`humanAttested`, also
+`no_code`), `policy_upgrade`, push or merge to a protected/main branch, real
+data (delete, live `data/` migrations, backup restore), secrets and
+credentials, the Watcher `mode`/`enabled` and its sensitive fields
+(`requirePlanApproval`, `planApprovalScope`, `requireReviewForDone`,
+`requireIndependentReview`, `autoIntegrate`, `autoRestart`, every
+`worktree.*` incl. `prepareCommand`/`dirtyPolicy`, `worktreeCleanup`,
+`integration`, scout auto-create/test probe, `autoReadyDeadContainerChild`),
+and its own grants, prompt and kill switch. The grant table refuses to load if
+an action would map to one of these.
+
+**Reading the audit.** Each `operator_act` call writes one gate row
+(`allowed`, `denied` with `operator_grant_required:<grant>` or another reason,
+`forbidden`) and, when it ran, one result row (`succeeded` / `failed`), with
+the run id, grant, principal `internal_operator` and redacted parameters.
+The owner sees them per grant in Settings.
+
+**Lease.** An internal act takes the per-workspace operator lease under the
+reserved identity `operator_internal` (TTL 90 s). While you hold the lease the
+internal act fails; `operator_handoff takeover=true` stays your emergency
+override and `operator_handoff release=true` hands the lease back (§12).
+
+**G3 protected paths.** A `restart_request` is refused (and left to the owner)
+when the server is not supervised, when the delta since the HEAD the operator
+booted from cannot be computed, or when it touches a protected path:
+`lib/operator/`, `lib/mcp/builtin/catalog.js`,
+`lib/mcp/builtin/operator-run-tools.js`, `lib/mcp/mcp-external-operator-tools.js`,
+`lib/mcp/operator-settings-sections.js`, `lib/routes/operator-internal-routes.js`,
+`lib/routes/decisions-routes.js`, `lib/decisions/`, `lib/auth.js`,
+`lib/local-login.js`, `lib/cretli-supervisor.js`, `lib/server-restart-policy.js`,
+`lib/routes/dev-actions-routes.js`, `lib/persist/operator-journal-persist.js`,
+`server.js` (`OPERATOR_PROTECTED_PATHS` in `lib/operator/operator-grants.js`).
+Restart those changes yourself (§3) after the owner agrees.
+
+## 12. Operating modes: internal operator and emergency mode
+
+ADR: `docs/operator-internal-decision.md` decisions 7 and 9.
+
+**Two modes.**
+
+| Mode | Who works | What the external operator does |
+| --- | --- | --- |
+| **Daily work** | The internal operator (`docs/operator-internal.md`) wakes on journal events, reports to the owner thread, proposes decision cards and acts only through granted `operator_act` actions. The Watcher keeps the deterministic cycle path. | Nothing routine. No periodic pass, no lease. Connect only when the owner asks or an emergency trigger below fires. |
+| **Emergency** | The external MCP operator (this playbook) | Diagnose, take the lease, restart safely, repair, hand the lease back. |
+
+Emergency triggers: Cretli does not answer (`/login`, `/api/health`, MCP
+`ECONNREFUSED`); the supervisor reports `crash_loop` or `safeMode`; the
+internal operator is disabled, in `standby`, or its runs keep ending
+`failed`/`missing_report`/`deadline`; the owner asks for it.
+
+**Lease handover.** Both operators share the per-workspace operator lease
+(TTL 90 s, `lib/persist/operator-journal-persist.js`). The internal operator
+takes it under the reserved session `operator_internal` only while an act
+mutates the workspace and never passes `takeover`, so it never takes the lease
+from you.
+
+1. *External takes over.* `operator_handoff` succeeds without `takeover` when
+   the internal lease is absent or expired (internal run dead or idle). When it
+   answers `OPERATOR_LEASE_HELD ... internal operator`, an internal act is in
+   flight: wait up to 90 s and retry, or pass `takeover=true` if you must stop it
+   now (visible in the journal). While you hold the lease every internal
+   `operator_act` mutation fails with `operator_lease_held`.
+2. *Keep it.* Repeat `operator_handoff` (e.g. `since_last: true`) more often
+   than every 90 s while you work, otherwise the lease expires and the internal
+   operator may act again.
+3. *Hand it back.* `operator_handoff { release: true }` deletes your lease (only
+   yours: when someone else holds it the call returns `released: false` and the
+   current holder) and journals `lease_release`; the internal operator acts on
+   its next run. Without a release it resumes after the TTL. Record what you did
+   and anything still open with `operator_note` before releasing.
+
+Test: `tests/operator-lease-handover.test.js`.
+
+**Emergency procedure.**
+
+1. *Is Cretli down or only slow?* From the host shell: `curl -sk
+   https://localhost:<port>/login` and `/api/health`; read the supervisor
+   status (`supervisor-state.json` in the data directory: `state`, `childPid`,
+   `busy`, `safeMode`, `crashLoopReason`) and the log tail for the last
+   `[boot] phase=`. A `busy` child (`boot`/`blocked`) is not dead: do not
+   restart it by hand (§3).
+2. *Tools gone but the server answers:* call `/mcp` as JSON-RPC from the shell
+   (§5, `docs/mcp/SETUP.md` → "Fallback"); never echo the token.
+3. *Server up:* `operator_handoff` (takeover only if needed, step above),
+   `operator_server_status`, `operator_watcher_status`, `unclassified_errors`;
+   read the internal operator's last run summaries in its pinned chat.
+4. *Restart when needed, only by the safe path:* `operator_restart`
+   `mode=drain` (or `fast`, §3), the MCP `server_restart`, or
+   `scripts/task-restart-server.sh` (supervisor `request-restart`, SIGUSR2).
+   **Never** `systemctl restart`, `kill` or a second `npm start` while
+   delegations are live: that bypasses the restart gate and kills other
+   workspaces' agents. A systemd service restart is only for a supervisor in
+   `crash_loop` (no child running) or a failed `request-restart` after the
+   cause is fixed (§3).
+5. *After the restart:* confirm a new `childPid` serves `/login`; follow §3
+   (Watcher leaves re-queue themselves, manually driven orchestrator chats need
+   a message); check the internal operator is enabled and its next run starts
+   (a restart leaves its lease to expire; the interrupted run is recovered by
+   `recoverInterruptedWork`).
+6. *Hand back:* `operator_note` with the cause and fix, then
+   `operator_handoff { release: true }`.
+
+**Rehearse** the procedure on a planned server restart (drain path) before the
+cron is switched off: connect, take the lease, restart, confirm the new pid,
+release, and check the internal operator's next run takes the lease again.
+
+**Transition criterion (ADR stage 4).** The periodic external check (cron) and
+this operator stay installed next to the internal operator until the owner
+confirms **7 days with no missed event** (every state change the cron check
+would have reported also produced an internal event and run summary) and the
+rehearsal above succeeded. That is a time gate confirmed by the owner, not a
+test; only after the owner's confirmation is the cron disabled. Until then keep
+the cron and treat its findings as a cross-check of the internal operator.
+Rollback at any time: the internal operator kill switch
+(`operatorInternal.enabled`, Settings) returns daily work to cron + external
+operator.
 
 ## Todos backend and rollback
 

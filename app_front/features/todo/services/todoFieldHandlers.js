@@ -2,7 +2,12 @@ import * as api from '../../../core/api/index.js';
 import { createTodoFieldSaver } from '../todoFieldSaver.js';
 import { createTodoReviewRefresher } from '../todoReviewRefresh.js';
 import { t } from '../../../i18n/index.js';
-import { getTodoWorkspaceFolder, todoWorkspaceMatches } from '../todoWorkspaceScope.js';
+import {
+  getTodoWorkspaceFolder,
+  isTodoAllWorkspacesScope,
+  resolveTodoItemWorkspace,
+  todoWorkspaceMatches,
+} from '../todoWorkspaceScope.js';
 import { deferTodoItem, restoreTodoItem } from './todoAgentStart.js';
 import { resetBatchWorkspaceView } from './todoBatchFlow.js';
 import { disposeAllRowMenus } from './todoCardActions.js';
@@ -24,7 +29,17 @@ export function clearSaveSlowTimer() {
  * failed request restores the previous value without reloading the tree.
  */
 export const todoFieldSaver = createTodoFieldSaver({
-  patch: (id, payload) => api.patchTodo(id, payload),
+  patch: (id, payload) => {
+    const ws = resolveTodoItemWorkspace(findItem(id));
+    if (ws.explicitWorkspace) {
+      return api.patchTodo(id, {
+        ...payload,
+        workspaceFolder: ws.workspaceFolder,
+        ...(ws.workspaceId ? { workspaceId: ws.workspaceId } : {}),
+      }, { explicitWorkspace: true });
+    }
+    return api.patchTodo(id, payload);
+  },
   read: (id, field) => findItem(id)?.[field],
   applyOptimistic: (id, field, value) => {
     S.latestItems = S.latestItems.map((row) => (String(/** @type {{ id?: string }} */ (row)?.id || '') === id ? { ...row, [field]: value } : row));
@@ -93,10 +108,16 @@ export async function onPlanApprove(e) {
   const updatedAt = String(e?.detail?.updatedAt || '').trim();
   if (!id) return;
   try {
-    const data = await api.patchTodo(id, {
+    const ws = resolveTodoItemWorkspace(findItem(id));
+    const payload = {
       plan: { approvedAt: new Date().toISOString() },
       expectedUpdatedAt: updatedAt || undefined,
-    });
+      ...(ws.explicitWorkspace ? {
+        workspaceFolder: ws.workspaceFolder,
+        ...(ws.workspaceId ? { workspaceId: ws.workspaceId } : {}),
+      } : {}),
+    };
+    const data = await api.patchTodo(id, payload, ws.explicitWorkspace ? { explicitWorkspace: true } : undefined);
     if (!data?.ok) {
       setStatus(data?.error || t('todo.planApproveError'), true);
       refreshTodoList();
@@ -118,13 +139,20 @@ export async function onDelete(e) {
 }
 
 export function resetTodoWorkspaceView() {
-  if (todoWorkspaceMatches(S.latestWorkspaceFolder)) return;
+  const nextScope = isTodoAllWorkspacesScope() ? 'all' : 'workspace';
+  const scopeUnchanged = S.latestScope === nextScope
+    && (nextScope === 'all' || todoWorkspaceMatches(S.latestWorkspaceFolder));
+  if (scopeUnchanged) return;
   closeEditor();
   S.pendingParentId = '';
+  S.pendingWorkspaceContext = null;
   document.getElementById('todo-new-modal')?.setAttribute('hidden', '');
   disposeAllRowMenus();
   S.latestItems = [];
+  S.latestListRev = '';
+  S.lastPaintSkipKey = '';
   detailCache.clear();
+  S.latestScope = nextScope;
   S.latestWorkspaceFolder = getTodoWorkspaceFolder();
   if (S.listEl) S.listEl.textContent = '';
   if (S.hintEl) {
@@ -152,13 +180,15 @@ export function getReviewRefresher() {
         || (!!sidebarTree && !sidebarTree.hidden && !document.getElementById('app-sidebar')?.hidden);
     },
     load: async () => {
+      const allScope = isTodoAllWorkspacesScope();
       const folder = getTodoWorkspaceFolder();
       const generation = S.refreshGeneration;
-      const data = await api.getTodos(folder, { slim: true });
-      // A newer full refresh or a workspace switch owns the list now.
-      if (generation !== S.refreshGeneration || !todoWorkspaceMatches(folder)) return null;
+      const data = await api.getTodos(folder, { slim: true, scope: allScope ? 'all' : 'workspace' });
+      // A newer full refresh or a workspace/scope switch owns the list now.
+      if (generation !== S.refreshGeneration || isTodoAllWorkspacesScope() !== allScope) return null;
+      if (!allScope && !todoWorkspaceMatches(folder)) return null;
       if (!data?.ok || !Array.isArray(data.items)) return null;
-      if (data.cwd && folder && !todoWorkspaceMatches(data.requestedFolder || data.cwd, folder)) return null;
+      if (!allScope && data.cwd && folder && !todoWorkspaceMatches(data.requestedFolder || data.cwd, folder)) return null;
       return data;
     },
     apply: (data) => renderList(data),
@@ -169,13 +199,13 @@ export function getReviewRefresher() {
 /**
  * Server pushed a `todo.review` refresh frame (or the socket reconnected, in
  * which case the frame has no todo id and may have been missed). A frame for
- * another selected workspace is ignored.
+ * another selected workspace is ignored in single-workspace mode.
  *
  * @param {CustomEvent<{ workspaceFolder?: string, todoId?: string }>} [event]
  */
 export function onTodoReviewChanged(event) {
   const folder = String(event?.detail?.workspaceFolder || '').trim();
-  if (folder && !todoWorkspaceMatches(folder)) return;
+  if (!isTodoAllWorkspacesScope() && folder && !todoWorkspaceMatches(folder)) return;
   getReviewRefresher().schedule();
 }
 

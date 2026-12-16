@@ -91,6 +91,35 @@ test('a touch drag 30–60px above the bottom scrolls content before revealing a
       assert.equal(closing.opened, false);
       assert.equal(closing.atBottom, false);
       assert.equal(closing.transform, '');
+      // A streaming re-render can remove the touched node mid-drag; its later touch events
+      // no longer bubble, yet the drawer must still settle instead of staying half open.
+      const detached = await page.evaluate(async () => {
+        const { mount, rich, wrap } = window.touchFixture;
+        const bar = wrap.querySelector('.chat-mobile-overscroll-actions');
+        rich.scrollToBottom({ force: true });
+        const results = [];
+        for (const endType of ['touchend', 'touchcancel']) {
+          const node = document.createElement('div');
+          mount.append(node);
+          mount.scrollTop = mount.scrollHeight;
+          const touch = (type, y) => {
+            const point = new Touch({ identifier: 2, target: node, clientX: 150, clientY: y });
+            node.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, changedTouches: [point] }));
+          };
+          touch('touchstart', 180); touch('touchmove', 150);
+          const midDrag = bar.style.transform;
+          node.remove();
+          touch(endType, 150);
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          results.push({ endType, midDrag, settled: bar.style.transform,
+            opened: wrap.classList.contains('chat-mobile-actions-open') });
+        }
+        return results;
+      });
+      for (const run of detached) {
+        assert.notEqual(run.midDrag, 'translateY(100%)', JSON.stringify(run));
+        assert.equal(run.settled, run.opened ? 'translateY(0px)' : 'translateY(100%)', JSON.stringify(run));
+      }
       await page.evaluate(() => window.touchFixture.rich.destroy());
       return samples;
     },
@@ -104,6 +133,83 @@ test('a touch drag 30–60px above the bottom scrolls content before revealing a
     assert.equal(sample.after.opened, false, JSON.stringify(sample));
     assert.ok(sample.after.prevented.length > 0 && sample.after.prevented.every((prevented) => !prevented), JSON.stringify(sample));
   }
+});
+
+test('desktop: wheeling past the bottom opens the drawer, wheeling up closes it, mid-chat wheel scrolls', { timeout: 180_000 }, async () => {
+  const { result, pageErrors } = await runRichViewScenario(async ({ viewUrl }) => {
+    const { createSdkRichView } = await import(viewUrl);
+    const { mountChatMobileOverscrollActions } = await import(new URL('../features/chat/views/chatMobileActions.js', viewUrl));
+    const mount = document.getElementById('mount');
+    const pane = document.createElement('div');
+    pane.className = 'active';
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'position:relative;height:300px;overflow:hidden';
+    mount.before(pane); pane.append(wrap); wrap.append(mount);
+    const style = document.createElement('style');
+    style.textContent = '.chat-mobile-overscroll-actions { position:absolute;bottom:0;height:60px;width:100% }';
+    document.head.append(style);
+    const chat = { id: 'wheel-pull-up' };
+    const rich = createSdkRichView(chat, mount, { appendPlain() {} });
+    chat._sdkRichView = rich;
+    mountChatMobileOverscrollActions({ chat, pane, container: mount, viewportWrap: wrap });
+    await rich.replayHistoryRecords(Array.from({ length: 40 }, (_, i) => ({ kind: 'meta', variant: 'notice', historySeq: i + 1, payload: `notice ${i}` })), { instant: true });
+    window.wheelFixture = { mount, rich, wrap };
+    return [];
+  }, {
+    viewport: { width: 1280, height: 800 },
+    beforeScenario: async (page) => {
+      await page.route('**/features/chat/services/chatDeleteArchive.js', (route) => route.fulfill({
+        contentType: 'text/javascript',
+        body: `const unused = () => { throw new Error('Archive action outside wheel test'); };
+          export { unused as requestArchiveChatConfirmed, unused as requestDeleteChat, unused as requestRestoreChat };`,
+      }));
+    },
+    interact: async (page) => {
+      const wait = (ms) => page.waitForTimeout(ms);
+      const state = () => page.evaluate(() => {
+        const { mount, wrap } = window.wheelFixture;
+        return { opened: wrap.classList.contains('chat-mobile-actions-open'), top: mount.scrollTop,
+          max: mount.scrollHeight - mount.clientHeight, transform: mount.style.transform };
+      });
+      const box = await page.evaluate(() => {
+        const rect = window.wheelFixture.wrap.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + 80 };
+      });
+      await page.mouse.move(box.x, box.y);
+      // Mid-chat: the wheel scrolls the chat, the drawer stays shut.
+      await page.evaluate(() => { const { mount } = window.wheelFixture; mount.scrollTop = 0; });
+      await page.mouse.wheel(0, 100);
+      await wait(300);
+      const midChat = await state();
+      // At the bottom: two notches past the end commit the drawer.
+      await page.evaluate(() => window.wheelFixture.rich.scrollToBottom({ force: true }));
+      await wait(300);
+      await page.mouse.wheel(0, 100);
+      await page.mouse.wheel(0, 100);
+      // Wheel events right after the commit (touchpad momentum) belong to the same gesture.
+      await page.mouse.wheel(0, -100);
+      await wait(400);
+      const opened = await state();
+      await page.mouse.wheel(0, -100);
+      await wait(400);
+      const closed = await state();
+      // A short wheel past the bottom springs back without opening.
+      await page.mouse.wheel(0, 40);
+      await wait(500);
+      const springBack = await state();
+      await page.evaluate(() => window.wheelFixture.rich.destroy());
+      return { midChat, opened, closed, springBack };
+    },
+  });
+  assert.deepEqual(pageErrors, []);
+  const { midChat, opened, closed, springBack } = result;
+  assert.equal(midChat.opened, false, JSON.stringify(midChat));
+  assert.ok(midChat.top > 0, JSON.stringify(midChat));
+  assert.equal(opened.opened, true, JSON.stringify(opened));
+  assert.notEqual(opened.transform, '', JSON.stringify(opened));
+  assert.equal(closed.opened, false, JSON.stringify(closed));
+  assert.equal(springBack.opened, false, JSON.stringify(springBack));
+  assert.equal(springBack.transform, '', JSON.stringify(springBack));
 });
 
 test('quick replies insert literal text into the draft and follow the saved configuration', { timeout: 180_000 }, async () => {

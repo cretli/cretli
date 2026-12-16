@@ -4,9 +4,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { createSupervisor, supervisorConfig, loadSupervisorEnv, acquireSupervisorLock,
-  requestRestart, requestStop, atomicSupervisorState, supervisorLogTail, probeSupervisorHealth, supervisorProgress } from '../lib/cretli-supervisor.js';
+  requestRestart, requestStop, atomicSupervisorState, supervisorLogTail, probeSupervisorHealth, supervisorProgress, readExitMarker } from '../lib/cretli-supervisor.js';
 import { isHttpsRequested } from '../lib/server-tls.js';
 import { rotateLogIfNeeded, startLogCapTimer } from '../lib/log-rotate.js';
+import { createSupervisorProcessTree } from '../lib/supervisor-process-tree.js';
+import { captureStallSnapshot, formatStallSnapshotSummary } from '../lib/supervisor-stall-snapshot.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Test overrides require an explicit mode and an isolated lock and data path.
@@ -40,6 +42,10 @@ if (process.argv[2] === 'request-restart') {
     const logPath = resolveDataPath('supervisor.log');
     const controlPath = resolveDataPath('supervisor-control.json');
     const eventPath = resolveDataPath('supervisor-events.log');
+    const exitMarkerPath = resolveDataPath('server-exit.json');
+    const stallSnapshotPath = resolveDataPath('supervisor-stall-snapshots.jsonl');
+    // Latest summary only, for readers that must not parse the JSONL (MCP bridge, stall records).
+    const stallLatestPath = resolveDataPath('supervisor-stall-latest.json');
     const event = (message) => {
       try {
         rotateLogIfNeeded(eventPath);
@@ -55,12 +61,32 @@ if (process.argv[2] === 'request-restart') {
     const childEnv = { ...env, CRETLI_SUPERVISOR_PID: String(process.pid),
       CURSOR_RIPGREP_PATH: './node_modules/.bin/rg', CRETLI_SERVER_LOG_FILE: logPath };
     const heartbeatPath = resolveDataPath('server-heartbeat.json');
-    supervisor = createSupervisor({ config, history,
+    const processTree = createSupervisorProcessTree();
+    let snapshotInFlight = false;
+    /** Outside view of a busy child; runs beside the probe loop and never delays it. */
+    const stallSnapshot = ({ childPid, reason }) => {
+      if (snapshotInFlight) return;
+      snapshotInFlight = true;
+      void captureStallSnapshot({ pid: childPid, reason, logTail: () => supervisorLogTail(logPath, childEnv) })
+        .then((snap) => {
+          if (!snap) return;
+          rotateLogIfNeeded(stallSnapshotPath);
+          fs.appendFileSync(stallSnapshotPath, `${JSON.stringify(snap)}\n`, { mode: 0o600 });
+          const summary = formatStallSnapshotSummary(snap);
+          event(summary);
+          atomicSupervisorState(stallLatestPath, { at: snap.at, childPid: snap.pid, reason: snap.reason, summary });
+        })
+        .catch(() => { /* Diagnostics must not interrupt supervision. */ })
+        .finally(() => { snapshotInFlight = false; });
+    };
+    supervisor = createSupervisor({ config, history, stallSnapshot,
+      trackTree: processTree.track,
+      killGroup: processTree.kill,
       progress: () => supervisorProgress({ logPath, heartbeatPath }),
       clock: { now: Date.now, setTimeout, clearTimeout },
       writeState: (state) => {
         atomicSupervisorState(statePath, state);
-        event(`state=${state.state} enabled=${state.enabled} childPid=${state.childPid ?? '-'} busy=${state.busy ?? '-'} safeMode=${state.safeMode} reason=${state.lastCrash?.reason ?? '-'}`);
+        event(`state=${state.state} enabled=${state.enabled} childPid=${state.childPid ?? '-'} busy=${state.busy ?? '-'} safeMode=${state.safeMode} reason=${state.transitionReason ?? '-'} lastCrash=${state.lastCrash?.reason ?? '-'}`);
       },
       tail: () => supervisorLogTail(logPath, childEnv),
       fetch: ({ signal }) => probeSupervisorHealth({ signal, port: env.PORT || 3011, useHttps: isHttpsRequested(env.USE_HTTPS ?? '1'), timeoutMs: config.probeTimeoutMs }),
@@ -72,7 +98,8 @@ if (process.argv[2] === 'request-restart') {
           const command = testing && process.env.CRETLI_SUPERVISOR_TEST_CHILD
             ? [process.execPath, [process.env.CRETLI_SUPERVISOR_TEST_CHILD]]
             : ['bash', ['scripts/start-server-node22.sh']];
-          return spawn(command[0], command[1], { cwd: root, env: safeMode ? { ...childEnv, CRETLI_SAFE_MODE: '1' } : childEnv, stdio: ['ignore', fd, fd] });
+          return spawn(command[0], command[1], { cwd: root, env: safeMode ? { ...childEnv, CRETLI_SAFE_MODE: '1' } : childEnv,
+            stdio: ['ignore', fd, fd], detached: process.platform !== 'win32' });
         } finally { fs.closeSync(fd); }
       },
       finish: (code) => {
@@ -92,7 +119,13 @@ if (process.argv[2] === 'request-restart') {
           if (control.pid === process.pid) supervisor.setEnabled(control.enabled);
         } catch { /* Missing or partial control files leave the current policy intact. */ }
       };
-      controlTimer = setInterval(readControl, 500);
+      controlTimer = setInterval(() => {
+        processTree.refresh();
+        readControl();
+        if (supervisor.reapExited(readExitMarker(exitMarkerPath))) {
+          event('child process lingered after exit; sent SIGKILL');
+        }
+      }, process.platform === 'linux' ? 100 : 500);
     }
   } catch (error) {
     console.error('[cretli-supervisor]', error.message);

@@ -10,6 +10,7 @@ import { sortSidebarWorkspaces } from '../sidebarWorkspaceSort.js';
 import { readHiddenWorkspacesSet, readPinActiveWorkspaceFlag, readViewMode } from '../state/sidebarPersistence.js';
 import { setSidebarChatRowsActiveChatId } from '../sidebarChatRowPass.js';
 import { setSingleBindingText } from './sidebarLitText.js';
+import { readForkParentChatId } from '../../../../lib/chat-tree.js';
 
 /**
  * @param {Record<string, any>} ctx shared sidebar closure: deps, state and sibling modules
@@ -173,8 +174,12 @@ export function createSidebarPatch(ctx) {
    * the collapsed parent badge. Reads the memoised per-pass tree, so calling this
    * on a signature-skip costs one bounded DOM walk — no markup rebuild.
    * Runs inside a render pass (`renderPass` is set).
+   *
+   * @param {{ dirtyIds: Set<string>, chatById: Map<string, any> } | null} [change]
+   *   chats whose status moved; the group summaries are only recomputed when one
+   *   of them can belong to a group on screen. Omit to repaint everything.
    */
-  function patchTransientVisualStates() {
+  function patchTransientVisualStates(change = null) {
     const aside = getContainer();
     if (!aside || aside.hidden) return;
     const body = aside.querySelector('.sidebar-body');
@@ -190,6 +195,7 @@ export function createSidebarPatch(ctx) {
     // Settled-group summaries only repaint when a group is actually on screen.
     const groupEls = body.querySelectorAll('.sidebar-subchat-group');
     if (!groupEls || !groupEls.length) return;
+    if (change && !touchesGroups(change, groupEls)) return;
     const groupByKey = new Map();
     const badgeByKey = new Map();
     // Only workspaces that have a group on screen need a model.
@@ -241,6 +247,27 @@ export function createSidebarPatch(ctx) {
       badgeEl.setAttribute('title', badge.title);
       badgeEl.setAttribute('aria-label', badge.title);
     });
+  }
+
+  /**
+   * True when a changed chat is a parent of a group on screen or descends from one.
+   * @param {{ dirtyIds: Set<string>, chatById: Map<string, any> }} change
+   * @param {NodeListOf<Element> | Element[]} groupEls
+   */
+  function touchesGroups({ dirtyIds, chatById }, groupEls) {
+    if (dirtyIds.has('*')) return true;
+    const parentIds = new Set();
+    groupEls.forEach((el) => parentIds.add(el.getAttribute('data-parent-id') || ''));
+    for (const dirtyId of dirtyIds) {
+      const seen = new Set();
+      let id = dirtyId;
+      while (id && !seen.has(id)) {
+        if (parentIds.has(id)) return true;
+        seen.add(id);
+        id = readForkParentChatId(chatById.get(id));
+      }
+    }
+    return false;
   }
 
   /**

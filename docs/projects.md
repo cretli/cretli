@@ -2,7 +2,11 @@
 
 The **Projects** panel keeps a global registry of the projects you work on,
 their environments (local, staging, production, other) and the SSH hosts behind
-them. Agents can read a reduced view through two read-only MCP tools. Stage 2
+them. A project is one workspace registry row (`workspaceId`; see
+[terminology-project.md](./terminology-project.md)); its environments, hosts and
+triggers are data of that project, not a separate registry. Agents can read a
+reduced view through two read-only MCP tools (`project_list`, `project_show`); the
+project row itself is managed with `wsreg_*` / `project_ws_*`. Stage 2
 adds the SSH key inventory and the key ↔ host test (see [Keys](#keys)); a later
 stage generates an `~/.ssh/config.d/cretli-<instanceId>` file from the registry.
 
@@ -20,6 +24,89 @@ The file carries `meta.instanceId`: 16 random hex characters minted on the
 first write and kept for the lifetime of the file. Stage 3 uses it to name the
 generated SSH config file so two Cretli instances on one machine do not collide.
 It is not returned by MCP or by the REST API.
+
+## Migration to the unified project model (v2)
+
+`meta.workspaceModel` switches an install from the legacy model (a folder sees
+the projects whose `workspaceFolders` list it) to v2 (one project per registry
+row, `workspaceId`; a folder sees the project only as a `repo` folder of that
+row). The marker value is the constant `WORKSPACE_MODEL_V2` (`"v2"`) from
+`lib/projects/store.js`; the store rejects any other value, so the plan's
+"`workspaceModel = 2`" is written as `"v2"`.
+
+Module: `lib/projects/migrate-workspace-model.js`. CLI:
+
+```bash
+node scripts/migrate-projects-workspaces.mjs [--data-dir <dir>] --dry-run [--map <file.json>] [--allow-grants]
+node scripts/migrate-projects-workspaces.mjs [--data-dir <dir>] --apply   [--map <file.json>] [--allow-grants]
+node scripts/migrate-projects-workspaces.mjs [--data-dir <dir>] --rollback [<backupDir>]
+```
+
+Exit codes: `0` ok, `1` error, `2` conflicts or an interrupted migration that
+cannot be resumed (nothing written), `3` a Cretli server runs on the data dir
+(`--apply` and `--rollback` need it stopped; the check uses the
+`delegation-owner.lock` owner PID and socket), `4` another migration holds the
+migration lock.
+
+- **Migration lock:** `--apply`, `--rollback` and the boot-time apply take
+  `<dataDir>/workspace-model-migration.lock` (created exclusively, holding PID and
+  process start time) before checking for a running server, and hold it until
+  they finish. A lock whose owner died, or whose PID was reused, is reclaimed.
+  `--dry-run` takes no lock.
+
+- **Both registries empty:** the marker is set at once. Every other install
+  (also one with workspaces and no `projects.json`) runs the full migration.
+- **Backup and journal:** `<dataDir>/backups/projects-workspaces-<ISO>/` holds
+  a copy of `projects.json`, a `VACUUM INTO` copy of `workspaces.sqlite` and
+  `migration.json` (target state and steps `backup` → `workspaces` →
+  `projects` → `marker`). Every step is idempotent; an interrupted `--apply`
+  resumes from the journal. The journal records a fingerprint of both stores
+  (hash of the `projects.json` bytes and of the canonical workspace settings
+  view) after each step, plus the store and expected result of a step in flight.
+  A resume whose stores differ from that record (someone edited them after the
+  interruption) is refused with a pointer to `--rollback`; a dry run over an
+  interrupted migration reports `interrupted` instead of planning over it. `--rollback` restores both stores (the newest
+  backup by default; stores that did not exist are removed).
+- **Rules** (plan v5): 1 a folder in several rows, default of none and in no
+  `workspaceFolders` → `context`; 2 project ↔ row by shared folders (rows whose
+  default folder the project lists win, then any shared folder; none → a new
+  `folders` row); 3 a `repo` candidate in several rows → owned by the row that
+  has it as default, `context` elsewhere, losers get `relatedProjectIds`; 4 a
+  row without a project → new empty project (name from the overlay label; icon
+  and colour stay on the row overlay, the project schema has no such fields);
+  5 `#clone-` overlays fold into their base row, the alias is kept in
+  `meta.workspaceCloneAliases`; 6 other folders of a paired row are `repo` only
+  when they were in `workspaceFolders`; 7 `workspaceFolders` outside the
+  registry join the project's row as disabled `repo` folders.
+- **Conflicts** block the write: two candidate rows, two projects on one row,
+  an empty project, a default folder in several rows or owned by nobody, a
+  default folder that would become `context` (I3), and any folder that would
+  see a host it did not see before (`visibility_widened`).
+- **`--map`:** `{ "resolve": { "projectWorkspace": { "<projectId>": "<workspaceId>" | "new" },
+  "folderOwner": { "<folder>": "<workspaceId>" }, "folderRole": { "<workspaceId>": { "<folder>": "repo" | "context" } } },
+  "grants": [{ "project": "<projectId>", "folder": "<folder>" }] }`. `grants`
+  (a `repo` folder the project did not see before) apply only with
+  `--allow-grants` and are reported separately; the boot never grants.
+- **Report:** pairs, new rows and projects, roles, narrowed folders (hosts a
+  folder no longer sees), grants, and `browserPolicyChanges`: folders whose
+  inherited Chrome consent changes because their registry row became unambiguous
+  (`lib/browser/policy-store.js` `resolveBrowserPolicy`), and
+  `browserPolicyKeyChanges`: folders whose effective policy key
+  (`resolveBrowserPolicyKey`) moves, e.g. a folder that inherited row A's policy
+  and becomes `context` in A.
+- **Server boot** (`runWorkspaceModelStartup`): v2 → invariant check in the log;
+  legacy → dry run, written to the log and to
+  `data/workspace-model-migration-report.json` (status `pending`,
+  `legacy-conflicts`, `migrated`, `v2`, `interrupted` with the journal path, or
+  `error`). An in-progress journal is never planned over: without the flag the
+  boot reports `interrupted`; with it the boot resumes only when the journal
+  fingerprints still match. Applying at boot is opt-in
+  with `CRETLI_WORKSPACE_MODEL_AUTO_MIGRATE=1` until the registry write point
+  enforces I1-I3 (stage 3); without that enforcement a v2 install would let new
+  rows break the invariants. The flag is ignored (with a warning) while another
+  live process holds the data dir's `delegation-owner.lock`, because the boot
+  runs before the server takes that lock itself; the boot also writes only under
+  the migration lock and re-checks the owner lock once it holds it.
 
 ## Data model
 
@@ -191,8 +278,19 @@ matched before).
 One key per hop. A host with a bastion (`jumpHostId`, one hop only) needs a key
 for the bastion as well; without it the result is `jump-needs-key` and nothing
 runs. Host, user, alias and key path values with a leading `-`, whitespace, a
-line break, `%`, a quote or `#` are rejected (400 `sshUnsafeValue`) before
-anything runs.
+line break, `%`, `$`, a quote or `#` are rejected (400 `sshUnsafeValue`) before
+anything runs. The same check covers paths Cretli builds itself (the
+`~/.ssh/cretli-*` files under `HOME`, key paths on disk, the probe file in the
+OS temp dir): a `HOME` or temp directory whose path contains such a character
+also gives `sshUnsafeValue`, so key tests cannot run from that account until
+the path changes.
+
+A test whose result would be recorded on a host or bastion that already holds
+`LIMITS.keyRefs` (20) key references, none of which is the tested fingerprint,
+is rejected with 409 `sshKeyRefsFull` (field `target.keyFingerprint` or
+`bastion.keyFingerprint`). This check runs before any `ssh` subprocess and
+before the per-endpoint rate limit, so it does not use up a test attempt;
+remove an unused key reference from that host first.
 
 Every call is `execFile` with an argv array (never a shell) and a temporary
 config file: a private directory (`0o700`) under the OS temp dir holding the
@@ -276,7 +374,9 @@ and are never retried automatically.
 ### Threat model
 
 - **What Cretli protects:** private key material is never read, copied or sent
-  by Cretli; the registry and `ssh-keys.json` hold public data and locations.
+  by Cretli. Private key files are opened only by OpenSSH (`ssh` and
+  `ssh-keygen -y`); Cretli receives only public keys and fingerprints.
+  The registry and `ssh-keys.json` hold public data and locations.
   Tests cannot be started by an agent (no MCP tool), cannot pick extra keys
   (`IdentitiesOnly`, one `IdentityFile` per hop), cannot prompt
   (`BatchMode`), never trust a new host key silently (`StrictHostKeyChecking
@@ -388,3 +488,11 @@ conflictCheck: skipped|ok|unavailable, hosts: [{ hostId, alias, inFile,
 skippedReason?, conflict, conflictKeys, manualCommand }] }`. Both routes follow
 the REST rules above (session, CSRF, no widget/MCP tokens); no MCP tool starts
 a connection.
+
+## Mixed platform scenarios
+
+Module `languages`, `platforms` and profile `executionTarget` are independent.
+See [mixed project profiles and finite scenarios](project-scenarios.md) for
+validated .NET/Linux examples, a shared Android/Web/ESP32 tree, local firmware
+simulation, ordered Apps readiness and cleanup of owned runs. New platform
+labels do not require changes to project navigation.

@@ -9,6 +9,7 @@ import { readChatTranscriptForHandoff, sendPromptWhenChatReady } from './harness
 import * as api from '../../../core/api/index.js';
 import { startDelegationFromParent, getDelegationApprovedPlanRevision, readDelegationPreviewExtra, readDelegationExecutionMode } from '../chatDelegations.js';
 import { newChatModalState } from '../state/newChatModalState.js';
+import { readNewChatTodoExecutionMode } from '../views/newChatTodoWorktreeRow.js';
 import { normalizeModelValue, saveLastSelectedModel, saveLastSelectedHarness } from '../chatSettingsPrefs.js';
 import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 import { resolveNewChatWorktreeTodoId } from './newChatLocation.js';
@@ -18,9 +19,12 @@ import { notifySidebar } from './chatSidebarHooks.js';
 import { resolveChatCreationWorkspaceContext } from './chatWorkspaceContext.js';
 import { chatHost } from './chatHost.js';
 import { crAlert } from '../../../lib/crDialogs.js';
+import { readNewChatAccountFields } from '../../accounts/newChatAccount.js';
+import { accountErrorMessage } from '../../accounts/accountsModel.js';
 import { renderChatList } from './chatSidebarState.js';
 import {
   clearNewChatFirstMessage,
+  hasFailedNewChatAttachments,
   hasUploadingNewChatAttachments,
   readNewChatFirstMessage,
   readNewChatOpenAfterCreate,
@@ -71,11 +75,14 @@ export async function createForkChatFromModal(parentChat, values) {
   }
   const workspaceFile = values.workspaceFile || parentChat.workspaceFile;
   const workspaceFolder = values.workspaceFolder || parentChat.workspaceFolder;
+  /** @type {Record<string, any>} */
   const payload = {
     agentTransport: values.harness,
     model: values.model,
     workspaceFile,
     workspaceFolder,
+    // Explicit account change only (empty when the selection equals the source chat's account).
+    ...readNewChatAccountFields(values.harness, parentChat),
   };
   if (!analyze && cutPoint) payload.upToCreatedAt = cutPoint;
   if (!analyze && !cutPoint) {
@@ -93,6 +100,7 @@ export async function createForkChatFromModal(parentChat, values) {
   }
   if (!data?.ok || !data.chat) {
     void crAlert(workspaceMismatchMessage(data)
+      || accountErrorMessage(data)
       || data?.error || t('chat.createFailed', { detail: t('chat.unknownError') }));
     return;
   }
@@ -180,6 +188,7 @@ export async function createBuildPlanChatFromModal(parentChat, values) {
  */
 export function createChatFromModal() {
   if (newChatModalState.chatCreateInFlight) return;
+  showNewChatCreateError('');
   // A workspace swipe settles into its change event after a short delay; a quick tap on
   // Create must not submit the previous workspace that the chips no longer show.
   /** @type {any} */ (document.getElementById('chat-new-workspace-picker'))?.flush?.();
@@ -191,7 +200,9 @@ export function createChatFromModal() {
   syncNewChatHarnessUi(harness);
   const createBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('chat-new-create'));
   if (createBtn?.disabled) {
-    document.getElementById('chat-new-sdk-hint')?.scrollIntoView({ block: 'nearest' });
+    const hint = document.getElementById('chat-new-sdk-hint');
+    showNewChatCreateError(hint?.textContent?.trim() || t('chat.createUnavailable'));
+    hint?.scrollIntoView({ block: 'nearest' });
     return;
   }
   chatRuntime.selectedModel = chosenModel;
@@ -207,6 +218,7 @@ export function createChatFromModal() {
     const background = newChatModalState.todoAgentModalBackground && !readNewChatOpenAfterCreate();
     const workspaceFile = String(chatRuntime.selectedWorkspaceFile || '');
     const workspaceFolder = String(chatRuntime.selectedWorkspaceFolder || '');
+    const executionMode = readNewChatTodoExecutionMode();
     newChatModalState.todoAgentModalSubmit = null;
     newChatModalState.todoAgentModalPlanReviewerMode = false;
     closeNewChatModal();
@@ -216,6 +228,7 @@ export function createChatFromModal() {
       workspaceFile,
       workspaceFolder,
       background,
+      ...(executionMode ? { executionMode } : {}),
       ...(cooperationMode ? { planReviewerCooperationMode: cooperationMode } : {}),
     });
     return;
@@ -323,6 +336,10 @@ export function createChatFromModal() {
     void crAlert(t('chat.newAttachStillUploading'));
     return;
   }
+  if (hasFailedNewChatAttachments()) {
+    void crAlert(t('chat.newAttachNotSent'));
+    return;
+  }
   const firstMessage = readNewChatFirstMessage();
   const openAfterCreate = readNewChatOpenAfterCreate();
   newChatModalState.chatCreateInFlight = true;
@@ -336,6 +353,7 @@ export function createChatFromModal() {
     sdkUiMode: 'compact',
   };
   if (title) payload.title = title;
+  Object.assign(payload, readNewChatAccountFields(harness));
   // Opened chats send the first message through their own pane (same path as the send bar);
   // a background chat has no pane, so the server starts the first run itself.
   if (firstMessage.prompt && !openAfterCreate) {
@@ -344,11 +362,13 @@ export function createChatFromModal() {
   }
   const worktreeTodoId = resolveNewChatWorktreeTodoId();
   if (worktreeTodoId) payload.worktreeTodoId = worktreeTodoId;
+  showNewChatCreateError('');
   void attachWidgetHostPinToCreatePayload(payload)
     .then(() => api.postChat(payload))
     .then((data) => {
       if (!data.ok) {
-        void crAlert(workspaceMismatchMessage(data)
+        showNewChatCreateError(workspaceMismatchMessage(data)
+          || accountErrorMessage(data)
           || t('chat.createFailed', { detail: data.error || t('chat.unknownError') }));
         return;
       }
@@ -359,7 +379,9 @@ export function createChatFromModal() {
       if (typeof data.chat?.widgetPinnedUrl === 'string' && data.chat.widgetPinnedUrl.trim()) {
         chat.widgetPinnedUrl = data.chat.widgetPinnedUrl.trim();
       }
-      clearNewChatFirstMessage();
+      // A background chat whose first run did not start never got the message: keep it.
+      const messageLost = !openAfterCreate && firstMessage.prompt && data.initialRun?.started === false;
+      if (!messageLost) clearNewChatFirstMessage();
       if (!openAfterCreate) {
         adoptBackgroundChat(chat, firstMessage.prompt, data.initialRun);
         closeNewChatModal();
@@ -371,11 +393,30 @@ export function createChatFromModal() {
       notifyWidgetParentPagePinChanged();
       closeNewChatModal({ focusChat: live });
     })
-    .catch(() => void crAlert(t('chat.serverConnectionError')))
+    .catch((err) => {
+      // The modal stays open with the typed message; the error is shown inline so a dead
+      // server never looks like an ignored click.
+      showNewChatCreateError(err?.name === 'AbortError' ? t('chat.createTimeout') : t('chat.serverConnectionError'));
+    })
     .finally(() => {
       newChatModalState.chatCreateInFlight = false;
       setNewChatCreateBusy(false);
     });
+}
+
+/**
+ * Show (or clear, with an empty string) the persistent error line above the modal buttons.
+ * @param {string} message
+ */
+function showNewChatCreateError(message) {
+  const node = document.getElementById('chat-new-create-error');
+  if (!node) {
+    if (message) void crAlert(message);
+    return;
+  }
+  node.textContent = message;
+  node.hidden = !message;
+  if (message) node.scrollIntoView({ block: 'nearest' });
 }
 
 /**

@@ -10,6 +10,7 @@
  * durable) and "no acceptance proof, no automatic relaunch".
  */
 
+import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import './fixtures/fake-transport.js';
 import test from 'node:test';
@@ -119,10 +120,14 @@ test('beginRunLaunch persists a starting intent and replays idempotently by requ
     withStore(dir, (store) => {
       const ids = createRecoveryIds();
       const first = beginRunLaunch(
-        { ...ids, family: 'chat', owner: 'chat-run-service', harness: 'sdk', mode: 'agent', chatId: 'chat-1' },
+        { ...ids, family: 'chat', owner: 'chat-run-service', harness: 'sdk', mode: 'agent', chatId: 'chat-1', credentialProfile: { id: 'legacy:sdk', harness: 'sdk', identityGeneration: 1, authMethod: 'legacy', endpoint: '', accountId: '', accessToken: 'never-stored' } },
         store
       );
       assert.equal(first.created, true);
+      assert.equal(first.run.credentialProfileId, 'legacy:sdk');
+      assert.deepEqual(first.run.credentialProfile, { id: 'legacy:sdk', harness: 'sdk', identityGeneration: 1, authMethod: 'legacy', endpoint: '', accountId: '' });
+      assert.equal(first.attempt.credentialProfile.id, 'legacy:sdk');
+      assert.equal(JSON.stringify(first).includes('never-stored'), false, 'snapshot carries no secret fields');
       assert.equal(first.mayStart, true);
       assert.equal(first.run.state, 'starting');
       assert.equal(first.attempt.state, 'starting');
@@ -204,13 +209,17 @@ test('beginRunLaunch durably queues an approved prompt and blocks on a queue wri
     withStore(dir, (store) => {
       const ids = createRecoveryIds();
       const launched = beginRunLaunch(
-        { ...ids, family: 'chat', owner: 'chat-run-service', prompt: 'ship it', mode: 'agent' },
+        { ...ids, family: 'chat', owner: 'chat-run-service', prompt: 'ship it', mode: 'agent', credentialProfile: { id: 'profile:work', harness: 'claude', identityGeneration: 2, authMethod: 'oauth', endpoint: 'https://api.example.test', accountId: '' } },
         store
       );
       assert.equal(launched.queueEntry.state, 'queued');
       const entry = getQueueEntry(launched.ids.requestId, store);
       assert.equal(entry.state, 'queued');
       assert.equal(entry.prompt, 'ship it');
+      assert.equal(launched.run.credentialProfileId, 'profile:work');
+      assert.equal(entry.credentialProfileId, 'profile:work');
+      assert.equal(entry.credentialProfile.identityGeneration, 2, 'the queued prompt keeps the generation it was approved under');
+      assert.equal(entry.credentialProfile.accountId, '', 'unknown billing identity stays unknown');
 
       // Isolate the queue branch while the intent still succeeds. The run-intent
       // and queue ledger rows are keyed by (kind, request_id), so reusing a

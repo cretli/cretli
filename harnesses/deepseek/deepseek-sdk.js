@@ -3,7 +3,10 @@
  * Chat can run on other harnesses without this package installed.
  */
 
-/** @type {Promise<typeof import('@deepseek-ai/dsh-sdk-client')> | null} */
+// The SDK is optional and its Node engine can be newer than the server's.
+const SDK_PACKAGE = '@deepseek-ai/dsh-sdk-client';
+/** @typedef {{ DeepSeekHarness: new (options: object) => { close(): Promise<void>, run(prompt: string, options: object): Promise<unknown> } }} DeepSeekSdk */
+/** @type {Promise<DeepSeekSdk> | null} */
 let sdkModulePromise = null;
 
 /**
@@ -19,21 +22,20 @@ export function isDeepSeekSdkUnavailableError(err) {
  * @returns {Error}
  */
 export function createDeepSeekSdkUnavailableError(cause) {
-  const error = new Error(
+  const error = Object.assign(new Error(
     'DeepSeek Harness SDK is not installed. Install optional dependency @deepseek-ai/dsh-sdk-client '
     + '(and @deepseek-ai/dsh), or create a chat with the OpenCode, OpenRouter, CodeBuddy, or Cursor SDK harness.',
-  );
-  error.code = 'DEEPSEEK_SDK_UNAVAILABLE';
+  ), { code: 'DEEPSEEK_SDK_UNAVAILABLE' });
   if (cause) error.cause = cause;
   return error;
 }
 
 /**
- * @returns {Promise<typeof import('@deepseek-ai/dsh-sdk-client')>}
+ * @returns {Promise<DeepSeekSdk>}
  */
 export async function loadDeepSeekSdk() {
   if (!sdkModulePromise) {
-    sdkModulePromise = import('@deepseek-ai/dsh-sdk-client').catch((err) => {
+    sdkModulePromise = import(SDK_PACKAGE).catch((err) => {
       sdkModulePromise = null;
       throw createDeepSeekSdkUnavailableError(err);
     });

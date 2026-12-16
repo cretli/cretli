@@ -1,6 +1,7 @@
 import './helpers/isolated-data-dir.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createDeviceLeaseManager } from '../lib/android/device-lease.js';
 import { createAndroidService, parseAndroidDevices, runAdb, MAX_SCREENSHOT_BYTES } from '../lib/android/adb.js';
 
 const serial = '127.0.0.1:38101';
@@ -35,12 +36,16 @@ test('capture rejects malformed/oversized screens and releases concurrency after
     await assert.rejects(service.screenshot(serial), { code: 'invalid-screenshot' });
     assert.equal((await service.list()).length, 2);
   }
-  let release;
+  let release, inFlight = 0, peak = 0;
   const gate = new Promise((resolve) => { release = resolve; });
-  const service = createAndroidService({ runner: async () => { await gate; return listing; } });
-  const a = service.list(), b = service.list();
+  const scheduler = createDeviceLeaseManager({ maxQueue: 1 });
+  const service = createAndroidService({ scheduler, runner: async () => { inFlight++; peak = Math.max(peak, inFlight); await gate; inFlight--; return listing; } });
+  // Eight run at once, the ninth waits in the bounded queue, the tenth is refused.
+  const running = Array.from({ length: 9 }, () => service.list());
   await assert.rejects(service.list(), { code: 'android-busy', status: 429 });
-  release(); await Promise.all([a, b]);
+  assert.deepEqual(scheduler.stats().queued, 1);
+  release(); await Promise.all(running);
+  assert.equal(peak, 8);
   assert.equal((await service.list()).length, 2);
 });
 
@@ -48,4 +53,6 @@ test('real child runner maps missing binary, hard timeout and buffer overflow', 
   await assert.rejects(runAdb('/nonexistent/cretli-test-adb', [], { timeout: 100, maxBuffer: 32 }), { code: 'adb-missing' });
   await assert.rejects(runAdb(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { timeout: 100, maxBuffer: 32 }), { code: 'adb-timeout' });
   await assert.rejects(runAdb(process.execPath, ['-e', 'process.stdout.write("x".repeat(10000))'], { timeout: 2000, maxBuffer: 32 }), { code: 'adb-output-too-large' });
+  const echoed = await runAdb(process.execPath, ['-e', 'let d="";process.stdin.on("data",c=>d+=c);process.stdin.on("end",()=>process.stdout.write("got:"+d.trim()));'], { input: Buffer.from('654321\n'), timeout: 2000, maxBuffer: 1024 });
+  assert.equal(echoed.toString('utf8'), 'got:654321');
 });

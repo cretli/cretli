@@ -126,18 +126,21 @@ async function makeWorld(name, count = 2) {
   const baseDir = tempDir(`cretli-ib-base-${name}-`);
   const repo = createTempRepo().dir;
   const todos = [];
+  /** @type {Map<string, string>} */
+  const features = new Map();
   for (let i = 0; i < count; i += 1) {
     const todo = addTodo(dataDir, repo, { title: `todo ${i + 1}`, status: 'doing', executionMode: 'worktree' }).item;
     const created = ensureWorktree({
       todoId: todo.id, workspaceFolder: repo, mode: 'worktree', config: worktreeConfig(baseDir), registryOptions: { dataDir },
     });
     fs.writeFileSync(path.join(created.record.worktreePath, `feature-${i + 1}.txt`), `feature ${i + 1}\n`);
+    features.set(todo.id, `feature-${i + 1}.txt`);
     const prepared = await prepareManualTodoIntegration({ todoId: todo.id, workspaceFolder: repo, dataDir });
     assert.equal(prepared.ok, true, JSON.stringify(prepared));
     todos.push(todo);
   }
   return {
-    dataDir, repo, todos,
+    dataDir, repo, todos, features,
     deps: { inspectBoundary: SAFE, probeChatRunLiveness: UNKNOWN },
     cleanup: () => { for (const dir of [dataDir, baseDir, repo]) fs.rmSync(dir, { recursive: true, force: true }); },
   };
@@ -180,6 +183,23 @@ async function next(world, created, fields = {}, deps = world.deps) {
 }
 
 /**
+ * What a real smart merge does before its confirm: commit the task file on the
+ * workspace branch. The one-click confirm refuses while the live worktree holds
+ * changes that are not in HEAD.
+ *
+ * @param {ReturnType<typeof makeWorld>} world
+ * @param {string} todoId
+ */
+function landWorktreeResult(world, todoId) {
+  const name = world.features.get(todoId);
+  if (!name || fs.existsSync(path.join(world.repo, name))) return;
+  const number = name.match(/\d+/)[0];
+  fs.writeFileSync(path.join(world.repo, name), `feature ${number}\n`);
+  execFileSync('git', ['add', name], { cwd: world.repo });
+  execFileSync('git', ['commit', '-qm', `integrate ${name}`], { cwd: world.repo });
+}
+
+/**
  * What the agent does after the legacy report: confirm through the real path.
  * The batch agent's chat id is the caller identity the lib guard checks.
  *
@@ -188,6 +208,7 @@ async function next(world, created, fields = {}, deps = world.deps) {
  * @param {string} [callerChatId]
  */
 async function agentConfirm(world, todoId, callerChatId = BATCH_CHAT) {
+  landWorktreeResult(world, todoId);
   const todo = getTodoById(world.dataDir, world.repo, todoId);
   const result = await confirmWorkspaceTodoIntegration({
     todoId,
@@ -809,9 +830,10 @@ test('library guard: confirm / no-code honour the locks; the human attestation i
   const base = { workspaceFolder: world.repo, dataDir: world.dataDir };
   const plain = (title) => addTodo(world.dataDir, world.repo, { title, status: 'done' }).item;
   const fresh = (id) => getTodoById(world.dataDir, world.repo, id);
-  const confirmOf = (id, extra = {}) => confirmWorkspaceTodoIntegration({
+  // Lands the worktree result first: this test is about locks, not the dirty-worktree guard.
+  const confirmOf = (id, extra = {}) => (landWorktreeResult(world, id), confirmWorkspaceTodoIntegration({
     ...base, todoId: id, expectedUpdatedAt: fresh(id).updatedAt, proof: { simple: true }, ...extra,
-  });
+  }));
   const noCodeOf = (id, extra = {}) => markTodoIntegrationNoCode({
     ...base, todoId: id, expectedUpdatedAt: fresh(id).updatedAt, reason: 'docs only', ...extra,
   });

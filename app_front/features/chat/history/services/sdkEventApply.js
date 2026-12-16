@@ -11,6 +11,7 @@ import { escapeHtml } from '../../chatHtmlUtils.js';
 import { resolveViewOrderKey } from '../../chatHistoryViewOrder.js';
 import { extractUserPlain, pathsFromToolArgs, stringifySnippet } from './sdkEventNormalize.js';
 import { appendInlineImageThumbs, collectLocalImageRefs } from './inlineImages.js';
+import { upgradeLocalImagesInBlock, workspaceFilePath } from './workspaceFileLinks.js';
 import { settleDeliveredSdkSteer, settleRemoteDeliveredSdkSteer } from '../../services/sdkPendingSteer.js';
 
 /**
@@ -45,13 +46,20 @@ export function installSdkEventApply(rv) {
     if (ev?.streamTextMode === 'delta') return null;
     const text = String(full || '').trim();
     if (text.length < 24) return null;
-    for (let el = rv.stream.lastElementChild; el; el = el.previousElementSibling) {
-      if (!(el instanceof HTMLElement)) continue;
-      if (/** @type {any} */ (el).variant === 'user') return null;
-      const md = el.querySelector('.sdk-rich-assistant-md');
-      if (md instanceof HTMLElement && String(md.dataset.rawMd || '').trim() === text) return md;
+    for (const md of answersInTurn()) {
+      if (String(md.dataset.rawMd || '').trim() === text) return md;
     }
     return null;
+  }
+
+  // Usage metadata can close the active answer before local_images arrives.
+  function* answersInTurn() {
+    for (let el = rv.stream.lastElementChild; el; el = el.previousElementSibling) {
+      if (!(el instanceof HTMLElement)) continue;
+      if (/** @type {any} */ (el).variant === 'user') return;
+      const md = el.querySelector('.sdk-rich-assistant-md');
+      if (md instanceof HTMLElement) yield md;
+    }
   }
 
   function continuesAssistantBlock(mdEl, full, ev) {
@@ -94,10 +102,23 @@ export function installSdkEventApply(rv) {
       const refs = collectLocalImageRefs(ev);
       if (refs.length > 0) {
         // Beside the markdown host, whose content is replaced on every repaint.
-        const host = rv.assistantMdEl?.closest('cr-sdk-block') || rv.createAssistantBlock().closest('cr-sdk-block');
+        const answer = rv.assistantMdEl || answersInTurn().next().value || rv.createAssistantBlock();
+        const host = answer.closest('cr-sdk-block');
+        if (!(host._localImagesBySource instanceof Map)) host._localImagesBySource = new Map();
+        for (const ref of refs) {
+          const key = workspaceFilePath(ref.source) || String(ref.source || '').trim();
+          if (key) host._localImagesBySource.set(key, ref.href);
+        }
+        // The last delta and the saved images may arrive in the same frame.
+        // Paint first so inline copies are excluded from the thumbnail strip.
+        if (rv.mdScheduledHost === answer) {
+          rv.mdScheduledHost = null;
+          rv.flushMarkdown(answer, answer.dataset.rawMd || '', { diagrams: false });
+        }
+        const remaining = upgradeLocalImagesInBlock(host, refs);
         // A WS replay can deliver the same event again.
         const shown = new Set(Array.from(host.querySelectorAll('.sdk-rich-inline-thumb img')).map((img) => img.getAttribute('src')));
-        appendInlineImageThumbs(host, refs.filter((ref) => !shown.has(ref.href)), { large: true });
+        appendInlineImageThumbs(host, remaining.filter((ref) => !shown.has(ref.href)), { large: true });
       }
       rv.scrollToBottom();
       rv.persistThisSdkEvent(ev);

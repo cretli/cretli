@@ -1,3 +1,4 @@
+import { resolveCodexProfileContext, buildCodexProfileEnv, withCodexProfileRun, assertCodexProfileLive, CODEX_API_PROFILE_METHOD, type CodexProfileRef, type CodexProfileDeps } from './codex-profile.ts';
 /**
  * Codex SDK model catalog.
  * ChatGPT sessions refresh `CODEX_HOME/models_cache.json`; use that as the
@@ -20,6 +21,7 @@ import { getCodexChatGptAuthMetaForClient } from './codex-chatgpt-auth.ts';
 import { resolveCodexHomeDir } from './codex-home.ts';
 import {
   fingerprintCodexCatalog,
+  runCodexCatalogProbe,
   refreshLiveCodexCatalog,
   shouldHintCodexCatalogRelogin,
 } from './codex-models-refresh.ts';
@@ -273,7 +275,14 @@ function toListedCodexModels(listed: { catalog: import('../model-catalog.js').Mo
   };
 }
 
-export async function listCodexModels(options: { refresh?: boolean, authMode?: string, homeDir?: string, runProbe?: (opts: { homeDir: string }) => Promise<unknown> } = {}): Promise<{ catalog: import('../model-catalog.js').ModelCatalogEntry[], models: Array<{ id: string, name: string, contextWindowTokens: number | null }>, defaultModel: string, modelsSource: 'live' | 'fallback', reloginHint: boolean }> {
+export async function listCodexModels(options: { credentialProfile?: CodexProfileRef, profileDeps?: CodexProfileDeps, refresh?: boolean, authMode?: string, homeDir?: string, runProbe?: (opts: { homeDir: string }) => Promise<unknown> } = {}): Promise<{ catalog: import('../model-catalog.js').ModelCatalogEntry[], models: Array<{ id: string, name: string, contextWindowTokens: number | null }>, defaultModel: string, modelsSource: 'live' | 'fallback', reloginHint: boolean }> {
+  const profile = resolveCodexProfileContext(options.credentialProfile, options.profileDeps);
+  if (!profile.legacy) return withCodexProfileRun(profile, async () => {
+    const env = buildCodexProfileEnv(options.profileDeps?.env || process.env, profile, options.profileDeps);
+    const listed = await listCodexModels({ ...options, credentialProfile: undefined, homeDir: profile.homeDir, authMode: profile.authMethod === CODEX_API_PROFILE_METHOD ? 'api-key' : 'chatgpt', runProbe: options.runProbe || (opts => runCodexCatalogProbe({ ...opts, env })) });
+    assertCodexProfileLive(profile, options.profileDeps);
+    return listed;
+  }, options.profileDeps);
   const refresh = options.refresh === true;
   const authMode = options.authMode || getCodexAuthMode();
   const homeDir = options.homeDir || resolveCodexHomeDir();

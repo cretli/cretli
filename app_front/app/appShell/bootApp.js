@@ -28,6 +28,7 @@ import { initServerRestartCoordinator } from '../serverRestartCoordinator.js';
 import { initSpecialChars, setSpecialCharHandler } from '../../features/terminal/components/specialChars.js';
 import { initExtraBarContextPicker } from '../../features/sendBar/sendBarContextPicker.js';
 import { initTheme, initThemeSelect } from '../../core/theme/theme.js';
+import { initModuleShortcuts } from '../../features/projects/moduleShortcuts.js';
 import { initUiScaleSelect } from '../../core/theme/uiScale.js';
 import {
   appLogger,
@@ -39,7 +40,6 @@ import {
 import { initClientInstanceHeartbeat } from '../../lib/clientInstanceHeartbeat.js';
 import { initClientInstanceCommands } from '../../lib/clientInstanceCommands.js';
 import { initKibRadial, initKibRadialSetting } from '../../features/terminal/views/kibRadial.js';
-import { initTodoPanel } from '../../features/todo/index.js';
 import { sendSequenceToTerminalState } from '../../features/terminal/services/inputDispatch.js';
 import { hydrateSidebarLayout } from '../../features/sidebar/sidebarLayoutSync.js';
 import { shouldCloseSidebarOnResume } from '../../features/sidebar/sidebarDock.js';
@@ -214,6 +214,7 @@ export function createBootApp(deps) {
       measureStartupStep('initConnectionStatusPanel', () => initConnectionStatusPanel());
       measureStartupStep('initHarnessSettings', () => initHarnessSettings());
       measureStartupStep('initChatPanel', () => initChatPanel());
+      measureStartupStep('initModuleShortcuts', () => initModuleShortcuts());
       measureStartupStep('initHeaderNewChatButton', () => initHeaderNewChatButton());
       measureStartupStep('initPanelCopyButtons', () => initPanelCopyButtons());
       measureStartupStep('initBrowserAccessDialog', () => initBrowserAccessDialog());
@@ -257,7 +258,7 @@ export function createBootApp(deps) {
           workspaceWorktreeBar.refresh();
           void Promise.resolve(gitContextBadge.refresh()).then(() => workspaceWorktreeBar.refresh());
         });
-        setSidebarTransientPatchHook(() => sidebarView.patchTransientVisualStates());
+        setSidebarTransientPatchHook((change) => sidebarView.patchTransientVisualStates(change));
         setSidebarOpenHook(() => sidebarView.open());
         setSidebarCloseHook(() => sidebarView.close());
         setWorkspaceSwitchHook((workspaceFile, folder) => switchWorkspace(workspaceFile, folder));
@@ -300,8 +301,17 @@ export function createBootApp(deps) {
       scheduleIdle(() => {
         void ensurePanelReady('github');
       });
-      measureStartupStep('initTodoPanel', () => initTodoPanel({
+      // Embedded chats skip the Todo panel. Keep the shell usable offline if its chunk is missing.
+      const todoPanel = await import('../../features/todo/index.js').catch((error) => {
+        console.warn('Todo panel unavailable', error);
+        return null;
+      });
+      measureStartupStep('initTodoPanel', () => todoPanel?.initTodoPanel({
         showPanel: (panelId) => {
+          // Same rule as picking a chat in the sidebar: only a pinned desktop sidebar stays open.
+          if (panelId === 'chat' && sidebarView.isOpen() && (!sidebarView.isPinned() || window.matchMedia('(max-width: 768px)').matches)) {
+            sidebarView.close();
+          }
           void getSharedSpaNavigation()?.navigate({ panel: panelId }, { explicit: true });
         },
       }));

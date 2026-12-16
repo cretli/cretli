@@ -83,3 +83,27 @@ logic stays outside Cretli. The registry never puts tokens in public outputs.
 Application firmware, its tooling and its history live in the project that owns
 the device, not in Cretli. Cretli keeps only the generic registry, endpoint
 resolver and image validator described above.
+
+## Local scenario simulation
+
+Mixed project scenarios default to `esp32-dry-run` with an explicit
+`executionTarget: simulation`. See [project scenarios](project-scenarios.md)
+and `docs/examples/project-platforms.js`. There is no live-mode override.
+
+`lib/esp32-ota/dry-run.js` reuses the release reader's fixed four-part contract:
+`schemaVersion: 1`, ESP32 board, bounded name/version, exact filenames and flash
+addresses, positive bounded sizes and lowercase SHA-256. Manifest reads are
+limited to 32 KiB and each part to 2 MiB. Regular-file reads stay bounded even
+if the file grows. Paths and real paths are confined before file contents are
+read; a layout preflight rejects malformed/oversize/path-escape artifacts before
+starting scenario Apps. Missing parts fail preflight; hash failures at the
+ordered validation step stop dependent steps and clean up earlier owned runs.
+
+The returned `plan` contains only local read/validation operations and
+`deviceWrites: 0`; `validation.ok` and validated part metadata describe the
+outcome. This code has no device registry, token, USB, HTTP transport, firmware
+build or OTA service dependency. It neither contacts a board nor downloads a
+release. Firmware builds remain explicit project Tasks outside the scenario
+HTTP request. Existing USB/logs/OTA endpoints and their confirmations remain
+unchanged. Tests inject production transport/token/build traps and require zero
+calls for success, missing parts and bad checksums.

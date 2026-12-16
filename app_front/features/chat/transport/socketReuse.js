@@ -1,3 +1,5 @@
+import { dispatchChatSocketStateChanged } from '../chatHistoryPollScheduler.js';
+
 // A socket stuck in CONNECTING/CLOSING longer than this is replaced on the next ensure.
 const STALE_SOCKET_MS = 15000;
 // Shorter threshold when the user pressed Send and is waiting for the agent.
@@ -44,6 +46,8 @@ export function detachChatSocket(socket) {
   socket.onopen = null;
   socket.onclose = null;
   socket.onerror = null;
+  // A detached socket never fires onclose: let the history poll re-check its fallback.
+  dispatchChatSocketStateChanged();
 }
 
 export function bumpChatSocketGeneration(chat) {

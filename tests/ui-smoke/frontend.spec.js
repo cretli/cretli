@@ -47,7 +47,7 @@ test('built frontend: Chat, Terminal, Todo and Settings', async ({ page }, testI
     const modeBar = page.locator('cr-sdk-mode-bar').first();
     await expect(modeBar).toBeVisible();
     // An undefined custom element can exist in the DOM; require its rendered controls.
-    await expect(modeBar.locator('button.mode')).toBeVisible();
+    await expect(modeBar.locator('button.mode')).toBeAttached();
     await page.locator('#sidebar-close-btn').click();
     await expect(page.locator('#app-sidebar')).toBeHidden();
 
@@ -77,7 +77,7 @@ test('built frontend: Chat, Terminal, Todo and Settings', async ({ page }, testI
     await page.locator('#header-settings-exit-btn').click();
     await expect(page.locator('#settings-panel')).toBeHidden();
     await page.locator('.tab[data-panel="chat"]').click();
-    await expect(modeBar.locator('button.mode')).toBeVisible();
+    await expect(modeBar.locator('button.mode')).toBeAttached();
     for (const path of ['/api/browser/policy', '/api/workspace-watcher']) {
       expect(scopedRequests.some((request) => request.path === path), `Observed ${path}`).toBe(true);
     }

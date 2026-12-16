@@ -3,34 +3,111 @@
 <head>
   <meta charset="utf-8">
   <title>Cretli</title>
-  <style>
-    body { font: 13px system-ui, sans-serif; width: 300px; margin: 12px; }
-    h1 { font-size: 15px; margin: 0 0 8px; }
-    .row { display: flex; justify-content: space-between; margin: 4px 0; }
-    ul { padding-left: 16px; margin: 4px 0; }
-    button { margin-top: 6px; }
-    #kill { background: #b3261e; color: #fff; border: 0; padding: 6px 10px; border-radius: 4px; }
-  </style>
+  <link rel="stylesheet" href="theme.css">
 </head>
 <body>
-  <h1>Cretli</h1>
-  <div class="row"><span>Paired</span><b id="paired">-</b></div>
-  <div class="row"><span>Connected</span><b id="connected">-</b></div>
-  <p id="connection-error" role="status"></p>
-  <div class="row"><span>Kill switch</span><b id="killed">-</b></div>
-  <div class="row"><span>Version</span><b id="version">-</b></div>
-  <button id="check-update" disabled>Check for updates</button>
-  <p id="update-state" role="status"></p>
-  <div id="update-details" hidden>
-    <a id="update-download" target="_blank" rel="noopener noreferrer">Download update ZIP</a>
-    <p>Extract over the same installed folder, then click Reload at chrome://extensions.
-      Keep the existing extension installed to preserve pairing.</p>
-  </div>
-  <h2 style="font-size:13px">Approved domains</h2>
-  <ul id="domains"></ul>
-  <button id="kill" disabled>Kill switch: disconnect and forget token</button>
-  <button id="resume" hidden disabled>Re-enable (then pair again in Options)</button>
-  <button id="options">Options</button>
+  <main class="cr-popup">
+    <header class="cr-header">
+      <div class="cr-brand">
+        <svg class="cr-brand-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="28" height="28" aria-hidden="true">
+          <rect width="512" height="512" rx="96" fill="#0d1117"/>
+          <rect x="32" y="32" width="448" height="448" rx="80" fill="none" stroke="#1c2330" stroke-width="2"/>
+          <g fill="none" stroke="#3b82f6" stroke-width="28" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M120 176 L192 256 L120 336"/>
+            <path d="M232 360 L392 360"/>
+          </g>
+        </svg>
+        <div>
+          <h1 class="cr-brand-title">Cretli</h1>
+          <p class="cr-brand-sub">Chrome extension</p>
+        </div>
+      </div>
+      <span class="cr-version-pill">v<b id="version">-</b></span>
+    </header>
+
+    <section class="cr-card" aria-label="Connection status">
+      <h2 class="cr-section-title">Connection</h2>
+      <div class="cr-kv-list">
+        <div class="cr-row">
+          <span class="cr-row-label">Paired</span>
+          <b id="paired" class="cr-pill">-</b>
+        </div>
+        <div class="cr-row">
+          <span class="cr-row-label">Connected</span>
+          <b id="connected" class="cr-pill">-</b>
+        </div>
+        <div class="cr-row">
+          <span class="cr-row-label">Kill switch</span>
+          <b id="killed" class="cr-pill">-</b>
+        </div>
+      </div>
+      <p id="connection-error" class="cr-banner" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="cr-card" aria-label="Agent">
+      <div class="cr-row">
+        <h2 class="cr-section-title">Agent</h2>
+        <b id="agent-stopped" class="cr-pill">-</b>
+      </div>
+      <p id="agent-stop-hint" class="cr-hint" role="status"></p>
+      <button id="stop-agent" type="button" class="cr-btn cr-btn--danger cr-btn--sm cr-btn--full" disabled>Zatrzymaj agenta</button>
+      <button id="resume-agent" type="button" class="cr-btn cr-btn--primary cr-btn--sm cr-btn--full" hidden disabled>Wznów</button>
+    </section>
+
+    <section class="cr-card" aria-label="Approved domains">
+      <div class="cr-row">
+        <h2 class="cr-section-title">Approved domains</h2>
+        <span id="approval-mode" class="cr-pill">-</span>
+      </div>
+      <div class="cr-mode-box">
+        <p id="approval-mode-hint" class="cr-hint"></p>
+        <button id="toggle-all-hosts" type="button" class="cr-btn cr-btn--sm cr-btn--full" disabled>Approve in Cretli only (grant all HTTPS)</button>
+      </div>
+      <ul id="domains" class="cr-domain-list"></ul>
+    </section>
+
+    <section class="cr-card" aria-label="Cretli page access">
+      <div class="cr-row">
+        <h2 class="cr-section-title">Cretli page</h2>
+        <b id="self-state" class="cr-pill">-</b>
+      </div>
+      <p class="cr-hint">Lets the agent open this Cretli address to read, measure and profile it. It can click navigation only (menus, tasks, tabs, chats). Typing, approvals and all other buttons stay blocked.</p>
+      <input id="self-origin" class="cr-input" type="url" placeholder="https://localhost:3011" aria-label="Cretli address">
+      <button id="self-toggle" type="button" class="cr-btn cr-btn--sm cr-btn--full" disabled>Allow navigation</button>
+      <p id="self-error" class="cr-hint" role="status"></p>
+    </section>
+
+    <section class="cr-card" aria-label="Updates">
+      <div class="cr-row">
+        <h2 class="cr-section-title">Updates</h2>
+        <button id="check-update" type="button" class="cr-btn cr-btn--sm" disabled>Check for updates</button>
+      </div>
+      <p id="update-state" class="cr-hint" role="status"></p>
+      <div id="update-details" class="cr-update-box" hidden>
+        <a id="update-download" class="cr-btn cr-btn--primary cr-btn--sm" target="_blank" rel="noopener noreferrer">Download update ZIP</a>
+        <p class="cr-hint">Extract over the same installed folder, then click Reload at chrome://extensions.
+          Keep the existing extension installed to preserve pairing.</p>
+      </div>
+    </section>
+
+    <section class="cr-card" aria-label="Diagnostyka sieci">
+      <h2 class="cr-section-title">Diagnostyka sieci</h2>
+      <p class="cr-hint">Diagnostykę włącz w Ustawieniach Cretli. Pomiar sieci wymaga dodatkowego uprawnienia Chrome.</p>
+      <button id="grant-network" type="button" class="cr-btn cr-btn--sm">Zezwól na pomiar sieci (webRequest)</button>
+      <p id="network-permission" class="cr-hint" role="status"></p>
+    </section>
+    <section class="cr-card" aria-label="Emulacja, nagrywanie i profilowanie">
+      <h2 class="cr-section-title">Emulacja telefonu, nagrywanie i CPU</h2>
+      <p class="cr-hint">Debugger zadeklarowany przez rozszerzenie pozwala emulować ekran i dotyk oraz nagrywać kartę agenta i profil Performance/CPU. Funkcje te są domyślnie wyłączone. Chrome pokaże pasek aktywnego debugowania. Wideo obejmuje obraz karty, bez dźwięku. Profil CPU może zawierać prywatne adresy URL, nazwy funkcji i dane znaczników czasu.</p>
+      <button id="grant-debugger" type="button" class="cr-btn cr-btn--sm">Włącz funkcje zaawansowane</button>
+      <p id="debugger-permission" class="cr-hint" role="status"></p>
+    </section>
+    <footer class="cr-actions">
+      <button id="options" type="button" class="cr-btn cr-btn--primary cr-btn--full">Options</button>
+      <button id="kill" type="button" class="cr-btn cr-btn--danger cr-btn--full" disabled>Kill switch: disconnect and forget token</button>
+      <button id="resume" type="button" class="cr-btn cr-btn--primary cr-btn--full" hidden disabled>Re-enable (then pair again in Options)</button>
+    </footer>
+  </main>
   <script type="module" src="popup.js"></script>
 </body>
 </html>

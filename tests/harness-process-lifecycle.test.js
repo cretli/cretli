@@ -91,6 +91,42 @@ test('core starts providers in order and stops them phase by phase', async () =>
   assert.deepEqual(events[0][1], { signal: 'SIGTERM', signaled: 1, ok: true, remaining: [] });
 });
 
+test('one hung provider cannot extend an external stop beyond its deadline', async () => {
+  const calls = [];
+  const errors = [];
+  const providers = [fakeProvider('hung', calls, { finishStop: () => new Promise(() => {}) }), fakeProvider('next', calls)];
+  const phaseOne = beginProcessLifecycleStop(providers, { signal: 'SIGTERM' });
+  const startedAt = Date.now();
+  await finishProcessLifecycleStop(providers, phaseOne, {
+    signal: 'SIGTERM', deadlineAt: startedAt + 30,
+    record: () => {}, error: (line) => errors.push(line),
+  });
+  assert.ok(Date.now() - startedAt < 200);
+  assert.ok(calls.includes('next:finish'));
+  assert.ok(errors.some((line) => line.includes('shutdown_deadline')));
+});
+
+test('an infinite deadline waits for an asynchronous provider finish', async () => {
+  const calls = [];
+  const errors = [];
+  const events = [];
+  const providers = [fakeProvider('async', calls, {
+    finishStop: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      calls.push('async:finished');
+      return { ok: true, remaining: [] };
+    },
+  })];
+  const phaseOne = beginProcessLifecycleStop(providers, { signal: 'SIGTERM' });
+  await finishProcessLifecycleStop(providers, phaseOne, {
+    signal: 'SIGTERM', deadlineAt: Infinity,
+    record: (event, detail) => events.push([event, detail]), error: (line) => errors.push(line),
+  });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(calls, ['async:begin', 'async:finished']);
+  assert.deepEqual(events, [['shutdown-async', { signal: 'SIGTERM', signaled: 1, ok: true, remaining: [] }]]);
+});
+
 test('a failing provider hook does not stop the others', async () => {
   const calls = [];
   const errors = [];

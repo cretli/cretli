@@ -4,7 +4,7 @@ import '../../../../components/ui/cr-dialog.js';
 import '../../../../components/ui/cr-bar-button.js';
 import { t } from '../../../../i18n/index.js';
 import { preloadMarkdown, renderMarkdownHtml } from '../../../../lib/render-markdown.js';
-import { bindWorkspaceFileLinks } from './workspaceFileLinks.js';
+import { bindWorkspaceFileLinks, resolveWorkspaceImages } from './workspaceFileLinks.js';
 import { openSdkImageLightbox } from './inlineImages.js';
 
 /** A chat-scoped preview never changes the global Files panel workspace. */
@@ -80,6 +80,7 @@ export async function openWorkspaceFilePreview(chatId, path) {
           const href = link.getAttribute('href');
           if (href && !/^(?:[a-z][a-z\d+.-]*:|\/|[?#])/i.test(href)) link.setAttribute('href', directory + href);
         }
+        resolveWorkspaceImages(content, chatId, directory);
         bindWorkspaceFileLinks(content, chatId);
       } else if (typeof customElements !== 'undefined') {
         await mountRichPreview({

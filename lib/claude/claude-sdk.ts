@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { excludeNetworkFromDiagnosticReports } from '../server-health/node-report-policy.js';
 
 /**
  * Minimal structural view of the optional SDK module. The package lives under
@@ -85,7 +86,10 @@ export function resolveClaudeCodeExecutable(): string | null {
     const requireFromSdk = createRequire(CLAUDE_SDK_ENTRY);
     let names = [`${CLAUDE_SDK_PACKAGE}-${platform}-${arch}`];
     if (platform === 'linux') {
-      const report = process.report?.getReport?.() as { header?: { glibcVersionRuntime?: string } } | undefined;
+      // This resolver is also used outside server boot, so guard the report here.
+      const report = excludeNetworkFromDiagnosticReports()
+        ? process.report?.getReport?.() as { header?: { glibcVersionRuntime?: string } } | undefined
+        : undefined;
       const musl = Boolean(report) && report?.header?.glibcVersionRuntime === undefined;
       const glibc = `${CLAUDE_SDK_PACKAGE}-linux-${arch}`;
       names = musl ? [`${glibc}-musl`, glibc] : [glibc, `${glibc}-musl`];

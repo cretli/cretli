@@ -26,7 +26,7 @@ export class CrPendingActionsBar extends LitElement {
     :host([hidden]) { display: none; }
     .bar {
       display: flex; align-items: center; justify-content: space-between; gap: var(--cr-space-2);
-      margin: var(--cr-space-1) 0; padding: var(--cr-space-1) var(--cr-space-2);
+      margin: var(--cr-space-1) var(--chat-stream-inset-x, 0); padding: var(--cr-space-1) var(--cr-space-2);
       border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-sm);
       background: var(--cr-surface); color: var(--cr-text); font-size: var(--cr-font-size-sm);
     }

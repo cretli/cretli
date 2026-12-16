@@ -133,7 +133,7 @@ import { canAcceptNewRun } from '../../lib/update-gate.js';
 import { msg } from '../../lib/messages.js';
 import { acceptRoomPrompt, bindRoomRecoveryLifecycle, createDurableRequestLookup } from '../../lib/chat-run/kernel-adapter.ts';
 import { notifyAgentNeedsInput } from '../../lib/agent-needs-input-push.js';
-import { moveQueuedPrompt } from '../../lib/agent-harness/queue-controls.ts';
+import { holdQueuedPrompt, listHeldPromptTexts, moveQueuedPrompt } from '../../lib/agent-harness/queue-controls.ts';
 
 const DEFAULT_OPENCODE_MODEL = 'opencode/x-preview-f-free';
 const PLAN_MODE_SYSTEM = HARNESS_PLAN_MODE_HINT;
@@ -2126,6 +2126,7 @@ export async function handleOpenCodeAgentWebSocket(ws, sessionKey, deps) {
     eventStreamId: room.eventStreamId,
     busy: !!room.busy,
     queuedPrompts: room.pendingPrompts.map((item) => resolveQueuedPromptUiText(item)),
+    heldPrompts: listHeldPromptTexts(room),
     hasCurrentRun: !!room.currentRun,
     ...readSdkRoomRunOutcome(room),
   });
@@ -2178,6 +2179,10 @@ export async function handleOpenCodeAgentWebSocket(ws, sessionKey, deps) {
     }
     if (msg.type === 'queueMove' && typeof msg.text === 'string') {
       moveQueuedPrompt(room, msg.text, msg.direction, { broadcast: broadcastRoom });
+      return;
+    }
+    if (msg.type === 'queueHold' && typeof msg.text === 'string') {
+      holdQueuedPrompt(room, msg.text, msg.held, { broadcast: broadcastRoom });
       return;
     }
     if (msg.type === 'queueForceSend' && typeof msg.text === 'string') {

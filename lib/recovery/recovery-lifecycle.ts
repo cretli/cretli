@@ -56,6 +56,7 @@ import {
   isRunCancelled,
 } from './recovery-queue.ts';
 import { createRecoveryIds, isRecoveryId } from './recovery-ids.ts';
+import { normalizeCredentialProfileSnapshot } from '../integration-profiles/contract.js';
 import type { RecoveryIntent } from '../shared-types/index.ts';
 import type { ThrownLike } from './recovery-types.ts';
 import {
@@ -337,6 +338,7 @@ export function beginRunLaunch(input: Record<string, any>, store?: Record<string
     instanceToken: text(src.instanceToken),
     generation: src.generation,
     mode: text(src.mode),
+    credentialProfile: normalizeCredentialProfileSnapshot(src.credentialProfile),
     now: src.now,
   };
 
@@ -372,6 +374,7 @@ export function beginRunLaunch(input: Record<string, any>, store?: Record<string
           harness: intentInput.harness,
           model: intentInput.model,
           mode: intentInput.mode,
+          credentialProfile: intentInput.credentialProfile,
           prompt: src.prompt,
           promptRef: text(src.promptRef),
           now: src.now,

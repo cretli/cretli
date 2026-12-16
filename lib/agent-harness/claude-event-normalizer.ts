@@ -17,6 +17,7 @@ import {
   buildAssistantSnapshotEvent,
   buildToolCallEvent,
 } from './event-normalizer.ts';
+import { attachBridgeUi, type BridgeUiResolver } from './bridge-ui-attach.ts';
 
 /**
  * Friendly server-side (EN) messages for `SDKAssistantMessageError` codes.
@@ -479,7 +480,13 @@ function readThinkingDelta(message: unknown): string {
 /**
  * Stateful mapper for one Claude `query()` stream.
  */
-export function createClaudeEventNormalizer(): { normalize: (message: unknown) => Array<Record<string, unknown>>, reset: () => void } {
+/** Per-call options of the stateful normalizer. */
+export interface ClaudeNormalizeOptions {
+  /** Claims the MCP Apps View recorded by the bridge for a completed tool call. */
+  resolveUi?: BridgeUiResolver | null;
+}
+
+export function createClaudeEventNormalizer(): { normalize: (message: unknown, options?: ClaudeNormalizeOptions) => Array<Record<string, unknown>>, reset: () => void } {
   let assistantAcc = '';
   let thinkingAcc = '';
   const toolCalls = new Map<string, { name: string; args: Record<string, unknown> }>();
@@ -511,6 +518,24 @@ export function createClaudeEventNormalizer(): { normalize: (message: unknown) =
     assistantAcc = next;
     thinkingAcc = '';
     return buildAssistantSnapshotEvent(assistantAcc);
+  }
+
+  /**
+   * A `content_block_delta` is an exact increment, never a snapshot, so it is
+   * appended verbatim. Absorbing it would drop a delta that repeats the start
+   * of the text (a lone `P` after an answer that begins with `Poniżej`).
+   */
+  function emitAppendedAssistant(delta: string): Record<string, unknown> | null {
+    if (!delta) return null;
+    assistantAcc += delta;
+    thinkingAcc = '';
+    return buildAssistantSnapshotEvent(assistantAcc);
+  }
+
+  function emitAppendedThinking(delta: string): Record<string, unknown> | null {
+    if (!delta) return null;
+    thinkingAcc += delta;
+    return { type: 'thinking', text: thinkingAcc, streamTextMode: 'snapshot' };
   }
 
   function emitAbsorbedThinking(incoming: string): Record<string, unknown> | null {
@@ -586,10 +611,14 @@ export function createClaudeEventNormalizer(): { normalize: (message: unknown) =
     return event ? [event] : [];
   }
 
+  let resolveUi: BridgeUiResolver | null = null;
+
   function mapBlock(block: unknown, blockOptions: { includeText?: boolean } = {}): Array<Record<string, unknown>> {
     const mapped = normalizeContentBlock(block, { ...blockOptions, toolCalls });
     const out: Array<Record<string, unknown>> = [];
-    for (const event of mapped) {
+    for (const raw of mapped) {
+      // MCP Apps View of a completed bridge tool call (docs/mcp-apps.md); a call without one is untouched.
+      const event = attachBridgeUi(raw, resolveUi);
       if (event.type === 'tool_call' && event.status === 'running') {
         const callId = typeof event.call_id === 'string' ? event.call_id : '';
         if (callId) {
@@ -602,7 +631,8 @@ export function createClaudeEventNormalizer(): { normalize: (message: unknown) =
     return out;
   }
 
-  function normalize(message: unknown): Array<Record<string, unknown>> {
+  function normalize(message: unknown, normalizeOptions: ClaudeNormalizeOptions = {}): Array<Record<string, unknown>> {
+    resolveUi = normalizeOptions.resolveUi || null;
     const rec = asRecord(message);
     if (!rec) return [];
     const type = typeof rec.type === 'string' ? rec.type : '';
@@ -633,16 +663,17 @@ export function createClaudeEventNormalizer(): { normalize: (message: unknown) =
       if (streamType === 'message_start' || streamType === 'message_delta') {
         return noteStreamCallUsage(rec, streamType);
       }
+      const isDelta = streamType === 'content_block_delta';
       const thinkingDelta = readThinkingDelta(rec);
       if (thinkingDelta) {
-        const thinkingEvent = emitAbsorbedThinking(thinkingDelta);
+        const thinkingEvent = isDelta ? emitAppendedThinking(thinkingDelta) : emitAbsorbedThinking(thinkingDelta);
         return thinkingEvent ? [thinkingEvent] : [];
       }
       const events = [];
       for (const block of readContentBlocks(rec)) {
         const blockRec = asRecord(block);
         if (blockRec && blockRec.type === 'text' && typeof blockRec.text === 'string') {
-          const assistantEvent = emitAbsorbedAssistant(blockRec.text);
+          const assistantEvent = isDelta ? emitAppendedAssistant(blockRec.text) : emitAbsorbedAssistant(blockRec.text);
           if (assistantEvent) events.push(assistantEvent);
           continue;
         }
@@ -659,7 +690,7 @@ export function createClaudeEventNormalizer(): { normalize: (message: unknown) =
       }
       const delta = asRecord(asRecord(rec.event)?.delta) || asRecord(rec.delta);
       if (events.length === 0 && delta && typeof delta.text === 'string' && delta.text) {
-        const assistantEvent = emitAbsorbedAssistant(delta.text);
+        const assistantEvent = isDelta ? emitAppendedAssistant(delta.text) : emitAbsorbedAssistant(delta.text);
         if (assistantEvent) events.push(assistantEvent);
       }
       return events;

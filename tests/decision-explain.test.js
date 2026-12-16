@@ -271,3 +271,31 @@ test('parser keeps plain text sections and masks secrets in the output', () => {
   assert.equal(parseDecisionExplanation('nope'), null);
   assert.ok(!maskSecrets(`password=hunter2hunter2 ${SECRET}`).includes(SECRET));
 });
+
+test('plan explanation uses masked body and plan, content sections and current plan revision cache', async () => {
+  let row = { id: 'plan-todo', title: 'Saving', status: 'ready', body: `Restore saving. ${SECRET}`,
+    plan: { markdown: `## Effect\nArea: lib/save.js\nChange: Saving works.\nRisk: Lost drafts.\n${SECRET}\n` + 'x '.repeat(2000), markdownUpdatedAt: 'r1' } };
+  const output = { about: 'Saving', change: 'Saving works', risk: 'Lost drafts', options: 'Approve or reject' };
+  const fake = fakeProvider(JSON.stringify(output));
+  const service = createDecisionExplainService({
+    resolveProvider: fake.resolve, loadSettings: () => ({ decisionExplain: { enabled: true } }),
+    getTodo: async () => row, readHistoryPage: async () => ({ events: [] }),
+  });
+  const card = { id: 'plan-card', revision: 1, kind: 'plan_approval', status: 'pending', subject: { todoId: row.id, planRevision: 'r1' } };
+  const first = await service.explain(dataDir, card);
+  assert.deepEqual(first.ai.sections, output);
+  const prompt = fake.calls[0].prompt;
+  assert.match(prompt, /Restore saving/);
+  assert.match(prompt, /lib\/save.js/);
+  assert.ok(!prompt.includes(SECRET));
+  assert.match(prompt, /user-facing result/);
+  assert.ok(!prompt.includes('- "origin"'));
+  assert.ok(!prompt.includes('- "freshness"'));
+  const payload = JSON.parse(prompt.split('<<<DATA\n')[1].split('\nDATA>>>')[0]);
+  assert.ok(payload.relatedTodos[0].plan.length <= 3000);
+  assert.equal((await service.explain(dataDir, card)).ai.status, 'cache');
+  row = { ...row, plan: { ...row.plan, markdownUpdatedAt: 'r2' } };
+  assert.equal((await service.explain(dataDir, card)).ai.status, 'generated');
+  assert.equal(fake.calls.length, 2);
+  assert.deepEqual(parseDecisionExplanation(JSON.stringify(output)), output);
+});

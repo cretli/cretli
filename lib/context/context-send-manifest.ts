@@ -37,6 +37,16 @@ function sha256(text: string): string {
   return crypto.createHash('sha256').update(String(text ?? ''), 'utf8').digest('hex');
 }
 
+/** Name slow synchronous send stages without logging the chat or payload. */
+function measureSendStage<T>(stage: string, work: () => T): T {
+  const started = Date.now();
+  try { return work(); }
+  finally {
+    const took = Date.now() - started;
+    if (took > 500) console.warn(`[${new Date().toISOString()}] [context-send] slow stage ${stage}: ${took}ms`);
+  }
+}
+
 /**
  * Replace host paths in free text so a warning can never leak them.
  */
@@ -214,8 +224,8 @@ export function recordContextSend(input: {
 }): Record<string, any> | null {
   const { chatId, sendId } = input;
   if (!chatId || !sendId) return null;
-  const snapshot = buildContextSnapshot(input.context, input.adapterId, { kind: 'send', sendId });
-  const marker = getContextPreviewMarker(chatId);
+  const snapshot = measureSendStage('assemble_snapshot', () => buildContextSnapshot(input.context, input.adapterId, { kind: 'send', sendId }));
+  const marker = measureSendStage('load_preview_marker', () => getContextPreviewMarker(chatId));
   const sentHash = typeof input.sentPayload === 'string' ? sha256(input.sentPayload) : '';
   const manifest: Record<string, any> & { sendId: string } = {
     ...snapshot,
@@ -235,7 +245,7 @@ export function recordContextSend(input: {
       }
       : null,
   };
-  appendContextSendManifest(chatId, manifest);
+  measureSendStage('append_manifest', () => appendContextSendManifest(chatId, manifest));
   return manifest;
 }
 

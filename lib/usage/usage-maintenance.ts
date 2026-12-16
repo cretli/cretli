@@ -167,7 +167,8 @@ export async function runUsageMaintenance(input: Partial<{ dataDir?: unknown, no
  * @param {{ dataDir?: unknown, retentionIntervalMs?: number, alertIntervalMs?: number }} [input]
  * @returns {() => void}
  */
-export function startUsageMaintenance(input: Partial<{ dataDir?: unknown, retentionIntervalMs?: number, alertIntervalMs?: number }> = {}) {
+export function startUsageMaintenance(input: Partial<{ dataDir?: unknown, retentionIntervalMs?: number, alertIntervalMs?: number, initialDelayMs?: number }> = {}) {
+  const initialDelayMs = Math.max(0, Number(input.initialDelayMs) || 0);
   const retentionIntervalMs = Number.isFinite(Number(input.retentionIntervalMs)) && Number(input.retentionIntervalMs) > 0
     ? Number(input.retentionIntervalMs)
     : USAGE_RETENTION_INTERVAL_MS;
@@ -182,7 +183,7 @@ export function startUsageMaintenance(input: Partial<{ dataDir?: unknown, retent
     return timer;
   };
   const startLoop = (fn, intervalMs) => {
-    schedule(fn, 0);
+    schedule(fn, initialDelayMs);
     const timer = setInterval(fn, intervalMs);
     timer.unref?.();
     timers.push(timer);

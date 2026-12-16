@@ -497,3 +497,229 @@ test('MCP check tools: names fit the budget, descriptions say they never call a 
   assert.equal(h.conditionCheck.list()[0].state, 'cancelled');
   await assert.rejects(() => cancel.handler({ check_id: id }, { client, session }), /not_armed/);
 });
+
+const timed = (id, over = {}) => row(id, {
+  predicate: null, trigger: { at: new Date(NOW).toISOString() }, ...over,
+});
+const resumeAction = { type: 'resume_chat', chatId: 'existing', brief: 'Check the logs.', workspaceFolder: '/ws' };
+const idleDeps = { loadChat: async () => ({ id: 'existing', workspaceFolder: '/ws', model: 'm' }), getTransport: () => 'codex', probeChatRunLiveness: () => ({ known: true, busy: false }) };
+
+test('at gates predicate evaluation, attempts and maxPerTick; runNow preserves future row', async () => {
+  const h = setup({ rows: [timed('future', { trigger: { at: new Date(NOW + 1000).toISOString() }, predicate: row('p').predicate }), timed('due')], settings: { maxPerTick: 1 } });
+  const result = await h.scheduler.runNow('future');
+  assert.equal(result.reason, 'not_due');
+  assert.equal(h.store.patches, 0);
+  assert.equal(h.calls.loads, 0);
+  await h.scheduler.tick({ now: NOW });
+  assert.equal(h.store.rows[0].state, 'armed');
+  assert.equal(h.store.rows[0].attempts, 0);
+  assert.equal(h.store.rows[1].state, 'resumed');
+});
+
+test('at plus predicate waits for condition; at-only expires after its window', async () => {
+  const h = setup({ rows: [timed('conditional', { predicate: row('p').predicate }), timed('expired', { expiresAt: new Date(NOW).toISOString() })] });
+  const result = await h.scheduler.runNow('conditional');
+  assert.equal(result.reason, 'not_met');
+  await h.scheduler.tick({ now: NOW });
+  assert.equal(h.store.rows[1].state, 'expired');
+  assert.equal(h.calls.startRun.length, 0);
+});
+
+test('candidate ordering mixes at and createdAt using one finite time key', () => {
+  const h = setup({ rows: [] });
+  const records = [timed('late'), row('legacy'), timed('early', { trigger: { at: new Date(NOW - DAY * 2).toISOString() } })].map(h.kind.normalize);
+  assert.deepEqual(h.kind.selectCandidates({ records }).map((c) => c.record.id), ['early', 'legacy', 'late']);
+  assert.equal(h.kind.describeRow(records[0]).dueAt, new Date(NOW).toISOString());
+});
+
+test('resume_chat wakes existing chat with scheduled prompt and origin, without todo creation', async () => {
+  const h = setup({ rows: [timed('resume', { action: resumeAction })], kindDeps: idleDeps });
+  await h.scheduler.tick({ now: NOW });
+  assert.equal(h.calls.startTodo.length, 0);
+  assert.equal(h.calls.startRun[0].chatId, 'existing');
+  assert.equal(h.calls.startRun[0].prompt, '[SCHEDULED] Check the logs.');
+  assert.equal(h.calls.startRun[0].origin.subtype, 'wakeup');
+  await h.scheduler.tick({ now: NOW });
+  assert.equal(h.calls.startRun.length, 1);
+});
+
+test('busy and unknown chats defer without using maxPerTick; archived and missing block', async () => {
+  for (const live of [{ known: true, busy: true }, { known: false }]) {
+    const h = setup({ rows: [timed('busy', { action: resumeAction }), timed('ready')], settings: { maxPerTick: 1 }, kindDeps: { ...idleDeps, probeChatRunLiveness: () => live } });
+    assert.equal((await h.scheduler.runNow('busy')).reason, 'chat_busy');
+    await h.scheduler.tick({ now: NOW });
+    assert.equal(h.store.rows[0].attempts, 0);
+    assert.equal(h.store.rows[1].state, 'resumed');
+  }
+  for (const [chat, reason] of [[{ archived: true }, 'chat_archived'], [null, 'chat_not_found']]) {
+    const h = setup({ rows: [timed('x', { action: resumeAction })], kindDeps: { ...idleDeps, loadChat: async () => chat } });
+    await h.scheduler.tick({ now: NOW });
+    assert.equal(h.store.rows[0].state, 'blocked');
+    assert.equal(h.store.rows[0].reason, reason);
+  }
+});
+
+test('resume_chat uses target harness/model lockout and refunds definitive refusal', async () => {
+  let limitInput;
+  const h = setup({ rows: [timed('x', { action: resumeAction })], kindDeps: { ...idleDeps, getLimit: (input) => { limitInput = input; return {}; } } });
+  assert.equal((await h.scheduler.runNow('x')).reason, 'harness_locked');
+  assert.deepEqual(limitInput, { harness: 'codex', model: 'm' });
+  let tries = 0;
+  const r = setup({ rows: [timed('r', { action: resumeAction })], kindDeps: { ...idleDeps, startChatRun: async () => ({ accepted: ++tries > 1 }) } });
+  await r.scheduler.tick({ now: NOW });
+  assert.equal(tries, 1);
+  assert.equal(r.store.rows[0].state, 'armed');
+  await r.scheduler.tick({ now: NOW });
+  await r.scheduler.tick({ now: NOW });
+  assert.equal(tries, 2);
+  assert.equal(r.store.rows[0].state, 'resumed');
+});
+
+test('resume_chat crash resolution accepts request or busy proof, blocks unknown or idle', async () => {
+  for (const [accepted, live, outcome] of [[true, { known: false }, 'resumed'], [null, { known: true, busy: true }, 'resumed'], [null, { known: false }, 'blocked'], [null, { known: true, busy: false }, 'blocked']]) {
+    const h = setup({ rows: [], kindDeps: { ...idleDeps, lookupChatRunRequest: () => accepted === null ? null : { accepted }, probeChatRunLiveness: () => live } });
+    const result = await h.kind.resolveCrash(timed('r', { action: resumeAction, resumeRequestId: 'request' }));
+    assert.equal(result.outcome, outcome);
+    if (outcome === 'blocked') assert.equal(result.reason, 'start_uncertain');
+  }
+});
+
+test('notify dedupes publication and push across repeat and crash; publication failure refunds', async () => {
+  const { publishConditionCheckNotify } = await import('../lib/notifications/condition-check-producer.ts');
+  const fingerprints = new Set();
+  let pushes = 0;
+  const publishNotify = (record) => publishConditionCheckNotify(record, {
+    publish: async ({ fingerprint }) => { const created = !fingerprints.has(fingerprint); fingerprints.add(fingerprint); return { created }; },
+    push: async () => { pushes += 1; },
+  });
+  const record = timed('n', { action: { type: 'notify', brief: 'Logs ready', workspaceFolder: '/ws' } });
+  const h = setup({ rows: [record], kindDeps: { publishNotify } });
+  await h.scheduler.tick({ now: NOW });
+  await h.scheduler.tick({ now: NOW });
+  assert.equal((await h.kind.resolveCrash(record)).outcome, 'resumed');
+  assert.equal(pushes, 1);
+  assert.deepEqual([...fingerprints], ['condition-check:n:notify']);
+  assert.equal(h.calls.startRun.length, 0);
+  assert.equal((await publishConditionCheckNotification({ record: { ...record, state: 'resumed' } })).reason, 'notify_action');
+  const bad = setup({ rows: [record], kindDeps: { publishNotify: async () => { throw new Error('disk'); } } });
+  await bad.scheduler.tick({ now: NOW });
+  assert.equal(bad.store.rows[0].state, 'armed');
+  assert.equal(bad.store.rows[0].attempts, 0);
+  assert.equal((await bad.kind.resolveCrash(record)).outcome, 'refund');
+});
+
+function scheduleService(t, overrides = {}) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'schedule-service-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  return createConditionCheckService({ dataDir, now: () => NOW, getScheduler: () => null, getTodo: async () => ({ title: 'Todo' }), loadChat: async () => ({ workspaceFolder: '/ws' }), ...overrides });
+}
+const notificationInput = (over = {}) => ({ workspaceFolder: '/ws', at: new Date(NOW).toISOString(), action: { type: 'notify' }, brief: 'Reminder', ...over });
+
+test('service validates times, triggers, action subjects and brief', async (t) => {
+  const service = scheduleService(t);
+  for (const [input, code] of [
+    [{ at: '2026-03-01T12:00:00' }, 'invalid_at'], [{ at: 'junk' }, 'invalid_at'],
+    [{ at: new Date(NOW - 60001).toISOString() }, 'at_out_of_range'], [{ at: new Date(NOW + 91 * DAY).toISOString() }, 'at_out_of_range'],
+    [{ at: undefined }, 'missing_trigger'], [{ action: { type: 'start_todo_chat' } }, 'invalid_todo'], [{ brief: '' }, 'invalid_brief'],
+  ]) assert.equal((await service.create(notificationInput(input))).code, code);
+  const resumed = await service.create(notificationInput({ action: { type: 'resume_chat', chatId: 'c' }, createdByChatId: 'creator' }));
+  assert.equal(resumed.ok, true);
+  assert.equal(resumed.item.chatId, 'c');
+  const foreign = scheduleService(t, { loadChat: async () => ({ workspaceFolder: '/foreign' }) });
+  assert.equal((await foreign.create(notificationInput({ action: { type: 'resume_chat', chatId: 'c' } }))).code, 'chat_foreign_workspace');
+  for (const [chat, code] of [[null, 'chat_not_found'], [{ workspaceFolder: '/ws', archived: true }, 'chat_archived']]) {
+    const s = scheduleService(t, { loadChat: async () => chat });
+    assert.equal((await s.create(notificationInput({ action: { type: 'resume_chat', chatId: 'c' } }))).code, code);
+  }
+});
+
+test('service expiry uses at plus grace or predicate TTL; preserves audit and subject', async (t) => {
+  const service = scheduleService(t);
+  const at = new Date(NOW + DAY).toISOString();
+  const made = await service.create(notificationInput({ at, createdByChatId: 'creator' }));
+  assert.equal(made.item.expiresAt, new Date(NOW + 2 * DAY).toISOString());
+  assert.equal(made.item.dueAt, at);
+  const conditional = await service.create(notificationInput({ at, predicate: createBody().predicate }));
+  assert.equal(conditional.item.expiresAt, new Date(NOW + 15 * DAY).toISOString());
+  const grace = await service.create(notificationInput({ graceMs: 1 }));
+  assert.equal(grace.item.expiresAt, new Date(NOW + 60000).toISOString());
+});
+
+test('service admission counts concurrent creates, caps global checks and scopes list/cancel', async (t) => {
+  const service = scheduleService(t);
+  const creates = await Promise.all(Array.from({ length: 26 }, () => service.create(notificationInput({ action: { type: 'resume_chat', chatId: 'c' } }))));
+  assert.equal(creates.filter((x) => x.ok).length, 25);
+  assert.equal(creates.find((x) => !x.ok).code, 'too_many_checks');
+  const id = service.list()[0].id;
+  assert.equal(service.list({ workspaceFolder: '/other' }).length, 0);
+  assert.equal(service.cancel(id, { workspaceFolder: '/other' }).code, 'not_found');
+  assert.equal(service.list({ workspaceFolder: '/ws' }).length, 25);
+  for (let i = 0; i < 75; i += 1) assert.equal((await service.create(notificationInput({ workspaceFolder: `/ws${Math.floor(i / 25)}` }))).ok, true);
+  assert.equal((await service.create(notificationInput({ workspaceFolder: '/last' }))).code, 'wakeups_full');
+  assert.equal(service.cancel(id, { workspaceFolder: '/ws' }).ok, true);
+});
+
+test('REST run-now before at returns not_due without changing state', async () => {
+  const h = routeSetup({ delegations: () => [] });
+  const made = await h.call('POST', '/api/wakeups/condition-check', { body: createBody({ at: new Date(NOW + DAY).toISOString() }) });
+  const result = await h.call('POST', '/api/wakeups/:id/run-now', { params: { id: made.json.item.id } });
+  assert.equal(result.status, 409);
+  assert.equal(result.json.code, 'not_due');
+  assert.equal(h.conditionCheck.list()[0].state, 'armed');
+});
+
+test('MCP defaults resume target to caller and scopes list/cancel to caller workspace', async (t) => {
+  const { CHECK_MCP_TOOLS: [schedule, list, cancel] } = await import('../lib/mcp/builtin/check-tools.js');
+  const service = scheduleService(t);
+  const session = { workspaceFolder: '/ws', chatId: 'caller', mode: 'agent' };
+  let scheduled;
+  const client = {
+    scheduleCheck: (input) => { scheduled = input; return service.create(input); },
+    listChecks: (filter) => service.list(filter),
+    cancelCheck: ({ checkId, workspaceFolder }) => service.cancel(checkId, { workspaceFolder }),
+  };
+  await schedule.handler({ at: new Date(NOW).toISOString(), action: 'resume_chat', brief: 'Check logs' }, { client, session });
+  assert.equal(scheduled.action.chatId, 'caller');
+  assert.equal(scheduled.createdByChatId, 'caller');
+  const other = { ...session, workspaceFolder: '/other' };
+  assert.equal(JSON.parse((await list.handler({}, { client, session: other })).content[0].text).items.length, 0);
+  await assert.rejects(() => cancel.handler({ check_id: service.list()[0].id }, { client, session: other }), /not_found/);
+});
+
+test('disabled feature suppresses all actions including notification crash recovery', async () => {
+  let published = 0;
+  const h = setup({
+    settings: { enabled: false },
+    rows: [timed('resume', { action: resumeAction }), timed('notify', { action: { type: 'notify' } }), timed('crash', { state: 'resuming', action: { type: 'notify' } })],
+    kindDeps: { ...idleDeps, publishNotify: async () => { published += 1; } },
+  });
+  await h.scheduler.tick({ now: NOW });
+  assert.equal(published, 0);
+  assert.equal(h.calls.startRun.length, 0);
+  assert.equal(h.store.rows[2].state, 'resuming');
+});
+
+test('not_due candidate does not spend the tick budget before a ready legacy candidate', async () => {
+  const h = setup({
+    settings: { maxPerTick: 1 }, delegations: finished(2),
+    rows: [timed('future', { trigger: { at: new Date(NOW + 1000).toISOString() }, predicate: row('p').predicate }), row('legacy', { createdAt: new Date(NOW + 2000).toISOString() })],
+  });
+  await h.scheduler.tick({ now: NOW });
+  assert.equal(h.store.rows[0].attempts, 0);
+  assert.equal(h.store.rows[0].state, 'armed');
+  assert.equal(h.store.rows[1].state, 'resumed');
+  assert.equal(h.calls.loads, 1);
+});
+
+test('resume notifications link the target chat; notify push failures keep durable success', async () => {
+  let input;
+  await publishConditionCheckNotification({ record: { id: 'r', state: 'resumed', action: resumeAction } }, {
+    publish: async (value) => { input = value; return { created: true }; }, push: async () => {},
+  });
+  assert.match(input.title, /woke the chat/);
+  assert.match(input.actionUrl, /chat=existing/);
+  const { publishConditionCheckNotify } = await import('../lib/notifications/condition-check-producer.ts');
+  await assert.doesNotReject(() => publishConditionCheckNotify(timed('n', { action: { type: 'notify', brief: 'Check' } }), {
+    publish: async () => ({ created: true }), push: async () => { throw new Error('offline'); },
+  }));
+});

@@ -2,7 +2,7 @@
 import { getViewContextRuntimeScope } from '../../../app/appShell/viewContextBridge.js';
 import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 import { listLoadedWorkspaces } from './voiceWorkspaces.js';
-import { chatBelongsToWorkspaceGroup } from '../../sidebar/workspaceChatMatch.js';
+import { buildFolderOwnerIndex, chatBelongsToWorkspaceGroup } from '../../sidebar/workspaceChatMatch.js';
 
 import { chatShell } from '../state/chatShellState.js';
 import { chatHost } from './chatHost.js';
@@ -76,12 +76,17 @@ export function filterChatsForHeaderWorkspace(wantArchived) {
   const isCloneView = cloneFolders.some(
     (folder) => chatHost.normalizePath(folder) === chatHost.normalizePath(headerFolder),
   );
+  const folderOwners = buildFolderOwnerIndex(
+    chatShell.listWorkspaceContextsForChat(),
+    chatShell.getPreferredWorkspaceFolderForChat,
+  );
   return chats.filter((chat) => {
     if (!chatBelongsToWorkspaceGroup(chat, {
       workspaceFile: headerWorkspace,
       groupFolder: headerFolder,
       isClone: isCloneView,
       cloneFolders,
+      folderOwners,
     })) return false;
     return wantArchived ? !!chat.archivedAt : !chat.archivedAt;
   });

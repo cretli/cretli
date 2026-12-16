@@ -14,6 +14,7 @@ test('interact capability: read-only host rejects fill/click/elements/upload, in
   const fx = await createFixture();
   try {
     const ext = await fx.pairedClient();
+    const { uploadConsent } = fx;
     const ctx = { ownerSessionId: OWNER, chatId: 'chat-interact-1', authorize: async () => {} };
 
     // 1. Bank/invoice host: allowed (read-only), NOT interact
@@ -23,17 +24,35 @@ test('interact capability: read-only host rejects fill/click/elements/upload, in
     ext.json({ type: 'result', id: cmdOpen1.id, ok: true, data: { tabId: 10, url: 'https://bank.example.com/invoices', title: 'Bank' } });
     assert.equal((await openBank).ok, true);
 
-    // page_state is allowed on read-only hosts
+    // page_state and page_read are allowed on read-only hosts (no interact required)
     const stateResP = fx.bridge.execute(ctx, 'page_state', { tabId: 10 });
     const cmdState = await ext.next('cmd');
     ext.json({ type: 'result', id: cmdState.id, ok: true, data: { tabId: 10, url: 'https://bank.example.com/invoices', title: 'Bank' } });
     assert.deepEqual((await stateResP).data, { tabId: 10, url: 'https://bank.example.com/invoices', title: 'Bank' });
 
-    // All interactive commands must fail with E_INTERACT_NOT_ALLOWED
+    const readResP = fx.bridge.execute(ctx, 'page_read', { tabId: 10, mode: 'wireframe', viewport_only: true });
+    const cmdRead = await ext.next('cmd');
+    assert.equal(cmdRead.name, 'page_read');
+    assert.equal(cmdRead.args.mode, 'wireframe');
+    assert.equal(cmdRead.args.viewport_only, true);
+    ext.json({
+      type: 'result',
+      id: cmdRead.id,
+      ok: true,
+      data: { mode: 'wireframe', url: 'https://bank.example.com/invoices', title: 'Bank', viewport: { w: 1200, h: 800 }, nodes: [{ tag: 'main', x: 0, y: 0, w: 1200, h: 800 }], node_count: 1, truncated: false },
+    });
+    const readRes = await readResP;
+    assert.equal(readRes.ok, true);
+    assert.equal(readRes.data.mode, 'wireframe');
+
+    // All interactive commands (including ref-based actions) must fail with E_INTERACT_NOT_ALLOWED
     for (const [cmd, args] of [
       ['list_elements', { tabId: 10 }],
+      ['list_elements', { tabId: 10, ref: 'e12345678-1' }],
       ['fill', { tabId: 10, selector: '#title', value: 'x' }],
+      ['fill', { tabId: 10, ref: 'e12345678-1', value: 'x' }],
       ['click', { tabId: 10, selector: '#btn' }],
+      ['click', { tabId: 10, ref: 'e12345678-1' }],
       ['upload_files', { tabId: 10, selector: 'input[type=file]', files: [{ path: '/tmp/a.png' }] }],
     ]) {
       const denied = await fx.bridge.execute(ctx, cmd, args);
@@ -70,23 +89,58 @@ test('interact capability: read-only host rejects fill/click/elements/upload, in
     assert.equal('value' in elRes.data.elements[0], false);
     assert.equal('cookie' in elRes.data.elements[0], false);
 
-    // fill & click succeed
+    // fill & click succeed with selector or ref; ref+selector together is rejected; E_STALE_REF propagates
     const fillP = fx.bridge.execute(ctx, 'fill', { tabId: 20, selector: '#title', value: 'Diuna - Frank Herbert' });
     const cmdFill = await ext.next('cmd');
     assert.equal(cmdFill.args.value, 'Diuna - Frank Herbert');
     ext.json({ type: 'result', id: cmdFill.id, ok: true, data: { filled: true, selector: '#title' } });
     assert.deepEqual((await fillP).data, { filled: true, selector: '#title' });
 
-    // upload_files sniffs magic bytes: rejects non-image, accepts PNG
-    const badPath = path.join(fx.root, 'not-image.txt');
+    const clickRefP = fx.bridge.execute(ctx, 'click', { tabId: 20, ref: 'e12345678-3' });
+    const cmdClickRef = await ext.next('cmd');
+    assert.deepEqual(cmdClickRef.args, { tabId: 20, ref: 'e12345678-3' });
+    ext.json({ type: 'result', id: cmdClickRef.id, ok: true, data: { clicked: true, ref: 'e12345678-3', cookie: 'BAD' } });
+    assert.deepEqual((await clickRefP).data, { clicked: true, ref: 'e12345678-3' });
+
+    const staleP = fx.bridge.execute(ctx, 'fill', { tabId: 20, ref: 'e12345678-99', value: 'x' });
+    const cmdStale = await ext.next('cmd');
+    ext.json({ type: 'result', id: cmdStale.id, ok: false, error: { code: 'E_STALE_REF', message: 'secret detail' } });
+    const staleRes = await staleP;
+    assert.equal(staleRes.ok, false);
+    assert.equal(staleRes.error.code, 'E_STALE_REF');
+    assert.ok(!staleRes.error.message.includes('secret detail'));
+
+    for (const [cmd, args] of [
+      ['fill', { tabId: 20, selector: '#a', ref: 'e12345678-1', value: 'x' }],
+      ['click', { tabId: 20, selector: '#a', ref: 'e12345678-1' }],
+      ['list_elements', { tabId: 20, selector: '#a', ref: 'e12345678-1' }],
+      ['fill', { tabId: 20, value: 'x' }],
+      ['click', { tabId: 20 }],
+    ]) {
+      const bad = await fx.bridge.execute(ctx, cmd, args);
+      assert.equal(bad.ok, false, `${cmd} invalid target should fail`);
+      assert.equal(bad.error.code, 'E_SELECTOR');
+    }
+
+    // Anything but an image or Android package needs the user's card, bound to the content
+    const badPath = path.join(fx.root, 'clip.mp4');
     fs.writeFileSync(badPath, 'hello world');
-    const badUpload = await fx.bridge.execute(ctx, 'upload_files', {
-      tabId: 20,
-      selector: 'input[type=file]',
-      files: [{ path: badPath }],
-    });
-    assert.equal(badUpload.ok, false);
-    assert.equal(badUpload.error.code, 'E_TYPE');
+    const videoArgs = { tabId: 20, selector: 'input[type=file]', files: [{ path: badPath }] };
+    const blocked = await fx.bridge.execute(ctx, 'upload_files', videoArgs);
+    assert.equal(blocked.error.code, 'E_UPLOAD_NOT_APPROVED');
+    const [card] = uploadConsent.list(ctx.chatId);
+    assert.equal(card.files[0].path, fs.realpathSync(badPath));
+    assert.equal(uploadConsent.resolve(card.id, 'once', { chatId: 'other' }).status, 403);
+    assert.equal(uploadConsent.resolve(card.id, 'once', { chatId: ctx.chatId }).ok, true);
+    const videoP = fx.bridge.execute(ctx, 'upload_files', videoArgs);
+    const cmdVideo = await ext.next('cmd');
+    assert.equal(cmdVideo.args.files[0].mime, 'video/mp4');
+    assert.equal(cmdVideo.args.files[0].name, 'clip.mp4');
+    ext.json({ type: 'result', id: cmdVideo.id, ok: true, data: { uploaded: 1, selector: 'input[type=file]' } });
+    assert.equal((await videoP).ok, true);
+    fs.writeFileSync(badPath, 'changed content');
+    assert.equal((await fx.bridge.execute(ctx, 'upload_files', videoArgs)).error.code, 'E_UPLOAD_NOT_APPROVED');
+    uploadConsent.clearChat(ctx.chatId);
 
     const pngPath = path.join(fx.root, 'book.png');
     fs.writeFileSync(pngPath, PNG_BYTES);
@@ -101,6 +155,20 @@ test('interact capability: read-only host rejects fill/click/elements/upload, in
     assert.equal(cmdUp.args.files[0].name, 'okladka.png');
     ext.json({ type: 'result', id: cmdUp.id, ok: true, data: { uploaded: 1, selector: 'input[type=file]' } });
     assert.deepEqual((await upP).data, { uploaded: 1, selector: 'input[type=file]' });
+
+    // .aab packages: ZIP signature required, a fake .aab is rejected, a real one goes through
+    const fakeAab = path.join(fx.root, 'fake.aab');
+    fs.writeFileSync(fakeAab, 'not a zip');
+    const badAab = await fx.bridge.execute(ctx, 'upload_files', { tabId: 20, selector: 'input[type=file]', files: [{ path: fakeAab }] });
+    assert.equal(badAab.error.code, 'E_UPLOAD_NOT_APPROVED');
+    const goodAab = path.join(fx.root, 'app.aab');
+    fs.writeFileSync(goodAab, Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(64)]));
+    const aabP = fx.bridge.execute(ctx, 'upload_files', { tabId: 20, selector: 'input[type=file]', files: [{ path: goodAab }] });
+    const cmdAab = await ext.next('cmd');
+    assert.equal(cmdAab.args.files[0].mime, 'application/octet-stream');
+    assert.equal(cmdAab.args.files[0].name, 'app.aab');
+    ext.json({ type: 'result', id: cmdAab.id, ok: true, data: { uploaded: 1, selector: 'input[type=file]' } });
+    assert.equal((await aabP).ok, true);
 
     // removeDomain clears interact too
     fx.store.removeDomain(OWNER, 'www.vinted.pl');

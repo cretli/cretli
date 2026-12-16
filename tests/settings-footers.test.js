@@ -28,16 +28,23 @@ test('footerMatchesTab matches whole tab ids only', () => {
   assert.equal(footerMatchesTab('', 'workspace'), false);
 });
 
-test('applySettingsFooters shows the footer for Workspace, Execution and Connection only', () => {
+test('applySettingsFooters shows the footer for saveable pages and hides it for auto-save / split pages', () => {
   const specs = footerSpecs();
-  for (const tab of ['workspace', 'execution', 'connection']) {
+  for (const tab of ['workspace', 'execution', 'connection', 'connection-network', 'chat-quick-commands', 'chat-quick-replies']) {
     const r = fakeRoot(specs);
     applySettingsFooters(r, tab);
     const visible = r.footers.filter((f) => !f.hidden).map((f) => f.getAttribute());
     assert.deepEqual(visible, specs.filter((s) => footerMatchesTab(s, tab)), tab);
     assert.equal(visible.length, 1, tab);
   }
-  for (const tab of ['usage', 'account', 'watcher', 'harness']) {
+  for (const tab of [
+    'usage', 'account', 'watcher', 'harness', 'chat', 'chat-widgets', 'chat-attachments',
+    'workspace-docs', 'workspace-rules', 'workspace-browser',
+    'connection-autostart', 'connection-companion', 'connection-devices',
+    'interface-notifications', 'interface-notifications-rules',
+    'interface-voice', 'interface-voice-authority', 'interface-voice-engines',
+    'maintenance-updates', 'diagnostics-storage', 'diagnostics-performance',
+  ]) {
     const r = fakeRoot(specs);
     applySettingsFooters(r, tab);
     assert.equal(r.footers.some((f) => !f.hidden), false, tab);
@@ -50,7 +57,7 @@ test('footers are siblings of .settings-sections and start hidden', () => {
   const firstFooter = html.indexOf('data-settings-footer-for=');
   assert.ok(firstFooter > i);
   assert.equal([...html.matchAll(/<div class="cr-page-footer"(?![^>]*\bhidden\b)[^>]*>/g)].length, 0);
-  for (const id of ['execution-save', 'execution-reset', 'lan-save-btn', 'settings-workspace-apply']) {
+  for (const id of ['execution-save', 'execution-reset', 'lan-save-btn', 'settings-workspace-apply', 'quick-commands-save', 'network-save-btn']) {
     assert.equal(html.split(`id="${id}"`).length, 2, id);
   }
 });

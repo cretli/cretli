@@ -140,3 +140,21 @@ test('host auth supplies a stable human identity only for human logins, so persi
   await waiting;
   assert.equal(registry.get('x', { workspace: 'ws-persist' }).identity, id(human));
 });
+
+test('POST /api/browser/access/grants is human-only and creates a revocable global grant', async () => {
+  for (const token of [preview, agent]) {
+    assert.equal((await request('/api/browser/access/grants', token, { scope: 'global', duration: 'h1' })).status, 403);
+  }
+  assert.equal((await request('/api/browser/access/grants', human, { scope: 'workspace', duration: 'h1' })).status, 400);
+  assert.equal((await request('/api/browser/access/grants', human, { scope: 'global', duration: 'until-revoked' })).body.code, 'persistent-identity-unavailable');
+  const created = await request('/api/browser/access/grants', human, { scope: 'global', duration: 'h1' });
+  assert.equal(created.status, 200);
+  assert.ok(created.body.grantId);
+  const listing = (await request('/api/browser/access/grants')).body;
+  const globalGrants = listing.grants.filter((grant) => grant.scope === 'global');
+  assert.equal(globalGrants.length, 1);
+  const revoke = await fetch(`${base}/api/browser/access/grants/${globalGrants[0].id}`, { method: 'DELETE',
+    headers: { cookie: `cr_session=${encodeURIComponent(human)}`, 'x-cretli-csrf': getCsrfTokenForSessionToken(human) } });
+  assert.equal(revoke.status, 200);
+  assert.equal((await request('/api/browser/access/grants')).body.grants.filter((grant) => grant.scope === 'global').length, 0);
+});

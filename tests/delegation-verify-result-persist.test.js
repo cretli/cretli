@@ -65,12 +65,16 @@ const classified = updateDelegationRecord(created.id, {
     newFailures: [],
     preexistingFailures: ['notices'],
     flakyFailures: [],
-    baseline: { source: 'base-commit', baseCommit: 'abc', reason: '' },
+    baseline: { source: 'base-commit', baseCommit: 'abc', reason: '', inheritedCommit: 'def', inheritedFailures: ['notices'] },
     results: [{ id: 'notices', ok: false, durationMs: 5, outputTail: 'boom' }],
   },
 });
 assert.deepEqual(classified.verifyResult.preexistingFailures, ['notices']);
 assert.equal(classified.verifyResult.baseline.source, 'base-commit');
+// The inherited-HEAD baseline evidence survives persistence.
+assert.equal(getDelegationById(created.id).verifyResult.baseline.inheritedCommit, 'def');
+assert.deepEqual(getDelegationById(created.id).verifyResult.baseline.inheritedFailures, ['notices']);
+assert.equal(getDelegationById(created.id).verifyResult.baseline.inheritedReason, undefined);
 assert.equal(getDelegationById(created.id).verifyResult.results[0].id, 'notices');
 assert.equal(getDelegationById(created.id).verifyResult.status, 'passed');
 

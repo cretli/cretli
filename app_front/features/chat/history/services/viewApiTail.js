@@ -283,6 +283,8 @@ export function installViewApiTail(rv) {
       rv.queuedUserBlocks.length = 0;
       rv.clearOpenCodeInteractiveMaps();
       rv.stream.replaceChildren();
+      // The cleared stream no longer holds the banner row; allow one to be rendered again.
+      rv.connectedBannerShown = false;
       rv.viewportController.write(0);
 
       rv.suppressHooksPlain = true;
@@ -385,6 +387,7 @@ export function installViewApiTail(rv) {
         try {
           if (!rv.historyReplayGenerationGate.isActive(replayGeneration)) return;
           rv.stream.replaceChildren();
+          rv.connectedBannerShown = false;
           rv.viewportController.write(0);
           if (instant) {
             rv.beginViewportAnchorBatch();

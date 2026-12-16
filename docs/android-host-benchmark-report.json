@@ -1,0 +1,396 @@
+{
+  "environment": {
+    "timestamp": "2026-12-15T22:04:32.334Z",
+    "host": {
+      "sampledAt": "2026-12-15T22:04:32.334Z",
+      "cpuCores": 28,
+      "load1m": 4.73,
+      "load5m": 3.16,
+      "load15m": 2.98,
+      "cpuLoadPercent": 16.9,
+      "totalRamMb": 24029,
+      "availableRamMb": 10833,
+      "usedRamMb": 13196,
+      "usedRamPercent": 54.9
+    },
+    "platform": "linux 6.6.114.1-microsoft-standard-WSL2 x64",
+    "nodeVersion": "v22.23.4",
+    "sdk": "$ANDROID_SDK_ROOT",
+    "avdTemplate": "android-35 / google_apis / x86_64 (hw.ramSize=2G, hw.cpu.ncore=4, swiftshader_indirect, KVM)",
+    "kvmAvailable": true,
+    "diskFreeGb": 205.7
+  },
+  "variants": [
+    {
+      "emulators": 1,
+      "status": "completed",
+      "skipReason": null,
+      "trials": [
+        {
+          "trial": 1,
+          "coldStartTotalMs": 45976,
+          "coldStartPerEmuMs": [
+            45804
+          ],
+          "reusedStartTotalMs": 487,
+          "allReused": true,
+          "screenshotTotalMs": 326,
+          "screenshotPerEmuMs": [
+            325
+          ],
+          "screenshotBytes": [
+            12504
+          ],
+          "queueHandoffMs": 484,
+          "preAvailableRamMb": 10833,
+          "peakAvailableRamMb": 6900,
+          "peakUsedRamPercent": 71.3,
+          "ramDeltaMb": 3933,
+          "totalEmuRssMb": 3486.7,
+          "peakLoad1m": 5.48,
+          "peakCpuLoadPercent": 19.6,
+          "processes": [
+            {
+              "serial": "emulator-5554",
+              "avd": "cretli-bench-1",
+              "pid": 503316,
+              "generation": 1,
+              "rssMb": 3486.7,
+              "cpuTicks": 8039,
+              "processCount": 3
+            }
+          ],
+          "diagnosticsSummary": {
+            "host": {
+              "sampledAt": "2026-12-15T22:05:19.624Z",
+              "cpuCores": 28,
+              "load1m": 5.48,
+              "load5m": 3.55,
+              "load15m": 3.12,
+              "cpuLoadPercent": 19.6,
+              "totalRamMb": 24029,
+              "availableRamMb": 6611,
+              "usedRamMb": 17418,
+              "usedRamPercent": 72.5
+            },
+            "memoryPressure": {
+              "underPressure": false,
+              "thresholdPercent": 85,
+              "usedRamPercent": 72.5,
+              "pressureShutdowns": 0
+            },
+            "timings": {
+              "coldStartMs": {
+                "count": 1,
+                "lastMs": 45804,
+                "medianMs": 45804,
+                "maxMs": 45804
+              },
+              "reusedStartMs": {
+                "count": 2,
+                "lastMs": 487,
+                "medianMs": 485.5,
+                "maxMs": 487
+              },
+              "timeToScreenshotMs": {
+                "count": 1,
+                "lastMs": 325,
+                "medianMs": 325,
+                "maxMs": 325
+              },
+              "avdQueueWaitMs": {
+                "count": 0,
+                "lastMs": null,
+                "medianMs": null,
+                "maxMs": null
+              },
+              "gradleQueueWaitMs": {
+                "count": 0,
+                "lastMs": null,
+                "medianMs": null,
+                "maxMs": null
+              },
+              "adbQueueWaitMs": {
+                "count": 1,
+                "lastMs": 0,
+                "medianMs": 0,
+                "maxMs": 0
+              }
+            },
+            "reuse": {
+              "coldStarts": 1,
+              "reusedStarts": 2,
+              "reuseRate": 66.7
+            },
+            "cancellations": {
+              "queued": 0,
+              "starting": 0,
+              "running": 0
+            },
+            "snapshots": {
+              "loads": 0,
+              "fallbacks": 1,
+              "lastFallbackReason": "disabled-by-default"
+            }
+          }
+        },
+        {
+          "trial": 2,
+          "coldStartTotalMs": 19742,
+          "coldStartPerEmuMs": [
+            19561
+          ],
+          "reusedStartTotalMs": 431,
+          "allReused": true,
+          "screenshotTotalMs": 385,
+          "screenshotPerEmuMs": [
+            385
+          ],
+          "screenshotBytes": [
+            12504
+          ],
+          "queueHandoffMs": 505,
+          "preAvailableRamMb": 9521,
+          "peakAvailableRamMb": 5445,
+          "peakUsedRamPercent": 77.3,
+          "ramDeltaMb": 4076,
+          "totalEmuRssMb": 2829.5,
+          "peakLoad1m": 7.15,
+          "peakCpuLoadPercent": 25.5,
+          "processes": [
+            {
+              "serial": "emulator-5554",
+              "avd": "cretli-bench-1",
+              "pid": 504427,
+              "generation": 1,
+              "rssMb": 2829.5,
+              "cpuTicks": 5176,
+              "processCount": 2
+            }
+          ],
+          "diagnosticsSummary": {
+            "host": {
+              "sampledAt": "2026-12-15T22:05:42.912Z",
+              "cpuCores": 28,
+              "load1m": 7.15,
+              "load5m": 4.1,
+              "load15m": 3.31,
+              "cpuLoadPercent": 25.5,
+              "totalRamMb": 24029,
+              "availableRamMb": 4945,
+              "usedRamMb": 19084,
+              "usedRamPercent": 79.4
+            },
+            "memoryPressure": {
+              "underPressure": false,
+              "thresholdPercent": 85,
+              "usedRamPercent": 79.4,
+              "pressureShutdowns": 0
+            },
+            "timings": {
+              "coldStartMs": {
+                "count": 1,
+                "lastMs": 19561,
+                "medianMs": 19561,
+                "maxMs": 19561
+              },
+              "reusedStartMs": {
+                "count": 2,
+                "lastMs": 431,
+                "medianMs": 468,
+                "maxMs": 505
+              },
+              "timeToScreenshotMs": {
+                "count": 1,
+                "lastMs": 385,
+                "medianMs": 385,
+                "maxMs": 385
+              },
+              "avdQueueWaitMs": {
+                "count": 0,
+                "lastMs": null,
+                "medianMs": null,
+                "maxMs": null
+              },
+              "gradleQueueWaitMs": {
+                "count": 0,
+                "lastMs": null,
+                "medianMs": null,
+                "maxMs": null
+              },
+              "adbQueueWaitMs": {
+                "count": 1,
+                "lastMs": 0,
+                "medianMs": 0,
+                "maxMs": 0
+              }
+            },
+            "reuse": {
+              "coldStarts": 1,
+              "reusedStarts": 2,
+              "reuseRate": 66.7
+            },
+            "cancellations": {
+              "queued": 0,
+              "starting": 0,
+              "running": 0
+            },
+            "snapshots": {
+              "loads": 0,
+              "fallbacks": 1,
+              "lastFallbackReason": "disabled-by-default"
+            }
+          }
+        },
+        {
+          "trial": 3,
+          "coldStartTotalMs": 25800,
+          "coldStartPerEmuMs": [
+            25632
+          ],
+          "reusedStartTotalMs": 649,
+          "allReused": true,
+          "screenshotTotalMs": 469,
+          "screenshotPerEmuMs": [
+            469
+          ],
+          "screenshotBytes": [
+            12504
+          ],
+          "queueHandoffMs": 735,
+          "preAvailableRamMb": 7960,
+          "peakAvailableRamMb": 4745,
+          "peakUsedRamPercent": 80.3,
+          "ramDeltaMb": 3215,
+          "totalEmuRssMb": 2797.1,
+          "peakLoad1m": 10.84,
+          "peakCpuLoadPercent": 38.7,
+          "processes": [
+            {
+              "serial": "emulator-5554",
+              "avd": "cretli-bench-1",
+              "pid": 504946,
+              "generation": 1,
+              "rssMb": 2797.1,
+              "cpuTicks": 7149,
+              "processCount": 2
+            }
+          ],
+          "diagnosticsSummary": {
+            "host": {
+              "sampledAt": "2026-12-15T22:06:12.798Z",
+              "cpuCores": 28,
+              "load1m": 10.84,
+              "load5m": 5.3,
+              "load15m": 3.74,
+              "cpuLoadPercent": 38.7,
+              "totalRamMb": 24029,
+              "availableRamMb": 4532,
+              "usedRamMb": 19497,
+              "usedRamPercent": 81.1
+            },
+            "memoryPressure": {
+              "underPressure": false,
+              "thresholdPercent": 85,
+              "usedRamPercent": 81.1,
+              "pressureShutdowns": 0
+            },
+            "timings": {
+              "coldStartMs": {
+                "count": 1,
+                "lastMs": 25632,
+                "medianMs": 25632,
+                "maxMs": 25632
+              },
+              "reusedStartMs": {
+                "count": 2,
+                "lastMs": 649,
+                "medianMs": 692,
+                "maxMs": 735
+              },
+              "timeToScreenshotMs": {
+                "count": 1,
+                "lastMs": 469,
+                "medianMs": 469,
+                "maxMs": 469
+              },
+              "avdQueueWaitMs": {
+                "count": 0,
+                "lastMs": null,
+                "medianMs": null,
+                "maxMs": null
+              },
+              "gradleQueueWaitMs": {
+                "count": 0,
+                "lastMs": null,
+                "medianMs": null,
+                "maxMs": null
+              },
+              "adbQueueWaitMs": {
+                "count": 1,
+                "lastMs": 0,
+                "medianMs": 0,
+                "maxMs": 0
+              }
+            },
+            "reuse": {
+              "coldStarts": 1,
+              "reusedStarts": 2,
+              "reuseRate": 66.7
+            },
+            "cancellations": {
+              "queued": 0,
+              "starting": 0,
+              "running": 0
+            },
+            "snapshots": {
+              "loads": 0,
+              "fallbacks": 1,
+              "lastFallbackReason": "disabled-by-default"
+            }
+          }
+        }
+      ],
+      "medians": {
+        "coldStartTotalMs": 25800,
+        "reusedStartTotalMs": 487,
+        "screenshotTotalMs": 385,
+        "queueHandoffMs": 505,
+        "totalEmuRssMb": 2829.5,
+        "ramDeltaMb": 3933,
+        "peakUsedRamPercent": 77.3,
+        "peakLoad1m": 7.15,
+        "peakCpuLoadPercent": 25.5
+      }
+    },
+    {
+      "emulators": 2,
+      "status": "skipped",
+      "skipReason": "Insufficient host RAM headroom before variant 2: available 7400 MB < safety threshold 8400 MB (2 x 3600 MB + 1200 MB reserve).",
+      "trials": [],
+      "medians": null
+    },
+    {
+      "emulators": 3,
+      "status": "skipped",
+      "skipReason": "Insufficient host RAM headroom before variant 3: available 7401 MB < safety threshold 12000 MB (3 x 3600 MB + 1200 MB reserve).",
+      "trials": [],
+      "medians": null
+    }
+  ],
+  "cancelCheck": {
+    "cancelCode": "acquire-cancelled",
+    "elapsedMs": 3756,
+    "procsBeforeCancel": 1,
+    "procsAfterCancelCount": 0,
+    "cleanAfterCancel": true,
+    "leasesRemaining": 0
+  },
+  "limitations": [
+    "Measurements were taken on a single Linux/WSL2 host with KVM enabled (28 vCPU, ~24 GB RAM) using headless swiftshader_indirect rendering and Android 35 (google_apis x86_64) AVDs in an isolated /tmp ANDROID_AVD_HOME.",
+    "Cold start includes emulator process spawn, kernel/Android boot (sys.boot_completed=1) and PackageManager readiness (pm path android) with -no-snapshot-load -no-snapshot-save.",
+    "Screenshot timing measures parallel ADB exec-out screencap -p capture through the shared ADB scheduler on ready emulators.",
+    "Clean-environment snapshots are unavailable in production (cleanSnapshotsEnabled=false) and were not pre-baked in this benchmark; cold boot is the verified path.",
+    "Results vary with host CPU/RAM load, disk I/O and AVD system image version."
+  ]
+}

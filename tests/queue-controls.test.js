@@ -65,3 +65,27 @@ test('queueMove ignores edges, unknown text and bad direction', () => {
   assert.deepEqual(room.pendingPrompts.map((i) => i.text), ['a', 'b']);
   assert.deepEqual(sent, []);
 });
+
+test('queueHold marks the item, broadcasts, and the drain skips held prompts', async () => {
+  const { drainOnePendingPrompt } = await import('../lib/agent-harness/pending-prompt-drain.ts');
+  const { room } = mkRoom();
+  const sent = [];
+  handleQueueControlMessage(room, { type: 'queueHold', text: 'a', held: true }, { broadcast: (_r, p) => sent.push(p) });
+  assert.equal(room.pendingPrompts[0].held, true);
+  assert.deepEqual(sent, [{ type: 'sdkQueueHeld', text: 'a', held: true }]);
+  const started = [];
+  assert.equal(drainOnePendingPrompt(room, (item) => started.push(item.text)), true);
+  assert.deepEqual(started, ['b']);
+  assert.equal(drainOnePendingPrompt(room, (item) => started.push(item.text)), false);
+  assert.deepEqual(room.pendingPrompts.map((i) => i.text), ['a']);
+  handleQueueControlMessage(room, { type: 'queueHold', text: 'a', held: false }, { broadcast() {} });
+  assert.equal(room.pendingPrompts[0].held, undefined);
+  assert.equal(drainOnePendingPrompt(room, (item) => started.push(item.text)), true);
+});
+
+test('queueForceSend clears a hold', () => {
+  const { room } = mkRoom();
+  room.pendingPrompts[1].held = true;
+  handleQueueControlMessage(room, { type: 'queueForceSend', text: 'B' }, { broadcast() {} });
+  assert.equal(room.pendingPrompts[0].held, undefined);
+});

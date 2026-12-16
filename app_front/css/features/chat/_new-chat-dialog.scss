@@ -480,7 +480,8 @@
 .connection-status-rows dd {
   margin: 0;
   font-size: var(--cr-font-size-legacy-085);
-  word-break: break-all;
+  // Status prose wraps between words; long URLs may still break anywhere.
+  overflow-wrap: anywhere;
 }
 
 .connection-status-rows dd[data-tone='ok'] {

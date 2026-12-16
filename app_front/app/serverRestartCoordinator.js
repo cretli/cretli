@@ -8,6 +8,9 @@ import {
   shouldSuppressDisconnectUi,
 } from './serverRestartState.js';
 import { crConfirm } from '../lib/crDialogs.js';
+import { cretliApiFetch } from '../lib/cretliApiRequest.js';
+import '../components/ui/cr-dialog.js';
+import '../components/ui/cr-bar-button.js';
 
 export const SERVER_RESTART_READY_EVENT = 'cretli-server-restart-ready';
 
@@ -16,6 +19,80 @@ const POLL_INTERVAL_MS = 1000;
 const POLL_TIMEOUT_MS = 90000;
 /** A fast restart waits the grace window before the server even goes down; allow boot time on top. */
 const FAST_RESTART_BOOT_MARGIN_MS = 60000;
+
+/** Show the live chat snapshot before a restart requested from the UI. */
+async function chooseRestartMode(initialMode) {
+  let chats = [];
+  try {
+    const response = await cretliApiFetch('/api/dev-actions/restart-chats', { cache: 'no-store' });
+    if (!response.ok) throw new Error('preview_unavailable');
+    chats = (await response.json()).chats || [];
+  } catch {
+    finishWithError(t('serverRestart.previewFailed'));
+    return null;
+  }
+  return new Promise((resolve) => {
+    const dialog = /** @type {any} */ (document.createElement('cr-dialog'));
+    dialog.heading = t('serverRestart.chooseTitle');
+    const description = document.createElement('p');
+    description.textContent = t('serverRestart.chooseHint');
+    dialog.appendChild(description);
+    const list = document.createElement('ul');
+    for (const chat of chats) {
+      const item = document.createElement('li');
+      const state = chat.waitingForInput ? t('serverRestart.waitingForAnswer')
+        : chat.canInterrupt && chat.canResume ? t('serverRestart.willResume') : t('serverRestart.noAutoResume');
+      item.textContent = `${chat.title} (${chat.harness}) — ${state}`;
+      list.appendChild(item);
+    }
+    if (!chats.length) {
+      const empty = document.createElement('p');
+      empty.textContent = t('serverRestart.noRunningChats');
+      dialog.appendChild(empty);
+    } else dialog.appendChild(list);
+    const status = document.createElement('p');
+    dialog.appendChild(status);
+    let finished = false;
+    let waiting = false;
+    let timer = null;
+    const done = (mode) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      dialog.remove();
+      resolve(mode);
+    };
+    const button = (label, action, variant) => {
+      const el = /** @type {any} */ (document.createElement('cr-bar-button'));
+      el.slot = 'actions';
+      el.textContent = t(label);
+      if (variant) el.variant = variant;
+      el.addEventListener('click', action);
+      dialog.appendChild(el);
+    };
+    button('common.cancel', () => done(null));
+    button('serverRestart.waitForChats', () => {
+      if (waiting) return;
+      waiting = true;
+      status.textContent = t('serverRestart.waitingForChats');
+      const poll = async () => {
+        if (finished) return;
+        try {
+          const response = await cretliApiFetch('/api/dev-actions/restart-chats', { cache: 'no-store' });
+          const live = (await response.json()).chats || [];
+          if (live.length === 0) return done('drain');
+        } catch { status.textContent = t('serverRestart.previewUnavailable'); }
+        timer = setTimeout(poll, 2000);
+      };
+      void poll();
+    });
+    button('serverRestart.interruptAndResume', () => done('fast'), 'primary');
+    dialog.addEventListener('cr-dialog-close', () => done(null));
+    document.body.appendChild(dialog);
+    dialog.open = true;
+    if (initialMode === 'fast') status.textContent = t('serverRestart.fastSelectedHint');
+  });
+}
 
 /** @param {{ timeoutMs?: number } | null | undefined} flow */
 function pollTimeoutFor(flow) {
@@ -40,14 +117,38 @@ let stableToken = '';
 let stableProbeCount = 0;
 let suppressDisconnectUiUntil = 0;
 let pollGeneration = 0;
-let userCanDismissModal = false;
 let restartFlowFinished = false;
+let modalHidden = false;
 let recoveringDismissFallbackTimerId = null;
 let visibilityListenerBound = false;
 let modalWatchdogIntervalId = null;
 let recoveringBackendPollTimerId = null;
 /** Last boot phase name of the new instance while it reported `booting`, '' once ready. */
 let newInstanceBootPhase = '';
+let elapsedTimerId = null;
+
+function emitRestartStatus() {
+  window.dispatchEvent(new CustomEvent('cretli-server-restart-status', {
+    detail: { active: isServerRestartActive(), hidden: state?.modalHidden === true },
+  }));
+}
+
+function updateElapsedTime() {
+  const el = document.getElementById('restart-server-loading-elapsed');
+  if (el) el.textContent = state && isServerRestartActive()
+    ? t('serverRestart.elapsed', { seconds: elapsedSeconds() }) : '';
+}
+
+function startElapsedTimer() {
+  updateElapsedTime();
+  if (elapsedTimerId == null) elapsedTimerId = setInterval(updateElapsedTime, 1000);
+}
+
+function stopElapsedTimer() {
+  clearInterval(elapsedTimerId);
+  elapsedTimerId = null;
+  updateElapsedTime();
+}
 
 /** @param {string} phase */
 function bootPhaseLabel(phase) {
@@ -114,8 +215,8 @@ function bumpPollGeneration() {
 }
 
 function resetRestartFlowFlags() {
-  userCanDismissModal = false;
   restartFlowFinished = false;
+  modalHidden = false;
 }
 
 function isPollingPhase() {
@@ -123,7 +224,7 @@ function isPollingPhase() {
   return state.phase === 'requesting' || state.phase === 'waiting';
 }
 
-function setModalContent({ title, hint, loading, canClose }) {
+function setModalContent({ title, hint, loading }) {
   const modal = document.getElementById('restart-server-loading-modal');
   const titleEl = document.getElementById('restart-server-loading-text');
   const hintEl = document.getElementById('restart-server-loading-hint');
@@ -133,9 +234,9 @@ function setModalContent({ title, hint, loading, canClose }) {
   titleEl.textContent = title;
   hintEl.textContent = hint;
   if (spinnerEl) spinnerEl.style.display = loading ? '' : 'none';
-  userCanDismissModal = canClose === true;
-  if (closeBtn) closeBtn.style.display = canClose ? 'inline-block' : 'none';
-  modal.hidden = false;
+  if (closeBtn) closeBtn.style.display = 'inline-block';
+  modal.hidden = modalHidden;
+  updateElapsedTime();
 }
 
 function showWaitingModal() {
@@ -143,7 +244,6 @@ function showWaitingModal() {
     title: t('serverRestart.restarting'),
     hint: t('serverRestart.waitingHint'),
     loading: true,
-    canClose: false,
   });
 }
 
@@ -223,10 +323,13 @@ function dismissRestartModal() {
   stopModalWatchdog();
   bumpPollGeneration();
   state = null;
+  modalHidden = false;
   stableToken = '';
   stableProbeCount = 0;
   resetRestartFlowFlags();
   storeState();
+  stopElapsedTimer();
+  emitRestartStatus();
   const modal = document.getElementById('restart-server-loading-modal');
   if (modal) modal.hidden = true;
 }
@@ -236,7 +339,15 @@ function closeModal() {
     dismissRestartModal();
     return;
   }
-  if (isServerRestartActive() && !userCanDismissModal) return;
+  if (isServerRestartActive()) {
+    modalHidden = true;
+    state.modalHidden = true;
+    storeState();
+    const modal = document.getElementById('restart-server-loading-modal');
+    if (modal) modal.hidden = true;
+    emitRestartStatus();
+    return;
+  }
   dismissRestartModal();
 }
 
@@ -244,13 +355,15 @@ function showRecoveryCompleteModal() {
   state = null;
   storeState();
   restartFlowFinished = true;
+  modalHidden = false;
+  stopElapsedTimer();
+  emitRestartStatus();
   setModalContent({
     title: t('serverRestart.restoredTitle'),
     hint: newInstanceBootPhase
       ? t('serverRestart.bootingHint', { phase: bootPhaseLabel(newInstanceBootPhase) })
       : t('serverRestart.restoredHint'),
     loading: false,
-    canClose: true,
   });
 }
 
@@ -272,6 +385,7 @@ function completeRecoveringUi() {
   clearPollTimer();
   clearSuccessTransitionTimers();
   clearRecoveringBackendPollTimer();
+  stopModalWatchdog();
   bumpPollGeneration();
   showRecoveryCompleteModal();
   scheduleAutoDismissSuccessModal();
@@ -288,7 +402,6 @@ function enableRecoveringDismissFallback() {
     title: t('serverRestart.recoveringTitle'),
     hint: t('serverRestart.recoveringDismissHint'),
     loading: false,
-    canClose: true,
   });
 }
 
@@ -360,11 +473,11 @@ function startRecoveringPhase(serverInstanceToken) {
   };
   suppressDisconnectUiUntil = Date.now() + 10000;
   storeState();
+  emitRestartStatus();
   setModalContent({
     title: t('serverRestart.recoveringTitle'),
     hint: t('serverRestart.recoveringHint'),
     loading: true,
-    canClose: false,
   });
   startModalWatchdog();
   scheduleRecoveringCompletionTimers();
@@ -389,12 +502,14 @@ function finishWithError(message) {
   stableToken = '';
   stableProbeCount = 0;
   restartFlowFinished = false;
+  modalHidden = false;
   storeState();
+  stopElapsedTimer();
+  emitRestartStatus();
   setModalContent({
     title: t('serverRestart.failedTitle'),
     hint: message || t('serverRestart.failedHint'),
     loading: false,
-    canClose: true,
   });
 }
 
@@ -519,6 +634,11 @@ export function shouldSuppressServerDisconnectUi() {
 
 export async function restartServer({ source = 'manual', mode = 'drain' } = {}) {
   initServerRestartCoordinator();
+  if (source !== 'server') {
+    const chosen = await chooseRestartMode(mode);
+    if (!chosen) return { ok: false, cancelled: true };
+    mode = chosen;
+  }
   if (!canStartServerRestart(state?.phase)) {
     showWaitingModal();
     return { ok: false, busy: true, error: t('serverRestart.busy') };
@@ -535,6 +655,8 @@ export async function restartServer({ source = 'manual', mode = 'drain' } = {}) 
     restartRequestId: '',
     startedAt: Date.now(),
   };
+  startElapsedTimer();
+  emitRestartStatus();
   // Closing the modal or a recovery kick can reset `state` while a request is
   // in flight; this flow then stops instead of writing into a newer (or null) state.
   const flow = state;
@@ -580,10 +702,15 @@ export async function restartServer({ source = 'manual', mode = 'drain' } = {}) 
   // The restart gate refuses a restart while delegations are active. Ask once
   // and retry with `force`: the shutdown flush then records every active job
   // as `interrupted` / `server_restart` (retryable once), not stop-only.
-  if (response?.ok === false && response.canForce === true && Number(response.activeDelegations) > 0) {
-    const confirmed = await crConfirm(t('serverRestart.activeDelegationsConfirm', {
-      count: String(Number(response.activeDelegations) || 0),
-    }), { danger: true });
+  const delegationCount = Number(response?.activeDelegations) || 0;
+  const awaitingCount = Number(response?.awaitingHumanChats) || 0;
+  if (response?.ok === false && response.canForce === true && (delegationCount > 0 || awaitingCount > 0)) {
+    // Chats waiting for an answer lose their open question on restart; say so next to the delegations.
+    const lines = [
+      delegationCount > 0 ? t('serverRestart.activeDelegationsConfirm', { count: String(delegationCount) }) : '',
+      awaitingCount > 0 ? t('serverRestart.awaitingHumanConfirm', { count: String(awaitingCount) }) : '',
+    ].filter(Boolean);
+    const confirmed = await crConfirm(lines.join('\n\n'), { danger: true });
     if (!confirmed) {
       finishWithError(response?.error || t('serverRestart.rejected'));
       return response;
@@ -633,12 +760,13 @@ export function observeServerRestart(detail = {}) {
     startedAt: Date.now(),
     timeoutMs: OBSERVED_RESTART_TIMEOUT_MS,
   };
+  startElapsedTimer();
+  emitRestartStatus();
   storeState();
   setModalContent({
     title: t('serverRestart.restarting'),
     hint: t('serverRestart.hintStopping', { seconds: '0' }),
     loading: true,
-    canClose: true,
   });
   schedulePoll(1000);
   return true;
@@ -657,8 +785,14 @@ export function initServerRestartCoordinator() {
   const modal = document.getElementById('restart-server-loading-modal');
   const backdrop = modal?.querySelector('.chat-settings-backdrop');
   if (backdrop) backdrop.addEventListener('click', closeModal);
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !isRestartLoadingModalVisible()) return;
+    event.preventDefault();
+    closeModal();
+  });
   const stored = readStoredState();
   if (!stored) return;
+  modalHidden = stored.modalHidden === true;
   if (isServerRestartTimedOut({
     startedAt: stored.startedAt,
     timeoutMs: pollTimeoutFor(stored),
@@ -674,6 +808,8 @@ export function initServerRestartCoordinator() {
       phase: 'recovering',
       recoveringSince: Number.isFinite(stored.recoveringSince) ? stored.recoveringSince : Date.now(),
     };
+    startElapsedTimer();
+    emitRestartStatus();
     startModalWatchdog();
     completeRecoveringUi();
     if (isRestartLoadingModalVisible()) {
@@ -684,7 +820,10 @@ export function initServerRestartCoordinator() {
   }
   bumpPollGeneration();
   resetRestartFlowFlags();
+  modalHidden = stored.modalHidden === true;
   state = { ...stored, phase: 'waiting' };
+  startElapsedTimer();
+  emitRestartStatus();
   showWaitingModal();
   schedulePoll(100);
 }

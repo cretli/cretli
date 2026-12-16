@@ -1,7 +1,7 @@
 /** Harness switching for an open chat: old-chat disposition, handoff and in-place switch. */
 import * as api from '../../../core/api/index.js';
 import { showChoiceDialog } from '../../../lib/choiceDialog.js';
-import { buildHarnessHandoffPrompt } from '../../../../lib/conversation-fork.js';
+import { buildHarnessHandoffPrompt, parseInheritedPrompt } from '../../../../lib/conversation-fork.js';
 import { resolveHarnessSwitchNest, isChatArchived } from '../../../../lib/chat-tree.js';
 import { t } from '../../../i18n/index.js';
 import { normalizeSdkMode } from '../../../../lib/sdk/sdk-mode.ts';
@@ -257,7 +257,9 @@ export function sendPromptWhenChatReady(chat, initialPrompt, displayText) {
           displayText,
           sdkMode: live.sdkMode,
         });
-        chatHost.maybeAutoNameNewChat(live, prompt);
+        const inherited = parseInheritedPrompt(prompt);
+        const titleSeed = inherited.kind === 'source-ref' ? (displayText || inherited.followUp || prompt) : prompt;
+        chatHost.maybeAutoNameNewChat(live, titleSeed);
       }, 400);
       return;
     }

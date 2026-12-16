@@ -136,8 +136,12 @@ export function initUploadsSettings() {
   }
   cleanupBtn?.addEventListener('click', () => { void runCleanup(false); });
   deleteAllBtn?.addEventListener('click', () => { void runCleanup(true); });
-  document.querySelector('[data-settings-tab="chat-uploads"][role="tab"]')
+  document.querySelector('[data-settings-tab="chat-uploads"][role="tab"], [data-settings-tab="chat-attachments"][role="tab"]')
     ?.addEventListener('click', () => { void refreshStats(); });
+  window.addEventListener('cr-settings-tab-changed', (event) => {
+    const nextTab = /** @type {CustomEvent<{ tabId?: string }>} */ (event).detail?.tabId;
+    if (nextTab === 'chat-attachments' || nextTab === 'chat-uploads') void refreshStats();
+  });
 
   getSettings()
     .then((json) => {

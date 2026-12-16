@@ -16,6 +16,7 @@ const STATUS = {
 let terminalStatus = STATUS.disconnected;
 let chatStatus = STATUS.disconnected;
 let activePanel = 'terminal';
+let restartActive = false;
 /** @type {(() => void) | null} */
 let statusIndicatorClickHandler = null;
 
@@ -58,16 +59,24 @@ function render() {
   const indicator = el();
   if (!indicator) return;
   const status = getDisplayStatus();
-  indicator.className = 'connection-status connection-status-' + status;
+  indicator.className = 'connection-status connection-status-' + (restartActive ? 'reconnecting' : status);
   const titles = {
     connected: t('connection.connected'),
     disconnected: t('connection.disconnected'),
     connecting: t('connection.connecting'),
     reconnecting: t('connection.reconnecting'),
   };
-  const title = titles[status] || t('connection.label');
+  const source = activePanel === 'chat' ? t('connectionStatus.chat') : t('connectionStatus.terminal');
+  const title = restartActive
+    ? t('serverRestart.headerStatus')
+    : `${source}: ${titles[status] || t('connection.label')}`;
   indicator.title = title;
-  indicator.setAttribute('aria-label', title || t('connection.label'));
+  indicator.setAttribute('aria-label', title);
+  const restartLabel = document.getElementById('server-restart-header-status');
+  if (restartLabel) {
+    restartLabel.hidden = !restartActive;
+    if (restartActive) restartLabel.textContent = t('serverRestart.headerBadge');
+  }
   emitConnectionStatusChanged();
 }
 
@@ -118,5 +127,9 @@ export function initConnectionStatus() {
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('cr-lang-changed', () => render());
+    window.addEventListener('cretli-server-restart-status', (event) => {
+      restartActive = /** @type {CustomEvent} */ (event).detail?.active === true;
+      render();
+    });
   }
 }

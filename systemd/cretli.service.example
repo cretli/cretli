@@ -1,14 +1,12 @@
-# Cretli server — user service with automatic process restart.
+# Cretli supervisor — user service with automatic process restart.
 #
 # Copy to ~/.config/systemd/user/cretli.service and adjust WorkingDirectory /
 # ExecStart / PATH. See docs/server-diagnostics.md ("Process supervision").
 #
 # What this unit does and does NOT do:
-#  - Restart=always restarts a process that EXITED or was killed. It does not
-#    detect a process that is alive but hung (event loop stuck, port accepting
-#    nothing). Cretli does not implement sd_notify, so Type=notify and
-#    WatchdogSec= are NOT usable here. Hang detection is an external probe of
-#    GET /api/health (see the docs), not a unit option.
+#  - Restart=always restarts the supervisor if it exits. The supervisor probes
+#    GET /api/health and restarts a stuck server. Cretli does not implement
+#    sd_notify, so Type=notify and WatchdogSec= are not usable here.
 #  - `systemctl stop` is an intentional stop: systemd never restarts a unit
 #    that was stopped through systemctl, even with Restart=always.
 
@@ -29,7 +27,7 @@ StartLimitBurst=5
 # does not make the port ready either. Readiness is probed via /api/health.
 Type=simple
 WorkingDirectory=/path/to/cretli
-ExecStart=/usr/bin/npm start
+ExecStart=/usr/bin/node scripts/cretli-supervisor.mjs
 Environment=NODE_ENV=production
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 # Persistent state (chats, settings, delegation store, TLS cert, logs). The
@@ -40,12 +38,11 @@ StateDirectory=cretli
 Environment=CRETLI_DATA_DIR=%S/cretli
 Restart=always
 RestartSec=10
-# SIGTERM triggers Cretli's graceful shutdown (child processes, chat flush,
-# delegation drain: bounded waits of a few seconds each). Give it room before
-# systemd escalates to SIGKILL.
+# The first signal reaches only the supervisor. It gives the server time to
+# interrupt active chats before any remaining child receives SIGKILL.
 KillSignal=SIGTERM
-KillMode=control-group
-TimeoutStopSec=45
+KillMode=mixed
+TimeoutStopSec=180
 StandardOutput=journal
 StandardError=journal
 UMask=0077

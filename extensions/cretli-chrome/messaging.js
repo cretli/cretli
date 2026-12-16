@@ -1,5 +1,6 @@
 // Commands and broadcasts use separate envelopes: all open extension pages
 // receive runtime messages, but only the service worker may answer commands.
+export const DEFAULT_URL = 'ws://localhost:3012/ws-chrome-ext';
 export const COMMAND_TYPE = 'cretli-worker-command';
 export const STATUS_EVENT = 'cretli-status-changed';
 export const WORKER_UNAVAILABLE = 'Cretli worker did not return a status. Reload Cretli at chrome://extensions, then reopen Options and the popup.';

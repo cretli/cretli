@@ -225,11 +225,12 @@ export function legacyPanelRouteFromStorage(storage) {
   const resolvedPanel = remapped?.panel || panel;
   const resolvedTab = remapped?.settingsTab
     || (resolvedPanel === 'settings' ? remapSettingsTab(settingsTab) : '');
+  const resolvedSubview = remapped?.subview || (resolvedPanel === 'git' ? 'main' : '');
   if (!resolvedPanel) return '';
   const route = parseSpaRoute(buildSpaRoute({
     version: VIEW_ROUTE_STORAGE_VERSION,
     panel: resolvedPanel,
-    subview: resolvedPanel === 'git' ? 'main' : '',
+    subview: resolvedSubview,
     settingsTab: resolvedTab,
     context: { workspaceKey: '', folderKey: '' },
     scope: '',

@@ -11,6 +11,7 @@ import { readStorageValueWithAlias, writeStorageValueWithAlias } from '../../lib
 import { isChatArchived, readForkParentChatId } from '../../../lib/chat-tree.js';
 import { sortChatsByOpened } from './sidebarOpenedOrder.js';
 import { filterChatsToLive } from './sidebarOnlyActiveFilter.js';
+import { publishSidebarPref } from './sidebarPrefsSync.js';
 
 export const SIDEBAR_SORT_MODE_ALL_KEY = 'cretli-sidebar-sort-mode-all';
 export const SIDEBAR_SORT_MODE_KEY = 'cretli-sidebar-sort-mode';
@@ -70,6 +71,7 @@ export function writeSidebarSortMode(mode, _viewMode) {
   try {
     writeStorageValueWithAlias(localStorage, SIDEBAR_SORT_MODE_KEY, normalizeSidebarSortMode(mode));
   } catch (_) {}
+  publishSidebarPref('sortMode');
 }
 
 /** @returns {boolean} on unless the user switched it off */
@@ -88,6 +90,7 @@ export function writeSidebarFavoritesFirstFlag(value) {
   try {
     writeStorageValueWithAlias(localStorage, SIDEBAR_FAVORITES_FIRST_KEY, value ? '1' : '0');
   } catch (_) {}
+  publishSidebarPref('favoritesFirst');
 }
 
 /** @returns {boolean} */
@@ -106,20 +109,37 @@ export function writeSidebarOnlyFavoritesFlag(value) {
   try {
     writeStorageValueWithAlias(localStorage, SIDEBAR_ONLY_FAVORITES_KEY, value ? '1' : '0');
   } catch (_) {}
+  publishSidebarPref('onlyFavorites');
 }
 
+/** Sorting reads the same few timestamps of every chat on each pass. */
+const parsedMsCache = new Map();
+const PARSED_MS_CACHE_LIMIT = 50_000;
+
 function parseMs(value) {
-  const ms = typeof value === 'string' && value ? new Date(value).getTime() : 0;
-  return Number.isFinite(ms) ? ms : 0;
+  if (typeof value !== 'string' || !value) return 0;
+  const hit = parsedMsCache.get(value);
+  if (hit !== undefined) return hit;
+  const parsed = new Date(value).getTime();
+  const ms = Number.isFinite(parsed) ? parsed : 0;
+  if (parsedMsCache.size >= PARSED_MS_CACHE_LIMIT) parsedMsCache.clear();
+  parsedMsCache.set(value, ms);
+  return ms;
 }
 
 /**
- * Server-side change time (not local clicks), so opening a chat never moves it.
+ * Server-side change time (metadata edit, user prompt, or finished reply — not
+ * `lastSeenAt` / local clicks), so opening a chat never moves it.
  * @param {any} chat
  * @returns {number}
  */
-function chatChangedMs(chat) {
-  return Math.max(parseMs(chat?.updatedAt), parseMs(chat?.createdAt));
+export function chatChangedMs(chat) {
+  return Math.max(
+    parseMs(chat?.updatedAt),
+    parseMs(chat?.lastPromptAt),
+    parseMs(chat?.lastFinishedAt),
+    parseMs(chat?.createdAt),
+  );
 }
 
 /** Propagate live descendants to every ancestor; visited ids also guard malformed cycles. */

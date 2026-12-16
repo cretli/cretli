@@ -136,6 +136,12 @@ export function createSocketMessageHandler(chat, socket, ctx) {
         if (typeof onChatsChanged === 'function') onChatsChanged(msg);
         return;
       }
+      if (msg.type === 'chatHistoryRevisions') {
+        // History heads of background chats from the list channel: replaces the
+        // periodic history-revisions poll while a socket is open.
+        window.dispatchEvent(new CustomEvent('cretli:chat-history-revisions', { detail: msg }));
+        return;
+      }
       if (msg.type === 'todosChanged') {
         // Server-owned `todo.review` snapshot changed: hand the Todo panel a
         // DOM event on the existing socket, no new channel.
@@ -181,6 +187,10 @@ export function createSocketMessageHandler(chat, socket, ctx) {
       }
       if (msg.type === 'initiativeChanged') {
         window.dispatchEvent(new CustomEvent('cr-initiatives-changed', { detail: msg }));
+        return;
+      }
+      if (msg.type === 'harness-update-job') {
+        window.dispatchEvent(new CustomEvent('cretli-harness-update-job', { detail: msg.job || null }));
         return;
       }
       if (msg.type === 'sdkHistoryChanged') {
@@ -383,10 +393,14 @@ export function createSocketMessageHandler(chat, socket, ctx) {
         if (hasQueuedPrompts) {
           if (chat._sdkHistoryHydrating === true) {
             chat._sdkHelloQueuedPrompts = msg.queuedPrompts.slice();
+            chat._sdkHelloHeldPrompts = Array.isArray(msg.heldPrompts) ? msg.heldPrompts.slice() : [];
           } else {
             msg.queuedPrompts.forEach((queuedText, index) => {
               if (chat._sdkRichView?.hasQueuedOrSentUserText?.(queuedText)) return;
               appendSdkQueuedPromptLine(chat, queuedText, index + 1);
+            });
+            (Array.isArray(msg.heldPrompts) ? msg.heldPrompts : []).forEach((heldText) => {
+              chat._sdkRichView?.setQueuedPromptHeld?.(heldText, true);
             });
           }
         }

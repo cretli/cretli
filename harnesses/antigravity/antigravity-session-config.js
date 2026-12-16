@@ -1,3 +1,4 @@
+import { decodeModelValue } from '../../lib/model-catalog.js';
 import { readAntigravityTier } from './antigravity-plan-limits.js';
 
 /** ACP selectors can group choices; authorization always uses the advertised values. */
@@ -14,16 +15,30 @@ export async function configureAntigravitySession(connection, sessionId, initial
   };
   const models = selector('model');
   if (model && model !== 'default') {
+    const decoded = decodeModelValue(model);
+    const effortParam = decoded.params?.find((param) => param.id === 'effort')?.value || '';
     if (!models) {
-      await connection.request('session/set_model', { sessionId, modelId: model });
+      const legacyModelId = effortParam ? `${decoded.modelId}-${effortParam}` : decoded.modelId;
+      await connection.request('session/set_model', { sessionId, modelId: legacyModelId });
     } else {
       const choices = acpConfigChoices(models);
-      const direct = choices.find((choice) => choice.value === model);
-      const thoughts = acpConfigChoices(selector('thought_level'));
-      const variants = choices.flatMap((choice) => thoughts.map((thought) => ({ model: choice.value, thought: thought.value })))
-        .filter((choice) => `${choice.model}-${choice.thought}` === model);
-      if (!direct && variants.length !== 1) throw new Error(`Antigravity does not advertise model ${model}`);
-      const selected = direct ? { model: direct.value } : variants[0];
+      let selected = null;
+      if (effortParam) {
+        const baseChoice = choices.find((choice) => choice.value === decoded.modelId);
+        const combinedChoice = !baseChoice
+          ? choices.find((choice) => choice.value === `${decoded.modelId}-${effortParam}`)
+          : null;
+        if (baseChoice) selected = { model: baseChoice.value, thought: effortParam };
+        else if (combinedChoice) selected = { model: combinedChoice.value };
+      } else {
+        const direct = choices.find((choice) => choice.value === model);
+        const thoughts = acpConfigChoices(selector('thought_level'));
+        const variants = choices.flatMap((choice) => thoughts.map((thought) => ({ model: choice.value, thought: thought.value })))
+          .filter((choice) => `${choice.model}-${choice.thought}` === model);
+        if (direct) selected = { model: direct.value };
+        else if (variants.length === 1) selected = variants[0];
+      }
+      if (!selected) throw new Error(`Antigravity does not advertise model ${model}`);
       await set(models, selected.model);
       if (selected.thought) {
         const thinking = selector('thought_level');

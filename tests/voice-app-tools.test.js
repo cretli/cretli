@@ -10,23 +10,26 @@ import {
 } from '../app_front/features/voice/voiceAppMatch.js';
 import { getVoiceAction } from '../lib/voice/action-registry.ts';
 
-function makeDocument({ active = 'chat', hidden = [] } = {}) {
+function makeDocument({ active = 'chat', hidden = [], panels = ['chat', 'git', 'files', 'tasks', 'github'] } = {}) {
   const clicks = [];
   return {
     clicks,
+    getElementById(id) {
+      return panels.some((panel) => id === `${panel}-panel`) ? { id } : null;
+    },
     querySelector(selector) {
       if (selector === '.panel.active') return { id: `${active}-panel` };
       const match = /\.tab\[data-panel="(\w+)"\]/.exec(selector);
       if (!match) return null;
       const panel = match[1];
-      if (['chat', 'git', 'files', 'tasks', 'github'].includes(panel) === false) return null;
+      if (['chat', 'git', 'tasks', 'github'].includes(panel) === false) return null;
       return { hidden: hidden.includes(panel), click: () => clicks.push(panel) };
     },
   };
 }
 
 function makeHandlers(overrides = {}) {
-  const calls = { theme: [], lang: [], mic: [] };
+  const calls = { theme: [], lang: [], mic: [], navigated: [] };
   const doc = overrides.doc || makeDocument();
   const handlers = createAppToolHandlers({
     getDocument: () => doc,
@@ -39,6 +42,7 @@ function makeHandlers(overrides = {}) {
     getConnection: () => ({ terminalStatus: 'connected', chatStatus: 'reconnecting' }),
     getActiveChat: () => overrides.chat ?? null,
     requestMicMute: (muted) => { calls.mic.push(muted); return overrides.micHandled !== false; },
+    navigatePanel: overrides.navigatePanel ?? (async (panel) => { calls.navigated.push(panel); return true; }),
   });
   return { handlers, calls, doc };
 }
@@ -100,17 +104,40 @@ test('mic mute verb+noun combinations resolve to the noun, not the verb', () => 
   assert.equal(resolveVoiceMicAction('kuchnia'), '');
 });
 
-test('panel open clicks the tab; unavailable and unknown panels fail', async () => {
-  const { handlers, doc } = makeHandlers({ doc: makeDocument({ hidden: ['github'] }) });
+test('panel open clicks the tab or navigates non-tab panels; unavailable and unknown panels fail', async () => {
+  const { handlers, doc, calls } = makeHandlers({ doc: makeDocument({ hidden: ['github'] }) });
   assert.deepEqual(await handlers.panel({ action: 'open', panel: 'git' }), { ok: true, panel: 'git' });
   assert.deepEqual(await handlers.panel({ action: 'open', panel: 'pliki' }), { ok: true, panel: 'files' });
-  assert.deepEqual(doc.clicks, ['git', 'files']);
+  assert.deepEqual(doc.clicks, ['git']);
+  assert.deepEqual(calls.navigated, ['files']);
   assert.equal((await handlers.panel({ action: 'open', panel: 'github' })).ok, false);
   assert.equal((await handlers.panel({ action: 'open', panel: 'logs' })).ok, false);
   assert.equal((await handlers.panel({ action: 'open', panel: 'nope' })).ok, false);
   assert.equal((await handlers.panel({ action: 'open' })).ok, false);
   assert.equal((await handlers.panel({ action: 'explode' })).ok, false);
-  assert.equal(doc.clicks.length, 2, 'failed opens never click');
+  assert.equal(doc.clicks.length, 1, 'failed opens never click');
+  assert.equal(calls.navigated.length, 1, 'failed opens never navigate');
+});
+
+test('panel open supports github as a Git subtab and respects its hidden state', async () => {
+  let subtabHidden = true;
+  const subtabClicks = [];
+  const doc = {
+    getElementById: (id) => (id === 'git-panel' ? { id } : null),
+    querySelector: (selector) => {
+      if (selector === '.git-view-tab[data-git-view="github"]') {
+        return { hidden: subtabHidden, click: () => subtabClicks.push('github') };
+      }
+      return null;
+    },
+  };
+  const { handlers, calls } = makeHandlers({ doc });
+  assert.equal((await handlers.panel({ action: 'open', panel: 'github' })).ok, false);
+  assert.deepEqual(calls.navigated, []);
+
+  subtabHidden = false;
+  assert.deepEqual(await handlers.panel({ action: 'open', panel: 'github' }), { ok: true, panel: 'github' });
+  assert.deepEqual(calls.navigated, ['github']);
 });
 
 test('panel status reports the active panel and its connection', async () => {
@@ -129,7 +156,7 @@ test('settings: theme, language and mic', async () => {
   assert.deepEqual(await handlers.app_settings({ action: 'theme', value: 'jasny' }), { ok: true, theme: 'light' });
   assert.deepEqual(await handlers.app_settings({ action: 'language', value: 'angielski' }), { ok: true, language: 'en' });
   assert.deepEqual(await handlers.app_settings({ action: 'mic', value: 'wycisz' }), { ok: true, micMuted: true });
-  assert.deepEqual(calls, { theme: ['light'], lang: ['en'], mic: [true] });
+  assert.deepEqual(calls, { theme: ['light'], lang: ['en'], mic: [true], navigated: [] });
   assert.equal((await handlers.app_settings({ action: 'theme', value: 'neon' })).ok, false);
   assert.equal((await handlers.app_settings({ action: 'language', value: 'de' })).ok, false);
   assert.equal((await handlers.app_settings({ action: 'volume', value: '1' })).ok, false);

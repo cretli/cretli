@@ -4,6 +4,7 @@ import {
   writeStorageValueWithAlias,
 } from '../../lib/storageKeyAlias.js';
 import { getChatActivityStore } from './chatActivityStore.js';
+import { CHAT_MANUAL_QUEUE_STORAGE_PREFIX } from './chatManualQueue.js';
 const CHAT_DRAFT_LOCALSTORAGE_PREFIX = 'cretli-chat-draft-';
 const CHAT_DELETE_CONFIRM_SKIP_KEY = 'cretli-chat-delete-skip-confirm';
 const CHAT_ARCHIVE_CONFIRM_SKIP_KEY = 'cretli-chat-archive-skip-confirm';
@@ -60,6 +61,7 @@ export function clearChatLocalData(id) {
   if (!id || typeof localStorage === 'undefined') return;
   try {
     removeStorageValueWithAlias(localStorage, CHAT_DRAFT_LOCALSTORAGE_PREFIX + id);
+    removeStorageValueWithAlias(localStorage, CHAT_MANUAL_QUEUE_STORAGE_PREFIX + id);
   } catch (_) {}
 }
 

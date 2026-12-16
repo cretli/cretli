@@ -10,6 +10,7 @@ export const chatShell = {
   listWorkspaceContextsForChat: () => listLoadedWorkspaces(),
   sidebarRenderHook: null,
   /** @type {(() => void)|null} */
+  /** @type {((change: { dirtyIds: Set<string>, chatById: Map<string, any> } | null) => void) | null} */
   sidebarTransientPatchHook: null,
   /** @type {(() => void)|null} */
   sidebarOpenHook: null,

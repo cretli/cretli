@@ -834,3 +834,24 @@ test('expectCommand is validated as a bare process name', () => {
     assert.match(res.errors.join('\n'), /expectCommand/);
   }
 });
+
+test('preview cleanup checks live run identity even while an older status refresh is in flight', async () => {
+  let releaseRefresh;
+  let enteredRefresh;
+  const entered = new Promise(resolve => { enteredRefresh = resolve; });
+  let block = false;
+  const { service, taskRuns } = makeService({ snapshot: async () => {
+    if (block) { enteredRefresh(); await new Promise(resolve => { releaseRefresh = resolve; }); }
+    return { ok: true, listeners: [] };
+  } });
+  const started = await service.start('my-app');
+  block = true;
+  const oldRefresh = service.status({ refresh: true });
+  await entered;
+  assert.equal((await service.stop('my-app', { expectedRunId: 'another-run' })).error, 'app-run-changed');
+  assert.equal(taskRuns.has(started.runId), true);
+  assert.equal((await service.stop('my-app', { expectedRunId: started.runId })).ok, true);
+  assert.equal(taskRuns.size, 0);
+  block = false;
+  releaseRefresh(); await oldRefresh;
+});

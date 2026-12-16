@@ -1,4 +1,5 @@
 /** New-chat modal: open/close, focus handling and keyboard capture. */
+import { loadAccountListing, resetNewChatAccountChoice, syncNewChatAccountRow } from '../../accounts/newChatAccount.js';
 import { chatWorktreeTodoId } from '../../sidebar/sidebarOnlyActiveFilter.js';
 import { ensureHarnessDefaultsLoaded, applyDefaultNewChatHarnessToModal } from '../../settings/models/harnessSettings.js';
 import { initModal } from '../../../lib/modal.js';
@@ -13,6 +14,12 @@ import { workspaceIconImageUrl } from '../../sidebar/sidebarWorkspaceMarker.js';
 import { readNewChatLocationFavorites } from '../newChatLocationOptions.js';
 import { buildNewChatRecency, sortWorkspacesByRecency } from '../newChatRecency.js';
 import { resolveWorkspaceDefaultFolder } from '../newChatDefaultFolder.js';
+import {
+  newChatWorkspaceRowValue,
+  selectedNewChatWorkspaceValue,
+  withNewChatClones,
+  listNewChatWorkspaces,
+} from '../newChatWorkspaceRows.js';
 import { readLastNewChatExecutor } from '../services/newChatLastSelection.js';
 import {
   getSelectedNewChatHarness,
@@ -45,6 +52,7 @@ import { chatHost } from '../services/chatHost.js';
 import { crAlert } from '../../../lib/crDialogs.js';
 import {
   resetNewChatFirstMessage,
+  saveNewChatDraft,
   stopNewChatDictation,
   syncNewChatOptionalFields,
   syncNewChatWorkspaceHeading,
@@ -96,31 +104,36 @@ function syncNewChatWorkspacePicker(anchored) {
   const row = document.getElementById('chat-new-workspace-row');
   const picker = /** @type {any} */ (document.getElementById('chat-new-workspace-picker'));
   if (!(row instanceof HTMLElement) || !picker) return;
-  const configured = (chatRuntime.workspaces || []).filter((w) => w && w.workspaceFile);
-  const workspaces = workspaceRecentFirst()
-    ? sortWorkspacesByRecency(configured, buildNewChatRecency(chats))
-    : configured;
+  const configured = listNewChatWorkspaces(chatRuntime.workspaces);
+  const workspaces = withNewChatClones(workspaceRecentFirst()
+    ? sortWorkspacesByRecency(configured, buildNewChatRecency(chats, configured))
+    : configured);
   row.hidden = anchored || workspaces.length < 2;
   syncWorkspaceSortToggle(row.hidden);
   syncNewChatWorkspaceHeading();
   if (row.hidden) return;
   picker.items = workspaces.map((w) => ({
-    value: w.workspaceFile,
+    value: newChatWorkspaceRowValue(w),
     label: w.name || w.workspaceFile,
     color: w.color || '',
     icon: workspaceIconImageUrl(w.icon) ? '' : (w.icon || ''),
     iconSrc: workspaceIconImageUrl(w.icon) || undefined,
   }));
-  picker.value = chatRuntime.selectedWorkspaceFile || '';
+  picker.value = selectedNewChatWorkspaceValue(
+    workspaces,
+    chatRuntime.selectedWorkspaceFile || '',
+    chatRuntime.selectedWorkspaceFolder || '',
+  );
   if (picker.dataset.wired === '1') return;
   picker.dataset.wired = '1';
   picker.addEventListener('cr-change', (event) => {
-    const file = String(event.detail?.value || '');
-    const workspace = (chatRuntime.workspaces || []).find((w) => w.workspaceFile === file);
+    const value = String(event.detail?.value || '');
+    const workspace = withNewChatClones(listNewChatWorkspaces(chatRuntime.workspaces))
+      .find((w) => newChatWorkspaceRowValue(w) === value);
     if (!workspace) return;
     newChatModalState.newChatWorkspaceUserTouched = true;
-    chatRuntime.selectedWorkspaceFile = file;
-    chatRuntime.selectedWorkspaceFolder = resolveWorkspaceDefaultFolder(workspace);
+    chatRuntime.selectedWorkspaceFile = workspace.workspaceFile;
+    chatRuntime.selectedWorkspaceFolder = workspace.cloneFolder || resolveWorkspaceDefaultFolder(workspace);
     // A worktree target belongs to the previous workspace.
     newChatModalState.newChatWorktreeTarget = null;
     newChatModalState.newChatLocationUserTouched = false;
@@ -148,6 +161,8 @@ export function openNewChatModal(options = {}) {
   newChatModelCatalogChecked.clear();
   newChatModalState.newChatHarnessUserTouched = false;
   newChatModalState.newChatModelUserTouched = false;
+  resetNewChatAccountChoice();
+  void loadAccountListing({ force: true }).then(() => syncNewChatAccountRow(getSelectedNewChatHarness()));
   newChatModalState.newChatHarnessExplicitChoice = false;
   // Refresh settings defaults in the background; never let the late result override a
   // harness the user picked (or that was resolved from a source chat) after opening.
@@ -268,7 +283,8 @@ export function openNewChatModal(options = {}) {
   const ctx = chatHost.getWorkspaceContextForChat();
   // The active chat's worktree is the default target; it only applies when no
   // explicit workspace points elsewhere.
-  const worktreeChat = sourceChat ? null : findActiveWorktreeChat();
+  // A todo start picks its folder through the todo's worktree switch instead.
+  const worktreeChat = sourceChat || newChatModalState.todoAgentModalSubmit ? null : findActiveWorktreeChat();
   const worktreeMatches = Boolean(worktreeChat) && (
     !preferredWorkspaceFolder ||
     normalizeFolderForCompare(preferredWorkspaceFolder) ===
@@ -451,12 +467,16 @@ export function readTodoPlanReviewerCooperationModeFromModal() {
  *     workspaceFolder: string,
  *     background: boolean,
  *     planReviewerCooperationMode?: string,
+ *     executionMode?: 'worktree' | 'project',
  *   }) => unknown,
  *   planReviewerCooperationMode?: boolean,
  *   workspaceFile?: string,
  *   workspaceFolder?: string,
  *   allowBackground?: boolean,
- * }} [options]
+ *   executionTodoId?: string,
+ *   executionPlanStart?: boolean,
+ * }} [options] `executionTodoId` shows the worktree switch for a start of that todo;
+ *   `executionPlanStart` keeps that switch off by default (a plan runs in the project folder).
  */
 export function openTodoAgentStartModal({
   harness = '',
@@ -465,6 +485,8 @@ export function openTodoAgentStartModal({
   workspaceFile = '',
   workspaceFolder = '',
   allowBackground = false,
+  executionTodoId = '',
+  executionPlanStart = false,
 } = {}) {
   if (typeof onStart !== 'function') return;
   if (!newChatModalState.chatNewModalApi) {
@@ -476,6 +498,9 @@ export function openTodoAgentStartModal({
   setTodoPlanReviewerModeRowVisible(newChatModalState.todoAgentModalPlanReviewerMode);
   newChatModalState.todoAgentModalSubmit = onStart;
   newChatModalState.todoAgentModalBackground = allowBackground === true;
+  newChatModalState.todoWorktreeTodoId = String(executionTodoId || '');
+  newChatModalState.todoWorktreeChoice = null;
+  newChatModalState.todoWorktreePlanStart = executionPlanStart === true;
   openNewChatModal({ harness, workspaceFile, workspaceFolder });
 }
 
@@ -487,9 +512,14 @@ export function closeNewChatModal({ focusChat = null } = {}) {
   ++newChatModalState.newChatLocationGeneration;
   ++newChatModalState.newChatWorktreeLoadSeq;
   stopNewChatDictation();
-  document.getElementById('chat-new-location')?.closeDropdown?.();
+  saveNewChatDraft();
+  const createError = document.getElementById('chat-new-create-error');
+  if (createError) {
+    createError.textContent = '';
+    createError.hidden = true;
+  }
+  for (const host of document.querySelectorAll('#chat-new-modal cr-searchable-select, #chat-new-modal cr-bar-select')) host.closeDropdown?.();
   ++newChatModalState.newChatModelCatalogLoadSequence;
-  document.getElementById('chat-new-agent-model')?.closeDropdown?.();
   ++newChatModalState.newChatUsageCheckSequence;
   newChatModalState.newChatUsageCheckPending = false;
   clearTimeout(newChatModalState.newChatLimitExpiryTimer);
@@ -500,6 +530,7 @@ export function closeNewChatModal({ focusChat = null } = {}) {
   newChatModalState.chatNewFolderDropdownApi?.close?.();
   newChatModalState.chatNewModelDropdownApi?.close?.();
   newChatModalState.forkSourceChatId = null;
+  resetNewChatAccountChoice();
   newChatModalState.forkUpToCreatedAt = null;
   newChatModalState.monitorSourceChatId = null;
   newChatModalState.buildPlanSourceChatId = null;
@@ -542,7 +573,8 @@ export function isNewChatModalOpen() {
  */
 export function isNewChatDropdownOpen() {
   return (
-    document.getElementById('chat-new-agent-model')?.isDropdownOpen?.() === true ||
+    Array.from(document.querySelectorAll('#chat-new-modal cr-searchable-select, #chat-new-modal cr-bar-select'))
+      .some((host) => host.isDropdownOpen?.() === true) ||
     newChatModalState.chatNewModelDropdownApi?.isOpen?.() === true ||
     newChatModalState.chatNewFolderDropdownApi?.isOpen?.() === true
   );
@@ -554,7 +586,7 @@ export function isNewChatDropdownOpen() {
  * @returns {HTMLElement|null}
  */
 function closeOpenNewChatDropdown() {
-  for (const host of document.querySelectorAll('#chat-new-modal cr-searchable-select')) {
+  for (const host of document.querySelectorAll('#chat-new-modal cr-searchable-select, #chat-new-modal cr-bar-select')) {
     if (host.isDropdownOpen?.() !== true) continue;
     const trigger = host.shadowRoot?.querySelector('.trigger') || null;
     host.closeDropdown?.();
@@ -577,7 +609,7 @@ function isNewChatFocusableVisible(el) {
 
 /**
  * Ordered focus targets of the new-chat dialog plus its open portaled dropdowns.
- * The cr-searchable-select triggers live in shadow DOM and are represented by their host.
+ * Custom controls live in shadow DOM and are represented by their host.
  * @returns {Array<{ id: HTMLElement, focus: () => void }>}
  */
 function collectNewChatFocusTargets() {
@@ -603,20 +635,21 @@ function collectNewChatFocusTargets() {
     }
   };
   for (const el of modal.querySelectorAll('*')) {
-    if (el.tagName === 'CR-ICON-BUTTON') {
+    if (el.tagName === 'CR-ICON-BUTTON' || el.tagName === 'CR-BAR-BUTTON') {
       const control = el.shadowRoot?.querySelector('button');
       if (control && !control.disabled && isNewChatFocusableVisible(control)) {
         targets.push({ id: el, focus: () => control.focus() });
       }
       continue;
     }
-    if (el.tagName === 'CR-SEARCHABLE-SELECT') {
+    if (el.tagName === 'CR-SEARCHABLE-SELECT' || el.tagName === 'CR-BAR-SELECT') {
       const trigger = el.shadowRoot?.querySelector('.trigger');
       if (trigger instanceof HTMLElement && !trigger.disabled && isNewChatFocusableVisible(trigger)) {
         targets.push({ id: el, focus: () => trigger.focus() });
       }
-      if (el.isDropdownOpen?.() === true && el._panelEl instanceof HTMLElement) {
-        pushPanel(el._panelEl);
+      const panel = el._panelEl || el._panel;
+      if (el.isDropdownOpen?.() === true && panel instanceof HTMLElement) {
+        pushPanel(panel);
       }
       continue;
     }

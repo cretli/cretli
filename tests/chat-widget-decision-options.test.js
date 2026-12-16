@@ -98,6 +98,12 @@ test('panel and widget render the same options component through the shared card
   assert.doesNotMatch(flattenLit(renderDecisionCard(host, { ...card, otherOption: null })), /data-decision-other/);
 });
 
+test('a card whose answer is in flight shows a sending line instead of its options', () => {
+  const markup = flattenLit(renderDecisionCard({ ...host, sending: new Set(['dec-1']) }, card));
+  assert.match(markup, /data-decision-sending/);
+  assert.equal(optionStructure(markup).length, 0, 'no second chance to answer while the request is in flight');
+});
+
 test('done state: the shared card shows the chosen option and who resolved it', () => {
   const decided = { ...card, status: 'decided', optionId: 'park', decidedBy: { kind: 'human-session' } };
   const markup = flattenLit(renderDecisionCard(host, decided));
@@ -180,5 +186,5 @@ test('a settled widget card is read-only but keeps its screenshots zoomable', (t
   assert.doesNotMatch(flattenLit(renderDecisionCard({ ...host, readonly: true }, { ...withShots, risk: 'low', reversible: true })), /gesture-handle/);
   // The widget turns read-only once its chat instance is settled; the frame then leaves it reachable.
   assert.match(read('app_front/features/chat/widgets/decision/cr-decision-widget.js'), /get readonly\(\) \{\s*return Boolean\(this\.instanceState\) && this\.instanceState !== 'live';/);
-  assert.match(read('app_front/features/decisions/decisionCardHost.js'), /openSdkImageLightbox\(url, caption\)/);
+  assert.match(read('app_front/features/decisions/decisionCardHost.js'), /openSdkImageLightbox\(url, caption, \{ gallery \}\)/);
 });

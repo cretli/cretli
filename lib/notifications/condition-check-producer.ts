@@ -11,7 +11,7 @@ export interface ConditionCheckRecord {
   state: string;
   title?: string;
   subjectId?: string;
-  action?: { todoId?: string } | null;
+  action?: { type?: string; todoId?: string; chatId?: string; brief?: string } | null;
   reason?: string;
   startedChatId?: string;
 }
@@ -33,8 +33,8 @@ function describe(record: ConditionCheckRecord): { severity: string; title: stri
   if (record.state === 'resumed') {
     return {
       severity: 'info',
-      title: 'Scheduled check met: started a chat',
-      body: `${title} (todo ${record.action?.todoId || record.subjectId || ''}).`,
+      title: record.action?.type === 'resume_chat' ? 'Scheduled wake-up: woke the chat' : 'Scheduled check met: started a chat',
+      body: record.action?.type === 'resume_chat' ? title : `${title} (todo ${record.action?.todoId || record.subjectId || ''}).`,
     };
   }
   if (record.state === 'expired') {
@@ -44,8 +44,9 @@ function describe(record: ConditionCheckRecord): { severity: string; title: stri
 }
 
 function actionUrlFor(record: ConditionCheckRecord): string {
-  return record.startedChatId
-    ? `/?panel=chat&chat=${encodeURIComponent(record.startedChatId)}`
+  const chatId = record.startedChatId || record.action?.chatId;
+  return chatId
+    ? `/?panel=chat&chat=${encodeURIComponent(chatId)}`
     : '/?panel=settings&tab=wakeups';
 }
 
@@ -59,6 +60,7 @@ export async function publishConditionCheckNotification(
 ): Promise<{ published: boolean; reason?: string }> {
   const record = input?.record;
   if (!record || !CONDITION_CHECK_NOTIFIED_STATES.includes(record.state)) return { published: false, reason: 'not_notified_state' };
+  if (record.state === 'resumed' && record.action?.type === 'notify') return { published: false, reason: 'notify_action' };
   const publish = options.publish || publishNotification;
   const push = options.push || broadcastPush;
   const { severity, title, body } = describe(record);
@@ -78,4 +80,22 @@ export async function publishConditionCheckNotification(
     console.warn('[notifications] condition-check push failed:', (error as Error | undefined)?.message || error);
   }
   return { published: true };
+}
+
+/** Durable notify action. Publication errors propagate so the scheduler refunds. */
+export async function publishConditionCheckNotify(
+  record: ConditionCheckRecord,
+  options: { publish?: PublishFn; push?: PushFn } = {},
+): Promise<void> {
+  const fingerprint = `condition-check:${record.id}:notify`;
+  const title = String(record.title || 'Scheduled wake-up');
+  const body = String(record.action?.brief || '');
+  const actionUrl = '/?panel=settings&tab=wakeups';
+  const result = await (options.publish || publishNotification)({ category: 'system', severity: 'info', title, body, actionUrl, fingerprint });
+  if (result?.created !== true) return;
+  try {
+    await (options.push || broadcastPush)({ title, body, tag: fingerprint, data: { type: 'condition-check', eventId: fingerprint, url: actionUrl } });
+  } catch {
+    // Push delivery is best effort; the notification is already durable.
+  }
 }

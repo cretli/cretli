@@ -331,9 +331,10 @@ test('runDueBootReprobes executes the stored plan after reprobeAt and escalates 
     const probeUnknown = () => ({ known: false, busy: false });
     const opts = { store, probeLiveness: probeUnknown, baseMs: 1000, capMs: 1000, maxAttempts: 2 };
     const t0 = 1_700_000_000_000;
-    const first = classifyAndRecordOpenRuns({ ...opts, now: t0 });
+    const first = classifyAndRecordOpenRuns({ ...opts, now: t0, restartIntent: { source: 'external_stop', writtenAt: new Date(t0).toISOString() } });
     const id = first.classifications[0].logicalRunId;
     assert.equal(getRun(id, store).bootEvidence.attempt, 1);
+    assert.equal(getRun(id, store).bootEvidence.restartIntent.source, 'external_stop');
 
     const early = runDueBootReprobes({ ...opts, now: t0 + 10 });
     assert.equal(early.scanned, 0, 'not due yet: no re-probe');
@@ -341,12 +342,14 @@ test('runDueBootReprobes executes the stored plan after reprobeAt and escalates 
     const second = runDueBootReprobes({ ...opts, now: t0 + 1500 });
     assert.equal(second.scanned, 1);
     assert.equal(getRun(id, store).bootEvidence.attempt, 2);
+    assert.equal(getRun(id, store).bootEvidence.restartIntent.source, 'external_stop');
     assert.equal(getRun(id, store).bootEvidence.escalated, false);
 
     const third = runDueBootReprobes({ ...opts, now: t0 + 3000 });
     assert.equal(third.scanned, 1);
     const persisted = getRun(id, store).bootEvidence;
     assert.equal(persisted.escalated, true);
+    assert.equal(persisted.restartIntent.source, 'external_stop');
     assert.equal(persisted.escalationReason, 'unknown_reprobe_exhausted');
 
     const after = runDueBootReprobes({ ...opts, now: t0 + 999_999 });

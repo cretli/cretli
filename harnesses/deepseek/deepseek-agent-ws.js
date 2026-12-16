@@ -25,7 +25,7 @@ import {
   readClientSkillSelection,
   withSkillSelection,
 } from '../../lib/skills/skill-selection.js';
-import { handleQueueControlMessage } from '../../lib/agent-harness/queue-controls.ts';
+import { handleQueueControlMessage, listHeldPromptTexts } from '../../lib/agent-harness/queue-controls.ts';
 import { normalizeDeepSeekNotification } from './deepseek-event-normalizer.js';
 import { decorateHarnessPrompt } from '../../lib/sdk/harness-plan-prompt.ts';
 import { bindHarnessPlanSync } from '../../lib/sdk/harness-plan-sync.ts';
@@ -757,6 +757,7 @@ export async function handleDeepSeekAgentWebSocket(ws, sessionKey, deps) {
     eventStreamId: room.eventStreamId,
     busy: !!room.busy,
     queuedPrompts: room.pendingPrompts.map((item) => resolveQueuedPromptUiText(item)),
+    heldPrompts: listHeldPromptTexts(room),
   });
   if (ws.readyState === 1) ws.send(JSON.stringify(hello));
   sendRoomState(room);

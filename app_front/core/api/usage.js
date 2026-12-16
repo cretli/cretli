@@ -210,8 +210,16 @@ export async function refreshDeepSeekBalanceReading() {
   return apiFetchJson('/api/credit-ledger/deepseek-balance/refresh', { method: 'POST' }, 'refreshDeepSeekBalanceReading', { timeoutMs: 20000 });
 }
 
-export async function getUsagePlanLimits({ lockoutsOnly = false } = {}) {
-  const url = lockoutsOnly ? '/api/usage/plan-limits?scope=lockouts' : '/api/usage/plan-limits';
+export async function getUsagePlanLimits({ lockoutsOnly = false, profile = null } = {}) {
+  const params = new URLSearchParams();
+  if (lockoutsOnly) params.set('scope', 'lockouts');
+  // A profile selector scopes the answer to that account; the server never answers it with host data.
+  if (profile?.credentialProfileId) {
+    params.set('credentialProfileId', profile.credentialProfileId);
+    params.set('credentialProfileGeneration', String(profile.credentialProfileGeneration));
+  }
+  const query = params.toString();
+  const url = query ? `/api/usage/plan-limits?${query}` : '/api/usage/plan-limits';
   return dedupeGetJson(url, 'getUsagePlanLimits', USAGE_READ_OPTIONS);
 }
 
@@ -488,13 +496,19 @@ export async function getDelegationStats(query = {}) {
  * lockout-clear POST would otherwise re-attach to the identical in-flight GET
  * that started before the POST and commit its stale payload.
  *
- * @param {{ from?: string, to?: string, fresh?: boolean }} [query]
+ * @param {{ from?: string, to?: string, fresh?: boolean, chatId?: string, harness?: string, profile?: { credentialProfileId: string, credentialProfileGeneration: number } }} [query]
  * @returns {Promise<{ ok: boolean, from?: string, to?: string, harnesses?: Record<string, object>, error?: string }>}
  */
 export async function getHarnessHealth(query = {}) {
   const params = new URLSearchParams();
   if (query.from) params.set('from', String(query.from));
   if (query.to) params.set('to', String(query.to));
+  if (query.chatId) params.set('chatId', String(query.chatId));
+  if (query.profile?.credentialProfileId) {
+    params.set('credentialProfileId', query.profile.credentialProfileId);
+    params.set('credentialProfileGeneration', String(query.profile.credentialProfileGeneration));
+    if (query.harness) params.set('harness', query.harness);
+  }
   const suffix = params.toString() ? `?${params}` : '';
   const url = `/api/harnesses/health${suffix}`;
   // GETs already send cache: 'no-store', so a cache-buster query is not needed.
@@ -704,16 +718,22 @@ export async function revokeWorkspaceModelPickOverride(workspaceFolder, id, etag
  * Manually clears a cached lockout for one harness (optionally one model).
  *
  * @param {string} harness
- * @param {{ model?: string }} [payload]
+ * @param {{ model?: string, profile?: { credentialProfileId: string, credentialProfileGeneration: number } }} [payload]
+ *   `profile` scopes the unlock to one account; without it only legacy (unmanaged) rows are cleared.
  * @returns {Promise<{ ok: boolean, harness?: string, model?: string|null, removed?: number, error?: string }>}
  */
 export async function clearHarnessUsageLimit(harness, payload = {}) {
   const id = encodeURIComponent(String(harness || '').trim().toLowerCase());
   const model = payload?.model ? String(payload.model).trim() : '';
+  const body = model ? { model } : {};
+  if (payload?.profile?.credentialProfileId) {
+    body.credentialProfileId = payload.profile.credentialProfileId;
+    body.credentialProfileGeneration = payload.profile.credentialProfileGeneration;
+  }
   return apiFetchJson(`/api/harnesses/${id}/usage-limit/clear`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(model ? { model } : {}),
+    body: JSON.stringify(body),
   }, 'clearHarnessUsageLimit', { timeoutMs: 8000 });
 }
 
@@ -758,6 +778,28 @@ export async function updateHarnessPackages(harness) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ harness: String(harness || '').trim().toLowerCase() }),
   }, 'updateHarnessPackages', { timeoutMs: 660000 });
+}
+
+/**
+ * Start a sequential background job to update all updatable harness packages.
+ *
+ * @returns {Promise<any>}
+ */
+export async function startHarnessUpdateAll() {
+  return apiFetchJson('/api/harness/packages/update-all', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
+  }, 'startHarnessUpdateAll');
+}
+
+/**
+ * Fetch the current or last background harness package update job state.
+ *
+ * @returns {Promise<any>}
+ */
+export async function getHarnessUpdateJob() {
+  return apiFetchJson('/api/harness/packages/update-job', undefined, 'getHarnessUpdateJob');
 }
 
 /** Install the optional Mistral SDK in the Cretli project. */

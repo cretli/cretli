@@ -107,7 +107,7 @@ function blockedError(cause: unknown, extra: Record<string, unknown> = {}): Erro
  *
  * @throws {Error} `launch_blocked` | `acceptance_unconfirmed`
  */
-export function beginChatRunRecord(input: { chat: Rec, transport: string, requestId?: string, mode?: string, store?: Store }): RunRecord | null {
+export function beginChatRunRecord(input: { chat: Rec, transport: string, requestId?: string, mode?: string, credentialProfile?: Rec | null, store?: Store }): RunRecord | null {
   const { chat, transport, store } = input;
   const callerKey = text(input.requestId);
   for (let ordinal = 0; ordinal < MAX_REFUSED_ORDINALS; ordinal += 1) {
@@ -137,6 +137,7 @@ export function beginChatRunRecord(input: { chat: Rec, transport: string, reques
         harness: text(transport),
         model: text(chat?.model),
         mode: text(input.mode),
+        credentialProfile: input.credentialProfile || null,
         // Restart evidence for the Workspace Watcher: a run whose token differs
         // from the current process was accepted by a process that is gone.
         instanceToken: getProcessInstance().instanceId,

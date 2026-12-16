@@ -170,6 +170,15 @@ function describeCodexExit(execMessage: string): string {
 }
 
 /**
+ * Message for an app-server that twice failed to answer its `initialize`
+ * handshake. Worded as a local startup problem, not a provider rejection, so
+ * it never locks the model out.
+ */
+export const CODEX_APP_SERVER_STARTUP_STALLED_MESSAGE = 'Codex app-server did not finish starting (no answer to initialize after a retry). '
+  + 'The local Codex CLI is stalled, most often by machine load or another Codex process holding its home; '
+  + 'the server log has its stderr. Try again in a moment.';
+
+/**
  * Message for a Codex run that ended because the Cretli server is stopping.
  * Deliberately free of quota or model wording so no lockout is recorded.
  */

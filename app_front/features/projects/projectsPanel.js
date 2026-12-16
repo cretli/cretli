@@ -14,27 +14,49 @@ import '../servers/auditSettingsCard.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 import { navigateSpa } from '../../app/appShell/spaNavigationBridge.js';
 import { readCurrentWorkspaceScope } from '../tasks/state/workspaceScope.js';
+import { onWebPreviewReleased, openWebPreview, releaseWebPreview, runWebTask } from './services/webProjectActions.js';
+import { renderWebProjectFields } from './views/webProjectFields.js';
+import { renderWebProjectCard } from './views/webProjectCard.js';
 import { SKIPPED_REASONS, hostStatusMap, sshConfigErrorKey } from './sshConfig.js';
 import { crConfirm } from '../../lib/crDialogs.js';
 import {
   ACCESS_VIA, ENVIRONMENT_KINDS, bastionCandidates, emptyAccess, emptyEnvironment, emptyHost, fromDraft, toDraft,
 } from './projectDraft.js';
 import { allHosts } from './sshKeys.js';
+import { WORKSPACE_COLOR_KEYS, folderErrorKey, patchWorkspaceEntry, setFolderRole } from './projectWorkspace.js';
+import {
+  MODULE_CAPABILITIES, RUN_PROFILE_KINDS, acceptProjectModuleCandidate, candidateToModuleDraft,
+  discoverProjectModulesApi, dismissProjectModuleCandidate, draftToModulePayload, emptyModuleDraft,
+  emptyRunProfileDraft, fetchProjectModules, moduleErrorKey, moduleToDraft, restoreProjectModuleCandidate,
+  saveProjectModules,
+} from './projectModules.js';
 
 const headers = { 'Content-Type': 'application/json' };
 const KNOWN_ERRORS = new Set([
   'projectInvalid', 'projectSecretRejected', 'projectNotFound', 'projectSlugTaken', 'projectEnvironmentUnknown',
   'projectBastionSelf', 'projectBastionUnknown', 'projectBastionChain', 'projectBastionInUse', 'projectStorageUnavailable',
+  'modulePathOutsideRepo', 'modulePathMissing', 'moduleIdTaken', 'moduleNotFound',
 ]);
 
+/** Tabs of the project editor (the unified Projects panel). */
+const EDIT_TABS = Object.freeze(['folders', 'modules', 'appearance', 'environments', 'triggers', 'related']);
+
 /**
- * Projects panel: the global registry of projects, environments and hosts.
+ * Projects panel: the one place for projects, their workspace folders (with the
+ * repo/context role), sidebar appearance, environments and hosts, triggers and
+ * related projects. SSH keys stay global (the Keys tab).
  * Metadata only — the editor never asks for key contents or passwords.
  */
 class CrProjectsPanel extends LitElement {
   static properties = {
     tab: { state: true }, rows: { state: true }, error: { state: true }, dialogError: { state: true }, draft: { state: true }, saving: { state: true },
     sshStatus: { state: true }, sshError: { state: true }, sshBusy: { state: true }, connecting: { state: true }, hostErrors: { state: true },
+    workspaceModel: { state: true }, editTab: { state: true }, folderBusy: { state: true }, folderError: { state: true },
+    newFolder: { state: true }, appearance: { state: true },
+    moduleManifest: { state: true }, moduleRepoFolders: { state: true }, moduleCandidates: { state: true },
+    moduleScanStats: { state: true }, moduleScanTruncated: { state: true }, moduleBusy: { state: true },
+    moduleError: { state: true }, moduleEditor: { state: true },
+    webLeases: { state: true }, webRoutes: { state: true }, webError: { state: true },
   };
 
   static styles = css`
@@ -47,6 +69,7 @@ class CrProjectsPanel extends LitElement {
     article { border:1px solid var(--cr-border); border-radius:var(--cr-radius-lg); background:var(--cr-surface); padding:var(--cr-space-3); display:grid; gap:var(--cr-space-2); }
     article h3 { margin:0; font-size:var(--cr-font-size-lg); overflow-wrap:anywhere; }
     .muted { color:var(--cr-text-muted); font-size:var(--cr-font-size-sm); overflow-wrap:anywhere; margin:0; }
+    .section-label { margin:var(--cr-space-2) 0 0; color:var(--cr-text-muted); font-size:var(--cr-font-size-xs); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
     .chips { display:flex; flex-wrap:wrap; gap:var(--cr-space-1); }
     .chip { border:1px solid var(--cr-border); border-radius:var(--cr-radius-sm); padding:0 var(--cr-space-1); font-size:var(--cr-font-size-xs); color:var(--cr-text-muted); }
     .actions { display:flex; gap:var(--cr-space-2); justify-content:flex-end; }
@@ -67,6 +90,24 @@ class CrProjectsPanel extends LitElement {
     .manual code { font-family:var(--cr-font-mono); font-size:var(--cr-font-size-xs); color:var(--cr-text); overflow-wrap:anywhere; }
     .chip[data-tone="warning"] { color:var(--cr-warn); border-color:var(--cr-warn); }
     .host-error { color:var(--cr-error); font-size:var(--cr-font-size-xs); margin:0; }
+    .folder-list { display:grid; gap:var(--cr-space-1); }
+    .folder-row { display:flex; align-items:center; justify-content:space-between; gap:var(--cr-space-2); flex-wrap:wrap; border:1px solid var(--cr-border); border-radius:var(--cr-radius-md); padding:var(--cr-space-1) var(--cr-space-2); }
+    .folder-path { display:grid; min-width:0; font-size:var(--cr-font-size-sm); }
+    .folder-path code { font-family:var(--cr-font-mono); font-size:var(--cr-font-size-xs); color:var(--cr-text-muted); overflow-wrap:anywhere; }
+    .folder-actions { display:flex; align-items:center; gap:var(--cr-space-1); flex-wrap:wrap; }
+    .chip[data-role="repo"] { color:var(--cr-accent); border-color:var(--cr-accent); }
+    .add-folder { display:flex; gap:var(--cr-space-2); align-items:flex-end; }
+    .add-folder cr-bar-input { flex:1; }
+    .check { display:flex; align-items:center; gap:var(--cr-space-2); color:var(--cr-text); }
+    .module-toolbar { display:flex; align-items:center; justify-content:space-between; gap:var(--cr-space-2); flex-wrap:wrap; }
+    .module-list { display:grid; gap:var(--cr-space-2); }
+    .module-card { border:1px solid var(--cr-border); border-radius:var(--cr-radius-md); padding:var(--cr-space-2); display:grid; gap:var(--cr-space-1); background:var(--cr-bg); }
+    .module-card-head { display:flex; align-items:center; justify-content:space-between; gap:var(--cr-space-2); flex-wrap:wrap; }
+    .module-title { display:flex; align-items:center; gap:var(--cr-space-1); flex-wrap:wrap; font-size:var(--cr-font-size-md); font-weight:600; }
+    .module-id { font-family:var(--cr-font-mono); font-size:var(--cr-font-size-xs); color:var(--cr-text-muted); }
+    .module-evidence { margin:0; padding-left:1.1rem; color:var(--cr-text-muted); font-size:var(--cr-font-size-xs); display:grid; gap:0.15rem; }
+    .module-caps { display:flex; flex-wrap:wrap; gap:var(--cr-space-2); }
+    .chip[data-tone="accent"] { color:var(--cr-accent); border-color:var(--cr-accent); }
   `;
 
   constructor() {
@@ -84,17 +125,56 @@ class CrProjectsPanel extends LitElement {
     this.connecting = '';
     /** @type {Record<string, string>} */
     this.hostErrors = {};
+    /** `'v2'` once the unified project model is active (folders come from the registry). */
+    this.workspaceModel = '';
+    this.editTab = 'folders';
+    this.folderBusy = false;
+    this.folderError = '';
+    this.newFolder = '';
+    /** @type {{ label: string, color: string, icon: string, dirty: boolean }} */
+    this.appearance = { label: '', color: '', icon: '', dirty: false };
+    /** @type {any} */
+    this.moduleManifest = null;
+    /** @type {string[]} */
+    this.moduleRepoFolders = [];
+    /** @type {any[]} */
+    this.moduleCandidates = [];
+    /** @type {any} */
+    this.moduleScanStats = null;
+    this.moduleScanTruncated = false;
+    this.moduleBusy = false;
+    this.moduleError = '';
+    /** @type {any} */
+    this.moduleEditor = null;
+    this.webLeases = {};
+    this.webRoutes = {};
+    this.webError = '';
+    this.onWebPreviewReleased = (event) => onWebPreviewReleased(this, event);
     this.onLanguage = () => this.requestUpdate();
   }
 
-  connectedCallback() { super.connectedCallback(); this.refresh(); window.addEventListener('cr-lang-changed', this.onLanguage); }
-  disconnectedCallback() { window.removeEventListener('cr-lang-changed', this.onLanguage); super.disconnectedCallback(); }
+  connectedCallback() { super.connectedCallback(); this.refresh(); window.addEventListener('cr-lang-changed', this.onLanguage); window.addEventListener('cretli-web-preview-released', this.onWebPreviewReleased); }
+  disconnectedCallback() { window.removeEventListener('cr-lang-changed', this.onLanguage); window.removeEventListener('cretli-web-preview-released', this.onWebPreviewReleased); super.disconnectedCallback(); }
+
+  async openWebPreview(mod) {
+    return openWebPreview(this, mod);
+  }
+
+  async releaseWebPreview(mod) {
+    return releaseWebPreview(this, mod);
+  }
+
+  async runWebTask(mod, kind) {
+    return runWebTask(this, mod, kind);
+  }
 
   async refresh() {
     try {
       const res = await cretliApiFetch('/api/projects');
       if (!res.ok) throw new Error();
-      this.rows = (await res.json()).projects || [];
+      const body = await res.json();
+      this.rows = body.projects || [];
+      this.workspaceModel = body.workspaceModel === 'v2' ? 'v2' : '';
       this.error = '';
     } catch { this.error = t('projects.loadError'); }
     // Without hosts there is nothing to generate; skip the write.
@@ -151,6 +231,20 @@ class CrProjectsPanel extends LitElement {
   open(row = null) {
     this.draft = toDraft(row);
     this.dialogError = '';
+    this.folderError = '';
+    this.newFolder = '';
+    this.editTab = row ? 'folders' : (this.workspaceModel === 'v2' ? 'folders' : 'environments');
+    const ws = row?.workspace;
+    this.appearance = { label: ws?.label || '', color: ws?.color || '', icon: ws?.icon || '', dirty: false };
+    this.moduleManifest = row?.moduleManifest || { version: 1, defaultModuleId: '', modules: [], dismissedCandidates: [] };
+    this.moduleRepoFolders = ws
+      ? (ws.folders || []).filter((f) => f.role === 'repo').map((f) => f.path)
+      : (row?.workspaceFolders || []);
+    this.moduleCandidates = [];
+    this.moduleScanStats = null;
+    this.moduleScanTruncated = false;
+    this.moduleError = '';
+    this.moduleEditor = null;
     this.updateComplete.then(() => this.dialog()?.show());
   }
 
@@ -167,6 +261,7 @@ class CrProjectsPanel extends LitElement {
 
   /** @param {any} body */
   describeError(body) {
+    if (body?.code && folderErrorKey(body) !== 'projects.unified.errors.generic') return t(folderErrorKey(body));
     const code = KNOWN_ERRORS.has(body?.error) ? body.error : 'projectStorageUnavailable';
     const text = t(`projects.errors.${code}`);
     return body?.field ? `${text} (${body.field})` : text;
@@ -181,12 +276,22 @@ class CrProjectsPanel extends LitElement {
       const needsConfirm = this.draft.environments.some((env) => env.kind === 'production' && env.agentOps === 'propose'
         && !previous?.environments?.some((old) => old.id === env.id && old.agentOps === 'propose' && old.kind === 'production'));
       if (needsConfirm && !(await crConfirm(t('servers.ops.productionConfirm'), { danger: true }))) return;
+      if (!id && this.workspaceModel === 'v2' && !String(this.draft.folder || '').trim().startsWith('/')) {
+        this.dialogError = t('projects.unified.errors.folderRequired');
+        this.editTab = 'folders';
+        return;
+      }
       const res = await cretliApiFetch(id ? `/api/projects/${encodeURIComponent(id)}` : '/api/projects', {
         method: id ? 'PATCH' : 'POST', headers, body: JSON.stringify(fromDraft(this.draft)),
       });
       if (!res.ok) {
         this.dialogError = this.describeError(await res.json().catch(() => null));
         return;
+      }
+      const workspaceId = previous?.workspace?.id;
+      if (workspaceId && this.appearance.dirty) {
+        const out = await patchWorkspaceEntry(workspaceId, { type: 'appearance', ...this.appearance });
+        if (!out.ok) { this.dialogError = t(folderErrorKey(out.body)); await this.refresh(); return; }
       }
       this.dialog()?.hide();
       this.draft = null;
@@ -300,21 +405,468 @@ class CrProjectsPanel extends LitElement {
     </fieldset>`;
   }
 
+  /** Saved row of the project being edited (with its `workspace` view in v2). */
+  editedRow() { return this.draft?.id ? this.rows.find((row) => row.id === this.draft.id) || null : null; }
+
+  /**
+   * Run one registry-side change (folder list, default folder, role) immediately and reload.
+   * @param {() => Promise<{ ok: boolean, body: any }>} action
+   */
+  async runFolderAction(action) {
+    if (this.folderBusy) return;
+    this.folderBusy = true;
+    this.folderError = '';
+    try {
+      const out = await action();
+      if (!out.ok) this.folderError = t(folderErrorKey(out.body));
+      await this.refresh();
+    } catch {
+      this.folderError = t('projects.unified.errors.generic');
+    } finally {
+      this.folderBusy = false;
+    }
+  }
+
+  /**
+   * @param {any} ws workspace view of the row
+   * @param {any} folder
+   */
+  renderFolderRow(ws, folder) {
+    const isDefault = folder.path === ws.defaultFolder;
+    const roleLabel = t('projects.unified.roleLabel', { folder: folder.name });
+    return html`<div class="folder-row" data-folder=${folder.path}>
+      <span class="folder-path"><span>${folder.name}
+        ${isDefault ? html`<span class="chip">${t('projects.unified.defaultChip')}</span>` : ''}
+        ${folder.enabled ? '' : html`<span class="chip">${t('projects.unified.disabledChip')}</span>`}</span>
+        <code>${folder.path}</code></span>
+      <span class="folder-actions">
+        <cr-segmented-control class="role-toggle" aria-label=${roleLabel} .value=${folder.role}
+          @click=${(/** @type {any} */ e) => {
+            const value = e.target?.closest?.('button')?.value;
+            if (value && value !== folder.role) this.runFolderAction(() => setFolderRole(ws.id, folder.path, value));
+          }}>
+          <button type="button" value="repo" aria-pressed=${folder.role === 'repo' ? 'true' : 'false'}>${t('projects.unified.roleRepo')}</button>
+          <button type="button" value="context" aria-pressed=${folder.role === 'context' ? 'true' : 'false'}>${t('projects.unified.roleContext')}</button>
+        </cr-segmented-control>
+        ${isDefault || folder.role !== 'repo' ? '' : html`<cr-bar-button ?disabled=${this.folderBusy}
+          @click=${() => this.runFolderAction(() => patchWorkspaceEntry(ws.id, { type: 'default', path: folder.path }))}>${t('projects.unified.setDefault')}</cr-bar-button>`}
+        ${isDefault ? '' : html`<cr-bar-button variant="danger" ?disabled=${this.folderBusy}
+          @click=${() => this.runFolderAction(() => patchWorkspaceEntry(ws.id, { type: 'remove', path: folder.path }))}>${t('projects.unified.removeFolder')}</cr-bar-button>`}
+      </span>
+    </div>`;
+  }
+
+  renderFoldersTab() {
+    const d = this.draft;
+    if (this.workspaceModel !== 'v2') {
+      const saved = this.editedRow()?.workspaceFolders || [];
+      return html`<p class="hint">${t('projects.unified.legacyFolders')}</p>
+        ${saved.map((folder) => html`<p class="muted">${folder}</p>`)}`;
+    }
+    if (!d.id) {
+      return this.field(d, 'folder', t('projects.unified.folder'), { hint: t('projects.unified.folderHint'), placeholder: t('projects.unified.addFolderPlaceholder') });
+    }
+    const ws = this.editedRow()?.workspace;
+    if (!ws) return html`<p class="muted">${t('projects.unified.noWorkspace')}</p>`;
+    return html`<p class="hint">${t('projects.unified.foldersHint')}</p>
+      ${this.folderError ? html`<p class="message" data-tone="error" role="alert">${this.folderError}</p>` : ''}
+      <div class="folder-list">${ws.folders.map((folder) => this.renderFolderRow(ws, folder))}</div>
+      <div class="add-folder">
+        <cr-bar-input class="add-folder-input" .value=${this.newFolder} placeholder=${t('projects.unified.addFolderPlaceholder')}
+          aria-label=${t('projects.unified.addFolder')} @input=${(/** @type {any} */ e) => { this.newFolder = e.target.value ?? ''; }}></cr-bar-input>
+        <cr-bar-button ?disabled=${this.folderBusy || !this.newFolder.trim().startsWith('/')}
+          @click=${() => { const folderPath = this.newFolder.trim(); this.newFolder = ''; this.runFolderAction(() => patchWorkspaceEntry(ws.id, { type: 'add', path: folderPath })); }}>${t('projects.unified.addFolder')}</cr-bar-button>
+      </div>`;
+  }
+
+  async loadProjectModules(projectId) {
+    if (!projectId) return;
+    this.moduleBusy = true;
+    this.moduleError = '';
+    try {
+      const out = await fetchProjectModules(projectId);
+      if (!out.ok) { this.moduleError = t(moduleErrorKey(out.body)); return; }
+      this.moduleManifest = out.body.manifest;
+      this.moduleRepoFolders = out.body.repoFolders || [];
+    } catch {
+      this.moduleError = t('projects.modules.loadError');
+    } finally {
+      this.moduleBusy = false;
+    }
+  }
+
+  async discoverModules() {
+    const projectId = this.draft?.id;
+    if (!projectId || this.moduleBusy) return;
+    this.moduleBusy = true;
+    this.moduleError = '';
+    try {
+      const out = await discoverProjectModulesApi(projectId);
+      if (!out.ok) { this.moduleError = t(moduleErrorKey(out.body)); return; }
+      this.moduleManifest = out.body.manifest;
+      this.moduleRepoFolders = out.body.repoFolders || [];
+      this.moduleCandidates = out.body.candidates || [];
+      this.moduleScanStats = out.body.stats || null;
+      this.moduleScanTruncated = Boolean(out.body.truncated);
+    } catch {
+      this.moduleError = t('projects.modules.discoverError');
+    } finally {
+      this.moduleBusy = false;
+    }
+  }
+
+  /** @param {any} candidate */
+  async acceptCandidateDirect(candidate) {
+    const projectId = this.draft?.id;
+    if (!projectId || this.moduleBusy) return;
+    this.moduleBusy = true;
+    this.moduleError = '';
+    try {
+      const payload = draftToModulePayload(candidateToModuleDraft(candidate));
+      const out = await acceptProjectModuleCandidate(projectId, payload);
+      if (!out.ok) { this.moduleError = t(moduleErrorKey(out.body)); return; }
+      this.moduleManifest = out.body.manifest;
+      this.moduleCandidates = this.moduleCandidates.filter((c) => c.key !== candidate.key);
+      await this.refresh();
+    } catch {
+      this.moduleError = t('projects.modules.saveError');
+    } finally {
+      this.moduleBusy = false;
+    }
+  }
+
+  /** @param {any} candidate */
+  async dismissCandidate(candidate) {
+    const projectId = this.draft?.id;
+    if (!projectId || this.moduleBusy) return;
+    this.moduleBusy = true;
+    this.moduleError = '';
+    try {
+      const out = await dismissProjectModuleCandidate(projectId, candidate);
+      if (!out.ok) { this.moduleError = t(moduleErrorKey(out.body)); return; }
+      this.moduleManifest = out.body.manifest;
+      this.moduleCandidates = this.moduleCandidates.filter((c) => c.key !== candidate.key);
+      await this.refresh();
+    } catch {
+      this.moduleError = t('projects.modules.saveError');
+    } finally {
+      this.moduleBusy = false;
+    }
+  }
+
+  /** @param {string} key */
+  async restoreDismissedCandidate(key) {
+    const projectId = this.draft?.id;
+    if (!projectId || this.moduleBusy) return;
+    this.moduleBusy = true;
+    this.moduleError = '';
+    try {
+      const out = await restoreProjectModuleCandidate(projectId, key);
+      if (!out.ok) { this.moduleError = t(moduleErrorKey(out.body)); return; }
+      this.moduleManifest = out.body.manifest;
+      await this.refresh();
+    } catch {
+      this.moduleError = t('projects.modules.saveError');
+    } finally {
+      this.moduleBusy = false;
+    }
+  }
+
+  /** @param {string} moduleId */
+  async setDefaultModule(moduleId) {
+    const projectId = this.draft?.id;
+    if (!projectId || this.moduleBusy) return;
+    const current = this.moduleManifest || { version: 1, defaultModuleId: '', modules: [], dismissedCandidates: [] };
+    this.moduleBusy = true;
+    this.moduleError = '';
+    try {
+      const out = await saveProjectModules(projectId, {
+        version: current.version || 1,
+        defaultModuleId: moduleId || '',
+        modules: current.modules || [],
+        dismissedCandidates: current.dismissedCandidates || [],
+        ...(current.scenarios ? { scenarios: current.scenarios } : {}),
+      });
+      if (!out.ok) { this.moduleError = t(moduleErrorKey(out.body)); return; }
+      this.moduleManifest = out.body.manifest;
+      await this.refresh();
+    } catch {
+      this.moduleError = t('projects.modules.saveError');
+    } finally {
+      this.moduleBusy = false;
+    }
+  }
+
+  /** @param {string} moduleId */
+  async removeModule(moduleId) {
+    const projectId = this.draft?.id;
+    if (!projectId || this.moduleBusy) return;
+    const current = this.moduleManifest || { version: 1, defaultModuleId: '', modules: [], dismissedCandidates: [] };
+    const nextModules = (current.modules || []).filter((m) => m.id !== moduleId);
+    const nextDefault = current.defaultModuleId === moduleId ? '' : (current.defaultModuleId || '');
+    this.moduleBusy = true;
+    this.moduleError = '';
+    try {
+      const out = await saveProjectModules(projectId, {
+        version: current.version || 1,
+        defaultModuleId: nextDefault,
+        modules: nextModules,
+        dismissedCandidates: current.dismissedCandidates || [],
+        ...(current.scenarios ? { scenarios: current.scenarios } : {}),
+      });
+      if (!out.ok) { this.moduleError = t(moduleErrorKey(out.body)); return; }
+      this.moduleManifest = out.body.manifest;
+      await this.refresh();
+    } catch {
+      this.moduleError = t('projects.modules.saveError');
+    } finally {
+      this.moduleBusy = false;
+    }
+  }
+
+  async saveModuleEditor() {
+    const projectId = this.draft?.id;
+    const ed = this.moduleEditor;
+    if (!projectId || !ed || this.moduleBusy) return;
+    const payload = draftToModulePayload(ed);
+    this.moduleBusy = true;
+    this.moduleError = '';
+    try {
+      if (ed.mode === 'candidate') {
+        const out = await acceptProjectModuleCandidate(projectId, payload);
+        if (!out.ok) { this.moduleError = t(moduleErrorKey(out.body)); return; }
+        this.moduleManifest = out.body.manifest;
+        this.moduleCandidates = this.moduleCandidates.filter(
+          (c) => !(c.repoFolder === payload.repoFolder && c.relativePath === payload.relativePath && payload.capabilities.includes(c.capability)),
+        );
+      } else {
+        const current = this.moduleManifest || { version: 1, defaultModuleId: '', modules: [], dismissedCandidates: [] };
+        const existing = [...(current.modules || [])];
+        if (ed.mode === 'edit') {
+          const idx = existing.findIndex((m) => m.id === ed.originalId);
+          if (idx >= 0) existing[idx] = payload;
+          else existing.push(payload);
+        } else {
+          existing.push(payload);
+        }
+        const nextDefault = current.defaultModuleId === ed.originalId ? payload.id : (current.defaultModuleId || '');
+        const out = await saveProjectModules(projectId, {
+          version: current.version || 1,
+          defaultModuleId: nextDefault,
+          modules: existing,
+          dismissedCandidates: current.dismissedCandidates || [],
+          ...(current.scenarios ? { scenarios: current.scenarios } : {}),
+        });
+        if (!out.ok) { this.moduleError = t(moduleErrorKey(out.body)); return; }
+        this.moduleManifest = out.body.manifest;
+      }
+      this.moduleEditor = null;
+      await this.refresh();
+    } catch {
+      this.moduleError = t('projects.modules.saveError');
+    } finally {
+      this.moduleBusy = false;
+    }
+  }
+
+  renderModuleEditor() {
+    const ed = this.moduleEditor;
+    if (!ed) return '';
+    const touchEd = () => { this.moduleEditor = { ...this.moduleEditor }; };
+    const repoOptions = this.moduleRepoFolders.map((folder) => ({ value: folder, label: folder }));
+    const toggleCap = (/** @type {string} */ cap, /** @type {boolean} */ on) => {
+      const set = new Set(ed.capabilities || []);
+      if (on) set.add(cap); else set.delete(cap);
+      ed.capabilities = [...set];
+      touchEd();
+    };
+    const kinds = RUN_PROFILE_KINDS.map((kind) => ({ value: kind, label: t(`projects.modules.profileKind.${kind}`) }));
+    return html`<fieldset>
+      <legend>${ed.mode === 'edit' ? t('projects.modules.editModule') : t('projects.modules.addModule')}</legend>
+      <div class="row">
+        <label>${t('projects.modules.id')}<cr-bar-input .value=${ed.id} placeholder="android-app"
+          @input=${(/** @type {any} */ e) => { ed.id = e.target.value ?? ''; touchEd(); }}></cr-bar-input></label>
+        <label>${t('projects.modules.name')}<cr-bar-input .value=${ed.name} placeholder="Mobile App"
+          @input=${(/** @type {any} */ e) => { ed.name = e.target.value ?? ''; touchEd(); }}></cr-bar-input></label>
+      </div>
+      <div class="row">
+        ${repoOptions.length
+          ? html`<label>${t('projects.modules.repoFolder')}<cr-bar-select .options=${repoOptions} .value=${ed.repoFolder}
+            @change=${(/** @type {any} */ e) => { ed.repoFolder = e.target.value ?? ''; touchEd(); }}></cr-bar-select></label>`
+          : html`<label>${t('projects.modules.repoFolder')}<cr-bar-input .value=${ed.repoFolder}
+            @input=${(/** @type {any} */ e) => { ed.repoFolder = e.target.value ?? ''; touchEd(); }}></cr-bar-input></label>`}
+        <label>${t('projects.modules.relativePath')}<cr-bar-input .value=${ed.relativePath} placeholder="."
+          @input=${(/** @type {any} */ e) => { ed.relativePath = e.target.value ?? ''; touchEd(); }}></cr-bar-input>
+          <span class="hint">${t('projects.modules.relativePathHint')}</span></label>
+      </div>
+      <p class="section-title">${t('projects.modules.capabilities')}</p>
+      <div class="module-caps">
+        ${MODULE_CAPABILITIES.map((cap) => html`<label class="check"><input type="checkbox" .checked=${(ed.capabilities || []).includes(cap)}
+          @change=${(/** @type {any} */ e) => toggleCap(cap, e.target.checked)}>${t(`projects.modules.cap.${cap}`)}</label>`)}
+      </div>
+      <p class="section-title">${t('projects.modules.runProfiles')}</p>
+      ${(ed.runProfiles || []).map((profile, idx) => html`<div class="row">
+        <label>${t('projects.modules.profileId')}<cr-bar-input .value=${profile.id}
+          @input=${(/** @type {any} */ e) => { profile.id = e.target.value ?? ''; touchEd(); }}></cr-bar-input></label>
+        <label>${t('projects.modules.profileLabel')}<cr-bar-input .value=${profile.label}
+          @input=${(/** @type {any} */ e) => { profile.label = e.target.value ?? ''; touchEd(); }}></cr-bar-input></label>
+        <label>${t('projects.modules.profileKindLabel')}<cr-bar-select .options=${kinds} .value=${profile.kind || 'run'}
+          @change=${(/** @type {any} */ e) => { profile.kind = e.target.value ?? 'run'; touchEd(); }}></cr-bar-select></label>
+        <label>${t('projects.modules.profileCommand')}<cr-bar-input .value=${profile.command || ''}
+          @input=${(/** @type {any} */ e) => { profile.command = e.target.value ?? ''; touchEd(); }}></cr-bar-input></label>
+        <div class="actions"><cr-bar-button variant="danger" @click=${() => { ed.runProfiles.splice(idx, 1); touchEd(); }}>${t('projects.modules.removeProfile')}</cr-bar-button></div>
+      </div>`)}
+      <div class="actions">
+        <cr-bar-button @click=${() => { ed.runProfiles.push(emptyRunProfileDraft()); touchEd(); }}>${t('projects.modules.addProfile')}</cr-bar-button>
+      </div>
+      ${renderWebProjectFields(ed, touchEd)}
+      <label>${t('projects.notes')}<cr-bar-textarea rows="2" .value=${ed.notes || ''}
+        @input=${(/** @type {any} */ e) => { ed.notes = e.target.value ?? ''; touchEd(); }}></cr-bar-textarea></label>
+      <div class="actions">
+        <cr-bar-button @click=${() => { this.moduleEditor = null; }}>${t('projects.cancel')}</cr-bar-button>
+        <cr-bar-button variant="primary" ?disabled=${this.moduleBusy} @click=${() => this.saveModuleEditor()}>${t('projects.modules.saveModule')}</cr-bar-button>
+      </div>
+    </fieldset>`;
+  }
+
+  renderModulesTab() {
+    const d = this.draft;
+    if (!d?.id) return html`<p class="hint">${t('projects.modules.saveProjectFirst')}</p>`;
+    const manifest = this.moduleManifest || { version: 1, defaultModuleId: '', modules: [], dismissedCandidates: [] };
+    const modules = manifest.modules || [];
+    const dismissed = manifest.dismissedCandidates || [];
+    return html`<p class="hint">${t('projects.modules.intro')}</p>
+      <div class="module-toolbar">
+        <span class="hint">${t('projects.modules.manifestVersion', { version: manifest.version || 1 })}</span>
+        <div class="actions">
+          <cr-bar-button ?disabled=${this.moduleBusy} @click=${() => this.discoverModules()}>${t('projects.modules.discover')}</cr-bar-button>
+          <cr-bar-button variant="primary" ?disabled=${this.moduleBusy}
+            @click=${() => { this.moduleEditor = emptyModuleDraft(this.moduleRepoFolders[0] || ''); }}>${t('projects.modules.addModule')}</cr-bar-button>
+        </div>
+      </div>
+      ${this.moduleError ? html`<p class="message" data-tone="error" role="alert">${this.moduleError}</p>` : ''}
+      ${this.webError ? html`<p class="message" data-tone="error" role="alert">${this.webError}</p>` : ''}
+      ${this.renderModuleEditor()}
+      ${modules.length
+        ? html`<div class="module-list">${modules.map((mod) => {
+          const isDefault = manifest.defaultModuleId === mod.id;
+          return html`<div class="module-card" data-module-id=${mod.id}>
+            <div class="module-card-head">
+              <span class="module-title">${mod.name} <code class="module-id">${mod.id}</code>
+                ${isDefault ? html`<span class="chip" data-tone="accent">${t('projects.modules.defaultChip')}</span>` : ''}</span>
+              <span class="folder-actions">
+                ${isDefault
+                  ? html`<cr-bar-button ?disabled=${this.moduleBusy} @click=${() => this.setDefaultModule('')}>${t('projects.modules.clearDefault')}</cr-bar-button>`
+                  : html`<cr-bar-button ?disabled=${this.moduleBusy} @click=${() => this.setDefaultModule(mod.id)}>${t('projects.modules.setDefault')}</cr-bar-button>`}
+                <cr-bar-button ?disabled=${this.moduleBusy} @click=${() => { this.moduleEditor = moduleToDraft(mod); }}>${t('projects.edit')}</cr-bar-button>
+                <cr-bar-button variant="danger" ?disabled=${this.moduleBusy} @click=${() => this.removeModule(mod.id)}>${t('projects.remove')}</cr-bar-button>
+              </span>
+            </div>
+            <p class="muted"><code>${mod.repoFolder}</code> · <code>${mod.relativePath}</code></p>
+            <div class="chips">
+              ${(mod.capabilities || []).map((cap) => html`<span class="chip">${t(`projects.modules.cap.${cap}`)}</span>`)}
+              ${(mod.runProfiles || []).map((p) => html`<span class="chip">${p.label}</span>`)}
+            </div>
+            ${renderWebProjectCard(this, mod)}
+          </div>`;
+        })}</div>`
+        : html`<p class="muted">${t('projects.modules.empty')}</p>`}
+      ${this.moduleScanStats ? html`<p class="section-title">${t('projects.modules.discoveredTitle')}</p>
+        <p class="hint">${t('projects.modules.scanSummary', {
+          dirs: this.moduleScanStats.scannedDirs,
+          files: this.moduleScanStats.scannedFiles,
+          skipped: this.moduleScanStats.skippedDirs,
+        })}${this.moduleScanTruncated ? ` · ${t('projects.modules.scanTruncated')}` : ''}</p>
+        ${this.moduleCandidates.length
+          ? html`<div class="module-list">${this.moduleCandidates.map((cand) => html`<div class="module-card" data-candidate-key=${cand.key}>
+            <div class="module-card-head">
+              <span class="module-title">${cand.suggestedName} <code class="module-id">${cand.suggestedId}</code></span>
+              <span class="folder-actions">
+                <cr-bar-button variant="primary" ?disabled=${this.moduleBusy} @click=${() => this.acceptCandidateDirect(cand)}>${t('projects.modules.acceptCandidate')}</cr-bar-button>
+                <cr-bar-button ?disabled=${this.moduleBusy} @click=${() => { this.moduleEditor = candidateToModuleDraft(cand); }}>${t('projects.modules.editCandidate')}</cr-bar-button>
+                <cr-bar-button variant="danger" ?disabled=${this.moduleBusy} @click=${() => this.dismissCandidate(cand)}>${t('projects.modules.dismissCandidate')}</cr-bar-button>
+              </span>
+            </div>
+            <p class="muted"><code>${cand.repoFolder}</code> · <code>${cand.relativePath}</code></p>
+            <div class="chips">${(cand.capabilities || []).map((cap) => html`<span class="chip">${t(`projects.modules.cap.${cap}`)}</span>`)}</div>
+            ${(cand.evidence || []).length ? html`<ul class="module-evidence">${cand.evidence.map((ev) => html`<li>${ev}</li>`)}</ul>` : ''}
+          </div>`)}</div>`
+          : html`<p class="muted">${t('projects.modules.noCandidates')}</p>`}` : ''}
+      ${dismissed.length ? html`<p class="section-title">${t('projects.modules.dismissedTitle', { count: dismissed.length })}</p>
+        <div class="folder-list">${dismissed.map((item) => html`<div class="folder-row">
+          <span class="folder-path"><span>${item.relativePath} (${t(`projects.modules.cap.${item.capability}`)})</span><code>${item.repoFolder}</code></span>
+          <cr-bar-button ?disabled=${this.moduleBusy} @click=${() => this.restoreDismissedCandidate(item.key)}>${t('projects.modules.restoreCandidate')}</cr-bar-button>
+        </div>`)}</div>` : ''}`;
+  }
+
+  renderAppearanceTab() {
+    if (this.workspaceModel !== 'v2' || !this.editedRow()?.workspace) return html`<p class="muted">${t('projects.unified.noWorkspace')}</p>`;
+    const a = this.appearance;
+    const set = (/** @type {string} */ key) => (/** @type {any} */ e) => { this.appearance = { ...this.appearance, [key]: e.target.value ?? '', dirty: true }; };
+    const colors = WORKSPACE_COLOR_KEYS.map((key) => ({ value: key, label: key ? t(`workspace.color.${key}`) : t('workspace.colorNone') }));
+    return html`<p class="hint">${t('projects.unified.appearanceHint')}</p>
+      <label>${t('projects.unified.sidebarLabel')}<cr-bar-input class="appearance-label" .value=${a.label} @input=${set('label')}></cr-bar-input></label>
+      <div class="row">
+        <label>${t('projects.unified.color')}<cr-bar-select .options=${colors} .value=${a.color} @change=${set('color')}></cr-bar-select></label>
+        <label>${t('projects.unified.icon')}<cr-bar-input .value=${a.icon} maxlength="8" @input=${set('icon')}></cr-bar-input></label>
+      </div>`;
+  }
+
+  renderEnvironmentsTab() {
+    const d = this.draft;
+    return html`${d.environments.map((env, i) => this.renderEnvironment(env, i))}
+      <div class="actions"><cr-bar-button @click=${() => { d.environments.push(emptyEnvironment()); this.touch(); }}>${t('projects.addEnvironment')}</cr-bar-button></div>`;
+  }
+
+  renderTriggersTab() {
+    const d = this.draft;
+    return html`<span class="hint">${t('projects.triggersHint')}</span>
+      ${this.field(d, 'triggerPackages', t('projects.triggerPackages'), { textarea: true, placeholder: 'com.acme.app', hint: t('projects.triggerPackagesHint') })}
+      ${this.field(d, 'triggerUrls', t('projects.triggerUrls'), { textarea: true, placeholder: 'example.com\n*.example.com/admin*', hint: t('projects.triggerUrlsHint') })}
+      ${this.field(d, 'triggerScreens', t('projects.triggerScreens'), { textarea: true, placeholder: '/cart* => src/cart/', hint: t('projects.triggerScreensHint') })}`;
+  }
+
+  renderRelatedTab() {
+    const d = this.draft;
+    const others = this.rows.filter((row) => row.id !== d.id);
+    if (!others.length) return html`<p class="muted">${t('projects.unified.relatedEmpty')}</p>`;
+    const toggle = (/** @type {string} */ id, /** @type {boolean} */ on) => {
+      const set = new Set(d.relatedProjectIds || []);
+      if (on) set.add(id); else set.delete(id);
+      d.relatedProjectIds = [...set];
+      this.touch();
+    };
+    return html`<p class="hint">${t('projects.unified.relatedHint')}</p>
+      ${others.map((row) => html`<label class="check"><input type="checkbox" .checked=${(d.relatedProjectIds || []).includes(row.id)}
+        @change=${(/** @type {any} */ e) => toggle(row.id, e.target.checked)}>${row.name}</label>`)}`;
+  }
+
+  renderEditTabs() {
+    const tab = (/** @type {string} */ id) => html`<button type="button" value=${id} role="tab"
+      aria-selected=${this.editTab === id ? 'true' : 'false'} aria-pressed=${this.editTab === id ? 'true' : 'false'}>${t(`projects.unified.tab${id[0].toUpperCase()}${id.slice(1)}`)}</button>`;
+    return html`<cr-segmented-control class="tabs edit-tabs" role="tablist" .value=${this.editTab}
+      @cr-segmented-change=${(/** @type {any} */ e) => { this.editTab = e.detail.value; }}
+      @click=${(/** @type {any} */ e) => { const v = e.target?.closest?.('button')?.value; if (v && EDIT_TABS.includes(v)) this.editTab = v; }}>
+      ${EDIT_TABS.map(tab)}
+    </cr-segmented-control>`;
+  }
+
   renderForm() {
     const d = this.draft;
+    const body = {
+      folders: () => this.renderFoldersTab(),
+      modules: () => this.renderModulesTab(),
+      appearance: () => this.renderAppearanceTab(),
+      environments: () => this.renderEnvironmentsTab(),
+      triggers: () => this.renderTriggersTab(),
+      related: () => this.renderRelatedTab(),
+    }[this.editTab] || (() => '');
     return html`<div class="form">
       ${this.dialogError ? html`<p class="message" data-tone="error" role="alert">${this.dialogError}</p>` : ''}
       <div class="row">${this.field(d, 'name', t('projects.name'))}${this.field(d, 'slug', t('projects.slug'), { hint: t('projects.slugHint') })}</div>
-      ${this.field(d, 'workspaceFolders', t('projects.workspaceFolders'), { textarea: true, hint: t('projects.workspaceFoldersHint') })}
       ${this.field(d, 'notes', t('projects.notes'), { textarea: true, hint: t('projects.notesHint') })}
-      <p class="section-title">${t('projects.triggers')}</p>
-      <span class="hint">${t('projects.triggersHint')}</span>
-      ${this.field(d, 'triggerPackages', t('projects.triggerPackages'), { textarea: true, placeholder: 'com.acme.app', hint: t('projects.triggerPackagesHint') })}
-      ${this.field(d, 'triggerUrls', t('projects.triggerUrls'), { textarea: true, placeholder: 'example.com\n*.example.com/admin*', hint: t('projects.triggerUrlsHint') })}
-      ${this.field(d, 'triggerScreens', t('projects.triggerScreens'), { textarea: true, placeholder: '/cart* => src/cart/', hint: t('projects.triggerScreensHint') })}
-      <p class="section-title">${t('projects.environments')}</p>
-      ${d.environments.map((env, i) => this.renderEnvironment(env, i))}
-      <div class="actions"><cr-bar-button @click=${() => { d.environments.push(emptyEnvironment()); this.touch(); }}>${t('projects.addEnvironment')}</cr-bar-button></div>
+      ${this.renderEditTabs()}
+      <div class="tab-body" data-tab=${this.editTab}>${body()}</div>
     </div>`;
   }
 
@@ -352,8 +904,15 @@ class CrProjectsPanel extends LitElement {
     return html`<article>
       <h3>${row.name}</h3>
       <p class="muted">${row.slug} · ${t('projects.hostCount', { count: hosts })}</p>
+      ${(row.environments || []).length ? html`<h4 class="section-label">${t('projects.sectionEnvironments')}</h4>` : ''}
       <div class="chips">${(row.environments || []).map((env) => html`<span class="chip">${env.label} · ${t(`projects.kind.${env.kind}`)}</span>`)}</div>
-      ${(row.workspaceFolders || []).map((folder) => html`<p class="muted">${folder}</p>`)}
+      ${(row.moduleManifest?.modules || []).length ? html`<h4 class="section-label">${t('projects.sectionModules')}</h4>
+        <div class="chips">${row.moduleManifest.modules.map((mod) => html`<span class="chip" data-tone=${row.moduleManifest.defaultModuleId === mod.id ? 'accent' : ''}>${mod.name} · ${(mod.capabilities || []).join('/')}</span>`)}</div>` : ''}
+      ${(row.workspace?.folders || row.workspaceFolders || []).length ? html`<h4 class="section-label">${t('projects.sectionFolders')}</h4>` : ''}
+      ${row.workspace
+        ? row.workspace.folders.map((folder) => html`<p class="muted">${folder.path} <span class="chip" data-role=${folder.role}>${folder.role === 'repo' ? t('projects.unified.roleRepo') : t('projects.unified.roleContext')}</span></p>`)
+        : (row.workspaceFolders || []).map((folder) => html`<p class="muted">${folder}</p>`)}
+      ${hosts ? html`<h4 class="section-label">${t('projects.sectionHosts')}</h4>` : ''}
       ${(row.environments || []).flatMap((env) => (env.hosts || []).map((host) => this.renderHostRow(host, statusOf)))}
       <div class="actions">
         <cr-bar-button @click=${() => this.open(row)}>${t('projects.edit')}</cr-bar-button>

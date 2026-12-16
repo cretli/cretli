@@ -1,4 +1,5 @@
 import { LitElement, html, nothing } from 'lit';
+import { navigateSpa } from '../../app/appShell/spaNavigationBridge.js';
 import { t } from '../../i18n/index.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 import '../../components/ui/index.js';
@@ -6,15 +7,17 @@ import './esp32-ota.scss';
 import './esp32UsbWizard.js';
 import { fetchStarter } from './esp32Usb.js';
 
+const SETTINGS_CLASSES = ['esp32-ota', 'cr-card', 'cr-settings-card', 'cr-form'].join(' ');
+
 class CrEsp32Ota extends LitElement {
   static properties = {
-    workspace: { type: String }, projects: { state: true }, project: { state: true }, devices: { state: true }, busy: { state: true }, error: { state: true },
+    mode: { type: String }, workspace: { type: String }, projects: { state: true }, project: { state: true }, devices: { state: true }, busy: { state: true }, error: { state: true },
     message: { state: true }, image: { state: true }, dialog: { state: true }, loaded: { state: true }, usbOpen: { state: true },
   };
 
   constructor() {
     super();
-    this.workspace = ''; this.projects = []; this.project = ''; this.devices = []; this.busy = false; this.error = ''; this.message = '';
+    this.mode = ''; this.workspace = ''; this.projects = []; this.project = ''; this.devices = []; this.busy = false; this.error = ''; this.message = '';
     this.usbOpen = false; this.image = null; this.file = null; this.dialog = null; this.loaded = false; this.epoch = 0; this.operation = 0;
     this.onLanguage = () => this.requestUpdate();
   }
@@ -50,7 +53,7 @@ class CrEsp32Ota extends LitElement {
   }
   async reload() {
     const epoch = this.epoch;
-    const [data, firmware] = await Promise.all([this.call('/devices'), this.workspace ? this.call('/firmwares') : Promise.resolve({ projects: [] })]);
+    const [data, firmware] = await Promise.all([this.call('/devices'), this.workspace && this.mode !== 'settings' ? this.call('/firmwares') : Promise.resolve({ projects: [] })]);
     if (epoch === this.epoch) { this.devices = data.devices; this.projects = firmware.projects; if (!this.projects.some((p) => p.id === this.project)) this.project = this.projects[0]?.id || ''; this.loaded = true; }
   }
   replace(device) { this.devices = this.devices.map((d) => d.id === device.id ? device : d); }
@@ -125,14 +128,14 @@ class CrEsp32Ota extends LitElement {
     </cr-dialog>`;
   }
   render() {
-    return html`<section class="esp32-ota" aria-label=${t('esp32Ota.title')}>
+    return html`<section class=${this.mode === 'settings' ? SETTINGS_CLASSES : 'esp32-ota'} aria-label=${t('esp32Ota.title')}>
       <div class="devices-header"><h3 class="cr-section-title">${t('esp32Ota.title')}</h3><span class="devices-spacer"></span>
         <cr-bar-button data-ota-refresh ?disabled=${this.busy} @click=${() => this.run(() => this.reload())}>${t('devices.refresh')}</cr-bar-button>
-        <cr-bar-button variant="primary" data-ota-add ?disabled=${this.busy} @click=${this.openAdd}>${t('esp32Ota.add')}</cr-bar-button></div>
-      <p class="cr-hint">${t('esp32Ota.intro')}</p>
+        ${this.mode === 'deploy' ? html`<cr-bar-button data-ota-settings @click=${() => navigateSpa({ panel: 'settings', settingsTab: 'esp32' }, { explicit: true })}>${t('devices.manageInSettings')}</cr-bar-button>` : html`<cr-bar-button variant="primary" data-ota-add ?disabled=${this.busy} @click=${this.openAdd}>${t('esp32Ota.add')}</cr-bar-button>`}</div>
+      <p class="cr-hint">${t(this.mode === 'settings' ? 'settings.esp32RegistryHint' : 'esp32Ota.intro')}</p>
       ${this.error && !this.dialog ? html`<p role="alert" class="cr-status" data-tone="error">${this.error}</p>` : nothing}
       ${this.message ? html`<p role="status" class="cr-status">${this.message}</p>` : nothing}
-      <div class="cr-card esp32-ota-form">
+      ${this.mode === 'settings' ? nothing : html`<div class="cr-card esp32-ota-form">
         <strong>${t('esp32Ota.usbTitle')}</strong><p class="cr-hint">${t('esp32Ota.usbIntro')}</p>
         <div class="cr-field"><label class="cr-field-label" for="ota-project">${t('esp32Ota.project')}</label><cr-bar-select id="ota-project" aria-label=${t('esp32Ota.project')} .value=${this.project} .options=${this.projects.map((p) => ({ value: p.id, label: `${p.name} · ${p.version}` }))} ?disabled=${this.busy || this.usbOpen} @cr-change=${(event) => { this.project = event.detail.value; this.image = null; this.file = null; }}></cr-bar-select></div>
         ${!this.projects.length ? html`<p class="cr-hint" data-ota-no-projects>${t('esp32Ota.noProjects')}</p>` : nothing}
@@ -144,8 +147,8 @@ class CrEsp32Ota extends LitElement {
         <input id="ota-firmware" data-ota-file type="file" accept=".bin,application/octet-stream" ?disabled=${this.busy} @change=${this.inspect}>
         <p class="cr-hint">${t('esp32Ota.firmwareHint')}</p>
         ${this.image ? html`<p>${this.file.name} · ${this.image.project} · ${this.image.version} · ${this.image.size} B</p><code class="esp32-ota-hash">${t('esp32Ota.hash')}: ${this.image.sha256}</code>` : nothing}
-      </div>
-      ${!this.loaded ? html`<p class="cr-hint">${t('devices.loading')}</p>` : !this.devices.length ? html`<p class="cr-hint" data-ota-empty>${t('esp32Ota.empty')}</p>` : nothing}
+      </div>`}
+      ${!this.loaded ? html`<p class="cr-hint">${t('devices.loading')}</p>` : !this.devices.length ? html`<p class="cr-hint" data-ota-empty>${t(this.mode === 'settings' ? 'settings.esp32RegistryEmpty' : 'esp32Ota.empty')}</p>` : nothing}
       <ul class="devices-list">${this.devices.map((d) => html`<li class="cr-card" data-ota-device=${d.id}>
         <div class="devices-card-head"><strong class="devices-card-name">${d.name}</strong><span class="devices-meta">${d.room}</span></div>
         <p class="devices-meta">${d.host}:${d.port} · ${t('esp32Ota.boardLabel')}</p>
@@ -153,8 +156,8 @@ class CrEsp32Ota extends LitElement {
         ${d.deployments[0] ? html`<p class="cr-status" data-tone=${d.deployments[0].status === 'installed' ? 'success' : ''}>${t(`esp32Ota.outcome.${d.deployments[0].status}`)}</p>` : nothing}
         <div class="devices-actions">
           <cr-bar-button data-ota-status ?disabled=${this.busy} @click=${() => this.refreshDevice(d)}>${t('esp32Ota.check')}</cr-bar-button>
-          <cr-bar-button data-ota-deploy variant="primary" ?disabled=${this.busy || !this.image} @click=${() => { this.dialog = { kind: 'deploy', device: d }; }}>${t('esp32Ota.deploy')}</cr-bar-button>
-          <cr-bar-button data-ota-remove ?disabled=${this.busy} @click=${() => { this.dialog = { kind: 'remove', device: d }; }}>${t('esp32Ota.remove')}</cr-bar-button>
+          ${this.mode === 'settings' ? nothing : html`<cr-bar-button data-ota-deploy variant="primary" ?disabled=${this.busy || !this.image} @click=${() => { this.dialog = { kind: 'deploy', device: d }; }}>${t('esp32Ota.deploy')}</cr-bar-button>`}
+          ${this.mode === 'deploy' ? nothing : html`<cr-bar-button data-ota-remove variant="danger" ?disabled=${this.busy} @click=${() => { this.dialog = { kind: 'remove', device: d }; }}>${t('esp32Ota.remove')}</cr-bar-button>`}
         </div>
       </li>`)}</ul>
       ${this.renderDialog()}

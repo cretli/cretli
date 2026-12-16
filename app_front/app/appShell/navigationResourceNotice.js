@@ -54,7 +54,12 @@ function clearTimers() {
   }
 }
 
-function dismissBanner(banner, immediate = false) {
+/**
+ * @param {HTMLElement} banner
+ * @param {boolean} [immediate]
+ * @param {{ x: number, y: number } | null} [fling] swipe exit offset in px
+ */
+function dismissBanner(banner, immediate = false, fling = null) {
   clearTimers();
   activeDurationMs = 0;
   loadingShownAt = 0;
@@ -63,6 +68,12 @@ function dismissBanner(banner, immediate = false) {
     banner.remove();
     return;
   }
+  if (fling) {
+    banner.style.setProperty('--cr-toast-drag-x', `${fling.x}px`);
+    banner.style.setProperty('--cr-toast-drag-y', `${fling.y}px`);
+    banner.classList.add('is-swiped');
+  }
+  banner.classList.remove('is-dragging');
   banner.classList.add('is-leaving');
   removeTimer = setTimeout(() => {
     banner.remove();
@@ -96,6 +107,123 @@ function renderToneIcon(iconWrap, iconSpec) {
   } else {
     render(html`<span class="mdi ${iconSpec}"></span>`, iconWrap);
   }
+}
+
+const SWIPE_START_PX = 8;
+const SWIPE_DISMISS_PX = 72;
+const SWIPE_DISMISS_RATIO = 0.35;
+const SWIPE_FLING_VELOCITY = 0.45; // px per ms
+
+function resetDragOffset(banner) {
+  banner.style.removeProperty('--cr-toast-drag-x');
+  banner.style.removeProperty('--cr-toast-drag-y');
+  banner.style.removeProperty('--cr-toast-drag-opacity');
+}
+
+/**
+ * Let the toast follow a finger (or mouse) sideways or downwards and dismiss
+ * it when released far or fast enough; otherwise it springs back.
+ *
+ * @param {HTMLElement} banner
+ * @param {() => void} pauseTimer
+ * @param {() => void} resumeTimer
+ */
+function attachSwipeToDismiss(banner, pauseTimer, resumeTimer) {
+  let pointerId = -1;
+  let startX = 0;
+  let startY = 0;
+  /** @type {'' | 'x' | 'y'} */
+  let axis = '';
+  let lastX = 0;
+  let lastY = 0;
+  let lastT = 0;
+  let velocity = 0;
+  let suppressClick = false;
+
+  const offsetFor = (e) => {
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    // Vertical drags only travel downwards (off screen); upwards resists.
+    return axis === 'x' ? { x: dx, y: 0 } : { x: 0, y: dy > 0 ? dy : dy * 0.2 };
+  };
+
+  banner.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (banner.classList.contains('is-leaving')) return;
+    pointerId = e.pointerId;
+    startX = lastX = e.clientX;
+    startY = lastY = e.clientY;
+    lastT = e.timeStamp;
+    velocity = 0;
+    axis = '';
+  });
+
+  banner.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== pointerId) return;
+    if (!axis) {
+      const ax = Math.abs(e.clientX - startX);
+      const ay = Math.abs(e.clientY - startY);
+      if (Math.max(ax, ay) < SWIPE_START_PX) return;
+      axis = ax >= ay ? 'x' : 'y';
+      try { banner.setPointerCapture(pointerId); } catch { /* pointer already gone */ }
+      banner.classList.add('is-dragging');
+      pauseTimer();
+    }
+    const dt = Math.max(1, e.timeStamp - lastT);
+    const delta = axis === 'x' ? e.clientX - lastX : e.clientY - lastY;
+    velocity = delta / dt;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    lastT = e.timeStamp;
+    const { x, y } = offsetFor(e);
+    const width = banner.offsetWidth || 1;
+    const progress = axis === 'x' ? Math.abs(x) / width : Math.max(0, y) / (banner.offsetHeight * 2 || 1);
+    banner.style.setProperty('--cr-toast-drag-x', `${x}px`);
+    banner.style.setProperty('--cr-toast-drag-y', `${y}px`);
+    banner.style.setProperty('--cr-toast-drag-opacity', String(Math.max(0.25, 1 - progress)));
+  });
+
+  const finish = (e, cancelled) => {
+    if (e.pointerId !== pointerId) return;
+    pointerId = -1;
+    if (!axis) return;
+    suppressClick = true;
+    const { x, y } = offsetFor(e);
+    const width = banner.offsetWidth || 1;
+    let dismiss = false;
+    if (!cancelled) {
+      if (axis === 'x') {
+        dismiss = Math.abs(x) > Math.min(SWIPE_DISMISS_PX, width * SWIPE_DISMISS_RATIO)
+          || (Math.abs(velocity) > SWIPE_FLING_VELOCITY && Math.sign(velocity) === Math.sign(x));
+      } else {
+        dismiss = y > SWIPE_DISMISS_PX * 0.5 || (velocity > SWIPE_FLING_VELOCITY && y > 0);
+      }
+    }
+    axis = '';
+    setTimeout(() => { suppressClick = false; }, 400);
+    if (dismiss) {
+      const fling = x !== 0
+        ? { x: Math.sign(x) * (window.innerWidth || width * 2), y: 0 }
+        : { x: 0, y: banner.offsetHeight + 48 };
+      dismissBanner(banner, false, fling);
+      return;
+    }
+    banner.classList.remove('is-dragging');
+    resetDragOffset(banner);
+    if (e.pointerType !== 'mouse' || !banner.matches(':hover')) resumeTimer();
+  };
+
+  banner.addEventListener('pointerup', (e) => finish(e, false));
+  banner.addEventListener('pointercancel', (e) => finish(e, true));
+
+  // A drag that ends over the action or close button must not trigger it.
+  banner.addEventListener('click', (e) => {
+    if (!suppressClick) return;
+    suppressClick = false;
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
+  banner.addEventListener('pointerdown', () => { suppressClick = false; }, true);
 }
 
 function createBannerShell() {
@@ -147,16 +275,7 @@ function createBannerShell() {
   banner.addEventListener('focusin', pauseTimer);
   banner.addEventListener('focusout', resumeTimer);
 
-  // Swipe down to dismiss on touch screens.
-  let touchStartY = 0;
-  banner.addEventListener('touchstart', (e) => {
-    touchStartY = e.touches?.[0]?.clientY || 0;
-  }, { passive: true });
-  banner.addEventListener('touchend', (e) => {
-    const endY = e.changedTouches?.[0]?.clientY || 0;
-    if (touchStartY && endY - touchStartY > 28) dismissBanner(banner);
-    touchStartY = 0;
-  }, { passive: true });
+  attachSwipeToDismiss(banner, pauseTimer, resumeTimer);
 
   return banner;
 }
@@ -192,7 +311,8 @@ function applyToastContent(options) {
     banner.style.width = '';
   }
 
-  banner.classList.remove('is-leaving', 'is-paused', 'is-morphing-width');
+  banner.classList.remove('is-leaving', 'is-paused', 'is-morphing-width', 'is-dragging', 'is-swiped');
+  resetDragOffset(banner);
   banner.setAttribute('role', tone === 'error' ? 'alert' : 'status');
   banner.setAttribute('aria-live', tone === 'error' ? 'assertive' : 'polite');
   if (tone) banner.dataset.tone = tone;

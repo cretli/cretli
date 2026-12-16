@@ -78,7 +78,7 @@ export function renderWatcherPanel(data) {
     <p>${escapeHtml(proposal.reason || '')}</p>
     ${proposal.planMarkdown ? `<pre class="cr-hint">${escapeHtml(proposal.planMarkdown)}</pre>` : ''}
     <p class="cr-hint">${escapeHtml(proposal.action)} · ${escapeHtml(proposal.severity)} · ${escapeHtml(proposal.reportId)}</p>
-    <div class="cr-row"><cr-bar-button data-feedback-decision="accept" data-feedback-id="${escapeAttr(proposal.id)}">${escapeHtml(t('settings.watcherFeedbackAccept'))}</cr-bar-button>
+    <div class="cr-row"><cr-bar-button variant="primary" data-feedback-decision="accept" data-feedback-id="${escapeAttr(proposal.id)}">${escapeHtml(t('settings.watcherFeedbackAccept'))}</cr-bar-button>
     <cr-bar-button data-feedback-decision="reject" data-feedback-id="${escapeAttr(proposal.id)}">${escapeHtml(t('settings.watcherFeedbackDismiss'))}</cr-bar-button></div>
   </li>`).join('');
   const duplicateRows = (Array.isArray(watcher.duplicateProposals) ? watcher.duplicateProposals : [])
@@ -121,7 +121,7 @@ export function renderWatcherPanel(data) {
       <p class="cr-hint">${escapeHtml(t('settings.watcherScheduleHint'))}</p>
       <cr-watcher-schedule id="watcher-schedule-info"></cr-watcher-schedule>
     </div>
-    <div class="cr-card watcher-form">
+    <div class="cr-card cr-settings-card cr-form watcher-form">
       <section class="watcher-section">
         <h4 class="watcher-section-title">${escapeHtml(t('settings.watcherGeneral'))}</h4>
         <div class="cr-field">
@@ -241,7 +241,7 @@ export function renderWatcherPanel(data) {
     <cr-watcher-scout-inbox id="watcher-scout-inbox"></cr-watcher-scout-inbox>
     <cr-watcher-scout-preview id="watcher-scout-preview"></cr-watcher-scout-preview>
     <cr-watcher-scout-restore id="watcher-scout-restore"></cr-watcher-scout-restore>
-    <div class="cr-card watcher-form">
+    <div class="cr-card cr-settings-card cr-form watcher-form">
       <section class="watcher-section">
         <h4 class="watcher-section-title">${escapeHtml(t('settings.watcherScoutScheduleTitle'))}</h4>
         <cr-watcher-scout-schedule id="watcher-scout-schedule-info"></cr-watcher-scout-schedule>
@@ -307,7 +307,7 @@ export function renderWatcherPanel(data) {
     </div>
 
     <div ${watcherPanelAttrs('actions')}>
-    <div class="cr-card watcher-form">
+    <div class="cr-card cr-settings-card cr-form watcher-form">
       <div class="cr-row watcher-actions">
         <cr-bar-button id="watcher-stop">${escapeHtml(t('settings.watcherStop'))}</cr-bar-button>
         <cr-bar-button id="watcher-tick">${escapeHtml(t('settings.watcherTick'))}</cr-bar-button>

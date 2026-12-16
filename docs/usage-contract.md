@@ -693,3 +693,40 @@ The coverage response carries `hostVerify`: per harness x role x source `runs`,
 `passed`, `failed`, `stale`, `wallMs`, `stepMs`, `cachedSteps`, `queueWaitMs`;
 `tokens`/`usd` are `null` and `note = host_time_only`. Nothing is written to the
 usage ledger, so these numbers are never part of token totals.
+
+## Profile and account attribution (frozen run snapshot)
+
+- A run's credential profile is frozen on the run record. Usage events, lockouts and
+  usage-limit pauses read that snapshot by run id (`lib/usage/run-profile.js`), never the
+  current default profile or host credentials. A late event of run A after the default moved
+  to B stays on A; recorded events are never rewritten.
+- `credentialProfileId` is not a billing account id. A non-legacy profile id becomes the
+  `billingProfileKey` binding; the billing account comes from the snapshot's confirmed
+  `accountId` only when the existing registry still holds it active. Otherwise the event is
+  `pending_identity` (no account attached, no wallet auto-registered, no guessing by e-mail or
+  label). Two profiles share a wallet only through `linkProfileToBillingAccount` with a
+  confirmed credential fingerprint.
+- Lockout rows carry `credentialProfileId` / `accountId`. A profile row applies to that
+  profile and to any profile with the same confirmed account; an independent account is not
+  blocked. Unscoped legacy rows and infrastructure/workspace rows stay conservative (apply to
+  every profile). Limits stop/defer work on the pinned profile until reset: nothing rotates
+  accounts (picker, retry, fallback, delegation, watcher, usage-limit-resume).
+- Attribution does not change which scope (own / consolidated / usd) feeds the headline
+  totals; the billing boundary of section 12 remains an open human decision.
+
+- Watcher account selection is persisted before its first availability decision, and copied
+  into each cycle before reservation/recheck. Tick, guardrails, Scout, control and the child
+  gate use that selection; retries never reload defaults.
+- Plan readings and local reservations carry profile id, identity generation, confirmed
+  account and auth method. Managed picks exclude host/legacy readings and another profile's
+  readings unless the confirmed wallet and method match. Detached refresh receives the same
+  profile reference and coalesces by identity plus store; unsupported managed reads return
+  unavailable, including with the feature flag off, without host fallback.
+
+- A room retains each run's accounting context for its lifetime: run/session identity,
+  measured turn/epoch, cumulative baseline and coverage. A delayed report or finish updates
+  that run only; it neither proves coverage nor replaces cache observations of the current run.
+- Delegation starts, queue drains and retries pass the enqueue-time executor pin to run
+  admission. A changed account/auth method is refused before adapter acceptance with
+  `profile_billing_identity_changed`; a later explicit interactive run may confirm the new
+  binding without rewriting older runs or delegation records.

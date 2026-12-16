@@ -44,14 +44,14 @@ At most 24,000 characters. Fixed English prompt (observe and propose, finish wit
 `operator_report`), then trigger events, workspace state, the last 20 owner messages (for owner
 messages), open notes, summaries of the last 3 runs and open proposals. Everything that is not
 fixed host text — notes, summaries, proposals, owner text, event summaries and the results of
-`chat_history` / `chat_search` — sits in
+`chat_history` / `chat_search` / `chat_find` — sits in
 `<untrusted source=… id=…>` envelopes: control and bidi characters removed, `<`/`>` escaped (no
 tag break-out), attributes restricted to a safe alphabet, 2,000 characters per item, and only
 whole envelopes are added until the limit. The refs are stored in `operator_runs.untrusted_refs`.
 
 ### Tool results
 
-Results of text-bearing builtin reads (`chat_history`, `chat_search`, `chat_show`, `todo_list`,
+Results of text-bearing builtin reads (`chat_history`, `chat_search`, `chat_find`, `chat_show`, `todo_list`,
 `todo_show`, `todo_next_ready`, `wmem_list`, `lesson_list`, `scout_findings`) returned to an
 operator run chat are wrapped on the result path of the builtin catalog
 (`wrapOperatorBuiltinResult`, after the gate allowed the call): same escaping and control-character
@@ -110,6 +110,8 @@ including `GET`. Nothing here is exposed as an agent tool.
 | `POST /message` `{ text, source? }` | Stores an owner message (≤ 4000 chars), shows it in the thread, records an `owner_message` event (priority 0). `409 operator_disabled` while the operator is off. `source: voice` is reserved for stage 6 |
 | `POST /pause`, `POST /resume` | Owner pause: event-triggered runs wait (`skipped: owner_paused`), owner messages still run. Resume also clears the circuit breaker |
 | `POST /test-event` `{ workspaceFolder }` | Synthetic `operator_test` event only (the kind is not an input). Needs an enabled operator, a loopback peer and a workspace of the registry; at most 10 per rolling hour (`429 test_event_rate_limited`). The run it triggers counts toward the hourly run limit and the daily token budget |
+| `GET /grants` | Grants G1–G4 (state, granted/revoked by and when, last use), the never list and the last 50 grant audit rows (`?grant=G1` filters) |
+| `POST /grants/:id` `{ granted, reason? }` | Grant or revoke one grant as the owner (audited). `400` for an unknown grant id |
 
 ### Pinned thread
 
@@ -128,3 +130,74 @@ The thread is pinned above the Workspace section with an “Operator” badge an
 is hidden from the regular chat lists and has no archive/delete control (sidebar, toolbar,
 mobile action bar). The composer sends through `POST /message` and never starts an agent run.
 Texts are in `operatorChat.*` (pl/en).
+
+## Grants and act calls (stage 3, `operator-grants.js`)
+
+By default the operator only observes and proposes. A server-executed change goes through
+the single operator-only tool `operator_act { action, params }`; each action maps to exactly
+one grant. The grant table and the never list live in `lib/operator/operator-grants.js`;
+`defineOperatorActTable` validates the table at load (unknown grant, never-list action or
+never-list tool → the module refuses to load).
+
+| Grant | Actions | Implementation |
+| --- | --- | --- |
+| G1 todo structure | `todo_reserve`, `todo_release`, `todo_defer`, `scope_accept`, `plan_review_start`, `executor_message` | external operator tools of the same name (`executor_message` = `operator_chat_send` with `deliver: queue`); `todo_defer` is a CAS `updateTodo` |
+| G2 local integration | `integrate_tree` | `operator_integrate_tree`; confirming stays a human `integration` card |
+| G3 supervised restart | `restart_request` | `operator_restart` with `mode: drain` forced, after `operator-restart-guard.js` |
+| G4 Watcher settings | `watcher_limits`, `watcher_policy`, `watcher_pause`, `watcher_clear_stop`, `watcher_reset_backoff` | external operator Watcher tools with `confirm: true` forced |
+
+**Enforcement** is in the builtin catalog gate (`operator-catalog-gate.js`), before the handler:
+
+1. never list (or a never field inside the params, e.g. a sensitive Watcher field, `mode`,
+   `restart mode: fast`) → `FORBIDDEN` (403) whatever the grants;
+2. unknown action or parameter → denied (`operator_act_unknown`, `operator_act_invalid_params`);
+   parameters are typed ids/enums plus a short reason, the `workspace` target is never accepted
+   (a run acts on its own workspace);
+3. grant off → `operator_grant_required` with the grant id;
+4. otherwise allowed; `lastUsedAt` is updated. The handler re-checks the decision before running.
+
+Direct builtin calls on the never list (`todo_integration` confirm/reject/invalidate/no_code,
+`todo_update` setting `plan.approvedAt`, `watcher_set`/`watcher_update` with `mode`/`enabled` or
+a sensitive policy field) are also answered with `FORBIDDEN`, not merely "not allowlisted".
+
+**Never list** (no grant can cover it): plan approval, confirming/rejecting/invalidating an
+integration and `no_code` attestation (`humanAttested`), `policy_upgrade`, push and merge to a
+protected/main branch, real data (delete, live `data/` migrations, backup restore), secrets and
+credentials, Watcher `mode`/`enabled` and sensitive fields (`OPERATOR_NEVER_WATCHER_FIELDS`), and
+the operator's own grants, prompt and kill switch. The operator prepares the matching human
+card instead (decision-cards.md, "Server risk policy" and "Human channel").
+
+**Storage and revocation.** Grants are a table `operator_grants` in the operator store (the
+SQLite file that holds `operator_audit`), not `config.json`: `lastUsedAt` changes on every act
+call and must not rewrite the settings file. Every decision reads the table fresh, so a revoke
+applies to the next call. Rows with an unknown grant id are ignored (reported as `rejected`).
+
+**Who may change grants.** Only the owner (Settings → MCP → MCP operator → Internal operator
+grants, via the human-only routes above) and the external operator (`operator_settings_set`
+section `operatorGrants`, lease + confirm + reason). `setOperatorGrant` refuses any other
+principal with `403 operator_grant_self_change`; the internal operator has no tool for it and
+`operator_act set_grants` is forbidden.
+
+**Audit.** Each `operator_act` call writes one gate row (`allowed` / `denied` / `forbidden`, the
+reason, `grant`, `principal: internal_operator`, redacted params, run id) and, when it ran, one
+result row (`succeeded` / `failed` with a 500-character result summary). Grant and revoke write a
+row with `tool = operator_grants` in the same transaction as the change.
+
+**Lease.** An act takes the per-workspace operator lease under the reserved identity
+`operator_internal`; while an external operator holds it the act fails (`operator_lease_held`),
+and the external `takeover=true` remains the emergency override; `operator_handoff release=true`
+hands the lease back after an emergency (docs/mcp/OPERATOR-PLAYBOOK.md §12).
+
+**G3 protected paths** (`OPERATOR_PROTECTED_PATHS`, ADR decision 6): the grant table and
+operator code (`lib/operator/`), the tool gate and operator tools (`lib/mcp/builtin/catalog.js`,
+`lib/mcp/builtin/operator-run-tools.js`, `lib/mcp/mcp-external-operator-tools.js`,
+`lib/mcp/operator-settings-sections.js`), the decision-resolution route and human-only checks
+(`lib/routes/decisions-routes.js`, `lib/decisions/`), the operator owner routes, auth
+(`lib/auth.js`, `lib/local-login.js`), the supervisor and restart policy
+(`lib/cretli-supervisor.js`, `lib/server-restart-policy.js`, `lib/routes/dev-actions-routes.js`),
+the operator journal and `server.js`. `restart_request` computes the delta itself (`git diff
+--name-only <boot HEAD>` plus untracked files; the HEAD is recorded when the scheduler starts) and
+refuses with `operator_restart_protected_path`, `operator_restart_unsupervised` or
+`operator_restart_delta_unknown`; the operator then reports it and the owner decides. A durable
+restart intent with drain/confirm after boot (decision 6 steps 1–4) is not implemented yet: the
+request goes straight to the existing drain restart, which itself refuses while delegations run.

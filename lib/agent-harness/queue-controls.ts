@@ -1,13 +1,13 @@
 /**
  * Shared handler for the `queueRemove` / `queueForceSend` / `queueSteer` /
- * `queueMove` WebSocket controls (the trash / lightning / steer / up-down
- * buttons on queued prompts in the chat UI).
+ * `queueMove` / `queueHold` WebSocket controls (the trash / lightning / steer /
+ * up-down / pause buttons on queued prompts in the chat UI).
  */
 
 import { isQueuedPromptText, resolveQueuedPromptUiText } from '../prompt-ui-text.js';
 import { buildSdkSteerErrorPayload, SDK_STEER_ERROR_CODES } from '../sdk/sdk-run-steer.ts';
 
-export const QUEUE_CONTROL_TYPES = Object.freeze(['queueRemove', 'queueForceSend', 'queueSteer', 'queueMove']);
+export const QUEUE_CONTROL_TYPES = Object.freeze(['queueRemove', 'queueForceSend', 'queueSteer', 'queueMove', 'queueHold']);
 
 /**
  * `queueMove`: shift one queued prompt up (`direction: 'up'`, towards the
@@ -37,6 +37,39 @@ export function moveQueuedPrompt(
   const order = queue.map((entry: any) => resolveQueuedPromptUiText(entry));
   broadcast(room, { type: 'sdkQueueReordered', text: needle, order });
   return order;
+}
+
+/** UI texts of the queued prompts the user paused (for the hello snapshot). */
+export function listHeldPromptTexts(room: any): string[] {
+  const queue = Array.isArray(room?.pendingPrompts) ? room.pendingPrompts : [];
+  return queue.filter((item: any) => item?.held).map((item: any) => resolveQueuedPromptUiText(item));
+}
+
+/**
+ * `queueHold`: pause (`held: true`) or release a queued prompt. A held prompt
+ * keeps its place but the queue drain skips it, so the agent never starts it on
+ * its own. Force-send and steer still deliver it (and clear the hold). The flag
+ * lives on the in-memory queue item like the rest of the queue; reconnecting
+ * clients read it from the hello `heldPrompts` snapshot.
+ *
+ * @returns true when the prompt was found
+ */
+export function holdQueuedPrompt(
+  room: any,
+  target: string,
+  held: unknown,
+  { broadcast }: { broadcast: (room: any, payload: Record<string, unknown>) => void },
+): boolean {
+  const needle = typeof target === 'string' ? target.trim() : '';
+  if (!needle) return false;
+  if (!Array.isArray(room.pendingPrompts)) room.pendingPrompts = [];
+  const item = room.pendingPrompts.find((entry: any) => isQueuedPromptText(entry, needle));
+  if (!item) return false;
+  const next = held !== false;
+  if (next) item.held = true;
+  else delete item.held;
+  broadcast(room, { type: 'sdkQueueHeld', text: needle, held: next });
+  return true;
 }
 
 /**
@@ -91,6 +124,10 @@ export function handleQueueControlMessage(
     moveQueuedPrompt(room, target, msg.direction, { broadcast });
     return true;
   }
+  if (msg.type === 'queueHold') {
+    holdQueuedPrompt(room, target, msg.held, { broadcast });
+    return true;
+  }
   const idx = room.pendingPrompts.findIndex((item: any) => isQueuedPromptText(item, target));
 
   if (msg.type === 'queueRemove') {
@@ -106,6 +143,8 @@ export function handleQueueControlMessage(
   const [item] = idx >= 0
     ? room.pendingPrompts.splice(idx, 1)
     : [{ text: target, mode: room.sdkMode }];
+  // An explicit send overrides a hold.
+  if (item && typeof item === 'object') delete item.held;
   room.pendingPrompts.unshift(item);
   if (room.busy) {
     if (typeof room.cancelCurrentRun === 'function') void room.cancelCurrentRun();

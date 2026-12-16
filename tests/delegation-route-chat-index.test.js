@@ -9,6 +9,8 @@ import { createMailboxMessage } from '../lib/persist/delegation-mailbox-persist.
 import { closeDelegationSqlite } from '../lib/persist/delegation-sqlite.js';
 import { registerDelegationsRoutes } from '../lib/routes/delegations-routes.js';
 
+import { getActiveChatsRuntime, setActiveChatsRuntime } from '../lib/persist/chats-runtime.js';
+
 process.env.CRETLI_DELEGATION_STATS_TTL_MS = '0';
 const workspace = ISOLATED_DATA_DIR;
 const foreignWorkspace = `${workspace}-foreign`;
@@ -45,21 +47,28 @@ registerDelegationsRoutes({
 
 /** Count chat snapshots rather than timing the test, which varies by machine. */
 async function invokeRoute(route, options = {}) {
-  const originalRead = fs.readFileSync;
+  const runtime = getActiveChatsRuntime();
   let chatLoads = 0;
   let status = 200;
   let body;
-  fs.readFileSync = function (file, ...args) {
-    if (String(file) === chatsPath) chatLoads += 1;
-    return originalRead.call(this, file, ...args);
-  };
+  // A warm JSON cache can satisfy a catalog read without touching disk.
+  setActiveChatsRuntime({
+    ...runtime,
+    api: {
+      ...runtime.api,
+      pageChatsAsync(query) {
+        chatLoads += 1;
+        return runtime.api.pageChatsAsync(query);
+      },
+    },
+  });
   try {
     await routes.get(route)({ params: {}, query: {}, body: {}, ...options }, {
       status(code) { status = code; return this; },
       json(value) { body = value; return this; },
     });
   } finally {
-    fs.readFileSync = originalRead;
+    setActiveChatsRuntime(runtime);
   }
   assert.equal(status, 200);
   assert.equal(body.ok, true);

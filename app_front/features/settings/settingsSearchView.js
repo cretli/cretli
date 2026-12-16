@@ -1,7 +1,10 @@
 import { SETTINGS_SUBCATEGORIES } from './settingsCategories.js';
-import { buildSettingsSearchIndex, filterSettingsSearch, SETTINGS_CATEGORIES } from './settingsSearch.js';
+import { buildSettingsSearchIndex, filterSettingsSearch, settingsSearchResultGroupLabelKey, SETTINGS_CATEGORIES } from './settingsSearch.js';
 import { getSharedSpaNavigation } from '../../app/appShell/spaNavigationBridge.js';
+import { isStatusParserPanelEnabled } from '../../app/appShell/panelRouter.js';
 import { t } from '../../i18n/index.js';
+
+const SCOPE_LABEL_KEYS = { global: 'scopeGlobal', server: 'scopeServer', workspace: 'scopeWorkspace', folder: 'scopeFolder', 'per-item': 'scopePerItem', browser: 'scopeBrowser' };
 
 /** Read caption text without defaults or values nested inside a label. */
 function readStaticLabel(target) {
@@ -41,7 +44,9 @@ export function initSettingsSearch(options = {}) {
   let matches = [];
   function render() {
     const query = String(input.value || '').trim();
-    const index = buildSettingsSearchIndex(SETTINGS_CATEGORIES, [...labels.map(({ target, tab }) => ({ target, tab, label: readStaticLabel(target) })), ...SETTINGS_SUBCATEGORIES.map(node => ({ tab: node.tab, label: t(node.labelKey) }))], t);
+    const showDevOnly = isStatusParserPanelEnabled();
+    const visibleSubcategories = SETTINGS_SUBCATEGORIES.filter((node) => node.id !== 'harness-overview' && (showDevOnly || !node.devOnly));
+    const index = buildSettingsSearchIndex(SETTINGS_CATEGORIES, [...labels.map(({ target, tab }, targetId) => ({ targetId, tab, label: readStaticLabel(target) })), ...visibleSubcategories.map((node) => ({ nodeId: node.id, tab: node.tab, label: t(node.labelKey) }))], t);
     matches = filterSettingsSearch(index, query);
     if (options.onFilter) options.onFilter(query, matches);
     results.replaceChildren();
@@ -52,10 +57,12 @@ export function initSettingsSearch(options = {}) {
       row.setAttribute('role', 'listitem');
       const button = document.createElement('button');
       button.type = 'button';
-      button.textContent = `${t(`settings.category.${result.category}`)}: ${result.label}`;
+      const groupLabel = t(settingsSearchResultGroupLabelKey(result));
+      const scopeLabels = (result.scopes || []).map((scope) => t(`settings.${SCOPE_LABEL_KEYS[scope]}`)).join(' / ');
+      button.textContent = `${groupLabel === result.label ? result.label : `${groupLabel}: ${result.label}`}${scopeLabels ? ` · ${scopeLabels}` : ''}`;
       button.addEventListener('click', async () => {
         await (/** @type {any} */ (getSharedSpaNavigation()))?.navigate({ panel: 'settings', settingsTab: result.tab }, { explicit: true });
-        const target = result.target;
+        const target = /** @type {HTMLElement | null} */ (Number.isInteger(result.targetId) ? labels[result.targetId]?.target : null);
         if (target?.isConnected) {
           document.querySelectorAll('.settings-search-highlight').forEach(node => node.classList.remove('settings-search-highlight'));
           target.classList.add('settings-search-highlight');

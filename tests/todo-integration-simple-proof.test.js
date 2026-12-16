@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { deriveCommittedTodoIntegrationProof, deriveSimpleTodoIntegrationProof, todoRepositoryMatches, verifyTodoIntegrationProof } from '../lib/todo-integration-proof.js';
+import { deriveCommittedTodoIntegrationProof, deriveSimpleTodoIntegrationProof, findUnintegratedWorktreeChanges, todoRepositoryMatches, verifyTodoIntegrationProof } from '../lib/todo-integration-proof.js';
 import { isGitOwnershipRefusal } from '../lib/worktree/git-worktree.ts';
 import { addTodo } from '../lib/persist/todos-legacy-adapter.js';
 import { confirmWorkspaceTodoIntegration } from '../lib/workspace-watcher-integration.js';
@@ -113,6 +113,84 @@ try {
     fs.rmSync(liveDataDir, { recursive: true, force: true });
     fs.rmSync(worktreeBase, { recursive: true, force: true });
     fs.rmSync(liveRepo.dir, { recursive: true, force: true });
+  }
+
+  // A live worktree whose result is still uncommitted keeps HEAD at its base, so
+  // HEAD reachability passes; the one-click confirmation must still refuse until
+  // the dirty files are in the target commit.
+  const dirtyRepo = createTempRepo();
+  const dirtyDataDir = tempDir('cretli-dirty-worktree-proof-data-');
+  const dirtyBase = tempDir('cretli-dirty-worktree-proof-base-');
+  try {
+    const dirtyTodo = addTodo(dirtyDataDir, dirtyRepo.dir, { title: 'dirty worktree proof', status: 'doing' }).item;
+    const registryOptions = { dataDir: dirtyDataDir };
+    const created = ensureWorktree({
+      todoId: dirtyTodo.id,
+      workspaceFolder: dirtyRepo.dir,
+      mode: 'worktree',
+      config: worktreeConfig(dirtyBase),
+      registryOptions,
+    });
+    updateWorktreeState({ todoId: dirtyTodo.id, registryOptions, executionState: 'active' });
+    const wt = created.record.worktreePath;
+    fs.writeFileSync(path.join(wt, 'README.md'), 'changed by the task\n');
+    fs.mkdirSync(path.join(wt, 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(wt, 'lib', 'added.js'), 'export const added = 1;\n');
+    const confirmInput = {
+      workspaceFolder: dirtyRepo.dir,
+      dataDir: dirtyDataDir,
+      todoId: dirtyTodo.id,
+      expectedUpdatedAt: dirtyTodo.updatedAt,
+      proof: { simple: true },
+    };
+    const refused = await confirmWorkspaceTodoIntegration(confirmInput);
+    assert.equal(refused.ok, false);
+    assert.equal(refused.reason, 'worktree_changes_not_integrated');
+    assert.match(refused.detail, /lib\/added\.js/);
+    assert.equal(refused.item, undefined);
+
+    // Once the same content lands on the branch (smart merge), the worktree may
+    // stay dirty and the confirmation succeeds.
+    fs.writeFileSync(path.join(dirtyRepo.dir, 'README.md'), 'changed by the task\n');
+    fs.mkdirSync(path.join(dirtyRepo.dir, 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(dirtyRepo.dir, 'lib', 'added.js'), 'export const added = 1;\n');
+    git(dirtyRepo.dir, 'add', '-A');
+    git(dirtyRepo.dir, 'commit', '-q', '-m', 'integrate task');
+    const accepted = await confirmWorkspaceTodoIntegration(confirmInput);
+    assert.equal(accepted.ok, true, accepted.reason);
+  } finally {
+    fs.rmSync(dirtyDataDir, { recursive: true, force: true });
+    fs.rmSync(dirtyBase, { recursive: true, force: true });
+    fs.rmSync(dirtyRepo.dir, { recursive: true, force: true });
+  }
+
+  // Newer commits on other lines of a task file must not look like missing work.
+  const lines = (changed = {}) => `${Array.from({ length: 20 }, (_, i) => changed[i] ?? `line ${i}`).join('\n')}\nza\u017c\u00f3\u0142\u0107\n`;
+  const movedRepo = createTempRepo({ file: 'shared.txt', content: lines() });
+  const movedBase = tempDir('cretli-moved-worktree-proof-base-');
+  const movedData = tempDir('cretli-moved-worktree-proof-data-');
+  try {
+    const created = ensureWorktree({
+      todoId: 'moved-todo', workspaceFolder: movedRepo.dir, mode: 'worktree',
+      config: worktreeConfig(movedBase), registryOptions: { dataDir: movedData },
+    });
+    const wt = created.record.worktreePath;
+    const task = { 2: 'task change' };
+    fs.writeFileSync(path.join(wt, 'shared.txt'), lines(task));
+    const pending = () => findUnintegratedWorktreeChanges({
+      workspaceFolder: movedRepo.dir, worktreeFolder: wt, targetCommit: git(movedRepo.dir, 'rev-parse', 'HEAD'),
+    }).paths;
+    commitFile(movedRepo.dir, 'shared.txt', lines({ 15: 'newer change' }));
+    assert.deepEqual(pending(), ['shared.txt'], 'a newer commit without the task change');
+    commitFile(movedRepo.dir, 'shared.txt', lines({ ...task, 15: 'newer change' }));
+    assert.deepEqual(pending(), [], 'the task change plus a newer change elsewhere');
+    fs.writeFileSync(path.join(wt, 'shared.txt'), lines(task).replace(/\n/g, '\r\n'));
+    assert.deepEqual(pending(), [], 'CRLF working file');
+    fs.writeFileSync(path.join(wt, 'shared.txt'), lines(task));
+    commitFile(movedRepo.dir, 'shared.txt', lines({ 2: 'rewritten later', 15: 'newer change' }));
+    assert.deepEqual(pending(), ['shared.txt'], 'a conflicting rewrite stays pending');
+  } finally {
+    for (const dir of [movedData, movedBase, movedRepo.dir]) fs.rmSync(dir, { recursive: true, force: true });
   }
 
   const linked = path.join(os.tmpdir(), `cretli-proof-worktree-${process.pid}`);

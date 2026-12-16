@@ -9,14 +9,15 @@ let data, pending, busy = false, message = '';
 function paint() {
   document.querySelectorAll('.autostart-settings-root').forEach((root) => {
     if (!(root instanceof HTMLElement)) return;
+    const statusTone = !data ? 'muted' : (data.managedExternally ? data.externalEnabled === true : data.installed) ? 'success' : 'warn';
     render(html`
-    <div class="cr-card">
-      <div class="autostart-settings-heading">
+    <div class="cr-card cr-settings-card">
+      <div class="cr-card-head autostart-settings-heading">
         <h3 class="cr-section-title">${t('settings.autostartTitle')}</h3>
         <cr-bar-button ?disabled=${busy} @click=${refreshAutostartSettings}>${t('settings.autostartRefresh')}</cr-bar-button>
       </div>
       ${data ? html`
-        <p class="autostart-settings-status">${t(data.managedExternally
+        <p class="cr-status-bar autostart-settings-status" data-status-tone=${statusTone}>${t(data.managedExternally
           ? data.externalEnabled === true ? 'settings.autostartSystemEnabled' : data.externalEnabled === false ? 'settings.autostartSystemDisabled' : 'settings.autostartSystemUnknown'
           : data.supported ? data.installed ? 'settings.autostartInstalled' : 'settings.autostartMissing' : 'settings.autostartUnsupported')}</p>
         ${data.managedExternally ? html`<p class="cr-hint">${t('settings.autostartSystemHint')}</p>` : nothing}

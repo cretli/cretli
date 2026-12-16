@@ -1,5 +1,5 @@
 /**
- * Settings → Account: check GitHub and apply the same update as Termux.
+ * Settings → Data & maintenance → Cretli updates: check GitHub and apply the same update as Termux.
  */
 
 import * as api from '../../core/api/index.js';

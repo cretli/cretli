@@ -423,6 +423,8 @@ export function ensureBatchSelectionUi(toolbar) {
   syncBatchSelectTrigger();
 }
 
+const TODO_SEARCH_DEBOUNCE_MS = 150;
+
 /**
  * Search button next to the filter trigger; the input row opens below the toolbar.
  *
@@ -459,14 +461,28 @@ export function ensureTodoSearchUi(toolbar, anchor) {
   useFilters.setAttribute('aria-label', t('todo.searchUseFilters'));
   useFilters.textContent = t('todo.searchUseFilters');
   wrap.append(field, useFilters);
-  const apply = () => {
-    S.todoSearchQuery = String(input.value || '');
-    clear.hidden = !S.todoSearchQuery;
-    button.classList.toggle('todo-search-btn--active', !!S.todoSearchQuery.trim());
+  let typingTimer = 0;
+  const filterList = () => {
+    clearTimeout(typingTimer);
+    typingTimer = 0;
     if (S.latestItems.length || S.listEl?.querySelector('.todo-empty')) renderList({ items: S.latestItems });
     scheduleTodoViewMemoryCapture();
   };
-  input.addEventListener('input', apply);
+  const readQuery = () => {
+    S.todoSearchQuery = String(input.value || '');
+    clear.hidden = !S.todoSearchQuery;
+    button.classList.toggle('todo-search-btn--active', !!S.todoSearchQuery.trim());
+  };
+  const apply = () => {
+    readQuery();
+    filterList();
+  };
+  // Typing repaints the list once the keys pause; clear and close apply at once.
+  input.addEventListener('input', () => {
+    readQuery();
+    clearTimeout(typingTimer);
+    typingTimer = window.setTimeout(filterList, TODO_SEARCH_DEBOUNCE_MS);
+  });
   clear.addEventListener('click', () => {
     input.value = '';
     apply();

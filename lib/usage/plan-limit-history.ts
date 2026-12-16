@@ -1,3 +1,4 @@
+import { filterPlanRowsForProfiles, planProfileFields } from './plan-profile-scope.js';
 /**
  * Append-only history of every accepted plan rate-limit reading, for every
  * harness, in ONE shared JSONL store. This is distinct from the lockout
@@ -74,6 +75,7 @@ function buildHistoryRow(input: Record<string, any> = {}) {
   if (!status && !rateLimitType && utilization === undefined && !resetsAt) return null;
   const observedAt = normalizeTimestamp(input.observedAt) || new Date().toISOString();
   return {
+    ...planProfileFields(input),
     harness,
     ...(rateLimitType ? { rateLimitType } : {}),
     ...(status ? { status } : {}),
@@ -81,7 +83,7 @@ function buildHistoryRow(input: Record<string, any> = {}) {
     ...(resetsAt ? { resetsAt } : {}),
     observedAt,
     ...(model ? { model } : {}),
-    // Provenance only: coarse auth mode (never a credential/account id) and
+    // Provenance includes the frozen identity and coarse auth mode, plus
     // the producer of the reading.
     ...(authMode ? { authMode } : {}),
     ...(source ? { source } : {}),
@@ -202,8 +204,8 @@ function normalizeHistoryBound(value, end) {
  * @param {{ harness?: string, from?: string, to?: string, limit?: number, dataDir?: string }} [query]
  * @returns {Record<string, any>[]}
  */
-export function readHarnessPlanLimitHistory(query: Partial<{ harness?: string, from?: string, to?: string, limit?: number, dataDir?: string }> = {}) {
-  const rows = readHistoryRows(resolvePlanLimitHistoryFile(query.dataDir));
+export function readHarnessPlanLimitHistory(query: Partial<{ harness?: string, from?: string, to?: string, limit?: number, dataDir?: string, profiles?: Record<string, any> }> = {}) {
+  const rows = filterPlanRowsForProfiles(readHistoryRows(resolvePlanLimitHistoryFile(query.dataDir)), query.profiles);
   const harness = String(query.harness || '').trim().toLowerCase();
   const from = normalizeHistoryBound(query.from, false);
   const to = normalizeHistoryBound(query.to, true);

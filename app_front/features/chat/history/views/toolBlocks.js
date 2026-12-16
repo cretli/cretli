@@ -1,3 +1,4 @@
+import { ensureChatWidget } from '../../widgets/ensureChatWidget.js';
 import { presentSdkActivityTrayStatus, shouldKeepSdkActivityTrayStatus } from '../../../../../lib/sdk/sdk-run-outcome.ts';
 import { canonicalizeSdkToolStatus, isOpenSdkToolStatus, resolveAbandonedToolStatus, setRunningSdkToolCallCount, shouldAcceptSdkToolStatus, updateRunningSdkToolState } from '../../../../../lib/sdk/sdk-thinking-state.ts';
 import { extractTodoSummaryFromToolEvent } from '../../../../../lib/sdk/sdk-todo-summary.ts';
@@ -13,7 +14,8 @@ import { resolveViewOrderKey } from '../../chatHistoryViewOrder.js';
 import { TIMEOUT_PROGRESS_SERIES_CLASS } from '../../timeoutProgressSeries.js';
 import { pathsFromToolArgs } from '../services/sdkEventNormalize.js';
 import { appendInlineImageThumbs, collectToolImageRefs, isImageOnlyToolOutput } from '../services/inlineImages.js';
-import '../../widgets/cr-chat-widget.js';
+import { getShellCommandLabel, getToolSearchTileLabel, readShellCommand, SHELL_TOOL_NAMES, shortMcpToolName } from '../services/toolTileLabel.js';
+import { rememberMcpAppCall } from '../../widgets/sandbox/index.js';
 
 /**
  * Tool blocks, activity trays and compact tool tiles.
@@ -55,6 +57,13 @@ export function installToolBlocks(rv) {
    * @returns {string}
    */
   function getToolIconClass(name) {
+    const short = shortMcpToolName(name);
+    // MCP tools: match keywords on the bare tool name only, so the server prefix
+    // cannot shadow them, and fall back to the plug icon.
+    if (short !== String(name || '').trim()) {
+      const icon = getToolIconClass(short);
+      return icon === 'mdi-wrench-outline' ? 'mdi-power-plug-outline' : icon;
+    }
     const normalized = String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
     if (/read|file|glob|list/.test(normalized)) return 'mdi-file-eye-outline';
     if (/search|grep|find/.test(normalized)) return 'mdi-magnify';
@@ -67,47 +76,6 @@ export function installToolBlocks(rv) {
     return 'mdi-wrench-outline';
   }
 
-  const SHELL_TOOL_NAMES = new Set(['bash', 'shell', 'sh', 'run_terminal_cmd']);
-  const SHELL_SUBCOMMAND_PROGRAMS = new Set(['git', 'npm', 'pnpm', 'yarn', 'docker', 'gh']);
-  const SHELL_LABEL_MAX_CHARS = 16;
-
-  /**
-   * Reads the raw command string from shell tool arguments.
-   * @param {unknown} args
-   * @returns {string}
-   */
-  function readShellCommand(args) {
-    if (!args || typeof args !== 'object') return '';
-    const value = args.command ?? args.cmd;
-    return typeof value === 'string' ? value.trim() : '';
-  }
-
-  /**
-   * Short chip label for a shell call: program (plus subcommand for git/npm/...)
-   * and "+N" when the command is a `&&` / `;` / `|` chain.
-   * @param {string} name
-   * @param {unknown} args
-   * @returns {string}
-   */
-  function getShellCommandLabel(name, args) {
-    if (!SHELL_TOOL_NAMES.has(String(name || '').toLowerCase())) return '';
-    const command = readShellCommand(args);
-    if (!command) return '';
-    const segments = command.split(/&&|\|\||;|\|/).map((part) => part.trim()).filter(Boolean);
-    const words = (segments[0] || command).split(/\s+/);
-    while (words.length > 1 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0])) words.shift();
-    if (words[0] === 'cd' && segments.length > 1) {
-      return getShellCommandLabel(name, { command: command.slice(command.indexOf(segments[1])) });
-    }
-    const program = (words[0] || '').split('/').pop() || '';
-    if (!program) return '';
-    let label = program;
-    const sub = words[1] || '';
-    if (SHELL_SUBCOMMAND_PROGRAMS.has(program) && sub && !sub.startsWith('-')) label += ` ${sub}`;
-    if (segments.length > 1) label += ` +${segments.length - 1}`;
-    return label.length > SHELL_LABEL_MAX_CHARS ? `${label.slice(0, SHELL_LABEL_MAX_CHARS - 1)}…` : label;
-  }
-
   /**
    * @param {string} name
    * @param {string[]} paths
@@ -115,15 +83,15 @@ export function installToolBlocks(rv) {
    * @returns {string}
    */
   function getToolTileLabel(name, paths, args) {
-    const searchQuery = parseToolSearchQuery(readToolSearchQuery(args));
-    if (searchQuery) return searchQuery;
+    const searchLabel = getToolSearchTileLabel(readToolSearchQuery(args));
+    if (searchLabel) return searchLabel;
     const shellLabel = getShellCommandLabel(name, args);
     if (shellLabel) return shellLabel;
     const firstPath = Array.isArray(paths) ? String(paths[0] || '') : '';
     if (!firstPath) {
       if (String(name || '').toLowerCase() === 'usage') return t('sdkView.activityUsage');
       if (String(name || '').toLowerCase() === 'subagent') return t('sdkBlock.toolSubagent');
-      return name || 'tool';
+      return shortMcpToolName(name) || 'tool';
     }
     const normalized = firstPath.replace(/\\/g, '/').replace(/\/$/, '');
     return normalized.split('/').pop() || name || 'tool';
@@ -209,13 +177,31 @@ export function installToolBlocks(rv) {
       body.appendChild(resultDetails);
     }
     appendInlineImageThumbs(body, imageRefs, { large: true });
+    appendMcpAppView(body, ev, rv.chat?.id);
     return body;
+  }
+
+  /**
+   * MCP Apps View of a tool call (`tool_call.ui`, docs/mcp-apps.md): the widget instance is
+   * rendered by the sandbox host, which reads the call's input and result from this event.
+   */
+  function appendMcpAppView(body, ev, chatId) {
+    const ui = ev?.ui && typeof ev.ui === 'object' ? ev.ui : null;
+    const widgetId = typeof ui?.widgetId === 'string' ? ui.widgetId : '';
+    if (!widgetId || !/^[A-Za-z0-9-]{1,128}$/.test(widgetId)) return;
+    rememberMcpAppCall(widgetId, { ui, toolName: typeof ev.name === 'string' ? ev.name : '', toolInput: ev.args, toolResult: ev.result });
+    const host = document.createElement('cr-chat-widget');
+    ensureChatWidget(host);
+    host.setAttribute('data-widget-id', widgetId);
+    host.setAttribute('data-chat-id', String(chatId || ''));
+    body.appendChild(host);
   }
 
   function appendChatWidgetMarkers(body, text, chatId) {
     const widgetIds = [...String(text || '').matchAll(/^cretli-widget\s+id=([A-Za-z0-9-]{1,128})\s*$/gim)].map((match) => match[1]);
     for (const id of widgetIds) {
       const host = document.createElement('cr-chat-widget');
+      ensureChatWidget(host);
       host.setAttribute('data-widget-id', id);
       host.setAttribute('data-chat-id', String(chatId || ''));
       body.appendChild(host);

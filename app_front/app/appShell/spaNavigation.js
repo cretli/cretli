@@ -118,17 +118,21 @@ function panelQueryWithoutForeignResources(route, panel) {
  * Merge a navigation intent onto the current (or implicit) route.
  *
  * @param {import('../../../lib/spa-routes.js').SpaRouteState | null} current
- * @param {object} intent
+ * @param {Record<string, any>} intent
  * @returns {import('../../../lib/spa-routes.js').SpaRouteState}
  */
 export function mergeRouteIntent(current, intent = {}) {
   const source = intent && typeof intent === 'object' ? intent : {};
   const base = current || parseSpaRoute({ pathname: '/', search: '' });
-  const panel = trimmed(source.panel) || base?.panel || 'chat';
+  const rawPanel = trimmed(source.panel) || base?.panel || 'chat';
+  const panelAlias = remapLegacySpaPanel(rawPanel);
+  const panel = panelAlias?.panel || rawPanel;
   const settingsTab = source.settingsTab !== undefined
     ? remapSettingsTab(trimmed(source.settingsTab))
-    : (panel === 'settings' ? base?.settingsTab || '' : '');
-  const subview = source.subview !== undefined ? trimmed(source.subview) : (base?.subview || '');
+    : (panelAlias?.settingsTab || (panel === 'settings' ? base?.settingsTab || '' : ''));
+  const subview = source.subview !== undefined
+    ? trimmed(source.subview)
+    : (panelAlias?.subview || (panel === 'git' && rawPanel === base?.panel ? base?.subview || '' : ''));
   const context = {
     workspaceKey: source.context?.workspaceKey !== undefined
       ? trimmed(source.context.workspaceKey)
@@ -140,6 +144,13 @@ export function mergeRouteIntent(current, intent = {}) {
   let query = panelQueryWithoutForeignResources(base, panel);
   if (source.query && typeof source.query === 'object') {
     query = { ...query, ...source.query };
+  }
+  // "Show the chat panel" without naming a chat keeps whatever is selected. The URL
+  // does not follow chat selection, so carrying its old `chat` over would make route
+  // restore switch back and undo a selection made just before navigating. A subagent
+  // view keeps its parent id: the pair is only meaningful together.
+  if (panel === 'chat' && trimmed(source.panel) && !source.query?.chat && !source.resource?.id && !query.subagent) {
+    delete query.chat;
   }
   if (source.resource?.id && source.resource?.type) {
     const type = trimmed(source.resource.type);
@@ -206,6 +217,7 @@ export function resolveHistoryWrite(input) {
  *   whenScopedAccessAllowed?: () => Promise<object | null>,
  *   registerPopstate?: (handler: () => void) => void,
  *   persistRoute?: (route: object) => void,
+ *   confirmLeave?: (route: object, current?: object | null) => true | Promise<boolean>,
  *   restoreViewMemory?: (route: object, token: number) => void | Promise<void>,
  *   now?: () => number,
  * }} deps
@@ -255,12 +267,17 @@ export function createSpaNavigation(deps = {}) {
     ? deps.restoreViewMemory
     : null;
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
+  // Synchronous `true` keeps navigation synchronous; a promise means a prompt is open.
+  const confirmLeave = typeof deps.confirmLeave === 'function' ? deps.confirmLeave : () => true;
+  /** Route on screen, so a refused back/forward can put its address back. */
+  let appliedRoute = null;
 
   let generation = 0;
   // Last applyRoute that may rewrite the address. A rewrite from an older
   // navigation must not replace a newer URL or cancel that newer paint.
   let canonicalOwnerGeneration = 0;
   let popstateBound = false;
+  let popstatePrompt = false;
   let activeEntryId = createHistoryEntryId();
   let bootFinished = false;
   /** @type {object | null} */
@@ -318,6 +335,7 @@ export function createSpaNavigation(deps = {}) {
     if (token !== generation) return;
     showPanel(panel, modeConfig);
     if (token !== generation) return;
+    appliedRoute = route;
     if (panel === 'settings') {
       if (route.settingsTab) applySettingsTab(route.settingsTab);
       syncSettingsNavigationView(route.settingsTab);
@@ -337,6 +355,9 @@ export function createSpaNavigation(deps = {}) {
    * @param {{ history?: 'push'|'replace'|'none', explicit?: boolean }} [options]
    */
   async function navigate(intent, options = {}) {
+    const here = readRouteFromLocation(readLocation());
+    const decision = confirmLeave(mergeRouteIntent(here, intent), appliedRoute || here);
+    if (decision !== true && !(await decision)) return;
     if (!bootFinished && options.explicit !== false) pendingBootIntent = intent;
     const token = ++generation;
     const loc = readLocation();
@@ -361,6 +382,23 @@ export function createSpaNavigation(deps = {}) {
     const loc = readLocation();
     const route = readRouteFromLocation(loc);
     if (!route) return;
+    if (options.popstate) {
+      // One question at a time: later history steps are settled by the answer.
+      if (popstatePrompt) return;
+      const decision = confirmLeave(route, appliedRoute);
+      if (decision !== true) {
+        popstatePrompt = true;
+        const accepted = await decision;
+        popstatePrompt = false;
+        if (!accepted) {
+          if (appliedRoute) commitHistory(appliedRoute.canonical, 'push', appliedRoute, generation);
+          return;
+        }
+        // The address may have moved while the dialog was open: show what it says now.
+        await applyFromLocation({ history: 'none' });
+        return;
+      }
+    }
     const token = ++generation;
     const history = options.history || (options.popstate ? 'none' : 'replace');
     if (history !== 'none' && route.canonical !== currentCanonical()) {
@@ -415,6 +453,8 @@ export function createSpaNavigation(deps = {}) {
     // Keep the current generation. Bumping it here made applyRoute treat the
     // rewrite as a newer navigation and skip showPanel, so Settings back and
     // the cog toggle updated the URL and left the old panel on screen.
+    // A folder switch rewrites the address in place; "stay" must return there.
+    if (appliedRoute && appliedRoute.panel === merged.panel) appliedRoute = merged;
     commitHistory(canonicalPath, 'replace', merged, generation);
   }
 

@@ -15,6 +15,7 @@ import {
   resolveTodoWidgetFlow,
   TODO_WIDGET_PRIMARY_TABLE,
   todoWidgetStartSnapshot,
+  needsUnapprovedStartConfirm,
 } from '../app_front/features/chat/widgets/todo/todoWidgetModel.js';
 import { renderTodoCard, renderTodoTree } from '../app_front/features/chat/widgets/todo/todoWidgetView.js';
 import { approveAndRunTodo, approveTodoPlan, recordTodoWidgetAction, todoWidgetActionKey } from '../app_front/features/chat/widgets/todo/todoWidgetActions.js';
@@ -35,6 +36,27 @@ import { pl } from '../app_front/i18n/pl.js';
  * @param {any} value
  * @returns {string}
  */
+/**
+ * Click handlers of every template whose static markup binds data-action to `action`.
+ * @param {any} value
+ * @param {string} action
+ * @returns {Function[]}
+ */
+function collectClickHandlers(value, action) {
+  if (Array.isArray(value)) return value.flatMap((item) => collectClickHandlers(item, action));
+  if (!value || typeof value !== 'object' || !Array.isArray(value.strings)) return [];
+  /** @type {Function[]} */
+  const found = [];
+  const actionAt = value.strings.findIndex((/** @type {string} */ part) => /data-action=$/.test(part));
+  if (actionAt >= 0 && value.values[actionAt] === action) {
+    value.strings.forEach((/** @type {string} */ part, /** @type {number} */ i) => {
+      if (/@click=$/.test(part) && typeof value.values[i] === 'function') found.push(value.values[i]);
+    });
+  }
+  for (const bound of value.values) found.push(...collectClickHandlers(bound, action));
+  return found;
+}
+
 function flatten(value) {
   if (value == null || typeof value === 'symbol' || typeof value === 'function' || typeof value === 'boolean') return '';
   if (Array.isArray(value)) return value.map(flatten).join('');
@@ -147,6 +169,35 @@ describe('primary action table', () => {
   });
 });
 
+describe('explicit plan review', () => {
+  for (const track of ['quick', 'standard', 'sensitive']) {
+    it(`${track}: exposes review beside approval across workspace boundaries`, () => {
+      const { rows } = scenario(track, 'draft');
+      const card = buildTodoWidgetCard(rows, ROOT, {
+        workspaceName: 'Other project', workspaceFolder: '/projects/other',
+        workspaceFile: '/projects/other.code-workspace', crossWorkspace: true,
+      });
+      assert.ok(card.found);
+      if (!card.found) return;
+      const flow = resolveTodoWidgetFlow(card, { activeWorkspaceFolder: '/projects/current' });
+      assert.ok([flow.primary, ...flow.secondary].includes('reviewPlan'));
+      assert.ok(!flow.menu.includes('reviewPlan'), 'review stays visible outside More');
+      assert.ok(!flow.menu.includes('startHere'), 'execution in this chat stays scoped');
+      const markup = flatten(renderTodoCard(card, { activeWorkspaceFolder: '/projects/current' }));
+      assert.ok(markup.indexOf('data-action="reviewPlan"') < markup.indexOf('data-more-menu'));
+    });
+  }
+
+  it('does not offer another review while one is pending, or for closed work', () => {
+    for (const state of ['reviewPending', 'allDone']) {
+      const card = buildTodoWidgetCard(scenario('standard', state).rows, ROOT);
+      if (!card.found) throw new Error('card');
+      const flow = resolveTodoWidgetFlow(card);
+      assert.ok(![flow.primary, ...flow.secondary, ...flow.menu].includes('reviewPlan'));
+    }
+  });
+});
+
 describe('stage bar', () => {
   it('shows plan review only on the sensitive track and execution as x/y', () => {
     const stagesOf = (/** @type {string} */ track, /** @type {string} */ state) => {
@@ -169,6 +220,46 @@ describe('stage bar', () => {
   });
 });
 
+describe('stage bar for work started without a plan', () => {
+  it('marks plan and approval as skipped, not done, and keeps them done once approved', () => {
+    const rows = [{ id: ROOT, title: 'started', status: 'doing', track: 'standard', updatedAt: REV }];
+    const card = buildTodoWidgetCard(rows, ROOT);
+    if (!card.found) throw new Error('card');
+    const status = (/** @type {string} */ id) => resolveTodoWidgetFlow(card).stages.find((stage) => stage.id === id)?.status;
+    assert.equal(status('plan'), 'skipped');
+    assert.equal(status('approval'), 'skipped');
+    const markup = flatten(renderTodoCard(card));
+    assert.match(markup, /data-stage-status="skipped"/);
+    assert.match(markup, /data-gates-skipped/);
+    assert.ok(markup.includes(en.chatWidgets.todo.trackGatesSkipped));
+    const sensitive = buildTodoWidgetCard([{ ...rows[0], track: 'sensitive' }], ROOT);
+    if (!sensitive.found) throw new Error('card');
+    assert.equal(resolveTodoWidgetFlow(sensitive).stages.find((stage) => stage.id === 'planReview')?.status, 'skipped');
+    const { rows: approvedRows } = scenario('standard', 'running');
+    const approved = buildTodoWidgetCard(approvedRows, ROOT);
+    if (!approved.found) throw new Error('card');
+    const stages = resolveTodoWidgetFlow(approved).stages;
+    assert.equal(stages.find((stage) => stage.id === 'plan')?.status, 'done');
+    assert.equal(stages.find((stage) => stage.id === 'approval')?.status, 'done');
+  });
+});
+
+describe('start without an approved plan', () => {
+  it('asks only for run/startHere on an approve track whose plan is not approved and not yet started', () => {
+    const card = (/** @type {Record<string, any>} */ extra) => {
+      const built = buildTodoWidgetCard([{ id: ROOT, title: 'x', status: 'ready', track: 'standard', updatedAt: REV, ...extra }], ROOT);
+      if (!built.found) throw new Error('card');
+      return built;
+    };
+    assert.equal(needsUnapprovedStartConfirm(card({}), 'startHere'), true);
+    assert.equal(needsUnapprovedStartConfirm(card({ plan: { markdown: '# Plan' } }), 'run'), true);
+    assert.equal(needsUnapprovedStartConfirm(card({}), 'buildPlan'), false);
+    assert.equal(needsUnapprovedStartConfirm(card({ plan: { markdown: '# Plan', approvedAt: REV } }), 'run'), false);
+    assert.equal(needsUnapprovedStartConfirm(card({ status: 'doing' }), 'startHere'), false);
+    assert.equal(needsUnapprovedStartConfirm(card({ planning: 'none' }), 'startHere'), false);
+  });
+});
+
 describe('track switch', () => {
   const rows = [
     { id: ROOT, title: 'root', status: 'idea', track: 'standard', updatedAt: REV },
@@ -183,6 +274,9 @@ describe('track switch', () => {
     assert.deepEqual(resolveTodoTrackSwitch(card), {
       value: 'standard',
       options: [
+        { id: 'list', disabled: false, reason: '' },
+        { id: 'list_review', disabled: false, reason: '' },
+        { id: 'plan_only', disabled: false, reason: '' },
         { id: 'quick', disabled: false, reason: '' },
         { id: 'standard', disabled: false, reason: '' },
         { id: 'sensitive', disabled: false, reason: '' },
@@ -201,7 +295,10 @@ describe('track switch', () => {
     const model = resolveTodoTrackSwitch(own);
     assert.equal(model?.value, 'sensitive');
     assert.deepEqual(model?.options.map((option) => [option.id, option.disabled, option.reason]), [
-      ['quick', true, 'parent'],
+      ['list', true, 'parent'],
+      ['list_review', true, 'parent'],
+      ['plan_only', true, 'parent'],
+      ['quick', false, ''],
       ['standard', false, ''],
       ['sensitive', false, ''],
     ]);
@@ -218,7 +315,7 @@ describe('track switch', () => {
 });
 
 describe('round cap', () => {
-  it('offers one more round and approve anyway only with a round-cap stop', () => {
+  it('offers one more round only with a round-cap stop; approve anyway also after a failed review', () => {
     for (const stopReason of ['rounds_exhausted_soft', 'same_findings']) {
       const { rows } = scenario('sensitive', 'reviewFailedRoundCap');
       const card = buildTodoWidgetCard(rows, ROOT);
@@ -236,14 +333,17 @@ describe('round cap', () => {
     for (const workflow of [null, { roundCap: false, stopReason: '' }]) {
       const flow = resolveTodoWidgetFlow(card, { workflow });
       assert.equal(flow.primary, 'reviewPlan');
+      // A failed review can be overruled next to "review again", but no extra round is offered.
+      assert.deepEqual(flow.secondary, ['approveAnyway']);
       const all = [flow.primary, ...flow.secondary, ...flow.menu];
-      assert.ok(!all.includes('moreRound') && !all.includes('approveAnyway'));
+      assert.ok(!all.includes('moreRound'));
+      assert.ok(!flow.menu.includes('approve'));
     }
   });
 });
 
 describe('start lock', () => {
-  const START = ['buildPlan', 'reviewPlan', 'moreRound', 'run', 'startHere', 'approveAndRun'];
+  const START = ['buildPlan', 'buildPlanHere', 'reviewPlan', 'moreRound', 'run', 'startHere', 'approveAndRun'];
   const CHAT = 'dddddddd-1111-4000-8000-000000000004';
 
   it('a started plan review cannot be started again while the todo is where it was', () => {
@@ -324,8 +424,22 @@ describe('approve and run', () => {
     assert.deepEqual(resolveApproveAndRunRequest(card, { loading: true, listUpdatedAt: REV }), { allowed: false, reason: 'loading' });
     assert.deepEqual(resolveApproveAndRunRequest(card, { ...openPlan, listUpdatedAt: '2026-11-01T00:00:00.000Z' }), { allowed: false, reason: 'changed' });
     assert.deepEqual(resolveApproveAndRunRequest(card, openPlan), { allowed: true, expectedUpdatedAt: REV });
-    assert.match(flatten(renderTodoCard(card)), /data-action="approveAndRun" \?data-primary="true" variant="primary" \?disabled="true"/);
-    assert.match(flatten(renderTodoCard(card, { planById: { [ROOT]: openPlan } })), /data-action="approveAndRun" \?data-primary="true" variant="primary" \?disabled="false"/);
+    const closed = flatten(renderTodoCard(card));
+    assert.match(closed, /data-action="approveAndRun" \?data-primary="true" variant="primary" \?disabled="false"/);
+    assert.match(closed, /data-approve-hint/);
+    const open = flatten(renderTodoCard(card, { planById: { [ROOT]: openPlan } }));
+    assert.match(open, /data-action="approveAndRun" \?data-primary="true" variant="primary" \?disabled="false"/);
+    assert.doesNotMatch(open, /data-approve-hint/);
+  });
+
+  it('with the plan closed, a click opens the plan instead of approving', () => {
+    /** @type {string[]} */
+    const calls = [];
+    const result = renderTodoCard(card, { onAction: (/** @type {string} */ action) => calls.push(action) });
+    const clicks = collectClickHandlers(result, 'approveAndRun');
+    assert.ok(clicks.length > 0);
+    clicks[0]();
+    assert.deepEqual(calls, ['plan']);
   });
 
   it('a stale plan text or a refused CAS starts nothing; success starts the orchestrator once', async () => {
@@ -499,7 +613,7 @@ describe('cr-todo-widget track change', () => {
       let payload = { ok: true };
       if (String(url).startsWith('/api/chat-widgets/todo-resolve')) payload = { ok: true, entries: [{ state: 'found', ref: ROOT, id: ROOT, items: [row] }] };
       else if (method === 'GET' && String(url).startsWith(`/api/todos/${ROOT}`)) payload = { ok: true, item: row };
-      else if (method === 'PATCH') payload = { ok: true, item: { ...row, track: body.track, updatedAt: '2026-12-02T00:00:00.000Z' } };
+      else if (method === 'PATCH') payload = { ok: true, item: { ...row, ...(body.preset ? { track: body.preset } : {}), updatedAt: '2026-12-02T00:00:00.000Z' } };
       else if (String(url).includes('/workflow-state')) payload = { ok: true, workflow: null };
       return new Response(JSON.stringify(payload), { status: 200, headers: { 'content-type': 'application/json' } });
     });
@@ -518,7 +632,7 @@ describe('cr-todo-widget track change', () => {
       const patch = requests.find((request) => request.method === 'PATCH');
       assert.ok(patch, 'a PATCH was sent');
       assert.match(patch.url, new RegExp(`^/api/todos/${ROOT}\\?`));
-      assert.equal(patch.body.track, 'quick');
+      assert.equal(patch.body.preset, 'quick');
       assert.equal(patch.body.expectedUpdatedAt, REV);
       assert.deepEqual(primaries(flatten(el.render())), ['approveAndRun'], 'the primary action follows the new track');
       assert.deepEqual(el._feedbackById[ROOT], { kind: 'track', track: 'quick' });
@@ -608,5 +722,26 @@ describe('todo scope request and expired approval', () => {
       globalThis.window = priorWindow;
       globalThis.fetch = priorFetch;
     }
+  });
+});
+
+describe('todo widget integration step', () => {
+  const secondaryOf = (/** @type {Record<string, any>} */ row) => {
+    const card = buildTodoWidgetCard([{ id: 'todo-integration-1', title: 'T', status: 'done', ...row }], 'todo-integration-1');
+    return card.found ? resolveTodoWidgetFlow(card).secondary : [];
+  };
+  const unconfirmed = { state: 'unconfirmed' };
+
+  it('offers smart merge for a finished todo with a live worktree', () => {
+    const worktree = { live: true, ownerTodoId: 'todo-integration-1', integrationState: '' };
+    assert.deepEqual(secondaryOf({ worktree, integrationSummary: unconfirmed }), ['smartMerge']);
+    assert.deepEqual(secondaryOf({ worktree, integration: { state: 'ready', reason: 'smart_merge_running' } }), []);
+  });
+
+  it('offers result verification without a worktree, and nothing once integrated', () => {
+    assert.deepEqual(secondaryOf({ integrationSummary: unconfirmed }), ['verifyIntegration']);
+    assert.deepEqual(secondaryOf({ integrationSummary: { state: 'integrated' } }), []);
+    assert.deepEqual(secondaryOf({ integrationSummary: { state: 'unconfirmed', detail: 'no_code_changes' } }), []);
+    assert.deepEqual(secondaryOf({}), [], 'a resolver row without the detail read offers nothing');
   });
 });

@@ -31,9 +31,8 @@ for (const width of [1440, 375]) {
     try {
       await ensureAuthenticatedPage(page);
       const scope = await ensureScopedRouteContext(page.request);
-      await page.goto(buildScopedPanelPath(scope.workspaceKey, scope.folderKey, 'chat'));
       const configRequest = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/docs/config');
-      await page.locator('.tab[data-panel="docs"]').click();
+      await page.goto(buildScopedPanelPath(scope.workspaceKey, scope.folderKey, 'docs'));
       const initial = await configRequest;
       configUrl = initial.url();
       const initialConfig = await initial.json();
@@ -297,7 +296,9 @@ test('Docs links from Todo and Initiative views and @doc composer pointer', asyn
     await todoDocs.locator('[data-doc-open]').click();
     await expect(page).toHaveURL(/\/docs\?/);
     await expect(page.locator('cr-docs-panel .docs-note h2')).toHaveText('Linked design');
-    await page.locator('.tab[data-panel="plans"]').click();
+    await ensureSidebarOpen(page);
+    await page.locator('#sidebar-content-modes button[data-sidebar-content="todo"]').click();
+    await page.locator('#todo-subview-switch button[data-todo-subview="plans"]').click();
     const initiatives = page.locator('cr-initiatives-panel');
     await initiatives.locator(`[data-open="${initiativeId}"]`).click();
     const initiativeDocs = initiatives.locator('cr-doc-links');
@@ -348,9 +349,8 @@ test('Docs proposals: MCP creates, human approves or rejects in the panel', asyn
     const setup = await page.request.patch('/api/settings', { headers: await cretliCsrfHeaders(page.request), data: { firstRunSetupDismissed: true } });
     expect(setup.ok()).toBeTruthy();
     const scope = await ensureScopedRouteContext(page.request);
-    await page.goto(buildScopedPanelPath(scope.workspaceKey, scope.folderKey, 'chat'));
     const initial = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/docs/config');
-    await page.locator('.tab[data-panel="docs"]').click();
+    await page.goto(buildScopedPanelPath(scope.workspaceKey, scope.folderKey, 'docs'));
     const response = await initial; configUrl = response.url(); previous = await response.json();
     const headers = await cretliCsrfHeaders(page.request);
     expect((await page.request.put(configUrl, { headers, data: { root } })).ok()).toBeTruthy();

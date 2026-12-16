@@ -287,3 +287,12 @@ test('Harness overview sections support direct navigation', () => {
     assert.equal(actualRoute.panel, 'settings');
   }
 });
+
+test('opening the chat panel without a chat id does not restore the stale chat from the URL', () => {
+  const current = parseSpaRoute({ pathname: '/chat', search: '?chat=old-chat' });
+  const route = mergeRouteIntent(current, { panel: 'chat' });
+  assert.equal(route.query.chat, undefined);
+  assert.equal(route.canonical, '/chat');
+  const named = mergeRouteIntent(current, { panel: 'chat', resource: { type: 'chat', id: 'new-chat' } });
+  assert.equal(named.query.chat, 'new-chat');
+});

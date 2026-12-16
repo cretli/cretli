@@ -1,0 +1,39 @@
+/* Settings → Background jobs. The table reuses .settings-usage-table. */
+.background-jobs-table {
+  td {
+    vertical-align: top;
+  }
+}
+
+.background-jobs-status {
+  font-weight: 600;
+  color: var(--cr-text-muted);
+}
+
+.background-jobs-status--ok,
+.background-jobs-status--running {
+  color: var(--cr-success);
+}
+
+.background-jobs-status--error,
+.background-jobs-error {
+  color: var(--cr-error);
+}
+
+.background-jobs-result-cell {
+  max-width: 22rem;
+  overflow-wrap: anywhere;
+}
+
+.background-jobs-result {
+  font-family: var(--cr-font-mono);
+  font-size: var(--cr-font-size-xs);
+  color: var(--cr-text-muted);
+}
+
+.background-jobs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cr-space-2);
+}

@@ -3,6 +3,7 @@
  * sends the command to the terminal or to the chat send field.
  */
 import { readStorageValueWithAlias, writeStorageValueWithAlias } from '../../../lib/storageKeyAlias.js';
+import { registerSettingsUnsavedForm } from '../../settings/settingsUnsavedChanges.js';
 
 const QUICK_COMMANDS_KEY = 'cretli-quick-commands';
 const DEFAULT_COMMANDS = ['git status', 'npm run dev', 'git pull'];
@@ -88,6 +89,12 @@ export function initQuickCommands() {
   const saveBtn = document.getElementById('quick-commands-save');
   if (textarea) {
     textarea.value = getQuickCommands().join('\n');
+    const lines = (text) => text.split('\n').map((s) => s.trim()).filter(Boolean).join('\n');
+    // Saved to localStorage, so there is no API write to confirm the Save.
+    registerSettingsUnsavedForm(['chat-quick-commands'], {
+      isDirty: () => lines(textarea.value) !== lines(getQuickCommands().join('\n')),
+      discard: () => { textarea.value = getQuickCommands().join('\n'); },
+    });
   }
   if (saveBtn) {
     saveBtn.addEventListener('click', () => {

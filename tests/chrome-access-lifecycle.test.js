@@ -349,3 +349,61 @@ test('an aborted call never performs the page action', async () => {
     assert.equal(flight.acted(), false);
   } finally { resetMcpExecutionRegistryForTests(); }
 });
+
+test('global scope covers all workspaces, survives restart, never reaches delegations, and is not wiped by detached chat revoke', async () => {
+  const file = path.join(temp, 'global-grants.json');
+  const identityOf = (sessionId) => (sessionId === 'human-login-1' || sessionId === 'human-login-2' ? 'human-owner-id' : '');
+  const { registry } = make({ file, humanIdentity: identityOf });
+  const wsA = path.join(temp, 'ws-a');
+  const wsB = path.join(temp, 'ws-b');
+  const pending = registry.request('run-a', 'chat-a', () => true,
+    { chat: JSON.stringify(['chat-a', wsA]), workspace: JSON.stringify(['chrome-workspace', wsA]), global: JSON.stringify(['chrome-global']) },
+    { actor: 'chat', actorId: 'chat-a', workspaceLabel: 'ws-a' });
+  const [prompt] = registry.list();
+  assert.ok(prompt.scopes.includes('global'));
+  const direct = registry.grantGlobal('human-login-1', { duration: 'until-revoked', actor: 'chat' });
+  assert.equal(direct.ok, true);
+  assert.equal((await pending).decision, 'allow');
+
+  // Reopen after restart: the persistent global grant survives and has no single workspace label.
+  const reopened = make({ file, humanIdentity: identityOf }).registry;
+  const [stored] = reopened.listGrants();
+  assert.equal(stored.scope, 'global');
+  assert.equal(stored.persistent, true);
+  assert.equal(stored.workspaceLabel, '');
+
+  // Works in another workspace even when no UI socket is attached to that chat, as long as any human session is active.
+  const chats = {
+    chatB: { id: 'chatB', workspaceFolder: wsB },
+    kidB: { id: 'kidB', workspaceFolder: wsB, delegationParentChatId: 'chatB' },
+  };
+  const { execute, calls } = executor(chats, {
+    access: reopened,
+    allowsChrome: () => false,
+    resolveOwner: () => '',
+    anyOwner: () => 'human-login-2',
+    ownerActive: (o) => o === 'human-login-2',
+    identityOf,
+  });
+  const sessionB = { ...session, chatId: 'chatB', workspaceFolder: wsB };
+  rememberMcpExecutionContext({ ...sessionB, runId: 'rb', attemptId: '', delegationId: '' });
+  try {
+    assert.equal((await execute('chrome_call', args, sessionB)).content.at(-1).text, 'ok');
+    assert.equal(calls.length, 1);
+
+    // Delegated child still cannot use the global grant.
+    await assert.rejects(execute('chrome_call', args, { ...sessionB, chatId: 'kidB', delegationId: 'd-kid' }), { code: 'OUT_OF_SCOPE' });
+
+    // If no human session is active at all, the call fails closed WITHOUT deleting the persistent grant.
+    const noOwnerExec = executor(chats, {
+      access: reopened,
+      allowsChrome: () => false,
+      resolveOwner: () => '',
+      anyOwner: () => '',
+      ownerActive: () => false,
+      identityOf,
+    });
+    await assert.rejects(noOwnerExec.execute('chrome_call', args, sessionB), { code: 'OUT_OF_SCOPE' });
+    assert.equal(reopened.listGrants().length, 1, 'persistent grant must survive a temporary lack of active session');
+  } finally { resetMcpExecutionRegistryForTests(); }
+});

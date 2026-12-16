@@ -15,6 +15,7 @@ import {
   renderWatcherDecisionsHtml,
 } from './watcherStatus.js';
 import { watcherFragment } from '../settings/watcher/safeHtml.js';
+import { getWorkspaceWatcherView, whenWatcherTabVisible } from './watcherGetCoalesce.js';
 import './watcher-panel.scss';
 
 /**
@@ -129,7 +130,13 @@ export function mountWatcherSettingsEmbed(root, options = {}) {
     const seq = ++generation;
     lastLoadAt = Date.now();
     try {
-      const next = await readShared(chatId, () => api('/api/workspace-watcher'), fresh);
+      // Through the shared GET coalescer: other surfaces reading the same chat-scoped view share the request.
+      const next = await readShared(chatId, () => getWorkspaceWatcherView(withChatScope('/api/workspace-watcher', chatId))
+        .then(({ status, json }) => {
+          const body = /** @type {any} */ (json);
+          if (status < 200 || status >= 300 || body?.ok === false) throw new Error(String(body?.error || status));
+          return body;
+        }), fresh);
       if (!alive || seq !== generation) return;
       view = next;
       error = '';
@@ -156,13 +163,27 @@ export function mountWatcherSettingsEmbed(root, options = {}) {
     await load(true);
   }
 
-  /** Live signal: at most one read per interval, with one trailing read for the last change. */
+  /** @type {(() => void) | null} */
+  let cancelVisibleWait = null;
+
+  /**
+   * Live signal: at most one read per interval, with one trailing read for the
+   * last change. A hidden tab defers that read until it is visible again.
+   */
   function scheduleLoad() {
-    if (trailing) return;
+    if (trailing || cancelVisibleWait) return;
     const wait = Math.max(0, lastLoadAt + READ_INTERVAL_MS - Date.now());
     trailing = setTimeout(() => {
       trailing = null;
-      if (alive) void load();
+      if (!alive) return;
+      let ran = false;
+      const cancel = whenWatcherTabVisible(() => {
+        ran = true;
+        cancelVisibleWait = null;
+        if (alive) void load();
+      });
+      // A visible tab ran the read synchronously; only a deferred read is pending.
+      if (!ran) cancelVisibleWait = cancel;
     }, wait);
   }
 
@@ -210,6 +231,8 @@ export function mountWatcherSettingsEmbed(root, options = {}) {
     alive = false;
     generation += 1;
     if (trailing) clearTimeout(trailing);
+    if (cancelVisibleWait) cancelVisibleWait();
+    cancelVisibleWait = null;
     bar.removeEventListener('change', onChange);
     bar.removeEventListener('click', onClick);
     window.removeEventListener('cr-lang-changed', onLang);

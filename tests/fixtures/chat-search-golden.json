@@ -1,0 +1,30 @@
+{
+  "description": "Golden query set for the chat search engine (leaf 3). A query passes when one of `expected` (any family member counts, the engine collapses families to their root) appears among the top-3 items. Run: node scripts/chat-search-eval.mjs (live index, read-only) or --fixture tests/fixtures/chat-search-corpus.json.",
+  "k": 3,
+  "queries": [
+    { "id": "adb-vpn-groups", "groups": [["adb"], ["vpn", "tailscale", "wireguard"]], "expected": ["64dceaa4-52fc-4026-812c-ed3f98494128"], "required": true },
+    { "id": "adb-vpn-dictation", "query": "instalowanie APK przez VPN", "expected": ["64dceaa4-52fc-4026-812c-ed3f98494128"], "required": true },
+    { "id": "adb-remote-install", "query": "zdalne instalowanie apk adb", "expected": ["64dceaa4-52fc-4026-812c-ed3f98494128"] },
+    { "id": "apk-lan-no-wifi", "query": "instalacja APK przez LAN bez wifi", "expected": ["fe3cdf78-0d9c-4159-9870-888b0ebb5df0"] },
+    { "id": "bridge-event-loop", "query": "bridge call blokuje pętlę zdarzeń", "expected": ["19c1d958-9630-47f4-808a-8f1e3c89c4f6", "17520307-c72a-43f1-8c55-192cf83362ad", "2729a362-67d7-4feb-861a-5e6db4f402aa"] },
+    { "id": "bridge-event-loop-en", "groups": [["event loop", "pętla zdarzeń", "pętlę zdarzeń"], ["bridge"]], "expected": ["19c1d958-9630-47f4-808a-8f1e3c89c4f6", "17520307-c72a-43f1-8c55-192cf83362ad", "2729a362-67d7-4feb-861a-5e6db4f402aa"] },
+    { "id": "reconcile-legacy", "query": "rekoncyliacja indeksu backfill import legacy", "expected": ["7e676696-cf42-4690-a009-4998f9a601d6", "8c0257fe-aa47-4842-91ae-42f8c1c8e807", "9763c973-dba7-4cf2-88e9-fa96fb2d706f", "25eaf511-2cd9-4834-a946-3a03b2e726aa"] },
+    { "id": "dictionary-hints", "query": "słownik podpowiedzi", "expected": ["dacab87c-45cc-4846-841f-625627849858", "88bdff32-770d-41bd-a31b-32b90d1b0fda"] },
+    { "id": "payment-demand", "query": "powiadomienia payment demand zapłata", "expected": ["c65298c6-4fd1-420d-8705-52f88c415ea7", "87bad048-dc85-4c8d-91be-584846d95b13", "60f74aa7-a957-4b8e-bf50-ea1104b567c7"] },
+    { "id": "consent-segments", "query": "segmenty bez dowodu zgody", "expected": ["418d2f35-ad87-47a7-9a6b-8a7fee702d35"] },
+    { "id": "google-play-oauth", "groups": [["google play"], ["callback", "oauth", "autoryzacja"]], "expected": ["b2021a93-b5b1-49c5-80e7-8b6fd25ff6ef"] },
+    { "id": "load-test-gate", "query": "test obciążenia watchery bramka regresji", "expected": ["7498b0da-cf1b-4b01-8342-d02fd3a42a19", "a53bebb6-b3dc-4410-af46-d6c7f5a8cae1"] },
+    { "id": "newsletter-schedule", "query": "harmonogram newsletterów worker", "expected": ["41a734ca-559b-4b17-ba90-8dbdc81cde26"] },
+    { "id": "janitor-main-thread", "query": "janitor retencja backup główny wątek", "expected": ["82bb4abf-2551-4269-bef2-967fc7234dd2", "35fb59df-2370-4fdc-9266-12790e922f4a"] },
+    { "id": "computer-use", "groups": [["computer use", "sterowanie pulpitem"], ["zrzut ekranu", "screenshot", "mysz"]], "expected": ["5d48cdea-8c84-47e1-9882-62e4da879c07"] },
+    { "id": "chrome-ws-cert", "query": "rozszerzenie chrome localhost bez certyfikatu", "expected": ["a19e7eff-7b15-42c7-b1ee-c23b553cdb6d"] },
+    { "id": "mail-tabs", "query": "panel wiadomości zakładki zakupy dokumenty", "expected": ["4de1507b-c9bd-4708-a8ab-81249df89886"] },
+    { "id": "newsletter-attribution", "query": "atrybucja zakupów newsletter", "expected": ["297651c7-4671-43f0-8d01-686d66614fe7"] },
+    { "id": "contacts-email", "query": "kontrahenci kontakty adresy e-mail", "expected": ["97b784c1-e27d-42fc-ae26-1dca67c9f174", "6c94ea10-d5af-499d-b963-a50e997cdd8f"] },
+    { "id": "edge-snapping", "query": "edge snapping selection", "expected": ["4e8d3b3f-cf1e-4717-8fa7-6c142596c37e"] },
+    { "id": "upload-no-base64", "query": "wgrywanie dużych plików bez base64", "expected": ["578faab9-b440-44f8-9fb6-8040ef0e882b"] },
+    { "id": "paragraph-selection", "query": "zaznaczanie akapitów w czacie", "expected": ["8135b907-8877-4820-9be5-3a41baca5b6e"] },
+    { "id": "watcher-tick-snapshot", "query": "tick snapshot watchera", "expected": ["0d4e5d51-a15c-4a16-a4c1-3a8d2cd4bcac"] },
+    { "id": "chat-search-plan", "query": "wyszukiwarka czatów indeks pełnotekstowy", "expected": ["b953bfbd-2316-4919-9546-f84d7677acd2"] }
+  ]
+}

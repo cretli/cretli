@@ -16,11 +16,12 @@ import { decisionEvidenceStyles, renderEvidence } from './decisionEvidence.js';
 import { extractDeckMedia, summarySections } from './decisionDeckModel.js';
 import { decisionOptionStyles, renderDecisionOptions, renderDecisionOutcome } from './decisionOptions.js';
 import { decisionExplainStyles, renderDecisionExplanation, renderExplainButton } from './decisionExplain.js';
+import { decisionProjectStyles, renderDecisionProject } from './decisionProject.js';
 
 export const LAST_ANSWERED_DECISION_KEY = 'cretli-last-answered-decision';
 
 /** Styles of one card, its options and details; hosts add their own layout around it. */
-export const decisionCardStyles = [decisionOptionStyles, decisionEvidenceStyles, ...decisionExplainStyles, css`
+export const decisionCardStyles = [decisionOptionStyles, decisionEvidenceStyles, ...decisionExplainStyles, decisionProjectStyles, css`
   /* One type scale for the whole card: body md, title lg, secondary lines sm, chips xs. */
   .card { font-size:var(--cr-font-size-md); line-height:1.45; }
   .card h3 { margin:0 0 var(--cr-space-2); font-size:var(--cr-font-size-lg); font-weight:600; line-height:1.3; color:var(--cr-text-strong, var(--cr-text)); overflow-wrap:anywhere; }
@@ -49,7 +50,6 @@ export const decisionCardStyles = [decisionOptionStyles, decisionEvidenceStyles,
   .card-kind { display:inline-flex; align-items:center; padding:0.1rem 0.45rem; border-radius:999px; background:var(--cr-bg); border:1px solid var(--cr-border-strong); color:var(--cr-text); font-weight:600; line-height:1.35; }
   .card-time { color:var(--cr-text-muted); white-space:nowrap; }
   .card-project { display:inline-flex; align-items:center; gap:var(--cr-space-1); max-width:100%; color:var(--cr-text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .card-project::before { content:'·'; }
   .card-todos { font-size:var(--cr-font-size-sm); color:var(--cr-text-muted); overflow-wrap:anywhere; }
   .card-chat-link { margin-inline-start:auto; color:var(--cr-accent); text-decoration:none; white-space:nowrap; }
   .card-chat-link:hover { text-decoration:underline; }
@@ -84,7 +84,7 @@ export const decisionCardStyles = [decisionOptionStyles, decisionEvidenceStyles,
 export function DecisionCardHostMixin(Base) {
   class DecisionCardHost extends Base {
     /** @type {import('lit').PropertyDeclarations} */
-    static properties = { detailId: { state: true }, notice: { state: true }, noticeTone: { state: true }, pending: { state: true }, autonomy: { state: true } };
+    static properties = { detailId: { state: true }, notice: { state: true }, noticeTone: { state: true }, pending: { state: true }, sending: { state: true }, autonomy: { state: true } };
 
     /** @param {any[]} args */
     constructor(...args) {
@@ -101,6 +101,18 @@ export function DecisionCardHostMixin(Base) {
       this._noticeTimer = null;
       /** @type {Map<string, any>} answers waiting in the undo window */
       this.pending = new Map();
+      /**
+       * Answers whose undo window closed and whose POST is in flight. The card shows a "sending" line
+       * instead of its options, so it never offers the choice again between the countdown and the reply.
+       * @type {Set<string>}
+       */
+      this.sending = new Set();
+      /**
+       * Cards the server accepted an answer for, by id → accept time. A list refresh that started before
+       * the answer landed can still return them as pending; hosts hide such stale copies for a while.
+       * @type {Map<string, number>}
+       */
+      this.settledIds = new Map();
       /** @type {any} */
       this.autonomy = null;
       /** @type {Record<string, any> | null | undefined} */
@@ -113,6 +125,8 @@ export function DecisionCardHostMixin(Base) {
       this.journey = undefined;
       /** @type {Set<string> | undefined} */
       this.retrying = undefined;
+      /** @type {Set<string> | undefined} card ids with an effects retry request in flight */
+      this.retryingEffects = undefined;
       /** @type {Record<string, { loading?: boolean, error?: boolean, data?: any }>} "Explain" results per card id */
       this.explanations = {};
       /** @type {any} */
@@ -240,6 +254,25 @@ export function DecisionCardHostMixin(Base) {
       } catch { self.showNotice(t('decisions.retryError'), 'error'); }
       finally { const next = new Set(self.retrying); next.delete(card.id); self.retrying = next; self.requestUpdate(); }
     }
+    /** Human re-arm of post-response effects that stopped after their retry limit (terminal `failed`). */
+    async retryEffects(card) {
+      /** @type {any} */
+      const self = this;
+      self.retryingEffects = new Set([...(self.retryingEffects || []), card.id]);
+      self.requestUpdate();
+      try {
+        const body = card.workspaceFolder ? { workspaceFolder: String(card.workspaceFolder) } : {};
+        const response = await cretliApiFetch(`/api/decisions/${encodeURIComponent(card.id)}/effects/retry`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          self.showNotice(formatDecisionSendError(response.status, result, t) || t('decisions.retryEffectsError'), 'error');
+          return;
+        }
+        self.showNotice(t('decisions.retryEffectsSent'), 'success', 4000);
+        self.requestDecisionsRefresh();
+      } catch { self.showNotice(t('decisions.retryEffectsError'), 'error'); }
+      finally { const next = new Set(self.retryingEffects); next.delete(card.id); self.retryingEffects = next; self.requestUpdate(); }
+    }
     async openRelatedDecision(id) {
       /** @type {any} */
       const self = this;
@@ -263,8 +296,13 @@ export function DecisionCardHostMixin(Base) {
       /** @type {any} */
       const self = this;
       if (optionId === '__other__' && !reason.trim()) { self.detailId = card.id; return; }
-      if (self.pending.has(card.id)) return;
-      if (self.autonomy?.nextIsControl && !self.opened?.has(card.id)) { self.openDetails(card); return; }
+      if (self.pending.has(card.id) || self.sending.has(card.id)) return;
+      if (self.autonomy?.nextIsControl && !self.opened?.has(card.id)) {
+        self.openDetails(card);
+        self.showNotice(t('decisions.controlCard'));
+        return;
+      }
+      self.showNotice('');
       const openedAt = self.opened?.get(card.id);
       self.queue.enqueue(card, optionId, reason, { gesture, detailsOpened: openedAt !== undefined, openedMs: openedAt !== undefined ? Date.now() - openedAt : undefined });
       self.pending = new Map(self.queue.pending);
@@ -285,6 +323,7 @@ export function DecisionCardHostMixin(Base) {
       const self = this;
       self.pending = new Map(self.queue.pending);
       const { card } = entry;
+      self.sending = new Set([...self.sending, card.id]);
       try {
         const response = await cretliApiFetch(`/api/decisions/${encodeURIComponent(card.id)}`,
           decisionRequestInit(entry, keepalive));
@@ -304,9 +343,12 @@ export function DecisionCardHostMixin(Base) {
             self.lastFailedCard = card;
           }
           self.showNotice(formatDecisionSendError(response.status, body, t), 'error');
+          // A refused effect still advanced the card revision; answering the old one would call it stale.
+          self.requestDecisionsRefresh();
           return;
         }
         self.lastFailedCard = null;
+        self.settledIds.set(card.id, Date.now());
         self.lastAnsweredId = card.id;
         self.lastAnswered = body.decision;
         try { localStorage.setItem(LAST_ANSWERED_DECISION_KEY, card.id); } catch {}
@@ -317,7 +359,19 @@ export function DecisionCardHostMixin(Base) {
       } catch {
         self.lastFailedCard = card;
         self.showNotice(t('decisions.sendError'), 'error');
+      } finally {
+        if (self.sending.has(card.id)) {
+          const next = new Set(self.sending);
+          next.delete(card.id);
+          self.sending = next;
+        }
       }
+    }
+    /** True while the card's answer waits in the undo window or its request is in flight. */
+    isAnswerInProgress(id) {
+      /** @type {any} */
+      const self = this;
+      return Boolean(self.pending?.has(id) || self.sending?.has(id));
     }
     onGesture(card, direction) {
       /** @type {any} */
@@ -389,6 +443,11 @@ function renderRefRow(kind, id, label = '') {
     : html`<span class=${`ref-value${label ? '' : ' mono'}`}>${text}</span>`}</li>`;
 }
 
+/** Post-response effects that gave up after their retry limit; only a manual retry re-arms them. */
+function effectsRetryable(card) {
+  return card?.status === 'decided' && card.postEffects?.status === 'failed' && card.postEffects.terminal === true;
+}
+
 /**
  * The open details of a card: source, related decisions/todos/refs, continuation state, journey and evidence.
  * The recommendation text is not repeated here; it already sits on the card.
@@ -420,6 +479,9 @@ function renderDecisionDetails(host, card, { journey, continuation, originChatId
     ${continuation ? html`<h4 class="section-title">${t('decisions.continuation')}</h4><div role="status" class="journey-actions">
       <span>${t(`decisions.continuationStatus.${continuation.status}`)}${continuation.waitingFor ? ` · ${continuation.waitingFor}` : ''}${continuation.error ? ` · ${continuation.error}` : ''}</span>
       ${continuation.retryable ? html`<cr-bar-button ?disabled=${host.retrying?.has(card.id)} @click=${() => host.retryContinuation(card)}>${t('decisions.retry')}</cr-bar-button>` : ''}</div>` : ''}
+    ${effectsRetryable(card) ? html`<h4 class="section-title">${t('decisions.effects')}</h4><div role="status" class="journey-actions" data-decision-effects-failed>
+      <span>${t('decisions.effectsFailed', { attempts: Number(card.postEffects.attempts) || 0 })}${card.postEffects.lastError ? ` · ${card.postEffects.lastError}` : ''}</span>
+      <cr-bar-button data-decision-effects-retry ?disabled=${host.retryingEffects?.has(card.id)} @click=${() => host.retryEffects(card)}>${t('decisions.retryEffects')}</cr-bar-button></div>` : ''}
     <h4 class="section-title">${t('decisions.journey')}</h4>
     ${journey?.events?.map((event) => html`<div class="journey-event"><strong>${t(`decisions.event.${event.type}`)}</strong><span class="meta"> · ${event.at || ''}</span><p>${event.snapshot?.title || event.snapshot?.answer?.text || event.snapshot?.continuation?.status || ''}</p>
       <div class="journey-actions">${event.snapshot?.relations?.supersedes?.map((id) => html`<cr-bar-button @click=${() => host.openRelatedDecision(id)}>${t('decisions.supersedes', { id })}</cr-bar-button>`)}${event.snapshot?.chatId ? html`<a href=${`/chat?chat=${encodeURIComponent(event.snapshot.chatId)}`}>${t('decisions.openChat')}</a>` : ''}${event.snapshot?.todoId ? html`<a href=${`/todo?todo=${encodeURIComponent(event.snapshot.todoId)}`}>${t('decisions.openTask')}</a>` : ''}</div></div>`)}
@@ -439,12 +501,13 @@ function renderDecisionDetails(host, card, { journey, continuation, originChatId
  * @param {MouseEvent} event
  * @param {string} url
  * @param {string} caption
+ * @param {Array<{ href: string, caption: string }>} [gallery] all screenshots of the card, for previous/next
  */
-export function openDecisionScreenshot(event, url, caption) {
+export function openDecisionScreenshot(event, url, caption, gallery) {
   if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
   void import('../chat/history/services/inlineImages.js')
-    .then((mod) => mod.openSdkImageLightbox(url, caption))
+    .then((mod) => mod.openSdkImageLightbox(url, caption, { gallery }))
     .catch(() => { window.open(url, '_blank', 'noopener'); });
 }
 
@@ -470,12 +533,18 @@ export function renderDecisionCard(host, card) {
   const swipe = !readonly && canSwipe(card, host.autonomy);
   const queuedEntry = host.pending?.get(card.id) || null;
   const queued = Boolean(queuedEntry);
+  const sending = !queued && Boolean(host.sending?.has(card.id));
   const queuedSummary = queuedEntry
     ? (card.options?.find((opt) => opt.id === queuedEntry.optionId)?.label || queuedEntry.reason || queuedEntry.optionId || '')
     : '';
   const journey = host.journey?.[card.id];
   const continuation = card.continuationState;
   const screenshots = extractDeckMedia(card.evidence).images;
+  const gallery = screenshots.map((img) => {
+    const optLabel = img.optionId ? (card.options?.find((opt) => opt.id === img.optionId)?.label || img.optionId) : '';
+    const caption = optLabel ? t('decisions.deck.optionPreview', { label: optLabel }) : (img.caption || img.label || t('decisions.screenshot'));
+    return { href: img.url, caption };
+  });
   const kindKey = card.kind ? `decisions.deck.kind.${card.kind}` : '';
   // Some kind labels read as a state ("needs input"); a settled card uses its neutral noun instead.
   const settledKey = SETTLED_KIND_LABELS.has(card.kind) && card.status && card.status !== 'pending' ? `decisions.deck.kindSettled.${card.kind}` : '';
@@ -494,16 +563,15 @@ export function renderDecisionCard(host, card) {
     ${kindLabel || created.label || originChatId || projectLabel ? html`<div class="card-meta-bar">
       ${kindLabel ? html`<span class="card-kind" data-decision-kind=${card.kind || ''}>${kindLabel}</span>` : ''}
       ${created.label ? html`<time class="card-time" datetime=${card.createdAt || ''} title=${created.title} data-decision-created-at>${created.label}</time>` : ''}
-      ${projectLabel ? html`<span class="card-project" title=${projectLabel} data-decision-project>${projectLabel}</span>` : ''}
+      ${projectLabel ? renderDecisionProject(card, 'card-project') : ''}
       ${originChatId ? html`<a class="card-chat-link" href=${`/chat?chat=${encodeURIComponent(originChatId)}`} title=${originChatId}>${t('decisions.openChat')}</a>` : ''}
     </div>` : ''}
-    <h3>${card.title}</h3>${renderSummary(card.summary)}
+    <h3>${card.title}</h3>${card.kind === 'chat_send' ? html`<p class="summary">${card.summary}</p>` : renderSummary(card.summary)}
     ${screenshots.length ? html`<div class="card-screenshots" data-decision-screenshots>
-      ${screenshots.map((img) => {
-        const optLabel = img.optionId ? (card.options?.find((opt) => opt.id === img.optionId)?.label || img.optionId) : '';
-        const caption = optLabel ? t('decisions.deck.optionPreview', { label: optLabel }) : (img.caption || img.label || t('decisions.screenshot'));
+      ${screenshots.map((img, index) => {
+        const { caption } = gallery[index];
         return html`<a class="card-screenshot" href=${img.url} target="_blank" rel="noopener noreferrer" data-decision-screenshot
-          @click=${(/** @type {MouseEvent} */ event) => openDecisionScreenshot(event, img.url, caption)}>
+          @click=${(/** @type {MouseEvent} */ event) => openDecisionScreenshot(event, img.url, caption, gallery)}>
           <img src=${img.url} alt=${img.label || t('decisions.screenshot')}>
           <span class="card-screenshot-meta">${caption}</span>
         </a>`;
@@ -511,8 +579,14 @@ export function renderDecisionCard(host, card) {
     </div>` : ''}
     ${card.todos?.length ? html`<p class="card-todos">${card.todos.map((todo) => todo.title || todo.id).join(', ')}</p>` : ''}
     ${card.kind === 'needs_human' && card.question && card.question !== card.title ? html`<p class="question">${card.question}</p>` : ''}
-    ${card.why ? html`<div class="recommendation" data-decision-why><span class="recommendation-label">${t('decisions.recommended')}</span><span>${card.why}</span></div>` : ''}
+    ${card.kind === 'chat_send' ? html`<p class="meta">${card.why}</p>` : card.why ? html`<div class="recommendation" data-decision-why><span class="recommendation-label">${t('decisions.recommended')}</span><span>${card.why}</span></div>` : ''}
     ${renderDecisionOutcome(card)}
+    ${card.kind === 'chat_send' && card.response?.messageId ? html`<p class="meta">
+      ${t('decisions.chatSendReceipt', { status: t(({
+        delivered: 'chat.mailboxDelivered', queued: 'chat.mailboxQueued', failed: 'chat.mailboxFailed',
+      })[card.response.delivery] || 'chat.mailboxUncertain') })}
+      <a class="card-chat-link" href=${`/chat?chat=${encodeURIComponent(card.subject.target)}`}>${t('decisions.openChat')}</a>
+    </p>` : ''}
     ${queued && !readonly ? html`<cr-countdown-bar
       .durationMs=${queuedEntry.delay || 5000}
       .startedAt=${queuedEntry.enqueuedAt || 0}
@@ -520,7 +594,7 @@ export function renderDecisionCard(host, card) {
       .summary=${queuedSummary}
       .actionLabel=${t('decisions.undo')}
       @cr-action=${() => host.undo(card.id)}
-    ></cr-countdown-bar>` : html`
+    ></cr-countdown-bar>` : sending && !readonly ? html`<p class="meta" role="status" data-decision-sending>${t('decisions.sending')}</p>` : html`
       ${card.status === 'pending' && !readonly && (!swipe || host.detailId === card.id) ? renderDecisionOptions({
     options: card.options, recommended: card.recommended,
     onSelect: (optionId) => host.select(card, optionId),

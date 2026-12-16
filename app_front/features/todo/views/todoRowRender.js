@@ -1,4 +1,7 @@
 import { todoSubtreeProgress } from '../todoListDecor.js';
+import { isTodoAllWorkspacesScope, isTodoGroupedByWorkspace } from '../todoWorkspaceScope.js';
+import { buildTodoWorkspaceIndex, resolveTodoWorkspaceMeta } from '../todoWorkspaceGroups.js';
+import { createWorkspaceMarkerElement } from '../../sidebar/sidebarWorkspaceMarker.js';
 import { getChatsList, getTerminalStateMetaPublic } from '../../chat/index.js';
 import { resolveTodoStatusIcon, isTodoReviewedButOpen } from '../todoStatusIcon.js';
 import { hasApprovedAncestorPlan } from '../state/todoStage.js';
@@ -26,28 +29,9 @@ import {
 } from './todoRowPaint.js';
 import { getWatcherView, isWatcherAutopilot } from '../../watcher/watcherPanel.js';
 import { formatTodoMetaText } from '../services/todoCardActions.js';
-import { buildTodoTreeRows, getVisibleTodoItems } from '../services/todoPanelContext.js';
-import { S, paintedRowSignatures, todoList } from '../state/todoPanelState.js';
+import { S, paintedRowDescriptors, paintedRowSignatures, todoList } from '../state/todoPanelState.js';
+import { passMemo } from '../todoPassCache.js';
 import { batchReasonText, setBatchControlVisible } from './todoBatchView.js';
-
-/**
- * @param {HTMLElement} el
- * @param {{ item: object, level: number, hasChildren: boolean, collapsed: boolean }} row
- */
-/** Re-paint queued/claimed badges after the watcher view changes without a full list fetch. */
-export function repaintTodoRowBadges() {
-  if (!S.listEl || !S.latestItems.length) return;
-  const visibleItems = getVisibleTodoItems();
-  if (!visibleItems.length) return;
-  const rows = buildTodoTreeRows(visibleItems);
-  const wrapEl = S.listEl.querySelector('.todo-rows');
-  if (!wrapEl) return;
-  const byId = new Map(rows.map((row) => [String(row.item.id), row]));
-  wrapEl.querySelectorAll('.todo-row').forEach((el) => {
-    const row = byId.get(String(el.dataset.id || ''));
-    if (row) paintTodoRow(el, row);
-  });
-}
 
 /**
  * Row checkbox: visible only in selection mode and only on eligible rows. The
@@ -122,6 +106,8 @@ export function computeTodoRowSignature(row) {
   const batchEntry = S.activeBatch ? findBatchEntryForTodo(S.activeBatch, item.id) : null;
   const narrow = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     && window.matchMedia('(max-width: 640px)').matches;
+  const showWorkspaceBadge = row.level === 0 && isTodoAllWorkspacesScope() && !isTodoGroupedByWorkspace();
+  const wsMeta = showWorkspaceBadge ? readRowWorkspaceMeta(item) : null;
   const selected = S.batchSelectionMode && isBatchSelectableItem(item) && todoList.batchSelected.get().has(String(item.id || ''));
   return JSON.stringify([
     item,
@@ -132,6 +118,7 @@ export function computeTodoRowSignature(row) {
     canAddTodoChild(S.latestItems, String(item.id || '')),
     hasApprovedAncestorPlan(S.latestItems, item),
     formatTodoMetaText(item),
+    wsMeta ? `${wsMeta.name}|${wsMeta.icon}|${wsMeta.color}` : '',
     row.hasChildren ? JSON.stringify(todoSubtreeProgress(S.latestItems, String(item.id || ''))) : '',
     isWatcherAutopilot(),
     S.batchSelectionMode, isBatchSelectableItem(item), selected,
@@ -140,8 +127,14 @@ export function computeTodoRowSignature(row) {
   ]);
 }
 
+/** @param {Record<string, any>} item */
+function readRowWorkspaceMeta(item) {
+  return resolveTodoWorkspaceMeta(item, passMemo(S.latestItems, 'workspaceIndex', () => buildTodoWorkspaceIndex()));
+}
+
 /** Repaint a row only when its signature changed. */
 export function paintTodoRowIfChanged(el, row) {
+  paintedRowDescriptors.set(el, row);
   const signature = computeTodoRowSignature(row);
   if (paintedRowSignatures.get(el) === signature) return false;
   paintTodoRow(el, row);
@@ -201,22 +194,38 @@ export function paintTodoRow(el, row) {
   paintTodoStageStepper(el, row.item, S.latestItems);
   const metaText = formatTodoMetaText(row.item);
   const progress = row.hasChildren ? todoSubtreeProgress(S.latestItems, id) : null;
+  const showWorkspaceBadge = row.level === 0 && isTodoAllWorkspacesScope() && !isTodoGroupedByWorkspace();
+  const wsMeta = showWorkspaceBadge ? readRowWorkspaceMeta(row.item) : null;
   if (meta instanceof HTMLElement) {
-    meta.hidden = !metaText && !progress;
+    meta.hidden = !metaText && !progress && !wsMeta;
     // A parent leads its meta line with "done/total" leaves, like the chat list counters.
+    // Flat all-workspaces root rows lead with the workspace marker and name, like flat Chats.
     const progressText = progress ? `${progress.done}/${progress.total}` : '';
-    const metaKey = progressText + '\u0001' + metaText;
+    const wsKey = wsMeta ? `${wsMeta.name}|${wsMeta.icon}|${wsMeta.color}` : '';
+    const metaKey = wsKey + '\u0001' + progressText + '\u0001' + metaText;
     if (meta.dataset.paintKey !== metaKey) {
       meta.dataset.paintKey = metaKey;
+      const nodes = [];
+      if (wsMeta) {
+        const wsEl = document.createElement('span');
+        wsEl.className = 'todo-row-workspace';
+        if (wsMeta.icon || wsMeta.color) wsEl.appendChild(createWorkspaceMarkerElement(wsMeta));
+        const wsName = document.createElement('span');
+        wsName.className = 'todo-row-workspace-name';
+        wsName.textContent = wsMeta.name;
+        wsEl.appendChild(wsName);
+        nodes.push(wsEl);
+      }
       if (progress) {
         const chip = document.createElement('span');
         chip.className = 'todo-row-progress';
         chip.textContent = progressText;
         chip.title = t('todo.subtreeProgress', { done: progress.done, total: progress.total });
-        meta.replaceChildren(chip, document.createTextNode(metaText));
-      } else {
-        meta.textContent = metaText;
+        nodes.push(chip);
       }
+      if (metaText) nodes.push(document.createTextNode(metaText));
+      if (nodes.length) meta.replaceChildren(...nodes);
+      else meta.textContent = '';
     }
   }
   if (toggle instanceof HTMLButtonElement) {

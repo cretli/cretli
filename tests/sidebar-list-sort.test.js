@@ -106,3 +106,26 @@ test('updated order terminates on cycles and propagates their maximum', () => {
   assert.equal(effective.get('b'), effective.get('a'));
   assert.equal(sortChatsForSidebar(list, 'updated')[0].id, 'self');
 });
+
+test('updated order follows lastPromptAt and lastFinishedAt, ignoring lastSeenAt', () => {
+  const list = [
+    { id: 'seen', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z', lastSeenAt: '2026-05-01T00:00:00Z' },
+    { id: 'prompted', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z', lastPromptAt: '2026-04-01T00:00:00Z' },
+    { id: 'finished', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-02T00:00:00Z', lastFinishedAt: '2026-03-01T00:00:00Z' },
+    { id: 'meta', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-02-01T00:00:00Z' },
+  ];
+  assert.deepEqual(
+    sortChatsForSidebar(list, 'updated').map((c) => c.id),
+    ['prompted', 'finished', 'meta', 'seen'],
+  );
+});
+
+test('updated order propagates descendant lastPromptAt to ancestors', () => {
+  const list = [
+    { id: 'parent', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' },
+    { id: 'child', forkParentChatId: 'parent', createdAt: '2026-01-02T00:00:00Z', lastPromptAt: '2026-04-10T00:00:00Z' },
+    { id: 'newer', createdAt: '2026-02-01T00:00:00Z', updatedAt: '2026-02-01T00:00:00Z' },
+  ];
+  const roots = sortChatsForSidebar(list, 'updated').filter((c) => !c.forkParentChatId);
+  assert.deepEqual(roots.map((c) => c.id), ['parent', 'newer']);
+});

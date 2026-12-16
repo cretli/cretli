@@ -18,6 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildClaudeProcessEnv } from './claude-api-key.ts';
+import { claudeProfileRefOf } from './claude-profile.ts';
 import { defineNativeSubagentAdapter } from '../native-subagents/contract.js';
 
 const HARNESS = 'claude';
@@ -259,6 +260,9 @@ export interface ClaudeHistoryParent {
   id: string;
   claudeSessionId?: string;
   claudeSessionAuthMode?: string;
+  /** Pinned credential profile: transcripts live in that profile generation's config dir only. */
+  credentialProfileId?: string;
+  credentialProfileGeneration?: number;
   workspaceFolder?: string;
   existing?: Rec[];
 }
@@ -293,7 +297,11 @@ export async function readClaudeSubagentHistory(parent: ClaudeHistoryParent, dep
   const sessionId = str(parent.claudeSessionId);
   if (!validId(sessionId) || !parent.workspaceFolder) return [];
   const authMode = parent.claudeSessionAuthMode === 'subscription' ? 'subscription' : parent.claudeSessionAuthMode === 'api-key' ? 'api-key' : undefined;
-  const env = deps.env || buildClaudeProcessEnv({ authMode });
+  let env: Record<string, string | undefined>;
+  try { env = deps.env || buildClaudeProcessEnv({ authMode, credentialProfile: claudeProfileRefOf(parent) }); } catch (error) {
+    if (parent.credentialProfileId) return [];
+    throw error;
+  }
   const rows = await (deps.read || readClaudeHistoryInProcess)({
     sessionId, dir: parent.workspaceFolder, maxAgents: CLAUDE_HISTORY_MAX_AGENTS,
     maxPages: CLAUDE_HISTORY_MAX_PAGES, pageSize: CLAUDE_HISTORY_PAGE,
@@ -341,7 +349,11 @@ export async function claudeSubagentFreshnessKey(parent: ClaudeHistoryParent, de
   const cwd = str(parent.workspaceFolder);
   if (!SESSION_FILE_ID_RE.test(sessionId) || !cwd) return '';
   const authMode = parent.claudeSessionAuthMode === 'subscription' ? 'subscription' : parent.claudeSessionAuthMode === 'api-key' ? 'api-key' : undefined;
-  const env = deps.env || buildClaudeProcessEnv({ authMode });
+  let env: Record<string, string | undefined>;
+  try { env = deps.env || buildClaudeProcessEnv({ authMode, credentialProfile: claudeProfileRefOf(parent) }); } catch (error) {
+    if (parent.credentialProfileId) return '';
+    throw error;
+  }
   const configDir = str(env.CLAUDE_CONFIG_DIR) || path.join(os.homedir(), '.claude');
   // Claude Code names a project directory after its cwd with every non-alphanumeric character as '-'.
   const projectDir = path.join(configDir, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));

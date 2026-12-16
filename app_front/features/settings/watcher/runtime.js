@@ -6,6 +6,7 @@ import { ws } from './store.js';
 import { formatCountdown, formatDuration } from '../../watcher/watcherDashboard.js';
 import { cretliApiFetch } from '../../../lib/cretliApiRequest.js';
 import { watcherApi } from './api.js';
+import { isWatcherTabVisible } from '../../watcher/watcherGetCoalesce.js';
 import { refreshWorkspaceWatcherSettingsPanel } from './refresh.js';
 import { t } from '../../../i18n/index.js';
 import { WATCHER_SETTINGS_TAB, WATCHER_TABS } from './constants.js';
@@ -64,7 +65,8 @@ export function tickWatcherTimes(root) {
     stopWatcherTicker();
     return;
   }
-  if (Date.now() - ws.lastRuntimePollAt >= 5_000) void refreshWatcherRuntimeControl(root);
+  // A hidden browser tab never polls; the next visible tick catches up.
+  if (isWatcherTabVisible() && Date.now() - ws.lastRuntimePollAt >= 5_000) void refreshWatcherRuntimeControl(root);
   const now = Date.now();
   for (const node of queryFields(root, '[data-watcher-countdown]')) {
     const until = Number(node.getAttribute('data-watcher-countdown'));

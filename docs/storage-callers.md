@@ -56,6 +56,7 @@ history updates only after the new command commits.
 | store.model-role-profiles | harness/model settings routes | RMW `model-role-profiles.json`, `model-score-heuristics.json` | S | A5 |
 | store.browser-policy | `lib/browser/routes.js` | RMW `browser-policy.json` via `setWorkspacePolicy` | S | stays-file: small per-workspace policy JSON, registry migration none |
 | store.deviceRuns | `lib/routes/devices-routes.js` via `lib/devices/runs.js` and `lib/devices/run-history.js` | atomic rewrite of `device-runs.json`; screenshot writes and paired oldest eviction in `device-run-screenshots/` (200 runs / 200 MiB) | S | stays-file: bounded measurement history JSON and owned screenshots, registry migration none |
+| store.androidTestRuns | `lib/android/routes.js` via `lib/android/test-runner.js` and `lib/android/test-history.js` | atomic rewrite of `android-test-runs/index.json`; per-device artifact writes in `android-test-runs/<runId>/<deviceKey>/` and oldest finished-run eviction with its directory (50 runs / 1 GiB) | S | stays-file: bounded test-run history JSON and owned artifacts, registry migration none |
 | store.docs-state | `lib/routes/docs-routes.js` | RMW `docs-state.json` via the docs state store | S | stays-file: small per-workspace JSON, registry migration none |
 | store.esp32-ota | `lib/routes/esp32-ota-routes.js` (`POST /api/esp32-ota/devices`, `DELETE /api/esp32-ota/devices/:id`, `POST /api/esp32-ota/devices/:id/deploy`) via `lib/esp32-ota/service.js` | in-process RMW of `esp32-ota/state.json` through `lib/esp32-ota/store.js` (fsync + atomic rename); per-device upload exclusion during deploy | S | stays-file: device tokens kept in an operator-only JSON document, registry migration none |
 
@@ -88,6 +89,7 @@ history updates only after the new command commits.
 | store.model-pick-decisions | `lib/model-pick-decisions.js` | open decision rows | A5 |
 | store.delegation-mailbox | ack/delivery loops | mailbox RMW | A4 |
 | store.chat-title-history | `lib/persist/chat-title-history-persist.js` | title generation / chat rename hooks | A3b |
+| store.chat-search | `lib/persist/chat-search-runtime.js` | derived chat search index; worker transaction per index operation behind the write gate and the maintenance participant | A3a |
 | store.model-pick-explore | `lib/model-pick-explore.js` → `lib/persist/model-pick-explore-persist.js` | background explore-state persist | A5 |
 | store.model-pick-overrides | `lib/workspace-watcher-orchestrator.js` | background override writes (also HTTP — see above) | A5 |
 | store.model-role-profiles | `lib/harness-models-snapshot.js` | models snapshot refresh; registry flags a temp write to verify under quiesce | A5 |
@@ -98,10 +100,11 @@ history updates only after the new command commits.
 | --- | --- | --- |
 | store.todos | `todo_create`, `todo_update`, `todo_start`, … | A4 |
 | store.workspace-memory | `wmem_add`, `wmem_delete` | A5 |
-| store.workspaces | `wsreg_add` (a `.code-workspace` path is imported once), `wsreg_remove`; `todo_move` and `wsreg_*` accept any workspace id/alias from the SQL registry | A5 |
+| store.workspaces | `wsreg_add` (a `.code-workspace` path is imported once), `wsreg_remove`, `wsreg_update` (sidebar icon, colour and folders); `todo_move` and `wsreg_*` accept any workspace id/alias from the SQL registry | A5 |
 | store.delegations | delegation lifecycle via HTTP backing | A4 |
 | store.workspace-watchers | `watcher_update`, `watcher_report`, … | A4 |
 | store.deviceRuns | `device_run` via `lib/devices/runs.js` and `lib/devices/run-history.js` | stays-file: bounded measurement history JSON and owned screenshots, registry migration none |
+| store.androidTestRuns | `android_test_run` / `android_test_stop` via `lib/android/test-runner.js` and `lib/android/test-history.js` | stays-file: bounded test-run history JSON and owned artifacts, registry migration none |
 
 ## Subprocess / CLI (when server running)
 

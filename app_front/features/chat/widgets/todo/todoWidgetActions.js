@@ -67,10 +67,11 @@ export function todoWidgetActionKey(input) {
 }
 
 /**
- * Write one `meta/todoWidgetAction` note into the chat that shows the card. A network error is
- * retried once with the same key; the note is advisory, so a final failure is not surfaced.
+ * Send one message about the click into the chat that shows the card (the server delivers it as a turn,
+ * like a decision answer). A network error is retried once with the same key, so a replay sends no
+ * second message; a final failure is not surfaced.
  *
- * @param {{ chatId: string, todoId: string, action: string, targetChatId?: string, track?: string, revision?: string }} input
+ * @param {{ chatId: string, todoId: string, action: string, targetChatId?: string, track?: string, revision?: string, displayText?: string }} input
  * @param {{ post: (body: Record<string, any>) => Promise<{ ok?: boolean } | null | undefined> }} deps
  * @returns {Promise<boolean>}
  */
@@ -82,6 +83,7 @@ export async function recordTodoWidgetAction(input, deps) {
     action: input.action,
     ...(input.targetChatId ? { targetChatId: input.targetChatId } : {}),
     ...(input.track ? { track: input.track } : {}),
+    ...(input.displayText ? { displayText: input.displayText } : {}),
     idempotencyKey: todoWidgetActionKey(input),
   };
   for (let attempt = 0; attempt < 2; attempt += 1) {

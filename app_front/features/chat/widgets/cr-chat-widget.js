@@ -1,16 +1,25 @@
 import { LitElement, css, html, nothing, render } from 'lit';
 import { t } from '../../../i18n/index.js';
 import { resolveWidgetState } from './widgetState.js';
+import { readWidgetInstance } from './widgetRead.js';
 import { renderTodoWidget } from './todo/index.js';
 import { renderAppWidget } from './app/index.js';
 import { renderDecisionWidget } from './decision/index.js';
+import { renderDesktopWidget } from './desktop/index.js';
+import { renderAndroidWidget } from './android/cr-android-widget.js';
 import { renderUsageWidget } from './usage/index.js';
 import { renderConsentWidget } from './consent/index.js';
 import { renderSettingsWidget, renderSettingsWidgetLight } from './settings/index.js';
 import { renderArchiveWidget } from './archive/index.js';
-import { resolvedWidgetView } from './consent/consentWidgetModel.js';
+import { renderExternalActionWidget } from './externalAction/index.js';
+import { renderSecretRequestWidget } from './secret/index.js';
+import { isSandboxWidget, renderSandboxWidget } from './sandbox/index.js';
+import { apiFetchJson } from '../../../core/api/runtime.js';
+import { expiredWidgetAction, resolvedWidgetView } from './consent/consentWidgetModel.js';
 import { CHAT_WIDGET_PREFS_EVENT, getChatWidgetResolvedStyle } from '../chatSettingsPrefs.js';
+import '../../../components/ui/cr-bar-button.js';
 import { onWidgetResync } from './widgetResync.js';
+import { isTransientWidgetError, widgetDataCache } from './widgetDataCache.js';
 
 /** Built-in renderers by widget type; unknown types fall back to an unavailable card. */
 const renderers = new Map([
@@ -18,9 +27,13 @@ const renderers = new Map([
   ['app', renderAppWidget],
   ['decision', renderDecisionWidget],
   ['usage', renderUsageWidget],
+  ['desktop', renderDesktopWidget],
+  ['android', renderAndroidWidget],
   ['consent', renderConsentWidget],
   ['settings', renderSettingsWidget],
   ['archive', renderArchiveWidget],
+  ['external_action', renderExternalActionWidget],
+  ['secret_request', renderSecretRequestWidget],
 ]);
 
 /**
@@ -61,6 +74,7 @@ export class CrChatWidget extends LitElement {
     error: { state: true },
     resolvedStyle: { state: true },
     _refreshing: { state: true },
+    _retryState: { state: true },
   };
 
   static styles = css`
@@ -177,6 +191,8 @@ export class CrChatWidget extends LitElement {
     /** @type {HTMLElement | null} light-DOM container of `lightRenderers` types */
     this._lightRoot = null;
     this._refreshing = false;
+    this._retryState = '';
+    this._loadSeq = 0;
     /** @type {(() => void) | null} */
     this._stopResync = null;
   }
@@ -214,7 +230,7 @@ export class CrChatWidget extends LitElement {
     this._refreshing = true;
     const startedAt = Date.now();
     try {
-      await this.load();
+      await this.load({ force: true });
       await this.updateComplete;
       const inner = /** @type {any} */ (this.shadowRoot?.querySelector(REFRESHABLE_SELECTOR));
       if (typeof inner?.refresh === 'function') await inner.refresh();
@@ -263,7 +279,8 @@ export class CrChatWidget extends LitElement {
     super.disconnectedCallback();
   }
 
-  async load() {
+  /** @param {{ force?: boolean }} [opts] `force` re-reads even a fresh cached item */
+  async load({ force = false } = {}) {
     if (this.todoId) {
       // A `cretli-ref todo=` line is presentation-only: a live single card, no server instance.
       this.item = { type: 'todo', id: this.todoId, chatId: this.chatId, state: 'live', props: { todo_ids: [this.todoId], mode: 'card' } };
@@ -271,21 +288,39 @@ export class CrChatWidget extends LitElement {
       return;
     }
     if (!this.widgetId || !this.chatId) return;
-    try {
-      const response = await fetch(`/api/chat-widgets/${encodeURIComponent(this.widgetId)}?chatId=${encodeURIComponent(this.chatId)}`);
-      const body = await response.json();
-      if (!response.ok) throw new Error(body?.code || 'widget_unavailable');
-      this.item = body.item;
+    const key = `widget:${this.chatId}:${this.widgetId}`;
+    const cached = widgetDataCache.peek(key);
+    if (cached && this.item?.id !== cached.id) {
+      this.item = cached;
       this.error = '';
-      this._hideDuplicateTodoRefs();
-      // Lets the pending-actions shortcut track this card without scanning the stream.
-      window.dispatchEvent(new CustomEvent('cr-chat-widget-loaded', {
-        detail: { widgetId: this.widgetId, chatId: this.chatId, type: String(body.item?.type || ''), state: String(body.item?.state || '') },
-      }));
+      // Sibling ref cards are inserted after this element connects; wait for the repaint to end.
+      void this.updateComplete.then(() => this._announceItem());
+    }
+    if (!force && widgetDataCache.isFresh(key)) return;
+    const seq = ++this._loadSeq;
+    try {
+      const item = await readWidgetInstance(key, this.widgetId, this.chatId, force);
+      if (seq !== this._loadSeq) return;
+      this.item = item;
+      this.error = '';
+      this._announceItem();
     } catch (error) {
+      if (seq !== this._loadSeq) return;
+      // A slow or unreachable server says nothing about the widget: keep the painted card.
+      if (this.item && isTransientWidgetError(error)) return;
+      widgetDataCache.delete(key);
       this.item = null;
       this.error = String(error?.message || 'widget_unavailable');
     }
+  }
+
+  _announceItem() {
+    if (!this.item) return;
+    this._hideDuplicateTodoRefs();
+    // Lets the pending-actions shortcut track this card without scanning the stream.
+    window.dispatchEvent(new CustomEvent('cr-chat-widget-loaded', {
+      detail: { widgetId: this.widgetId, chatId: this.chatId, type: String(this.item.type || ''), state: String(this.item.state || '') },
+    }));
   }
 
   /**
@@ -303,12 +338,49 @@ export class CrChatWidget extends LitElement {
     }
   }
 
+  async _renewPlay() {
+    const item = this.item;
+    if (expiredWidgetAction(item) !== 'renew' || this._retryState === 'pending') return;
+    this._retryState = 'pending';
+    try {
+      const result = await apiFetchJson(`/api/devices/android/play/consents/${encodeURIComponent(item.props.consent_id)}/renew`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chatId: item.chatId }),
+      }, 'renewPlayConsent');
+      this._retryState = result?.ok ? 'created'
+        : ['play-request-superseded', 'play-request-already-open'].includes(result?.error) ? 'newer' : 'failed';
+    } catch {
+      this._retryState = 'failed';
+    }
+  }
+
+  _draftRetry(title, summary) {
+    const text = t('chatWidgets.retry.prompt', { title, id: this.item.id, summary });
+    const handled = !this.dispatchEvent(new CustomEvent('cr-widget-retry-draft', {
+      bubbles: true, composed: true, cancelable: true, detail: { chatId: this.item.chatId, text },
+    }));
+    this._retryState = handled ? 'drafted' : 'noInput';
+  }
+
+  _renderRetry(title, summary) {
+    const action = expiredWidgetAction(this.item);
+    if (!action) return nothing;
+    const state = this._retryState;
+    const renew = action === 'renew' && (!state || state === 'pending');
+    return html`<div class="result-meta">
+      ${renew ? html`<cr-bar-button ?disabled=${state === 'pending'} @click=${this._renewPlay}>${t('chatWidgets.retry.renew')}</cr-bar-button>`
+        : !['created', 'newer', 'drafted'].includes(state) ? html`<cr-bar-button @click=${() => this._draftRetry(title, summary)}>${t('chatWidgets.retry.draft')}</cr-bar-button>` : nothing}
+      <span role="status">${state ? t(`chatWidgets.retry.${state}`) : renew ? t('chatWidgets.retry.hint') : nothing}</span>
+    </div>`;
+  }
+
   render() {
-    if (this.error) return html`<article class="card"><strong>${t('chatWidgets.unavailable')}</strong><div class="muted">${this.error}</div></article>`;
+    if (this.error) return html`<article class="card"><strong>${t('chatWidgets.unavailable')}</strong><div class="muted">${this.error}</div><div><cr-bar-button data-action="widget-retry" @click=${() => { void this.load({ force: true }); }}>${t('chatWidgets.refresh')}</cr-bar-button></div></article>`;
     if (!this.item) return html`<article class="card muted">${t('chatWidgets.loading')}</article>`;
     const view = resolveWidgetState(this.item.state);
     const status = view.interactive ? '' : html`<span class="status" role="status">${t(view.labelKey)}</span>`;
-    const renderer = renderers.get(this.item.type);
+    // Iframe types (`mcp-app`, `custom:<id>`) go to the sandbox host; `app` embed has its own renderer.
+    const renderer = isSandboxWidget(this.item) ? renderSandboxWidget : renderers.get(this.item.type);
     if (!renderer) {
       return html`<article class="card" data-state=${view.state}>${status}<strong>${t('chatWidgets.unavailable')}</strong><div class="muted">${t('chatWidgets.fallback', { type: this.item.type, id: this.item.id })}</div></article>`;
     }
@@ -335,7 +407,8 @@ export class CrChatWidget extends LitElement {
    */
   _renderResult(resolved, status) {
     const kind = typeof this.item?.props?.kind === 'string' ? this.item.props.kind : '';
-    const title = this.item?.type === 'consent' && kind ? t(`chatWidgets.consent.title.${kind}`) : '';
+    const title = this.item?.type === 'consent' && kind ? t(`chatWidgets.consent.title.${kind}`)
+      : this.item?.type === 'secret_request' ? t('chatWidgets.secret.title') : '';
     const date = resolved.decidedAt ? new Date(resolved.decidedAt) : null;
     const when = date && Number.isFinite(date.getTime()) ? date.toLocaleString() : '';
     return html`<div class="result" data-widget-result data-decision=${resolved.decision}>
@@ -348,6 +421,7 @@ export class CrChatWidget extends LitElement {
         ${status}
         ${when ? html`<time datetime=${resolved.decidedAt}>${when}</time>` : nothing}
       </div>
+      ${this._renderRetry(title, resolved.summary)}
     </div>`;
   }
 }

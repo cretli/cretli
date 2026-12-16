@@ -29,7 +29,7 @@ test('AI settings: an old object without the new fields gets the stage-2 default
     customInstructions: '',
     actions: {
       enabled: false,
-      types: ['run_skill', 'open_skill', 'update_docs', 'update_skill', 'create_todo', 'archive_chat'],
+      types: ['run_skill', 'open_skill', 'update_docs', 'update_skill', 'create_todo', 'archive_chat', 'restart_server', 'integrate_todo'],
       includeSkillCatalog: true,
     },
     workspaceAi: {},
@@ -118,7 +118,7 @@ test('AI settings: workspaceAi merges per workspace and overrides only modes and
 });
 
 test('AI settings: actions normalize, validate and merge per field', () => {
-  const ALL = ['run_skill', 'open_skill', 'update_docs', 'update_skill', 'create_todo', 'archive_chat'];
+  const ALL = ['run_skill', 'open_skill', 'update_docs', 'update_skill', 'create_todo', 'archive_chat', 'restart_server', 'integrate_todo'];
   // Off by default; junk types fall back to all types in canonical order.
   assert.deepEqual(getChatQuickRepliesAiSettings({}).actions, { enabled: false, types: ALL, includeSkillCatalog: true });
   assert.deepEqual(
@@ -207,7 +207,7 @@ test('quick reply editor saves shadow textarea edits, resets defaults and report
             customInstructions: '',
             actions: {
               enabled: false,
-              types: ['run_skill', 'open_skill', 'update_docs', 'update_skill', 'create_todo', 'archive_chat'],
+              types: ['run_skill', 'open_skill', 'update_docs', 'update_skill', 'create_todo', 'archive_chat', 'restart_server', 'integrate_todo'],
               includeSkillCatalog: true,
             },
           },
@@ -378,7 +378,7 @@ test('AI suggestion settings card saves layout, kinds, count, form, tone, contex
       // Actions on with no type ticked: refused; then two types and no skill catalog.
       await page.locator('#chat-quick-replies-ai-actions-enabled input').check();
       const actionTypeEnabledAfter = await page.evaluate(() => !document.getElementById('chat-quick-replies-ai-action-run_skill').disabled);
-      for (const type of ['run_skill', 'open_skill', 'update_docs', 'update_skill', 'create_todo', 'archive_chat']) {
+      for (const type of ['run_skill', 'open_skill', 'update_docs', 'update_skill', 'create_todo', 'archive_chat', 'restart_server', 'integrate_todo']) {
         await page.locator(`#chat-quick-replies-ai-action-${type} input`).uncheck();
       }
       await save.click();
@@ -417,7 +417,7 @@ test('AI suggestion settings card saves layout, kinds, count, form, tone, contex
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(result.initial, {
     legacyLearnHidden: true, tone: 'neutral', layout: 'rows', count: '4', auto: true, ideaDisabled: true, wsGroupHidden: true,
-    actionsEnabled: false, actionTypeDisabled: true, actionTypesChecked: 6, catalog: true,
+    actionsEnabled: false, actionTypeDisabled: true, actionTypesChecked: 8, catalog: true,
   });
   assert.equal(result.actionTypeEnabledAfter, true, 'turning actions on unlocks the type boxes');
   assert.match(result.noActionTypesMessage, /at least one action type/);

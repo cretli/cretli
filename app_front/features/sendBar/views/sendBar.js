@@ -42,11 +42,12 @@ import { crAlert } from '../../../lib/crDialogs.js';
  *   requestHostPagePick?: () => Promise<object>,
  *   getRequestHostPagePick?: () => (() => Promise<object>) | null,
  *   getHostPagePickLabel?: (context: object) => string,
- *   sendActions?: Array<{ id: string, label: string, icon?: string, onSelect: (text: string, meta: { rawText: string, hasText: boolean, hasTrimmedText: boolean, attachmentPaths: string[] }) => boolean | Promise<boolean> }>,
+ *   sendActions?: Array<{ id: string, label: string, icon?: string, onSelect: (text: string, meta: { rawText: string, hasText: boolean, hasTrimmedText: boolean, attachmentPaths: string[], pageSelectionContext?: unknown }) => boolean | Promise<boolean> }>,
  *   keepInputFocus?: boolean,
  *   onContextLayoutChange?: () => void,
+ *   onArrowUp?: () => void,
  * }} options
- * @returns {{ closeSendMenu: () => void, destroy: () => void, attachTextareaToWrap: () => void, root: HTMLElement, input: HTMLInputElement|HTMLTextAreaElement, focusInput: () => void, submit: (options?: { actionId?: string }) => void | Promise<boolean>, setPlaceholder: (s: string) => void, setReadOnly: (bool: boolean) => void, stopDictation: () => void, startDictation: () => void, setMultiline: (bool: boolean) => void, isMultiline: () => boolean, addExtraBar: (element: HTMLElement) => void, setExtraBarVisible: (visible: boolean) => void, todoChipHost: HTMLElement, promptSuggestionHost: HTMLElement, syncContextStack: () => void, addContextItem: (element: HTMLElement) => void }}
+ * @returns {{ closeSendMenu: () => void, destroy: () => void, attachTextareaToWrap: () => void, root: HTMLElement, input: HTMLInputElement|HTMLTextAreaElement, focusInput: () => void, submit: (options?: { actionId?: string }) => void | Promise<boolean>, setPlaceholder: (s: string) => void, setReadOnly: (bool: boolean) => void, stopDictation: () => void, startDictation: () => void, setMultiline: (bool: boolean) => void, isMultiline: () => boolean, addExtraBar: (element: HTMLElement) => void, setExtraBarVisible: (visible: boolean) => void, todoChipHost: HTMLElement, promptSuggestionHost: HTMLElement, syncContextStack: () => void, addContextItem: (element: HTMLElement) => void, setValue?: (value: string, options?: { focus?: boolean }) => boolean }}
  */
 export function createSendBar(options) {
   const {
@@ -316,7 +317,7 @@ export function createSendBar(options) {
     const action = sendActions.find((item) => item.id === actionId);
     if (!action || typeof action.onSelect !== 'function') return false;
     const payload = getSendPayload();
-    if (!payload.meta.hasTrimmedText) {
+    if (!payload.meta.hasTrimmedText && !payload.meta.pageSelectionContext) {
       void crAlert(t('sendBar.messageRequired'));
       return false;
     }
@@ -464,6 +465,7 @@ export function createSendBar(options) {
       return inputController.getInputElement();
     },
     focusInput: () => inputController.focusInput(),
+    setValue: (value, options) => inputController.setValue(value, options),
     /** Sends whatever is in the input, as if the Send button was clicked; `actionId` picks a send-menu action (e.g. `steer`). */
     submit: (options) => (options?.actionId ? runSendAction(String(options.actionId)) : doSend()),
     setPlaceholder: (s) => inputController.setPlaceholder(s),

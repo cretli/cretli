@@ -1,0 +1,111 @@
+// Play-specific layout helpers; shared card, collapsible and status recipes live in cr-recipes.scss.
+cr-play-panel {
+  display: block;
+  min-width: 0;
+  color: var(--cr-text);
+  font-size: var(--cr-font-size-sm);
+
+  .play-oauth-box {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cr-space-2);
+    padding: var(--cr-space-2) var(--cr-space-3);
+    border: 1px solid var(--cr-border);
+    border-radius: var(--cr-radius-sm);
+    background: var(--cr-surface-translucent);
+  }
+
+  .play-source-row {
+    justify-content: space-between;
+
+    > span {
+      font-size: var(--cr-font-size-sm);
+      font-weight: 500;
+      color: var(--cr-text-strong);
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .play-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cr-space-2);
+
+    > cr-bar-button {
+      width: auto;
+      flex: 0 0 auto;
+    }
+  }
+
+  input[type='file'] {
+    max-width: 100%;
+    font-size: var(--cr-font-size-sm);
+    color: var(--cr-text-muted);
+  }
+
+  [data-import-review],
+  [data-play-review] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cr-space-2);
+    padding: var(--cr-space-3);
+    border: 1px solid var(--cr-border-strong);
+    border-radius: var(--cr-radius-sm);
+    background: var(--cr-surface-inset);
+    overflow-wrap: anywhere;
+
+    h4 {
+      margin: 0;
+      font-size: var(--cr-font-size-sm);
+      font-weight: 600;
+      color: var(--cr-text-strong);
+    }
+
+    p {
+      margin: 0;
+      font-size: var(--cr-font-size-xs);
+      line-height: 1.4;
+      color: var(--cr-text-subtle);
+    }
+
+    > cr-bar-button {
+      align-self: flex-start;
+    }
+
+    dl {
+      margin: 0;
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: var(--cr-space-1) var(--cr-space-3);
+      font-size: var(--cr-font-size-xs);
+    }
+
+    dt {
+      color: var(--cr-text-muted);
+    }
+
+    dd {
+      margin: 0;
+      color: var(--cr-text);
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .play-trust-blocked {
+    margin-block: var(--cr-space-2);
+    padding: var(--cr-space-2);
+    border: 1px solid var(--cr-border-strong);
+  }
+
+  .play-auto-log {
+    margin: 0;
+    padding-left: var(--cr-space-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--cr-space-1);
+    font-size: var(--cr-font-size-xs);
+    color: var(--cr-text);
+    overflow-wrap: anywhere;
+  }
+}

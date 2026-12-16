@@ -1,9 +1,10 @@
+import { assertCodexProfileLive, type CodexProfileContext } from './codex-profile.ts';
 import { spawn, type ChildProcessByStdio, type SpawnOptions } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
 import { createInterface, type Interface } from 'node:readline';
 
-/** Child spawned with piped stdin/stdout and ignored stderr. */
-export type CodexAppServerChild = ChildProcessByStdio<Writable, Readable, null>;
+/** Child spawned with piped stdin/stdout; stderr is piped for diagnostics when available. */
+export type CodexAppServerChild = ChildProcessByStdio<Writable, Readable, Readable | null>;
 export type CodexAppServerSpawn = (command: string, args: string[], options: SpawnOptions) => CodexAppServerChild;
 
 /** JSON-RPC message in either direction (loose view; only read fields are listed). */
@@ -47,6 +48,24 @@ export function isMissingCodexRolloutError(error: unknown): boolean {
 /** Default per-request timeout for app-server JSON-RPC calls. */
 export const CODEX_APP_SERVER_REQUEST_TIMEOUT_MS = 30000;
 
+/** Error code of an app-server request that got no answer in time. */
+export const CODEX_RPC_TIMEOUT_CODE = 'codex_rpc_timeout';
+/** Bytes of app-server stderr kept for diagnostics (tail only). */
+const STDERR_TAIL_LIMIT = 4000;
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPE = /\u001b\[[0-9;]*m/g;
+
+/**
+ * True when the app-server never finished its `initialize` handshake: the
+ * process stalled or died during startup, before any thread or turn existed,
+ * so a fresh process can safely retry.
+ */
+export function isCodexAppServerStartupFailure(error: unknown): boolean {
+  const failure = error as { code?: unknown; method?: unknown; message?: unknown } | null;
+  if (failure?.code === CODEX_RPC_TIMEOUT_CODE) return failure.method === 'initialize';
+  return /^Codex RPC timeout: initialize$/.test(String(failure?.message ?? ''));
+}
+
 /** Line-delimited app-server RPC connection, owned by one room turn. */
 export class CodexAppServer {
   pending = new Map<number | string, PendingRequest>();
@@ -57,26 +76,49 @@ export class CodexAppServer {
   child: CodexAppServerChild;
   lines: Interface;
   apiKey?: string;
+  closed: Promise<void>;
+  /** Exit code / signal once the child has closed, for diagnostics. */
+  exitInfo = '';
+  /** Whether the `initialize` handshake was answered. */
+  initialized = false;
+  stderrBuffer = '';
+  readonly profile?: CodexProfileContext;
+  readonly profileKey: string;
   // `declare` keeps these absent until first assigned, as in the JS original.
   declare threadId?: string;
   declare sessionId?: string;
   declare turnId?: string;
   declare rejectTurn?: (error: Error) => void;
 
-  constructor({ cli = 'codex', env, apiKey, spawnFn = spawn as CodexAppServerSpawn, onEvent = () => {}, requestTimeoutMs = CODEX_APP_SERVER_REQUEST_TIMEOUT_MS }: {
+  constructor({ cli = 'codex', env, apiKey, profile, spawnFn = spawn as CodexAppServerSpawn, onEvent = () => {}, requestTimeoutMs = CODEX_APP_SERVER_REQUEST_TIMEOUT_MS }: {
     cli?: string;
+    profile?: CodexProfileContext;
     env?: NodeJS.ProcessEnv;
     apiKey?: string;
     spawnFn?: CodexAppServerSpawn;
     onEvent?: (event: CodexRpcMessage) => void;
     requestTimeoutMs?: number;
   }) {
+    this.profile = profile;
+    this.profileKey = profile?.key || 'legacy';
+    if (profile && !profile.legacy) {
+      assertCodexProfileLive(profile);
+      if (env?.CODEX_HOME !== profile.homeDir) throw new Error('codex_profile_process_context_mismatch');
+    }
     this.requestTimeoutMs = requestTimeoutMs;
     this.onEvent = onEvent;
     this.apiKey = apiKey;
     // API-key login must not replace a saved ChatGPT session in the shared home.
     const args = ['app-server', '--stdio', ...(apiKey ? ['-c', 'cli_auth_credentials_store="ephemeral"'] : [])];
-    this.child = spawnFn(cli, args, { env, stdio: ['pipe', 'pipe', 'ignore'] });
+    // stderr is drained continuously (a full pipe would block the CLI) and only
+    // its tail is kept: the CLI logs its startup errors there, which is the only
+    // way to tell why a handshake stalled.
+    this.child = spawnFn(cli, args, { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    this.child.stderr?.on('data', (chunk: Buffer | string) => {
+      this.stderrBuffer = (this.stderrBuffer + String(chunk)).slice(-STDERR_TAIL_LIMIT);
+    });
+    this.child.stderr?.on('error', () => {});
+    this.closed = new Promise(resolve => { this.child.once('close', () => resolve()); });
     this.lines = createInterface({ input: this.child.stdout });
     this.lines.on('line', (line) => {
       let message: CodexRpcMessage;
@@ -93,21 +135,32 @@ export class CodexAppServer {
       } else if (message.method) this.onEvent(message);
     });
     this.child.on('error', (error: Error) => this.fail(error));
-    this.child.on('close', () => this.fail(new Error('Codex app-server closed')));
+    this.child.on('close', (code: number | null, signal: string | null) => {
+      this.exitInfo = signal ? `signal ${signal}` : code == null ? '' : `exit code ${code}`;
+      this.fail(new Error(`Codex app-server closed${this.exitInfo ? ` (${this.exitInfo})` : ''}`));
+    });
     this.child.stdin.on('error', (error: Error) => this.fail(error));
   }
   send(message: CodexRpcMessage): void { this.child.stdin.write(`${JSON.stringify(message)}\n`); }
   request(method: string, params: unknown): Promise<any> {
     if (this.failure) return Promise.reject(this.failure);
+    if (this.profile) { try { assertCodexProfileLive(this.profile); } catch (error) { return Promise.reject(error); } }
     return new Promise((resolve, reject) => {
       const id = ++this.nextId;
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error(`Codex RPC timeout: ${method}`));
+        reject(Object.assign(new Error(`Codex RPC timeout: ${method}`), { code: CODEX_RPC_TIMEOUT_CODE, method }));
       }, this.requestTimeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       this.send({ id, method, params });
     });
+  }
+  /**
+   * Last stderr lines of the CLI without ANSI colours, for server logs only
+   * (never shown in chat: it may carry local paths).
+   */
+  stderrTail(maxChars = 1200): string {
+    return this.stderrBuffer.replace(ANSI_ESCAPE, '').trim().slice(-maxChars);
   }
   fail(error: Error): void {
     if (!this.failure) this.failure = error;
@@ -121,6 +174,7 @@ export class CodexAppServer {
   /** Connection handshake without any thread: enough for read-only `thread/read`. */
   async handshake(): Promise<void> {
     await this.request('initialize', { clientInfo: { name: 'cretli', version: '1.0.0' } });
+    this.initialized = true;
     this.send({ method: 'initialized', params: {} });
   }
   async initialize(
@@ -130,6 +184,7 @@ export class CodexAppServer {
     hooks: { onResumeMissing?: (error: Error) => void } = {},
   ): Promise<string> {
     await this.request('initialize', { clientInfo: { name: 'cretli', version: '1.0.0' } });
+    this.initialized = true;
     this.send({ method: 'initialized', params: {} });
     // Unlike `codex exec`, app-server does not log in from CODEX_API_KEY.
     if (this.apiKey) await this.request('account/login/start', { type: 'apiKey', apiKey: this.apiKey });
@@ -199,14 +254,19 @@ export class CodexAppServer {
   }
   async interrupt(): Promise<void> {
     if (!this.turnId) throw new Error('No active Codex turn');
-    await this.request('turn/interrupt', { threadId: this.threadId, turnId: this.turnId });
-    this.rejectTurn?.(new Error('Codex turn interrupted'));
+    const turnId = this.turnId;
+    const rejectTurn = this.rejectTurn;
+    await this.request('turn/interrupt', { threadId: this.threadId, turnId });
+    if (this.turnId === turnId) rejectTurn?.(new Error('Codex turn interrupted'));
   }
   close(): void {
     // Fail first: kill() may emit 'close' synchronously, and the first failure wins.
     this.fail(new Error('Codex connection disposed'));
     this.lines.close();
     this.child.kill();
+    const force = setTimeout(() => this.child.kill('SIGKILL'), 1000);
+    force.unref?.();
+    void this.closed.then(() => clearTimeout(force));
   }
 }
 

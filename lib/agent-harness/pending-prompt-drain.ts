@@ -24,7 +24,10 @@ export function canStartPendingPromptDrain(room: PromptRoom | null | undefined, 
 export function drainOnePendingPrompt(room: PromptRoom, runItem: (item: object) => void, options: PendingPromptDrainOptions = {}): boolean {
   if (!canStartPendingPromptDrain(room, options)) return false;
   if (!Array.isArray(room.pendingPrompts) || room.pendingPrompts.length === 0) return false;
-  const next = room.pendingPrompts.shift();
+  // Held prompts stay queued until the user releases, force-sends or removes them.
+  const idx = room.pendingPrompts.findIndex((item: any) => !item?.held);
+  if (idx < 0) return false;
+  const [next] = room.pendingPrompts.splice(idx, 1);
   if (!next) return false;
   runItem(next);
   return true;

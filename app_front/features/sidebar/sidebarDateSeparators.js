@@ -4,7 +4,7 @@
  * is sorted by, so it never contradicts the order.
  */
 
-import { computeEffectiveUpdatedMsById } from './sidebarListSort.js';
+import { chatChangedMs, computeEffectiveUpdatedMsById } from './sidebarListSort.js';
 import { chatOpenedMs } from './sidebarOpenedOrder.js';
 
 /** Sort modes whose order is chronological and therefore gets day separators. */
@@ -53,7 +53,7 @@ export function createSortTimeReader(mode, chats) {
   }
   if (mode === 'updated') {
     const effective = computeEffectiveUpdatedMsById(Array.isArray(chats) ? chats : []);
-    return (chat) => effective.get(chat?.id) ?? Math.max(parseMs(chat?.updatedAt), parseMs(chat?.createdAt));
+    return (chat) => effective.get(chat?.id) ?? chatChangedMs(chat);
   }
   return (chat) => parseMs(chat?.createdAt);
 }

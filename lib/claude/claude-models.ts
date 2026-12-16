@@ -14,6 +14,7 @@
  */
 
 import { loadSettings } from '../persist/settings.js';
+import { resolveClaudeProfileContext } from './claude-profile.ts';
 import type { ModelCatalogEntry } from '../model-catalog.js';
 import {
   decodeModelValue,
@@ -341,9 +342,14 @@ async function listLiveClaudeModels(
 }
 
 export async function listClaudeModels(
-  options: { refresh?: boolean; env?: Record<string, string | undefined> } = {},
+  options: { refresh?: boolean; env?: Record<string, string | undefined>; credentialProfile?: { credentialProfileId?: unknown; credentialProfileGeneration?: unknown } | null } = {},
 ): Promise<ClaudeModelsResult> {
   const refresh = options.refresh === true;
+  // A non-legacy profile never reads the host API key or the process-wide caches (which belong to
+  // whichever account filled them): it gets the static catalog until a per-profile live read exists.
+  if (!resolveClaudeProfileContext(options.credentialProfile).legacy) {
+    return buildClaudeCatalogResult(listFallbackClaudeModels(), resolveDefaultClaudeModel(), 'fallback');
+  }
   const env = options.env && typeof options.env === 'object' ? options.env : process.env;
   const defaultModel = resolveDefaultClaudeModel();
   const cacheKey = `anthropic:${!!getEffectiveClaudeApiKey()}`;

@@ -5,9 +5,11 @@ import { extractTodoRefsFromMessage, todoStatusLabelKey } from '../../todoMentio
 import { stripTodoExecutionWorkflow } from '../../../../../lib/todo-execution-prompt.js';
 import { parseContextSeedPayload } from '../../../../lib/context-seed-payload.js';
 import { parseInheritedPrompt } from '../../../../../lib/conversation-fork.js';
+import { parseVoiceTranscriptMarker } from '../../../../../lib/voice-dictation-marker.js';
 import { t } from '../../../../i18n/index.js';
 import { resolveChatMessageRefAction } from '../../../../../lib/chat-message-ref.js';
 import { escapeHtml } from '../../chatHtmlUtils.js';
+import { createDecisionAnswerBody } from './decisionAnswerBody.js';
 import { appendInlineFiles, appendInlineImageThumbs, appendInlineVideos, collectInlineFileRefs, collectInlineImageRefs, collectInlineVideoRefs, stripScreenshotMarkers } from '../services/inlineImages.js';
 
 /**
@@ -139,7 +141,8 @@ export function installUserBlocks(rv) {
     const last = queuedUserBlocks.length - 1;
     queuedUserBlocks.forEach((item, idx) => {
       if (!item.block) return;
-      item.block.label = t('sdkView.youQueuedNumbered', { n: idx + 1 });
+      item.block.label = t(item.held ? 'sdkView.youQueuedHeldNumbered' : 'sdkView.youQueuedNumbered', { n: idx + 1 });
+      item.block.held = item.held === true;
       item.block.queueCanMoveUp = idx > 0;
       item.block.queueCanMoveDown = idx < last;
     });
@@ -187,6 +190,12 @@ export function installUserBlocks(rv) {
       block.addEventListener('cr-sdk-block-steer', () => {
         if (typeof hooks.onSteerQueueItem === 'function') hooks.onSteerQueueItem(block._queuedActionText);
       });
+      block.addEventListener('cr-sdk-block-hold', (event) => {
+        if (typeof hooks.onHoldQueueItem === 'function') hooks.onHoldQueueItem(block._queuedActionText, event?.detail?.held === true);
+      });
+      block.addEventListener('cr-sdk-block-edit-queued', () => {
+        if (typeof hooks.onEditQueueItem === 'function') hooks.onEditQueueItem(block._queuedActionText);
+      });
       block.addEventListener('cr-sdk-block-remove', () => {
         if (typeof hooks.onRemoveQueueItem === 'function') hooks.onRemoveQueueItem(block._queuedActionText);
       });
@@ -204,6 +213,10 @@ export function installUserBlocks(rv) {
    *
    * @param {{ variant?: string, label?: string, name?: string, paths?: string[], open?: boolean, createdAt?: string }} opts
    * @returns {HTMLElement} the <cr-sdk-block> element (light DOM host for the content)
+   */
+  /**
+   * @param {unknown} block
+   * @returns {{ historySeq: number, createdAt: string, text: string }}
    */
   function readBlockMessagePoint(block) {
     if (!(block instanceof HTMLElement)) {
@@ -403,6 +416,7 @@ export function installUserBlocks(rv) {
         resume: t('sdkView.systemResume'),
         wakeup: t('sdkView.systemWakeup'),
         decision: t('sdkView.systemDecision'),
+        todo_action: t('sdkView.systemTodoAction'),
         keep_alive: t('sdkView.systemKeepAlive'),
       })[String(origin?.subtype || '')] || t('sdkView.automation'),
     };
@@ -429,6 +443,12 @@ export function installUserBlocks(rv) {
     let shown = text;
     if (origin?.kind === 'mailbox' && text === 'Child reply') shown = t('chat.mailboxReplyFromChild');
     else if (origin?.kind === 'mailbox' && text === 'Task from parent') shown = t('chat.mailboxTaskFromParent');
+    const voice = parseVoiceTranscriptMarker(shown);
+    if (voice.isVoice) {
+      shown = voice.text;
+      block.classList.add('sdk-rich-block--voice');
+      block.label = `${block.label} · 🎙`;
+    }
     const extracted = extractTodoRefsFromMessage(shown);
     const continuePrompt = t('sendBar.todoContinuePrompt');
     const displayText = extracted.todoIds.length ? stripTodoExecutionWorkflow(extracted.text) : extracted.text;
@@ -436,10 +456,13 @@ export function installUserBlocks(rv) {
       ? ''
       : displayText;
     const textForDisplay = stripScreenshotMarkers(visibleText);
-    block.copyText = text;
+    block.copyText = voice.isVoice ? voice.text : text;
     const body = document.createElement('div');
     body.className = 'sdk-rich-user-body';
-    if (textForDisplay) {
+    const isDecisionAnswer = origin?.kind === 'system' && (origin?.subtype === 'decision' || origin?.subtype === 'todo_action');
+    if (textForDisplay && isDecisionAnswer) {
+      body.appendChild(createDecisionAnswerBody(textForDisplay));
+    } else if (textForDisplay) {
       body.innerHTML = escapeHtml(textForDisplay).replace(/\r?\n/g, '<br/>');
     }
     extracted.todoIds.forEach((todoId) => appendTodoHistoryRow(body, todoId));
@@ -493,6 +516,7 @@ export function installUserBlocks(rv) {
     const inherited = parseInheritedPrompt(textRaw);
     if (!inherited.wrapped) return String(textRaw || '').trim();
     if (inherited.kind === 'analyze') return inheritedPromptDisplayLabel('analyze');
+    if (inherited.kind === 'source-ref') return inherited.followUp;
     if (inherited.followUp) return inherited.followUp;
     return inheritedPromptDisplayLabel(inherited.kind);
   }
@@ -514,6 +538,12 @@ export function installUserBlocks(rv) {
     }
     const inherited = parseInheritedPrompt(textRaw);
     if (inherited.wrapped) {
+      if (inherited.kind === 'source-ref') {
+        const text = inherited.followUp;
+        if (text && !findUserBlockByText(text)) createUserBlock(text, createdAt, origin, runId);
+        chat._sdkLastLocalUserEcho = text;
+        return text;
+      }
       const label = inheritedPromptDisplayLabel(inherited.kind);
       if (!findUserBlockByText(label)) createUserBlock(label, createdAt);
       if (

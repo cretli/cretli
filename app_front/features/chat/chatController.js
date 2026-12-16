@@ -906,6 +906,7 @@ export function createChatController(deps) {
       .querySelectorAll('.chat-tab-pane')
       .forEach((p) => p.classList.toggle('active', p.dataset.chatId === id));
     updateChatBarSelect();
+    window.dispatchEvent(new CustomEvent('cr-active-chat-changed', { detail: { chatId: id } }));
     setChatStatus(chat ? chat._connectionStatus || 'disconnected' : 'disconnected');
     persistChatListBootCache();
   }

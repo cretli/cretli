@@ -1,3 +1,6 @@
+import { lockoutAppliesToScope, normalizeProfileScope, telemetryBelongsToProfile } from './profile-scope.js';
+import { isLegacyProfileId } from '../integration-profiles/contract.js';
+import { filterPlanRowsForProfiles, planProfileFields, planProfileKey } from './plan-profile-scope.js';
 /**
  * Per-harness health view: run success/latency, lockout history and the last
  * known plan rate-limit snapshot.
@@ -98,7 +101,7 @@ function normalizeResetsAt(value) {
  * @param {{ harness?: string, status?: string, utilization?: number | string, resetsAt?: string, rateLimitType?: string, observedAt?: string, model?: string, authMode?: string, source?: string, dataDir?: string }} [input]
  * @returns {Record<string, any>|null} the stored snapshot, or null when there is nothing to store
  */
-export function noteHarnessPlanLimit(input: Partial<{ harness?: string, status?: string, utilization?: number | string, resetsAt?: string, rateLimitType?: string, observedAt?: string, model?: string, authMode?: string, source?: string, dataDir?: string }> = {}) {
+export function noteHarnessPlanLimit(input: Partial<{ harness?: string, status?: string, utilization?: number | string, resetsAt?: string, rateLimitType?: string, observedAt?: string, model?: string, authMode?: string, source?: string, dataDir?: string, credentialProfileId?: string, credentialProfileGeneration?: number, authMethod?: string, accountId?: string }> = {}) {
   const harness = String(input.harness || '').trim().toLowerCase();
   if (!harness) return null;
   const status = String(input.status || '').trim();
@@ -115,6 +118,7 @@ export function noteHarnessPlanLimit(input: Partial<{ harness?: string, status?:
   // History records every accepted sampling, including an out-of-order reading
   // the last-snapshot upsert below may discard.
   appendHarnessPlanLimitHistory({
+    ...planProfileFields(input),
     harness,
     status,
     rateLimitType,
@@ -127,6 +131,7 @@ export function noteHarnessPlanLimit(input: Partial<{ harness?: string, status?:
     dataDir: input.dataDir,
   });
   const snapshot: Record<string, any> = {
+    ...planProfileFields(input),
     harness,
     ...(status ? { status } : {}),
     ...(utilization === undefined ? {} : { utilization }),
@@ -136,9 +141,10 @@ export function noteHarnessPlanLimit(input: Partial<{ harness?: string, status?:
     ...(source ? { source } : {}),
     observedAt,
   };
-  const snapshotKey = `${harness}:${rateLimitType || '*'}`;
+  const keyFor = (row) => `${String(row.harness || '').toLowerCase()}:${String(row.rateLimitType || '*')}:${planProfileKey(row)}`;
+  const snapshotKey = keyFor(snapshot);
   const store = readPlanLimitStore(input.dataDir);
-  const found = store.find((row) => `${String(row.harness || '').toLowerCase()}:${String(row.rateLimitType || '*')}` === snapshotKey);
+  const found = store.find((row) => keyFor(row) === snapshotKey);
   // A row recorded under another auth scope belongs to a different account
   // context: it is neither compared with nor merged into this reading.
   const previous = found && String(found.authMode || '') === authMode ? found : undefined;
@@ -169,7 +175,7 @@ export function noteHarnessPlanLimit(input: Partial<{ harness?: string, status?:
       .slice(-32).map(({ utilization, observedAt }) => ({ utilization, observedAt }));
   }
   const next = store.filter(
-    (row) => `${String(row.harness || '').toLowerCase()}:${String(row.rateLimitType || '*')}` !== snapshotKey
+    (row) => keyFor(row) !== snapshotKey
   );
   next.push(snapshot);
   try {
@@ -233,14 +239,14 @@ function forecastWindowForRow(input) {
  * @param {{ dataDir?: string, now?: number, tokenSamples?: Record<string, any>[] }} [options]
  * @returns {Record<string, any>[]}
  */
-export function readHarnessPlanLimits(harness, options: Partial<{ dataDir?: string, now?: number, tokenSamples?: Record<string, any>[], authMode?: string }> = {}) {
+export function readHarnessPlanLimits(harness, options: Partial<{ dataDir?: string, now?: number, tokenSamples?: Record<string, any>[], authMode?: string, profiles?: Record<string, any> }> = {}) {
   const wanted = String(harness || '').trim().toLowerCase();
   const now = Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now();
   const tokenSamples = Array.isArray(options.tokenSamples) ? options.tokenSamples : [];
-  const currentAuthMode = String(options.authMode ?? getClaudeAuthMode()).trim().toLowerCase();
+  const currentAuthMode = String(options.authMode ?? (options.profiles && !String(options.profiles.claude?.credentialProfileId || options.profiles.claude?.id || '').startsWith('legacy:') ? (options.profiles.claude ? 'subscription' : '') : getClaudeAuthMode())).trim().toLowerCase();
   const subscription = currentAuthMode === 'subscription';
-  return readPlanLimitStore(options.dataDir)
-    .filter((row) => row.harness !== 'codex' || (getCodexAuthMode() === 'chatgpt' && hasCodexChatGptAuth()))
+  return filterPlanRowsForProfiles(readPlanLimitStore(options.dataDir), options.profiles)
+    .filter((row) => row.harness !== 'codex' || (options.profiles?.codex && !String(options.profiles.codex.credentialProfileId || options.profiles.codex.id || '').startsWith('legacy:')) || (getCodexAuthMode() === 'chatgpt' && hasCodexChatGptAuth()))
     .filter((row) => !wanted || String(row.harness || '').toLowerCase() === wanted)
     // Claude plan limits are a subscription concept: API-key/provider mode
     // shows none.
@@ -310,6 +316,7 @@ export type HarnessHealthInput = {
   now?: number;
   events?: Record<string, any>[];
   contextSamples?: Record<string, any>[];
+  profiles?: Record<string, any>;
 };
 
 /**
@@ -335,7 +342,11 @@ export function buildHarnessHealth(input: HarnessHealthInput = {}) {
       to: `${to}T23:59:59.999Z`,
       dataDir: input.dataDir,
     });
-  const events = sourceEvents.filter((event) => resolveUsageHarness(event) === harness);
+  // An explicitly pinned profile narrows every run metric to its own telemetry.
+  const profile = input.profiles?.[harness];
+  const profileId = normalizeProfileScope(profile)?.credentialProfileId || '';
+  const events = sourceEvents.filter((event) => resolveUsageHarness(event) === harness
+    && telemetryBelongsToProfile(event, profile));
   const summary = summarizeUsage(events);
   const runEvents = events.filter((event) => event?.eventType === 'run');
   const errorEvents = runEvents.filter((event) => (
@@ -348,7 +359,7 @@ export function buildHarnessHealth(input: HarnessHealthInput = {}) {
     harness,
     dataDir: input.dataDir,
     limit: 5000,
-  });
+  }).filter(row => lockoutAppliesToScope(row, input.profiles?.[harness]));
   /** @type {Record<string, number>} */
   const byDay = {};
   let lastAt = null;
@@ -359,13 +370,14 @@ export function buildHarnessHealth(input: HarnessHealthInput = {}) {
     if (!lastAt || String(row.ts) > lastAt) lastAt = String(row.ts);
   }
 
-  const planLimitRows = readHarnessPlanLimitHistory({
+  const planHistory = readHarnessPlanLimitHistory({
     from,
     to,
     harness,
     dataDir: input.dataDir,
     limit: 5000,
   });
+  const planLimitRows = input.profiles ? filterPlanRowsForProfiles(planHistory, input.profiles) : planHistory;
   let planLimitLastAt = null;
   for (const row of planLimitRows) {
     const at = String(row.observedAt || '');
@@ -392,11 +404,12 @@ export function buildHarnessHealth(input: HarnessHealthInput = {}) {
       cacheHitPercent: (summary.tokens.textInput + summary.tokens.cachedInput + summary.tokens.cacheWrite) > 0
         ? summary.tokens.cachedInput / (summary.tokens.textInput + summary.tokens.cachedInput + summary.tokens.cacheWrite) * 100 : null,
     },
-    contextUsage: summarizeHarnessContextSamples(Array.isArray(input.contextSamples)
+    contextUsage: summarizeHarnessContextSamples((Array.isArray(input.contextSamples)
       ? input.contextSamples.filter((row) => row.harness === harness)
-      : readHarnessContextSamples({ harness, from, to, dataDir: input.dataDir })),
-    activeLimit: getHarnessUsageLimit({ harness, dataDir: input.dataDir }),
-    planLimits: readHarnessPlanLimits(harness, { dataDir: input.dataDir, now }),
+      : readHarnessContextSamples({ harness, from, to, dataDir: input.dataDir }))
+      .filter((row) => telemetryBelongsToProfile(row, profile))),
+    activeLimit: getHarnessUsageLimit({ harness, dataDir: input.dataDir, credentialProfile: input.profiles?.[harness] }),
+    planLimits: readHarnessPlanLimits(harness, { dataDir: input.dataDir, now, profiles: input.profiles }),
     planLimitHistory: { count: planLimitRows.length, lastAt: planLimitLastAt },
     limitHistory: { count: limitRows.length, lastAt, byDay },
     runs: summary.runs,
@@ -420,7 +433,10 @@ export function buildHarnessHealth(input: HarnessHealthInput = {}) {
       })),
     // Redacted, un-acknowledged signatures; "tool not found" is a separate compatibility
     // list that is display-only and never read by model-block logic.
-    unclassifiedErrors: summarizeUnclassifiedForHealth(harness, input.dataDir),
+    // Signatures are stored per harness without a profile, so a managed view cannot show them.
+    unclassifiedErrors: profileId && !isLegacyProfileId(profileId)
+      ? { items: [], compat: [] }
+      : summarizeUnclassifiedForHealth(harness, input.dataDir),
     telemetryCoverage: buildTelemetryCoverage(runEvents),
     daily,
   };

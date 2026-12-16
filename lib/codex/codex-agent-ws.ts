@@ -1,6 +1,7 @@
+import { resolveCodexProfileContext, codexProfileRefOf, assertCodexProfileLive, assertCodexSessionProfile, hasCodexProfileCredentials, acquireCodexProfileLock } from './codex-profile.ts';
 import { externalizeToolResultImages, chatMediaSaver } from '../agent-harness/tool-result-images.ts';
 import { isReviewReadOnlyAssignment } from '../delegation-review-policy.js';
-import { CodexAppServer, CODEX_APP_SERVER_REQUEST_TIMEOUT_MS, isCodexAppServerEnabled, isMissingCodexRolloutError, runCodexAppServerTurn } from './codex-app-server.ts';
+import { CodexAppServer, CODEX_APP_SERVER_REQUEST_TIMEOUT_MS, isCodexAppServerEnabled, isCodexAppServerStartupFailure, isMissingCodexRolloutError, runCodexAppServerTurn } from './codex-app-server.ts';
 import { createCodexSteering, resolveCodexPromptKind } from './codex-steer.ts';
 import {
   setActiveSelection,
@@ -31,8 +32,9 @@ import {
   resolvePromptUiText,
   resolveQueuedPromptUiText,
 } from '../prompt-ui-text.js';
-import { handleQueueControlMessage } from '../agent-harness/queue-controls.ts';
+import { handleQueueControlMessage, listHeldPromptTexts } from '../agent-harness/queue-controls.ts';
 import { normalizeCodexThreadEvent } from '../agent-harness/codex-event-normalizer.ts';
+import { getRoomBridgeUiResolver } from '../agent-harness/bridge-ui-resolver.ts';
 import { createAgentRoomKernel } from '../agent-harness/room-kernel.ts';
 import { isCodexChat } from '../agent-transport.js';
 import { decorateHarnessPrompt } from '../sdk/harness-plan-prompt.ts';
@@ -62,11 +64,12 @@ import {
   describeDeniedGuardTool,
   CODEX_REVIEW_GUARD_RESUME_DISPLAY,
 } from './codex-review-guard-resume.ts';
-import { CODEX_SERVER_SHUTDOWN_MESSAGE, formatCodexExecFailure } from './codex-exec-error.ts';
+import { CODEX_APP_SERVER_STARTUP_STALLED_MESSAGE, CODEX_SERVER_SHUTDOWN_MESSAGE, formatCodexExecFailure } from './codex-exec-error.ts';
 import { buildCodexGuardEvents } from './codex-guard-events.ts';
 import { resolveDataPath } from '../runtime-paths.js';
 import { createCodexNativeSubagentSink } from './codex-native-subagents.ts';
 import { getNativeSubagentService } from '../native-subagents/index.js';
+import { runNativeHistoryImport } from '../native-subagents/import-retry.js';
 import { buildCodexCompactionEvent, watchCodexContextUsage } from './codex-context-usage.ts';
 import { advanceRoomContextEpoch } from '../usage/context-restarts.ts';
 import { ensureCodexHomeDir } from './codex-home.ts';
@@ -224,8 +227,10 @@ function openNativeSubagentSink(room: any): ReturnType<typeof createCodexNativeS
 function scheduleNativeSubagentImport(room: any, sink: { flush(): Promise<unknown> } | null): void {
   if (!room.chatId || !room.codexThreadId) return;
   const timer = setTimeout(() => {
+    const chatId = room.chatId;
+    // Transient storage faults are retried; a permanent refusal is logged once per chat.
     void Promise.resolve(sink?.flush())
-      .then(() => getNativeSubagentService({ dataDir: resolveDataPath() }).importHistory(room.chatId, 'codex'))
+      .then(() => runNativeHistoryImport({ chatId, harness: 'codex', run: () => getNativeSubagentService({ dataDir: resolveDataPath() }).importHistory(chatId, 'codex') }))
       .catch((error: unknown) => console.warn('[codex] native subagent import failed', (error as { code?: string })?.code || 'error'));
   }, 1500);
   timer.unref?.();
@@ -233,7 +238,7 @@ function scheduleNativeSubagentImport(room: any, sink: { flush(): Promise<unknow
 
 /** Exported for tests: the production handler for SDK and app-server thread events. */
 export function handleThreadEvent(room: any, event: unknown): void {
-  const items = normalizeCodexThreadEvent(externalizeToolResultImages(event, chatMediaSaver(room.chatId)));
+  const items = normalizeCodexThreadEvent(externalizeToolResultImages(event, chatMediaSaver(room.chatId)), { resolveUi: getRoomBridgeUiResolver(room) });
   for (const item of items) {
     if (!item || typeof item !== 'object') continue;
     if (item.kind === 'thread' && typeof item.threadId === 'string' && item.threadId) {
@@ -431,16 +436,24 @@ function bindCodexPromptRunner(room: any, chat: object | null): void {
     let nativeSink: ReturnType<typeof createCodexNativeSubagentSink> | null = null;
     const abort = new AbortController();
     room._abort = abort;
+    let releaseProfile = () => {};
     let contextWatcher: ReturnType<typeof watchCodexContextUsage> | undefined;
     try {
       const useAppServer = isCodexAppServerEnabled();
+      if (!useAppServer && !room.codexProfile.legacy) throw new Error('codex_profile_sdk_lifetime_unverified');
       const sdk = useAppServer ? null : await loadCodexSdk();
       const Codex = sdk?.Codex;
       if (!useAppServer && typeof Codex !== 'function') {
         throw new Error('Codex export is missing from @openai/codex-sdk.');
       }
       const chatRow = await getChatByCursorSessionIdAsync(room.sessionKey) || { id: room.chatId, workspaceFolder: room.cwd, agentTransport: 'codex' };
+      const profile = resolveCodexProfileContext(codexProfileRefOf(chatRow));
+      if ((profile.key !== room.codexProfile.key || profile.authMethod !== room.codexProfile.authMethod)) throw Object.assign(new Error('profile_resume_mismatch'), { code: 'profile_resume_mismatch' });
+      releaseProfile = await acquireCodexProfileLock(profile, abort.signal);
+      assertCodexProfileLive(profile);
+      assertCodexSessionProfile(chatRow, profile);
       const clientOptions = buildCodexClientOptions({
+        credentialProfile: codexProfileRefOf(chatRow),
         // The Codex adapter and assertReviewAdapterAllowed must read the same
         // resolved delegation env so sandbox and certification cannot disagree.
         env: resolveDelegationEnv(chatRow.workspaceFolder || room.cwd),
@@ -518,7 +531,7 @@ function bindCodexPromptRunner(room: any, chat: object | null): void {
       }, { log: false });
       confirmDelegationReportsFromRoom(room);
       contextWatcher = watchCodexContextUsage({
-        homeDir: ensureCodexHomeDir(),
+        homeDir: room.codexProfile?.legacy ? ensureCodexHomeDir() : room.codexProfile.homeDir,
         getThreadId: () => room.codexThreadId,
         getModel: () => room.modelId,
         onUsage: (event) => {
@@ -538,14 +551,43 @@ function bindCodexPromptRunner(room: any, chat: object | null): void {
         },
       });
       if (useAppServer) {
-        const client = new CodexAppServer({ cli: clientOptions.codexPathOverride, env: clientOptions.env, apiKey: clientOptions.apiKey,
-          // Explicit so a hung app-server rejects pending RPCs instead of stalling the turn.
-          requestTimeoutMs: CODEX_APP_SERVER_REQUEST_TIMEOUT_MS });
-        room._appServer = client;
+        const openClient = () => {
+          assertCodexProfileLive(profile);
+          const created = new CodexAppServer({ profile, cli: clientOptions.codexPathOverride, env: clientOptions.env, apiKey: clientOptions.apiKey,
+            // Explicit so a hung app-server rejects pending RPCs instead of stalling the turn.
+            requestTimeoutMs: CODEX_APP_SERVER_REQUEST_TIMEOUT_MS });
+          room._appServer = created;
+          return created;
+        };
+        let client = openClient();
         room._codexSteering = createSteering();
-        const threadId = await client.initialize(clientOptions.threadOptions, room.codexThreadId, ctor.config, {
+        const initializeClient = () => client.initialize(clientOptions.threadOptions, room.codexThreadId, ctor.config, {
           onResumeMissing: () => dropMissingCodexThread(room),
         });
+        let threadId: string;
+        try {
+          threadId = await initializeClient();
+        } catch (startupError) {
+          // A handshake that never completed happened before any thread or turn
+          // existed, so one fresh process is a safe retry for a transient stall
+          // (machine load, a CLI blocked on its home). Anything later is not retried.
+          const stalled = !client.initialized
+            && (isCodexAppServerStartupFailure(startupError) || /^Codex app-server closed/.test(String((startupError as Error)?.message || '')));
+          if (!client.initialized) logCodexAppServerStartupFailure(client, startupError, stalled ? 'retrying' : 'giving up');
+          if (!stalled || room.cancelled || isServerShuttingDown()) throw startupError;
+          client.close();
+          await client.closed;
+          client = openClient();
+          try {
+            threadId = await initializeClient();
+          } catch (retryError) {
+            if (!client.initialized) logCodexAppServerStartupFailure(client, retryError, 'retry failed');
+            if (!client.initialized && isCodexAppServerStartupFailure(retryError)) {
+              throw Object.assign(new Error(CODEX_APP_SERVER_STARTUP_STALLED_MESSAGE), { code: 'codex_app_server_startup_stalled', cause: retryError });
+            }
+            throw retryError;
+          }
+        }
         handleThreadEvent(room, { type: 'thread.started', thread_id: threadId });
         nativeSink = openNativeSubagentSink(room);
         nativeSink?.setRoot(threadId, client.sessionId);
@@ -572,7 +614,9 @@ function bindCodexPromptRunner(room: any, chat: object | null): void {
           },
         });
       } else {
-      const streamed = await thread!.runStreamed(await decorateHarnessPrompt(room, trimmed, 'codex'), {
+      const decoratedPrompt = await decorateHarnessPrompt(room, trimmed, 'codex');
+      assertCodexProfileLive(profile);
+      const streamed = await thread!.runStreamed(decoratedPrompt, {
         signal: abort.signal,
       });
       for await (const event of streamed.events) {
@@ -606,11 +650,15 @@ function bindCodexPromptRunner(room: any, chat: object | null): void {
       }
     } finally {
       contextWatcher?.stop();
-      room._appServer?.close();
+      if (room._appServer) {
+        room._appServer.close();
+        await room._appServer.closed;
+      }
       // Closing observation cannot prove whether an unfinished native child stopped.
       nativeSink?.finish('app-server-closed');
       scheduleNativeSubagentImport(room, nativeSink);
       await Promise.allSettled(room._codexSteerRequests || []);
+      releaseProfile();
       room._appServer = null;
       room._codexSteering = null;
       if (room._abort === abort) room._abort = null;
@@ -655,6 +703,12 @@ function bindCodexPromptRunner(room: any, chat: object | null): void {
    * User-facing error for a failed run. The raw CLI text is logged because the
    * formatted message can hide it (stdin banner noise, killed process).
    */
+  function logCodexAppServerStartupFailure(client: CodexAppServer, error: unknown, outcome: string): void {
+    const message = error instanceof Error ? error.message : String(error ?? '');
+    const tail = client.stderrTail().replace(/\s*\n\s*/g, ' | ');
+    console.warn(`[codex-ws] app-server startup failed chat=${room.chatId || '-'} pid=${client.child?.pid ?? '-'} exit=${client.exitInfo || 'running'} outcome=${outcome} error=${message} stderr=${tail || '(empty)'}`);
+  }
+
   function describeCodexRunFailure(execMessage: string, turnError: unknown): string {
     const raw = String(execMessage || '').replace(/\s+/g, ' ').trim().slice(0, 600);
     const shuttingDown = isServerShuttingDown();
@@ -666,18 +720,19 @@ function bindCodexPromptRunner(room: any, chat: object | null): void {
       execMessage,
       turnError: turnError as string,
       threadId: room.codexThreadId,
-      homeDir: ensureCodexHomeDir(),
+      homeDir: room.codexProfile?.legacy ? ensureCodexHomeDir() : room.codexProfile.homeDir,
     });
   }
 
   room.steerViaInput = isCodexAppServerEnabled();
-  room.steerPrompt = (text: string, mode?: string, displayText?: string, selection: unknown = null) => {
+  room.steerPrompt = (text: string, mode?: string, displayText?: string, selection: unknown = null, signal?: AbortSignal) => {
+    if (signal?.aborted) return;
     // A turn may finish while the client's steer frame is in flight.
     if (!room.busy) return runPrompt(text, mode, false, displayText, selection);
     if (!room._codexSteering) {
       room._codexSteering = createSteering();
     }
-    const request = room._codexSteering.steer(text, mode, displayText, selection);
+    const request = room._codexSteering.steer(text, mode, displayText, selection, signal);
     if (!room._codexSteerRequests) room._codexSteerRequests = new Set();
     room._codexSteerRequests.add(request);
     void request.finally(() => room._codexSteerRequests.delete(request));
@@ -703,6 +758,18 @@ function bindCodexPromptRunner(room: any, chat: object | null): void {
     room.cancelled = true;
     abortCurrentTurn(room);
   }
+  room.interruptForRestart = async (): Promise<'clean' | 'forced'> => {
+    room.cancelled = true;
+    const client = room._appServer;
+    if (client) {
+      const runId = room.currentRun?.id;
+      room._codexSteering?.cancel();
+      try { await client.interrupt(); return 'clean'; }
+      catch { if (room.currentRun?.id === runId) client.close(); return 'forced'; }
+    }
+    abortCurrentTurn(room);
+    return 'forced';
+  };
   room.startPrompt = runPrompt;
   room.drainQueue = drainQueue;
   room.cancelCurrentRun = cancelCurrentRun;
@@ -712,12 +779,6 @@ function bindCodexPromptRunner(room: any, chat: object | null): void {
 
 
 export async function ensureCodexRoom(sessionKey: string, deps: { workspaceDirForAgent?: (workspacePath: string | null) => string, todoSyncDataDir?: string, delegationId?: string, attemptId?: string } = {}) {
-  if (!hasCodexCredentials()) {
-    return {
-      error: 'Codex is not signed in. Use Settings → Harness → Codex (ChatGPT plan or API key).',
-      code: 'missing_api_key',
-    };
-  }
   if (!isCodexCliFound()) {
     return {
       error: getCodexCliMissingHint(),
@@ -731,13 +792,21 @@ export async function ensureCodexRoom(sessionKey: string, deps: { workspaceDirFo
   if (!isCodexChat(chat)) {
     return { error: 'Codex chat not found for this session.', code: 'invalid_session' };
   }
+  let profile;
+  try {
+    profile = resolveCodexProfileContext(codexProfileRefOf(chat));
+    assertCodexSessionProfile(chat, profile);
+    if (!(profile.legacy ? hasCodexCredentials() : hasCodexProfileCredentials(profile))) return { error: 'Codex profile is not authenticated.', code: 'missing_api_key' };
+  } catch (error) { const failure = error as { message?: string; code?: string }; return { error: String(failure.message), code: failure.code || 'codex_profile_unavailable' }; }
   const cwd = resolveExecutionFolderForChat(chat, deps.workspaceDirForAgent);
   if (!cwd) {
     return { error: 'Missing workspace directory.', code: 'no_cwd' };
   }
   let room = codexRooms.get(sessionKey);
+  if (room && (room.codexProfile?.key !== profile.key || room.codexProfile?.authMethod !== profile.authMethod)) return { error: 'profile_resume_mismatch', code: 'profile_resume_mismatch' };
   if (!room) {
     room = kernel.createRoomState({
+      codexProfile: profile,
       sessionKey,
       chatId: chat.id,
       chatTitle: chat.title || chat.id,
@@ -793,6 +862,7 @@ export async function handleCodexAgentWebSocket(ws: import('ws').WebSocket, sess
     eventStreamId: room.eventStreamId,
     busy: !!room.busy,
     queuedPrompts: room.pendingPrompts.map((item: { text?: unknown; displayText?: unknown }) => resolveQueuedPromptUiText(item)),
+    heldPrompts: listHeldPromptTexts(room),
   });
   if (ws.readyState === 1) ws.send(JSON.stringify(hello));
   sendRoomState(room);

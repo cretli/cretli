@@ -3,7 +3,12 @@ import { mergeCachedDetail } from '../todoDetailCache.js';
 import { getChatsList, getTerminalStateMetaPublic } from '../../chat/index.js';
 import { resolveTodoStatusIcon } from '../todoStatusIcon.js';
 import { hasApprovedAncestorPlan } from '../state/todoStage.js';
-import { getTodoWorkspaceFolder, todoWorkspaceMatches } from '../todoWorkspaceScope.js';
+import {
+  getTodoWorkspaceFolder,
+  resolveTodoItemWorkspace,
+  todoWorkspaceMatches,
+  isTodoAllWorkspacesScope,
+} from '../todoWorkspaceScope.js';
 import { S, detailCache, detailInFlight } from '../state/todoPanelState.js';
 import { closeEditor, openEditor } from '../views/todoEditor.js';
 import { renderList } from '../views/todoListRender.js';
@@ -64,15 +69,32 @@ export function loadTodoDetail(id) {
   const todoId = String(id || '');
   const pending = detailInFlight.get(todoId);
   if (pending) return pending;
-  const folder = getTodoWorkspaceFolder();
-  const promise = api.getTodo(todoId, folder).then((data) => {
-    if (!data?.ok || !data.item || !todoWorkspaceMatches(folder)) return false;
-    rememberDetail(data.item);
+  const existingItem = findItem(todoId);
+  const ws = resolveTodoItemWorkspace(existingItem);
+  const folder = ws.workspaceFolder;
+  const scopeAtStart = S.latestScope;
+  const promise = api.getTodo(
+    todoId,
+    folder,
+    ws.explicitWorkspace ? { explicitWorkspace: true, workspaceId: ws.workspaceId } : undefined,
+  ).then((data) => {
+    if (!data?.ok || !data.item) return false;
+    if (S.latestScope !== scopeAtStart) return false;
+    if (scopeAtStart !== 'all' && !todoWorkspaceMatches(folder)) return false;
+    const enrichedItem = ws.explicitWorkspace
+      ? {
+        ...data.item,
+        workspaceFolder: data.item.workspaceFolder || ws.workspaceFolder,
+        ...(ws.workspaceId && !data.item.workspaceId ? { workspaceId: ws.workspaceId } : {}),
+        ...(ws.workspaceFile && !data.item.workspaceFile ? { workspaceFile: ws.workspaceFile } : {}),
+      }
+      : data.item;
+    rememberDetail(enrichedItem);
     const index = S.latestItems.findIndex((row) => String(row?.id || '') === todoId);
     if (index >= 0 && S.latestItems[index].listSlim === true) {
       // The fetched detail is newer than the lean row, so adopt it as is; going
       // through applyCachedDetail would reject it when chats moved since the list.
-      S.latestItems[index] = data.item;
+      S.latestItems[index] = enrichedItem;
     }
     return findItem(todoId)?.listSlim !== true;
   }).catch(() => false).finally(() => {
@@ -100,7 +122,7 @@ export async function findItemWithDetail(id) {
  * @returns {Record<string, any> | undefined}
  */
 export function findItem(id) {
-  if (!todoWorkspaceMatches(S.latestWorkspaceFolder)) return null;
+  if (S.latestScope !== 'all' && !todoWorkspaceMatches(S.latestWorkspaceFolder)) return null;
   return S.latestItems.find((item) => String(item?.id || '') === id) || null;
 }
 
@@ -129,12 +151,20 @@ export async function ensureTodoLoaded(id) {
   const cached = findItem(todoId);
   if (cached) return cached;
   const folder = getTodoWorkspaceFolder();
-  const data = await api.getTodos(folder, { slim: true });
+  // Load the same scope the list shows: a single-workspace payload must not stand
+  // in for the combined list.
+  const allScope = isTodoAllWorkspacesScope();
+  const data = await api.getTodos(folder, { slim: true, scope: allScope ? 'all' : 'workspace' });
   if (!todoWorkspaceMatches(folder) || !data?.ok || !Array.isArray(data.items)) return null;
-  if (data.cwd && folder && !todoWorkspaceMatches(data.requestedFolder || data.cwd, folder)) return null;
-  S.latestWorkspaceFolder = folder;
-  S.latestItems = data.items.map(applyCachedDetail);
-  if (S.listEl) renderList(data);
+  if (isTodoAllWorkspacesScope() !== allScope) return null;
+  if (!allScope && data.cwd && folder && !todoWorkspaceMatches(data.requestedFolder || data.cwd, folder)) return null;
+  if (S.listEl) {
+    renderList(data);
+  } else {
+    S.latestWorkspaceFolder = folder;
+    S.latestScope = allScope ? 'all' : 'workspace';
+    S.latestItems = data.items.map(applyCachedDetail);
+  }
   return findItem(todoId);
 }
 

@@ -57,7 +57,9 @@ test('unit does not claim notify/watchdog support the app lacks', () => {
 
 test('unit has graceful stop and persistent state dir matching the app env', () => {
   assert.equal(unit.Service.KillSignal[0], 'SIGTERM');
-  assert.ok(Number(unit.Service.TimeoutStopSec[0]) >= 30);
+  assert.equal(unit.Service.KillMode[0], 'mixed');
+  assert.match(unit.Service.ExecStart[0], /cretli-supervisor\.mjs$/);
+  assert.ok(Number(unit.Service.TimeoutStopSec[0]) >= 180);
   assert.equal(unit.Service.StateDirectory[0], 'cretli');
   assert.ok(unit.Service.Environment.includes('CRETLI_DATA_DIR=%S/cretli'));
   assert.ok(unit.Service.Environment.includes('NODE_ENV=production'));

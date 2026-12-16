@@ -53,11 +53,21 @@ import {
   shouldClearPendingRemoteHistory,
 } from './chatHistoryConvergence.js';
 import { isBlockingPersistedLocalChatHarnessState } from './persistedLocalChatState.js';
+import { CHAT_SOCKET_STATE_EVENT, createHistoryPollScheduler } from './chatHistoryPollScheduler.js';
+import {
+  clearPushedRevisions,
+  hasPendingPushIds,
+  mergePushedRevisions,
+  pushedRevisions,
+  parkPushIds,
+  pushedRevisionsFor,
+  recordPushedRevisions,
+  takePendingPushIds,
+} from './chatHistoryPushRevisions.js';
 
-const POLL_INTERVAL_MS = 15000;
+export { mergePushedRevisions };
 /** Keep in sync with MAX_CHAT_REVISIONS_BATCH in lib/routes/chats-routes.js (the server answers 400 above it). */
 export const MAX_POLL_REVISIONS_BATCH = 2000;
-const HISTORY_POLL_START_DELAY_MS = 1500;
 const RESUME_POLL_DEFER_MS = 5000;
 const BACKGROUND_HISTORY_SYNC_GAP_MS = 250;
 const EMPTY_HISTORY_PULL_BACKOFF_MS = 60000;
@@ -71,10 +81,12 @@ const backgroundHistoryPullOptions = {
 
 /** @type {ChatHistorySyncPollDeps | null} */
 let deps = null;
-/** @type {ReturnType<typeof setInterval> | null} */
-let pollTimerId = null;
-/** @type {ReturnType<typeof setTimeout> | null} */
-let firstPollTimerId = null;
+/** @type {ReturnType<typeof createHistoryPollScheduler> | null} */
+let pollScheduler = null;
+/** @type {(() => void) | null} */
+let unbindPollEvents = null;
+/** A full pass (agent-states + revisions HTTP) was requested. */
+let fullPollRequested = false;
 /** @type {ReturnType<typeof setTimeout> | null} */
 let resumePollTimerId = null;
 /** @type {Map<string, number>} */
@@ -567,17 +579,30 @@ export function __resetAgentPresenceSyncForTest() {
 }
 
 /**
+ * `chatHistoryRevisions` frame from the chat-list channel: changed chats get one
+ * push-only pass (no agent-states / revisions HTTP); duplicates are dropped.
+ *
+ * @param {Record<string, any> | null | undefined} revisions
+ * @returns {number} chats with a new head
+ */
+export function applyChatHistoryRevisionsFrame(revisions) {
+  const fresh = recordPushedRevisions(revisions);
+  if (fresh > 0 && deps) void pollChatHistoryRevisions('push');
+  return fresh;
+}
+
+/**
  * Wrapper around one revision-poll pass. Pending UI publishes are batched only
  * around synchronous flag updates inside the pass (not across awaits). With the
  * freeze diagnostics flag off the counter calls are no-ops.
  *
  * @returns {Promise<void>}
  */
-export async function runChatHistoryRevisionPoll() {
+export async function runChatHistoryRevisionPoll(pushIds = null) {
   const counters = getUiFreezeCounters();
   if (counters) counters.beginPendingBatch();
   try {
-    await runChatHistoryRevisionPollPass();
+    await runChatHistoryRevisionPollPass(pushIds);
   } finally {
     if (counters) counters.endPendingBatch();
   }
@@ -616,16 +641,21 @@ export async function fetchPollRevisions(ids, post = postChatHistoryRevisionsBat
  * One revision-poll pass. Runs through `runChatHistoryRevisionPoll`; kept as a
  * separate function so the batch wrapper can measure the whole pass.
  *
+ * @param {string[] | null} [pushIds] push-only pass: use the pushed heads of these
+ *   chats, no agent-states and no revisions HTTP.
  * @returns {Promise<void>}
  */
-async function runChatHistoryRevisionPollPass() {
-  if (!deps || typeof document === 'undefined' || document.hidden) return;
+async function runChatHistoryRevisionPollPass(pushIds = null) {
+  const pushOnly = Array.isArray(pushIds);
+  if (!deps || typeof document === 'undefined') return;
+  if (document.hidden && pushOnly) parkPushIds(pushIds);
+  if (document.hidden) return;
   // Blocked persisted local chats are dropped before any agent-state/history HTTP so a
   // missing/disabled plugin can never drive SDK sync for that chat.
   const chats = selectPersistedLocalChatHistoryPollChats(deps.getChats());
   if (chats.length === 0) return;
   const now = Date.now();
-  if (!shouldSkipAgentStatesHttp()) {
+  if (!pushOnly && !shouldSkipAgentStatesHttp()) {
     try {
       // Remember when the request left: a WS frame that lands while it is in flight must
       // win over this response, which cannot contain it.
@@ -684,7 +714,12 @@ async function runChatHistoryRevisionPollPass() {
     },
   );
   const wsChatIds = selectBackgroundWsChatIds(eligibleChats, deps.getActiveChatId, getChatActivityAt, now);
-  const monitoredChats = eligibleChats.filter((chat) => monitoredChatIds.has(chat.id));
+  const pushIdSet = pushOnly ? new Set(pushIds) : null;
+  // Pushed chats outside the monitored set wait for a later pass instead of being dropped.
+  if (pushIdSet) parkPushIds(eligibleChats.filter((/** @type {any} */ chat) => pushIdSet.has(chat.id) && !monitoredChatIds.has(chat.id)).map((/** @type {any} */ chat) => chat.id));
+  const monitoredChats = eligibleChats.filter(
+    (/** @type {any} */ chat) => monitoredChatIds.has(chat.id) && (!pushIdSet || pushIdSet.has(chat.id))
+  );
   if (pollCounters) {
     pollCounters.bump('poll.passes');
     pollCounters.bump('poll.eligibleChats', eligibleChats.length);
@@ -693,9 +728,21 @@ async function runChatHistoryRevisionPollPass() {
   }
   if (monitoredChats.length === 0) return;
   try {
-    const response = await fetchPollRevisions(monitoredChats.map((chat) => chat.id));
-    if (!response?.ok) return;
-    const revisions = response.revisions && typeof response.revisions === 'object' ? response.revisions : {};
+    /** @type {Record<string, any>} */
+    let revisions;
+    if (pushOnly) {
+      revisions = pushedRevisionsFor(monitoredChats);
+    } else {
+      const requestedAt = Date.now();
+      const response = await fetchPollRevisions(monitoredChats.map((chat) => chat.id));
+      if (!response?.ok) return;
+      // A push frame that landed while this request was in flight beats its answer.
+      revisions = mergePushedRevisions(
+        response.revisions && typeof response.revisions === 'object' ? response.revisions : {},
+        pushedRevisions,
+        requestedAt,
+      );
+    }
     /** @type {Array<{ chat: object, revision: object }>} */
     const backgroundHttpJobs = [];
     beginPendingRemoteHistoryBatch();
@@ -706,6 +753,7 @@ async function runChatHistoryRevisionPollPass() {
       // in flight must not drive SDK history.
       if (isBlockingPersistedLocalChatHarnessState(chat)) continue;
       const revision = revisions[chat.id];
+      if (pushOnly && !revision) continue;
       if (!revision || typeof revision.headSeq !== 'number') {
         setChatPendingRemoteHistoryFlag(chat, false);
         clearGapRecheck(chat.id);
@@ -822,58 +870,96 @@ async function runChatHistoryRevisionPollPass() {
   }
 }
 
-async function pollChatHistoryRevisions() {
+/**
+ * @param {'full' | 'push'} [kind] `push` runs only for chats named by push frames.
+ */
+async function pollChatHistoryRevisions(kind = 'full') {
+  if (kind === 'full') fullPollRequested = true;
   if (!tryEnterChatHistoryRevisionPoll()) return;
   try {
     do {
       pollQueued = false;
-      await runChatHistoryRevisionPoll();
-    } while (pollQueued);
+      const full = fullPollRequested;
+      fullPollRequested = false;
+      const pushIds = takePendingPushIds();
+      // A full pass reads monitored heads itself; pushed ids stay parked for the rest.
+      if (full) parkPushIds(pushIds);
+      await runChatHistoryRevisionPoll(full ? null : pushIds);
+    } while (pollQueued || fullPollRequested || hasPendingPushIds());
   } finally {
     leaveChatHistoryRevisionPoll();
   }
 }
 
+// Redis room bus: other instances change state too, an open socket here is not authoritative.
+const isRedisRoomBus = () => deps?.getSdkRoomBusMode?.() === 'redis';
+function isPollPushConnected() {
+  return !isRedisRoomBus() && deps?.hasOpenHarnessWs?.() === true;
+}
+
+function isDocumentHidden() {
+  return typeof document !== 'undefined' && document.hidden === true;
+}
+
+/**
+ * @param {string} reason
+ */
+function requestSchedulerRefresh(reason) {
+  if (reason !== 'visible') {
+    void pollChatHistoryRevisions();
+    return;
+  }
+  // Coming back to the tab: let the sockets resume first, then one pass.
+  if (resumePollTimerId != null) clearTimeout(resumePollTimerId);
+  const deferMs = isMobileLikeClient() ? RESUME_POLL_DEFER_MOBILE_MS : RESUME_POLL_DEFER_MS;
+  resumePollTimerId = setTimeout(() => {
+    resumePollTimerId = null;
+    void pollChatHistoryRevisions();
+  }, deferMs);
+}
+
 function startPolling() {
-  if (pollTimerId != null || typeof window === 'undefined') return;
-  pollTimerId = setInterval(() => {
-    void pollChatHistoryRevisions();
-  }, POLL_INTERVAL_MS);
-  if (firstPollTimerId != null) clearTimeout(firstPollTimerId);
-  firstPollTimerId = setTimeout(() => {
-    firstPollTimerId = null;
-    void pollChatHistoryRevisions();
-  }, HISTORY_POLL_START_DELAY_MS);
+  if (pollScheduler != null || typeof window === 'undefined') return;
+  pollScheduler = createHistoryPollScheduler({
+    isHidden: isDocumentHidden,
+    isPushConnected: isPollPushConnected,
+    isFixedCadence: isRedisRoomBus,
+    refresh: requestSchedulerRefresh,
+  });
+  pollScheduler.start();
 }
 
 function stopPolling() {
-  if (firstPollTimerId != null) {
-    clearTimeout(firstPollTimerId);
-    firstPollTimerId = null;
+  pollScheduler?.stop();
+  pollScheduler = null;
+  if (resumePollTimerId != null) {
+    clearTimeout(resumePollTimerId);
+    resumePollTimerId = null;
   }
-  if (pollTimerId == null) return;
-  clearInterval(pollTimerId);
-  pollTimerId = null;
 }
 
-function bindVisibilitySync() {
-  if (typeof document === 'undefined') return;
-  document.addEventListener('visibilitychange', () => {
+function bindPollEvents() {
+  if (unbindPollEvents || typeof document === 'undefined') return;
+  const onVisibility = () => {
     if (document.hidden) {
       invalidateAgentPresenceTrust();
       if (resumePollTimerId != null) {
         clearTimeout(resumePollTimerId);
         resumePollTimerId = null;
       }
-      return;
     }
-    if (resumePollTimerId != null) clearTimeout(resumePollTimerId);
-    const deferMs = isMobileLikeClient() ? RESUME_POLL_DEFER_MOBILE_MS : RESUME_POLL_DEFER_MS;
-    resumePollTimerId = setTimeout(() => {
-      resumePollTimerId = null;
-      void pollChatHistoryRevisions();
-    }, deferMs);
-  });
+    pollScheduler?.onVisibilityChanged();
+  };
+  const onSocketState = () => pollScheduler?.onSocketStateChanged();
+  const onRevisions = (/** @type {any} */ ev) => applyChatHistoryRevisionsFrame(ev?.detail?.revisions);
+  /** @type {Array<[string, (ev: any) => void]>} */
+  const windowListeners = [[CHAT_SOCKET_STATE_EVENT, onSocketState], ['cretli:chat-history-revisions', onRevisions]];
+  document.addEventListener('visibilitychange', onVisibility);
+  if (typeof window !== 'undefined') for (const [name, fn] of windowListeners) window.addEventListener(name, fn);
+  unbindPollEvents = () => {
+    document.removeEventListener('visibilitychange', onVisibility);
+    if (typeof window !== 'undefined') for (const [name, fn] of windowListeners) window.removeEventListener(name, fn);
+  };
 }
 
 /**
@@ -884,12 +970,16 @@ export function initChatHistorySyncPoll(dependencies) {
   // All three pending writers (poll, push inbox, convergence run) publish UI
   // changes through this single callback so one synchronous batch = one render.
   configureChatPendingRemoteHistoryPublisher(deps?.onPendingHistoryChange);
-  bindVisibilitySync();
+  bindPollEvents();
   startPolling();
 }
 
 export function stopChatHistorySyncPoll() {
   stopPolling();
+  unbindPollEvents?.();
+  unbindPollEvents = null;
+  clearPushedRevisions();
+  fullPollRequested = false;
   deps = null;
   configureChatPendingRemoteHistoryPublisher(null);
   pollInFlight = false;

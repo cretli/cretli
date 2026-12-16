@@ -24,13 +24,13 @@ evidence is a defect in this document.
 
 ### 1.1 Installed package
 
-- `[OBSERVED]` the installed `@cursor/sdk` is **`1.5.0`** (re-checked 2026-12-04 after the
+- `[OBSERVED]` the installed `@cursor/sdk` is **`1.6.0`** (re-checked 2026-12-16 after the
   bump from `1.0.40`). `package.json` declares
-  `"@cursor/sdk": "^1.5.0"` (dependency, not a pinned exact version), and the
+  `"@cursor/sdk": "^1.6.0"` (dependency, not a pinned exact version), and the
   SDK itself declares `"engines": { "node": ">=22.13" }`.
 - `[OBSERVED]` there is **no SDK CLI**: the package declares `"bin": null`; it is
   a Node library. The installed per-platform helper is
-  `node_modules/@cursor/sdk-linux-x64` (optional dependency `1.5.0`), used by
+  `node_modules/@cursor/sdk-linux-x64` (optional dependency `1.6.0`), used by
   the local runtime for sandboxing/ripgrep. Cretli loads the library through
   `lib/sdk/cursor-sdk.ts` (dynamic `import('@cursor/sdk')`); the separate Cursor
   CLI product is not used.

@@ -29,7 +29,7 @@ import { buildTodoStageView } from '../../features/todo/todoStageView.js';
 import { shouldOfferPlanApproval } from '../../features/todo/planApprovalVisibility.js';
 import { resolveTodoReviewParentChatId } from '../../features/todo/todoReviewStart.js';
 import './cr-bar-select.js';
-import { renderIntegrationEvidenceSub, renderIntegrationEvidenceTargets } from './todoIntegrationEvidence.js';
+import { renderTodoIntegrationCard } from './todoIntegrationEvidence.js';
 import './cr-segmented-control.js';
 import './cr-bar-input.js';
 import './cr-bar-textarea.js';
@@ -602,6 +602,7 @@ class CrTodoCard extends LitElement {
       <li class="todo-item-chat">
         <a
           class="todo-item-chat-link"
+          data-agent-nav
           href=${`/?panel=chat&chat=${encodeURIComponent(chatId)}`}
           @click=${(event) => {
             event.preventDefault();
@@ -767,6 +768,7 @@ class CrTodoCard extends LitElement {
             <button
               type="button"
               class="cr-tab todo-editor-tab"
+              data-agent-nav
               id=${`todo-tab-${tab.id}`}
               role="tab"
               data-tab=${tab.id}
@@ -786,49 +788,10 @@ class CrTodoCard extends LitElement {
 
   /** One integration card: summary line, collapsible evidence, grouped actions. */
   _renderIntegrationCard(item, id) {
-    const summary = item.integrationSummary || {};
-    const detail = String(summary.detail || '');
-    const reason = String(summary.reason || '');
-    const hasEvidence = summary.hasCurrentEvidence === true;
-    const hasDetails = hasEvidence || !!detail || !!summary.aggregate;
-    return html`
-      <section class="todo-overview-card todo-integration-alert" role="status" aria-live="polite">
-        <div class="todo-overview-card-head">
-          <strong>${t('todo.sectionIntegration')}: <span class="todo-overview-state" data-tone=${summary.state === 'integrated' ? 'success' : 'info'}>${this._integrationLabel(item)}</span></strong>
-          ${renderIntegrationEvidenceSub(summary)}
-        </div>
-        ${hasDetails
-          ? html`<details class="todo-overview-details">
-              <summary>${t('todo.integrationDetails')}</summary>
-              ${detail === 'legacy_confirmation' ? html`<p>${t('todo.integrationLegacyHint')}</p>` : nothing}
-              ${detail === 'no_code_changes' ? html`<p>${t('todo.integrationNoCodeDetail')}: ${reason}</p>` : nothing}
-              ${detail === 'stale_evidence' ? html`<p>${t('todo.integrationStaleEvidenceHint')}</p>` : nothing}
-              ${detail === 'proof_invalidated' ? html`<p>${reason.replace(/^proof_invalidated:\s*/, '')}</p>` : nothing}
-              ${detail === 'working_directory_applied' ? html`<p>${t('todo.integrationWorkingDirectoryHint')}</p>` : nothing}
-              ${detail === 'rejected' ? html`<p>${t('todo.integrationRejected')}</p>` : nothing}
-              ${detail === 'conflict' ? html`<p>${t('todo.integrationPatchConflict')}</p><p class="cr-hint">${reason}</p>` : nothing}
-              ${renderIntegrationEvidenceTargets(summary)}
-              ${hasEvidence ? html`
-                <p class="cr-hint">${t('todo.integrationConfirmedAt')}: ${summary.confirmedAt} · ${summary.source}</p>
-              ` : nothing}
-              ${summary.aggregate ? html`
-                <p class="cr-hint">${t('todo.integrationAggregate', { confirmed: summary.aggregate.confirmed, required: summary.aggregate.required })}</p>
-              ` : nothing}
-            </details>`
-          : nothing}
-        <div class="todo-overview-card-actions">
-          ${summary.state !== 'integrated' ? html`
-            <cr-bar-button class="todo-integration-confirm" data-id=${id} @click=${() => this._onIntegrationDecision('confirm')}>${t('todo.integrationRecordProof')}</cr-bar-button>
-          ` : nothing}
-          ${summary.state === 'unconfirmed' && detail !== 'no_code_changes' ? html`
-            <cr-bar-button class="todo-integration-no-code" data-id=${id} @click=${() => this._onIntegrationDecision('no-code')}>${t('todo.integrationNoCodeButton')}</cr-bar-button>
-          ` : nothing}
-          ${hasEvidence ? html`
-            <cr-bar-button class="todo-integration-reject" data-id=${id} @click=${() => this._onIntegrationDecision('invalidate')}>${t('todo.integrationInvalidateProof')}</cr-bar-button>
-          ` : nothing}
-        </div>
-      </section>
-    `;
+    return renderTodoIntegrationCard(item, id, {
+      label: this._integrationLabel(item),
+      onDecision: (action) => this._onIntegrationDecision(action),
+    });
   }
 
   /** Awaiting-integration banner: the only integration state that needs a decision. */

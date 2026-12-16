@@ -2,7 +2,7 @@
 
 import { applyWorkspaceWatcherModeLocal, listWorkspaceWatcherPinnedChats } from '../workspaceAutopilotBadge.js';
 import { setWorkspaceWatcherEnabled, setWorkspaceWatcherStartsEnabled } from '../workspaceWatcherToggle.js';
-import { chatBelongsToWorkspaceGroup, listCloneFoldersForWorkspaceFile, resolveWorkspaceTargetForChat } from '../workspaceChatMatch.js';
+import { buildFolderOwnerIndex, chatBelongsToWorkspaceGroup, listCloneFoldersForWorkspaceFile, resolveWorkspaceTargetForChat } from '../workspaceChatMatch.js';
 import { normalizePath } from '../state/sidebarPersistence.js';
 import { wireArchiveVirtualFocusTracking } from '../sidebarArchiveSidebarFocus.js';
 import { onSidebarBodyKeydown } from './sidebarBodyKeyboard.js';
@@ -28,18 +28,23 @@ export function createSidebarBodyEvents(ctx) {
   const render = (...args) => ctx.render(...args);
   const forceRerender = (...args) => ctx.forceRerender(...args);
 
+  /**
+   * Show the chat panel for `chatId`. Resolves when the SPA navigation settled (callers that do not care
+   * ignore the promise; a navigation error resolves, it never rejects).
+   * @returns {Promise<void>}
+   */
   function activateChatPanelTab(chatId = '') {
     /** @type {any} */
     const navigation = getSharedSpaNavigation();
     if (chatId && navigation) {
       // Commit the clicked chat together with the panel: a panel-only navigation
       // can asynchronously restore the previous chat from the address.
-      void navigation.navigate({ panel: 'chat', resource: { type: 'chat', id: chatId } }, { explicit: true });
-      return;
+      return Promise.resolve(navigation.navigate({ panel: 'chat', resource: { type: 'chat', id: chatId } }, { explicit: true }))
+        .then(() => {}, () => {});
     }
     const chatTabButton = document.querySelector('.tab[data-panel="chat"]');
-    if (!(chatTabButton instanceof HTMLButtonElement)) return;
-    chatTabButton.click();
+    if (chatTabButton instanceof HTMLButtonElement) chatTabButton.click();
+    return Promise.resolve();
   }
 
   /**
@@ -261,16 +266,25 @@ export function createSidebarBodyEvents(ctx) {
     }
   }
 
-  function selectChatRow(el) {
+  /**
+   * Open a chat row: switch to the chat's workspace first when it lives elsewhere, then select it.
+   * Resolves true once the chat is selected and its panel route committed, false when the chat is unknown
+   * or the workspace switch failed (row clicks ignore the result; content-search hits await it).
+   * @param {{ dataset?: { chatId?: string } } | null | undefined} el
+   * @returns {Promise<boolean>}
+   */
+  async function selectChatRow(el) {
     const chatId = el?.dataset?.chatId || '';
-    if (!chatId) return;
+    if (!chatId) return false;
     const chat = getChats().find((item) => item.id === chatId);
-    if (!chat) return;
+    if (!chat) return false;
 
-    const finishSelect = () => {
+    const finishSelect = async () => {
       selectChat(chatId, { byUser: true });
-      activateChatPanelTab(chatId);
+      const navigated = activateChatPanelTab(chatId);
       if (isMobileViewport()) closeSidebar();
+      await navigated;
+      return true;
     };
 
     const target = resolveWorkspaceTargetForChat(
@@ -279,34 +293,36 @@ export function createSidebarBodyEvents(ctx) {
       getWorkspaces(),
       getPreferredWorkspaceFolder,
     );
-    if (!target) {
-      finishSelect();
-      return;
-    }
+    if (!target) return finishSelect();
 
     // Wait for the workspace and its URL before navigating to the clicked chat.
-    const switching = switchWorkspaceForChat
-      ? switchWorkspaceForChat(target.workspaceFile, target.workspaceFolder)
-      : switchWorkspace(target.workspaceFile, target.workspaceFolder);
-    switching.then((ok) => {
-      if (!ok) return;
-      const cloneFolders = listCloneFoldersForWorkspaceFile(
-        getWorkspaces(),
-        target.workspaceFile,
-        getPreferredWorkspaceFolder,
-      );
-      const chatSidebarKey = getWorkspaces().find((workspace) =>
-        chatBelongsToWorkspaceGroup(chat, {
-          workspaceFile: workspace.workspaceFile,
-          groupFolder: getPreferredWorkspaceFolder(workspace.sidebarKey || workspace.workspaceFile),
-          isClone: workspace.isClone === true,
-          cloneFolders,
-        }),
-      )?.sidebarKey;
-      setWorkspaceCollapsed(chatSidebarKey || chat.workspaceFile || '', false);
-      render();
-      finishSelect();
-    });
+    let ok = false;
+    try {
+      ok = Boolean(await (switchWorkspaceForChat
+        ? switchWorkspaceForChat(target.workspaceFile, target.workspaceFolder)
+        : switchWorkspace(target.workspaceFile, target.workspaceFolder)));
+    } catch {
+      ok = false;
+    }
+    if (!ok) return false;
+    const cloneFolders = listCloneFoldersForWorkspaceFile(
+      getWorkspaces(),
+      target.workspaceFile,
+      getPreferredWorkspaceFolder,
+    );
+    const folderOwners = buildFolderOwnerIndex(getWorkspaces(), getPreferredWorkspaceFolder);
+    const chatSidebarKey = getWorkspaces().find((workspace) =>
+      chatBelongsToWorkspaceGroup(chat, {
+        workspaceFile: workspace.workspaceFile,
+        groupFolder: getPreferredWorkspaceFolder(workspace.sidebarKey || workspace.workspaceFile),
+        isClone: workspace.isClone === true,
+        cloneFolders,
+        folderOwners,
+      }),
+    )?.sidebarKey;
+    setWorkspaceCollapsed(chatSidebarKey || chat.workspaceFile || '', false);
+    render();
+    return finishSelect();
   }
 
   /**
@@ -374,6 +390,12 @@ export function createSidebarBodyEvents(ctx) {
     const newBtn = target.closest('.sidebar-workspace-new-btn');
     if (newBtn) {
       openNewChatForWorkspace(newBtn, ev);
+      return;
+    }
+    const archiveDay = target.closest('.sidebar-archive-day-toggle');
+    if (archiveDay) {
+      ev.preventDefault();
+      ctx.toggleArchiveDay?.(archiveDay.getAttribute('data-day') || '');
       return;
     }
     const archiveHeader = target.closest('.sidebar-archive-header');

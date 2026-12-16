@@ -1,0 +1,62 @@
+// Accounts panel, new-chat account row and header badge. Colours only through --cr-* tokens.
+#accounts-root {
+  .accounts-card { margin-bottom: var(--cr-space-3); }
+  .accounts-card-head { justify-content: space-between; align-items: center; }
+  .accounts-card-actions { display: flex; gap: var(--cr-space-2); flex-wrap: wrap; }
+  .accounts-list { list-style: none; margin: 0; padding: 0; }
+  .accounts-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cr-space-2);
+    padding: var(--cr-space-2) 0;
+    border-top: 1px solid var(--cr-border);
+  }
+  .accounts-row-main, .accounts-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-space-2); }
+  .accounts-row-name { font-size: var(--cr-font-size-md); }
+  .accounts-summary { margin: 0 0 var(--cr-space-2); font-weight: 600; }
+  .accounts-row-main { flex: 1 1 14rem; min-width: 0; }
+  .accounts-row-hint { flex: 1 1 100%; margin: 0; }
+  @media (max-width: 768px) {
+    .accounts-row-actions { flex: 1 1 100%; }
+  }
+  .accounts-status[data-tone='error'] { color: var(--cr-error); }
+  .accounts-status[data-tone='ok'] { color: var(--cr-success); }
+}
+
+.cr-badge[data-tone='ok'] { border-color: var(--cr-success); color: var(--cr-success); }
+.cr-badge[data-tone='warn'] { border-color: var(--cr-warn); color: var(--cr-warn); }
+.cr-badge[data-tone='muted'] { color: var(--cr-text-muted); }
+
+.chat-account-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cr-space-1);
+  min-width: 0;
+  margin-left: var(--cr-space-2);
+  font-size: var(--cr-font-size-xs);
+  color: var(--cr-text-muted);
+  white-space: nowrap;
+  &[hidden] { display: none; }
+}
+
+.chat-account-badge-name {
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+// Narrow toolbar: the mode and model pickers need the room, so only the icon stays
+// (tinted when the account needs attention).
+@media (max-width: 768px) {
+  .chat-account-badge {
+    flex: 0 0 auto;
+    margin-left: 0;
+    font-size: var(--cr-font-size-lg);
+    &[data-tone='warn'] { color: var(--cr-warn); }
+    .chat-account-badge-name, .cr-badge { display: none; }
+  }
+}
+
+.chat-new-account-hint { margin: var(--cr-space-1) 0 0; font-size: var(--cr-font-size-xs); color: var(--cr-text-muted); }

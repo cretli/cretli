@@ -35,7 +35,7 @@ export const CONTEXT_TOKEN_ESTIMATE_METHOD = 'chars_div_4';
 export const REQUIRED_CONTEXT_BLOCKS = Object.freeze([
   'message', 'task', 'seed',
   'agents_md', 'claude_md', 'workspace_rules', 'shared_rules',
-  'skills', 'modeHint', 'chatPlan',
+  'skills', 'modeHint', 'decisionHint', 'chatPlan',
 ]);
 
 /**

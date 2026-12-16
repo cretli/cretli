@@ -191,11 +191,47 @@ export function decorateMarkdownTables(md) {
   return md;
 }
 
+const LOCAL_FILE_URL_RE = /^file:\/\/(?:localhost)?\//i;
+
+/**
+ * @param {string} src
+ * @param {string} alt
+ * @returns {string}
+ */
+function localFileImageLabel(src, alt) {
+  const cleanAlt = String(alt || '').trim();
+  if (cleanAlt && !/^file:\/\//i.test(cleanAlt)) return cleanAlt;
+  const withoutScheme = String(src || '').replace(/^file:\/\/(?:localhost)?/i, '').split(/[?#]/)[0];
+  let decoded = withoutScheme;
+  try { decoded = decodeURIComponent(withoutScheme); } catch { /* keep raw */ }
+  const parts = decoded.split('/').filter(Boolean);
+  return parts.length > 0 ? parts[parts.length - 1] : withoutScheme || 'image';
+}
+
+/**
+ * @param {Array<{ type?: string }>} tokens
+ * @param {number} idx
+ * @returns {boolean}
+ */
+function isInsideLinkToken(tokens, idx) {
+  let depth = 0;
+  for (let i = 0; i < idx; i += 1) {
+    if (tokens[i]?.type === 'link_open') depth += 1;
+    else if (tokens[i]?.type === 'link_close' && depth > 0) depth -= 1;
+  }
+  return depth > 0;
+}
+
 /**
  * Allow local `file:///` and `file://localhost/` links in markdown-it so
  * harness file references (such as Antigravity's `file://` links) render as
  * anchors for the workspace preview handler while remote `file://host/` and
  * `javascript:`/`vbscript:`/`data:` links remain blocked.
+ *
+ * Image tokens pointing at `file://` or `sandbox:/mnt/data/` are rendered as safe fallback links
+ * (`data-local-image="1"`) rather than `<img src="file://...">` so browsers
+ * never log forbidden local-resource errors or display broken image tiles;
+ * chat/file views upgrade them via `resolveWorkspaceImages`.
  *
  * @param {CretliMarkdownIt} md
  * @returns {CretliMarkdownIt}
@@ -205,8 +241,27 @@ export function allowLocalFileLinks(md) {
   md.__cretliFileLinksAllowed = true;
   const defaultValidate = md.validateLink.bind(md);
   md.validateLink = (url) => (
-    /^file:\/\/(?:localhost)?\//i.test(String(url || '').trim()) || defaultValidate(url)
+    LOCAL_FILE_URL_RE.test(String(url || '').trim()) || defaultValidate(url)
   );
+  const defaultImage = md.renderer.rules.image
+    || ((tokens, idx, options, env, self) => self.renderToken(tokens, idx, options));
+  md.renderer.rules.image = (tokens, idx, options, env, self) => {
+    const token = tokens[idx];
+    const src = String(token.attrGet('src') || '').trim();
+    if (!LOCAL_FILE_URL_RE.test(src) && !/^sandbox:\/mnt\/data\//i.test(src)) {
+      return defaultImage(tokens, idx, options, env, self);
+    }
+    const alt = self.renderInlineAsText(token.children || [], options, env);
+    const label = localFileImageLabel(src, alt);
+    const escapedSrc = md.utils.escapeHtml(src);
+    const escapedLabel = md.utils.escapeHtml(label);
+    const altAttr = alt ? ` data-alt="${md.utils.escapeHtml(alt)}"` : '';
+    const inner = `<span class="mdi mdi-file-image-outline" aria-hidden="true"></span><span class="sdk-rich-image-fallback-label">${escapedLabel}</span>`;
+    if (isInsideLinkToken(tokens, idx)) {
+      return `<span class="sdk-rich-image-fallback" data-local-image="1" data-local-href="${escapedSrc}"${altAttr} title="${escapedSrc}">${inner}</span>`;
+    }
+    return `<a href="${escapedSrc}" class="sdk-rich-image-fallback" data-local-image="1"${altAttr} title="${escapedSrc}">${inner}</a>`;
+  };
   return md;
 }
 

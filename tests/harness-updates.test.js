@@ -275,6 +275,42 @@ test('mergeUpdatesIntoInventory attaches update fields only when snapshot exists
   assert.equal(isUpdateCacheFresh({ cacheExpiresAt: new Date(Date.now() + 1000).toISOString() }, () => Date.now()), true);
 });
 
+test('mergeUpdatesIntoInventory does not overlay stale cached behind state onto missing packages (e.g. uninstalled Mistral SDK)', () => {
+  const inventory = {
+    harnesses: [{
+      harness: 'mistral',
+      status: 'missing',
+      canUpdate: false,
+      packages: [{
+        name: '@mistralai/mistralai',
+        installed: null,
+        source: 'missing',
+        status: 'missing',
+        canUpdate: false,
+        declared: true,
+        declaredSpec: '^2.7.0',
+      }],
+    }],
+  };
+  const merged = mergeUpdatesIntoInventory(inventory, {
+    packages: {
+      '@mistralai/mistralai': {
+        installed: '2.7.0',
+        latest: '2.8.0',
+        mode: 'npm-update',
+        behind: true,
+        channel: 'stable',
+        error: null,
+      },
+    },
+  });
+  const pkg = merged.harnesses[0].packages[0];
+  assert.equal(pkg.status, 'missing');
+  assert.equal(pkg.installed, null);
+  assert.equal(pkg.behind, undefined);
+  assert.equal(pkg.mode, undefined);
+});
+
 test('GET /api/harness/versions?check=1 uses session auth and rejects widget callers', async () => {
   setPassword('test-password-123');
   const inventory = async (options) => {

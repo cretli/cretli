@@ -23,7 +23,7 @@ export const MODEL_REFRESH_EXCLUDED = Object.freeze(['opencode']);
 /**
  * @param {unknown} payload
  * @param {string} harnessId
- * @returns {object|null}
+ * @returns {any}
  */
 export function findHarnessEntry(payload, harnessId) {
   const id = String(harnessId || '').trim().toLowerCase();
@@ -33,12 +33,14 @@ export function findHarnessEntry(payload, harnessId) {
 
 /**
  * True when registry/check state indicates a newer package version (not merely managed in manifest).
+ * Missing/uninstalled packages are never considered to have updates available.
  *
- * @param {object|null|undefined} pkg
+ * @param {any} pkg
  * @returns {boolean}
  */
 export function packageHasNewerVersion(pkg) {
   if (!pkg || typeof pkg !== 'object') return false;
+  if (pkg.status === 'missing') return false;
   const mode = String(pkg.mode || '').trim();
   if (pkg.behind === true) return true;
   if (mode === 'npm-update' || mode === 'manifest-bump') return true;
@@ -46,21 +48,141 @@ export function packageHasNewerVersion(pkg) {
 }
 
 /**
+ * True when an optional harness SDK (currently Mistral) is not installed and
+ * should offer an Install action instead of reporting updates or up-to-date.
+ *
+ * @param {any} entry
+ * @returns {boolean}
+ */
+export function harnessNeedsInstall(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  const id = String(entry.harness || entry.harnessId || '').trim().toLowerCase();
+  if (id !== 'mistral') return false;
+  const packages = Array.isArray(entry.packages) ? entry.packages : [];
+  const sdk = packages.find((pkg) => pkg?.name === '@mistralai/mistralai');
+  if (sdk) return sdk.status === 'missing';
+  return entry.status === 'missing';
+}
+
+/**
  * True when the update action can install a newer version of this package:
  * Cretli owns it (declared in a manifest, not an external binary) and the
  * registry check named a newer release.
  *
- * @param {object|null|undefined} pkg
+ * @param {any} pkg
  * @returns {boolean}
  */
 export function packageCanBeUpdated(pkg) {
   if (!pkg || typeof pkg !== 'object') return false;
+  if (pkg.status === 'missing') return false;
   if (pkg.canUpdate !== true || pkg.behind !== true) return false;
   return /^\d+\.\d+\.\d+/.test(String(pkg.latest || ''));
 }
 
 /**
- * @param {object|null|undefined} entry
+ * Collects all installable package updates across all harnesses in inventory order.
+ *
+ * @param {unknown} payload
+ * @returns {Array<{ harnessId: string, label: string, name: string, installed: string, latest: string }>}
+ */
+export function collectUpdatablePackages(payload) {
+  const rows = Array.isArray(payload?.harnesses) ? payload.harnesses : [];
+  /** @type {Array<{ harnessId: string, label: string, name: string, installed: string, latest: string }>} */
+  const targets = [];
+  for (const entry of rows) {
+    const harnessId = String(entry?.harness || '').trim().toLowerCase();
+    const label = String(entry?.label || harnessId || '').trim();
+    const packages = Array.isArray(entry?.packages) ? entry.packages : [];
+    for (const pkg of packages) {
+      if (!packageCanBeUpdated(pkg)) continue;
+      targets.push({
+        harnessId,
+        label,
+        name: String(pkg.name || '').trim(),
+        installed: String(pkg.installed || '—').trim() || '—',
+        latest: String(pkg.latest || '—').trim() || '—',
+      });
+    }
+  }
+  return targets;
+}
+
+/**
+ * Normalizes a server background update job snapshot into a view-model summary.
+ *
+ * @param {any} job
+ * @returns {{
+ *   jobId: string,
+ *   total: number,
+ *   doneCount: number,
+ *   succeededCount: number,
+ *   failedCount: number,
+ *   running: boolean,
+ *   finished: boolean,
+ *   restartRequired: boolean,
+ *   percent: number,
+ *   stepsByHarness: Map<string, { harness: string, status: string, targets: Array<{ name: string, from: string, to: string }>, error: string | null }>,
+ * } | null}
+ */
+export function buildUpdateJobSummary(job) {
+  if (!job || typeof job !== 'object' || !Array.isArray(job.steps) || !job.steps.length) {
+    return null;
+  }
+  const total = job.steps.length;
+  const doneCount = job.steps.filter((s) => s?.status === 'done' || s?.status === 'failed').length;
+  const succeededCount = job.steps.filter((s) => s?.status === 'done').length;
+  const failedCount = job.steps.filter((s) => s?.status === 'failed').length;
+  const running = job.finishedAt === null || job.finishedAt === undefined;
+  const percent = total > 0 ? Math.round((doneCount / total) * 100) : 0;
+  const stepsByHarness = new Map();
+  for (const step of job.steps) {
+    const id = String(step?.harness || '').trim().toLowerCase();
+    if (id) stepsByHarness.set(id, step);
+  }
+  return {
+    jobId: String(job.jobId || ''),
+    total,
+    doneCount,
+    succeededCount,
+    failedCount,
+    running,
+    finished: !running,
+    restartRequired: !running && succeededCount > 0,
+    percent,
+    stepsByHarness,
+  };
+}
+
+/**
+ * Formats updated target versions for a completed step.
+ *
+ * @param {{ targets?: Array<{ to?: string }> } | null | undefined} step
+ * @returns {string}
+ */
+export function formatStepTargetVersions(step) {
+  const targets = Array.isArray(step?.targets) ? step.targets : [];
+  const versions = targets.map((item) => String(item?.to || '').trim()).filter(Boolean);
+  return versions.length ? versions.join(', ') : '—';
+}
+
+/**
+ * Extracts a concise single-line stderr tail for inline status display.
+ *
+ * @param {string|null|undefined} error
+ * @param {number} [maxLen]
+ * @returns {string}
+ */
+export function formatStepErrorTail(error, maxLen = 140) {
+  const text = String(error || '').trim();
+  if (!text) return 'npm install failed';
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const lastLine = lines.length ? lines[lines.length - 1] : text;
+  if (lastLine.length <= maxLen) return lastLine;
+  return `…${lastLine.slice(-(maxLen - 1))}`;
+}
+
+/**
+ * @param {any} entry
  * @returns {boolean}
  */
 export function harnessHasUpdatesAvailable(entry) {
@@ -95,7 +217,7 @@ export function formatVersionTimestamp(iso, lang = 'en') {
 }
 
 /**
- * @param {object|null|undefined} pkg
+ * @param {any} pkg
  * @param {(key: string, vars?: object) => string} t
  * @returns {string}
  */
@@ -110,7 +232,7 @@ export function packageUpdateHint(pkg, t) {
 }
 
 /**
- * @param {object|null|undefined} entry
+ * @param {any} entry
  * @param {(key: string, vars?: object) => string} t
  * @returns {string}
  */
@@ -122,8 +244,8 @@ export function harnessSummaryText(entry, t) {
 }
 
 /**
- * @param {object|null|undefined} payload
- * @param {object|null|undefined} updateEnvironment
+ * @param {any} payload
+ * @param {any} updateEnvironment
  * @param {(key: string, vars?: object) => string} t
  * @returns {string}
  */
@@ -145,9 +267,9 @@ export function dockerEnvironmentNote(payload, updateEnvironment, t) {
 }
 
 /**
- * @param {object|null|undefined} payload
+ * @param {any} payload
  * @param {string} harnessId
- * @param {{ lang?: string }} [options]
+ * @param {{ lang?: string, updateJob?: any }} [options]
  * @returns {object}
  */
 export function buildHarnessVersionCardModel(payload, harnessId, options = {}) {
@@ -163,6 +285,7 @@ export function buildHarnessVersionCardModel(payload, harnessId, options = {}) {
     status: String(entry?.status || '').trim(),
     canUpdate: Boolean(entry?.canUpdate),
     hasUpdates: harnessHasUpdatesAvailable(entry),
+    updateJob: buildUpdateJobSummary(options.updateJob),
     updateEnvironment: updateEnvironment && typeof updateEnvironment === 'object' ? updateEnvironment : null,
     packages: packages.map((pkg) => ({
       name: String(pkg?.name || '').trim(),
@@ -187,25 +310,34 @@ export function buildHarnessVersionCardModel(payload, harnessId, options = {}) {
 }
 
 /**
- * @param {object|null|undefined} payload
- * @param {{ lang?: string }} [options]
+ * @param {any} payload
+ * @param {{ lang?: string, updateJob?: any }} [options]
  * @returns {object}
  */
 export function buildOverviewVersionModel(payload, options = {}) {
   const lang = options.lang || 'en';
   const rows = Array.isArray(payload?.harnesses) ? payload.harnesses : [];
-  return {
-    kind: 'overview',
-    harnessId: 'overview',
-    updatableCount: countUpdatableHarnesses(payload),
-    harnesses: rows.map((entry) => ({
+  const harnesses = rows.map((entry) => {
+    const packages = Array.isArray(entry?.packages) ? entry.packages : [];
+    return {
       harnessId: String(entry?.harness || '').trim().toLowerCase(),
       label: String(entry?.label || entry?.harness || '').trim(),
       canUpdate: Boolean(entry?.canUpdate),
       hasUpdates: harnessHasUpdatesAvailable(entry),
+      hasInstallableUpdates: packages.some((pkg) => packageCanBeUpdated(pkg)),
+      needsInstall: harnessNeedsInstall(entry),
       status: String(entry?.status || '').trim(),
-      packageCount: Array.isArray(entry?.packages) ? entry.packages.length : 0,
-    })),
+      packageCount: packages.length,
+    };
+  });
+  return {
+    kind: 'overview',
+    harnessId: 'overview',
+    updatableCount: countUpdatableHarnesses(payload),
+    installableCount: harnesses.filter((row) => row.hasInstallableUpdates).length,
+    installablePackages: collectUpdatablePackages(payload),
+    harnesses,
+    updateJob: buildUpdateJobSummary(options.updateJob),
     updateCheckedAt: String(payload?.updateCheckedAt || '').trim(),
     updateFromCache: Boolean(payload?.updateFromCache),
     updateEnvironment: payload?.updateEnvironment && typeof payload.updateEnvironment === 'object'
@@ -218,7 +350,7 @@ export function buildOverviewVersionModel(payload, options = {}) {
 
 /**
  * @param {object} model
- * @param {{ t: (key: string, vars?: object) => string, harnessLabel?: string, modelsRefreshNote?: string, modelsRefreshResult?: object|null, busy?: string, error?: string, installNotice?: string }} options
+ * @param {{ t: (key: string, vars?: object) => string, harnessLabel?: string, modelsRefreshNote?: string, modelsRefreshResult?: any, busy?: string, error?: string, installNotice?: string, updateJob?: any }} options
  * @returns {string}
  */
 export function renderHarnessVersionCardHtml(model, options) {
@@ -228,6 +360,10 @@ export function renderHarnessVersionCardHtml(model, options) {
   const refreshResult = options.modelsRefreshResult && typeof options.modelsRefreshResult === 'object'
     ? options.modelsRefreshResult
     : null;
+  const jobSummary = buildUpdateJobSummary(options.updateJob) || model.updateJob || null;
+  const jobRunning = Boolean(jobSummary?.running);
+  const canInstallPackages = !model.updateEnvironment?.docker && !model.updateEnvironment?.termux;
+
   const parts = ['<div class="harness-version-panel" data-harness-version-panel="', escapeHtml(model.harnessId), '">'];
   parts.push('<div class="harness-version-head">');
   parts.push(`<h4 class="harness-version-title">${escapeHtml(t('harnessVersion.title'))}</h4>`);
@@ -237,18 +373,77 @@ export function renderHarnessVersionCardHtml(model, options) {
   if (model.kind === 'overview' && model.updatableCount > 0) {
     parts.push(`<span class="harness-version-badge">${escapeHtml(t('harnessVersion.overviewBadge', { count: model.updatableCount }))}</span>`);
   }
+  if (model.kind === 'overview' && canInstallPackages && (model.installableCount > 0 || jobRunning)) {
+    const updateAllDisabled = jobRunning || busy === 'update-all' || busy === 'check' || busy === 'install';
+    const updateAllLabel = (jobRunning || busy === 'update-all')
+      ? t('harnessVersion.updating')
+      : t('harnessVersion.updateAll');
+    parts.push(`<button type="button" class="harness-version-check-btn harness-version-update-btn harness-version-update-all-btn" data-action="update-all"${updateAllDisabled ? ' disabled' : ''}>${escapeHtml(updateAllLabel)}</button>`);
+  }
   parts.push('</div>');
   if (model.kind === 'overview') {
+    if (jobSummary) {
+      const progressText = t(
+        jobSummary.running ? 'harnessVersion.updateAllProgress' : 'harnessVersion.updateAllFinished',
+        { done: jobSummary.doneCount, total: jobSummary.total },
+      );
+      parts.push(`<div class="harness-version-job-progress" data-job-state="${jobSummary.running ? 'running' : 'finished'}">`);
+      parts.push(`<div class="harness-version-job-progress-head"><span class="harness-version-job-progress-text">${escapeHtml(progressText)}</span></div>`);
+      parts.push(`<div class="harness-version-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="${jobSummary.total}" aria-valuenow="${jobSummary.doneCount}"><div class="harness-version-progress-fill" style="width:${jobSummary.percent}%"></div></div>`);
+      parts.push('</div>');
+    }
     parts.push('<ul class="harness-version-overview-list">');
     for (const row of model.harnesses) {
-      const hint = row.hasUpdates ? t('harnessVersion.rowHasUpdates') : t('harnessVersion.rowUpToDate');
-      parts.push('<li class="harness-version-overview-row">');
+      const step = jobSummary?.stepsByHarness.get(row.harnessId) || null;
+      parts.push(`<li class="harness-version-overview-row" data-harness-row="${escapeHtml(row.harnessId)}">`);
       parts.push(`<span class="harness-version-overview-label">${escapeHtml(row.label || row.harnessId)}</span>`);
-      parts.push(`<span class="harness-version-overview-status${row.hasUpdates ? ' is-behind' : ''}">${escapeHtml(hint)}</span>`);
+      if (step) {
+        if (step.status === 'queued') {
+          parts.push(`<span class="harness-version-overview-status is-queued" data-step-status="queued">${escapeHtml(t('harnessVersion.stepQueued'))}</span>`);
+        } else if (step.status === 'running') {
+          parts.push(`<span class="harness-version-overview-status is-running" data-step-status="running"><span class="harness-version-step-label">${escapeHtml(t('harnessVersion.stepRunning'))}</span><span class="harness-version-indeterminate" aria-hidden="true"></span></span>`);
+        } else if (step.status === 'done') {
+          const versions = formatStepTargetVersions(step);
+          parts.push(`<span class="harness-version-overview-status is-done" data-step-status="done">${escapeHtml(t('harnessVersion.stepDone', { version: versions }))}</span>`);
+        } else if (step.status === 'failed') {
+          const errTail = formatStepErrorTail(step.error);
+          parts.push(`<span class="harness-version-overview-status is-failed" data-step-status="failed" title="${escapeHtml(String(step.error || ''))}">${escapeHtml(t('harnessVersion.stepFailed', { error: errTail }))}</span>`);
+        }
+      } else if (row.needsInstall) {
+        if (canInstallPackages) {
+          const installDisabled = jobRunning || busy === 'install';
+          parts.push(`<button type="button" class="harness-version-row-install-btn" data-action="install-mistral"${installDisabled ? ' disabled' : ''}>${escapeHtml(busy === 'install' ? t('harnessVersion.installing') : t('harnessVersion.rowInstall'))}</button>`);
+        } else {
+          parts.push(`<span class="harness-version-overview-status is-missing">${escapeHtml(t('harnessVersion.rowInstall'))}</span>`);
+        }
+      } else {
+        const hint = row.hasUpdates ? t('harnessVersion.rowHasUpdates') : t('harnessVersion.rowUpToDate');
+        parts.push(`<span class="harness-version-overview-status${row.hasUpdates ? ' is-behind' : ''}">${escapeHtml(hint)}</span>`);
+      }
       parts.push('</li>');
     }
     parts.push('</ul>');
+    if (jobSummary?.restartRequired) {
+      parts.push('<div class="harness-version-restart-banner">');
+      parts.push(`<span class="harness-version-hint">${escapeHtml(t('harnessVersion.updateJobRestartRequired'))}</span>`);
+      parts.push(`<button type="button" class="harness-version-check-btn harness-version-restart-btn" data-action="restart-server">${escapeHtml(t('harnessVersion.restartServer'))}</button>`);
+      parts.push('</div>');
+    }
   } else {
+    const step = jobSummary?.stepsByHarness.get(model.harnessId) || null;
+    if (step) {
+      if (step.status === 'queued') {
+        parts.push(`<div class="harness-version-step-banner is-queued" data-step-status="queued">${escapeHtml(t('harnessVersion.singleStepQueued'))}</div>`);
+      } else if (step.status === 'running') {
+        parts.push(`<div class="harness-version-step-banner is-running" data-step-status="running"><span>${escapeHtml(t('harnessVersion.singleStepRunning'))}</span><span class="harness-version-indeterminate" aria-hidden="true"></span></div>`);
+      } else if (step.status === 'done') {
+        const versions = formatStepTargetVersions(step);
+        parts.push(`<div class="harness-version-step-banner is-done" data-step-status="done">${escapeHtml(t('harnessVersion.singleStepDone', { version: versions }))}</div>`);
+      } else if (step.status === 'failed') {
+        const errTail = formatStepErrorTail(step.error, 240);
+        parts.push(`<div class="harness-version-step-banner is-failed" data-step-status="failed" title="${escapeHtml(String(step.error || ''))}">${escapeHtml(t('harnessVersion.singleStepFailed', { error: errTail }))}</div>`);
+      }
+    }
     parts.push(`<p class="harness-version-summary">${escapeHtml(harnessSummaryText({ hasUpdates: model.hasUpdates, status: model.status }, t))}</p>`);
     if (model.canUpdate && !model.hasUpdates) {
       parts.push(`<p class="harness-version-info">${escapeHtml(t('harnessVersion.releaseBumpInfo'))}</p>`);
@@ -281,6 +476,12 @@ export function renderHarnessVersionCardHtml(model, options) {
     } else {
       parts.push(`<p class="harness-version-empty">${escapeHtml(t('harnessVersion.noPackages'))}</p>`);
     }
+    if (step?.status === 'done' && jobSummary?.restartRequired) {
+      parts.push('<div class="harness-version-restart-banner">');
+      parts.push(`<span class="harness-version-hint">${escapeHtml(t('harnessVersion.updateJobRestartRequired'))}</span>`);
+      parts.push(`<button type="button" class="harness-version-check-btn harness-version-restart-btn" data-action="restart-server">${escapeHtml(t('harnessVersion.restartServer'))}</button>`);
+      parts.push('</div>');
+    }
   }
   const metaParts = [];
   if (model.updateCheckedAt) {
@@ -296,13 +497,15 @@ export function renderHarnessVersionCardHtml(model, options) {
   const mistralSdk = model.kind === 'single' && model.harnessId === 'mistral'
     ? model.packages.find((pkg) => pkg.name === '@mistralai/mistralai')
     : null;
-  const canInstallPackages = !model.updateEnvironment?.docker && !model.updateEnvironment?.termux;
   if (model.kind === 'single' && model.harnessId === 'mistral' && canInstallPackages && (!mistralSdk || mistralSdk.status === 'missing')) {
-    parts.push(`<button type="button" class="harness-version-check-btn" data-action="install-mistral"${busy === 'install' ? ' disabled' : ''}>${escapeHtml(busy === 'install' ? t('harnessVersion.installing') : t('harnessVersion.installMistral'))}</button>`);
+    const installDisabled = busy === 'install' || jobRunning;
+    parts.push(`<button type="button" class="harness-version-check-btn" data-action="install-mistral"${installDisabled ? ' disabled' : ''}>${escapeHtml(busy === 'install' ? t('harnessVersion.installing') : t('harnessVersion.installMistral'))}</button>`);
   }
-  parts.push(`<button type="button" class="harness-version-check-btn" data-action="check-updates"${busy === 'check' ? ' disabled' : ''}>${escapeHtml(t('harnessVersion.checkForUpdates'))}</button>`);
+  parts.push(`<button type="button" class="harness-version-check-btn" data-action="check-updates"${(busy === 'check' || jobRunning) ? ' disabled' : ''}>${escapeHtml(t('harnessVersion.checkForUpdates'))}</button>`);
   if (model.kind === 'single' && canInstallPackages && model.packages.some((pkg) => packageCanBeUpdated(pkg))) {
-    parts.push(`<button type="button" class="harness-version-check-btn harness-version-update-btn" data-action="update-packages"${busy ? ' disabled' : ''}>${escapeHtml(busy === 'update' ? t('harnessVersion.updating') : t('harnessVersion.updatePackages'))}</button>`);
+    const singleStep = jobSummary?.stepsByHarness.get(model.harnessId) || null;
+    const isUpdatingThis = busy === 'update' || singleStep?.status === 'running';
+    parts.push(`<button type="button" class="harness-version-check-btn harness-version-update-btn" data-action="update-packages"${(busy || jobRunning) ? ' disabled' : ''}>${escapeHtml(isUpdatingThis ? t('harnessVersion.updating') : t('harnessVersion.updatePackages'))}</button>`);
   }
   const refreshDisabled = busy === 'refresh'
     || model.kind === 'overview'

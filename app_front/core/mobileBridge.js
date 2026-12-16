@@ -90,12 +90,18 @@ export function createMobileBridge(win = globalThis.window) {
     forgetCompanion: () => request('companionForget'),
     companionBubble: () => request('companionBubble'),
     prepareMedia: (kind) => request('mediaPrepare', { kind }),
+    clipboardImages: () => request('clipboardImage'),
     sharePending: () => request('sharePending'),
     shareConfirm: (payload) => request('shareConfirm', payload),
     shareValidate: (payload) => request('shareValidate', payload),
     shareRead: (payload) => request('shareRead', payload),
     shareCancel: (token) => request('shareCancel', { token }),
     shareComplete: (token) => request('shareComplete', { token }),
+    usbAdbStatus: () => request('usbAdbStatus'),
+    usbAdbStart: () => request('usbAdbStart'),
+    usbAdbRetry: () => request('usbAdbRetry'),
+    usbAdbReset: () => request('usbAdbReset'),
+    usbAdbOpenUsbSettings: () => request('usbAdbOpenUsbSettings'),
     startNotifications(stop) { if (disposed) stop(); else stopNotifications = stop; },
     openExternal(url) {
       try {

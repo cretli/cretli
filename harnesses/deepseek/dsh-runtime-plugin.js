@@ -6,13 +6,17 @@
 
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
-import {
-  DEFAULT_USER_AGENT,
-  HttpFetchProvider,
-} from '@deepseek-ai/dsh-web-fetch-http';
-import { WebError } from '@deepseek-ai/dsh-web';
+import { createRequire } from 'node:module';
 import { isAllowedDshFetchIp } from './dsh-fetch-policy.js';
 import { isDeepSeekVisionModel } from './deepseek-model-ids.js';
+
+// Loaded by DSH only. Resolve its own transport, even with nested optional dependencies.
+const httpPackage = '@deepseek-ai/dsh-web-fetch-http';
+const webPackage = '@deepseek-ai/dsh-web';
+const { DEFAULT_USER_AGENT, HttpFetchProvider } = await import(httpPackage);
+const { WebError } = await import(webPackage);
+const sdkRequire = createRequire(import.meta.resolve(httpPackage));
+const transport = sdkRequire('undici');
 
 export const name = 'cretli-dsh-runtime';
 export const inject = ['web', 'agents'];
@@ -82,10 +86,43 @@ export async function resolveDshFetchAddresses(hostname, signal) {
 }
 
 /**
+ * DSH 0.3.0-rc.1 removed the constructor's resolver callback. Adapt its per-hop
+ * transport, keeping the SDK's URL, redirect, timeout, MIME and size checks.
+ * Fail closed on incompatible releases instead of silently using global fetch.
+ */
+export function createPinnedProvider() {
+  const provider = new HttpFetchProvider(FETCH_LIMITS);
+  if (sdkRequire('@deepseek-ai/dsh-web-fetch-http/package.json').version !== '0.3.0-rc.1' || typeof provider.requestOnce !== 'function') throw new Error('Unsupported DSH HTTP transport');
+  provider.requestOnce = async (url, signal) => {
+    const addresses = await resolveDshFetchAddresses(url.hostname, signal);
+    const dispatcher = new transport.Agent({
+      connect: {
+        lookup(_hostname, options, done) {
+          if (options.all) return done(null, addresses);
+          const address = addresses.find((a) => !options.family || a.family === options.family);
+          if (!address) return done(new Error('No matching address family'));
+          done(null, address.address, address.family);
+        },
+      },
+    });
+    try {
+      return await transport.fetch(url, {
+        dispatcher, signal, redirect: 'manual',
+        headers: { 'user-agent': FETCH_LIMITS.userAgent, accept: 'text/html,application/xhtml+xml,text/*;q=0.9,application/json;q=0.8' },
+      });
+    } finally {
+      // Graceful close drains the response body asynchronously.
+      void dispatcher.close().catch(() => {});
+    }
+  };
+  return provider;
+}
+
+/**
  * @param {any} ctx
  */
 export function apply(ctx) {
-  ctx.web.registerFetchProvider(new HttpFetchProvider(FETCH_LIMITS, resolveDshFetchAddresses));
+  ctx.web.registerFetchProvider(createPinnedProvider());
   ctx.on('agent/created', ({ agent }) => {
     if (!agent?.ctx?.tools || typeof agent.ctx.tools.restrict !== 'function') return;
     if (isDeepSeekVisionModel(agent.options?.model)) return;

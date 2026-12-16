@@ -30,6 +30,7 @@ function previewHarness(fetch) {
     unsafeHTML: (text) => text,
     render: (text, element) => { element.textContent = text; },
     bindWorkspaceFileLinks() {},
+    resolveWorkspaceImages() {},
   });
   vm.runInContext(source, context);
   return { elements, open: context.openWorkspaceFilePreview };

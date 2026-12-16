@@ -25,6 +25,9 @@ import { syncChatSdkModeUi } from './chatSdkMode.js';
 import { syncSdkHistoryOnResume } from './chatHistorySync.js';
 import { chatShell } from '../state/chatShellState.js';
 import { chatHost } from './chatHost.js';
+import { createChatByIdOpener } from '../openChatById.js';
+import { crAlert } from '../../../lib/crDialogs.js';
+import { t } from '../../../i18n/index.js';
 import { readEmbedChatMode, setEmbedNoChatState } from '../views/embedNoChatState.js';
 
 /**
@@ -97,6 +100,26 @@ export async function selectChatFromWidgetHost(chatId) {
   chatShell.forcedEmbedChatId = null;
 }
 
+const chatByIdOpener = createChatByIdOpener({
+  getChats: () => chats,
+  getActiveChatId: () => chatRuntime.activeChatId,
+  adoptArchived: (chatId) => adoptArchiveCatalogChat(chatId),
+  refreshArchive: () => chatHost.chatArchiveCatalog.refreshSearchCatalog({ force: true }),
+  loadLiveChats: (chatId) => loadChatsFromServer({ preferChatId: chatId, skipAutoSelect: true }),
+  onMissing: () => { void crAlert(t('chat.openChatMissing')); },
+});
+
+/**
+ * Open a chat that a link names only by id, archived ones included.
+ *
+ * @param {string} chatId
+ * @param {() => void} [select] replaces the plain user selection
+ * @returns {boolean | Promise<boolean>}
+ */
+export function openChatById(chatId, select) {
+  return chatByIdOpener(chatId, select || (() => selectChat(chatId, { byUser: true })));
+}
+
 /**
  * Switch to the chat from a PWA notification click without reloading the SPA.
  * The service worker posts this after focusing the existing window.
@@ -106,17 +129,10 @@ export async function selectChatFromWidgetHost(chatId) {
 export function openChatFromNotification(message) {
   const chatId = String(message?.chatId || '').trim();
   if (!chatId) return;
-  const activate = () => {
+  void openChatById(chatId, () => {
     selectChat(chatId, { byUser: true });
     chatHost.chatTransport.scheduleResumeActiveChat('notification', false);
-  };
-  if (chats.some((chat) => chat.id === chatId)) {
-    activate();
-    return;
-  }
-  void loadChatsFromServer({ preferChatId: chatId, skipAutoSelect: true })
-    .catch(() => {})
-    .then(activate);
+  });
 }
 
 /**
@@ -326,6 +342,20 @@ export function notifySidebarSearchHydration() {
  */
 export function adoptArchiveCatalogChat(chatId) {
   return chatHost.chatArchiveCatalog.adoptCatalogRow(chatId);
+}
+
+/**
+ * Archived rows of an unfolded sidebar day join the runtime list, so opening,
+ * restoring and deleting them works like on any other row.
+ *
+ * @param {any[]} rows
+ */
+export function adoptArchiveDayRows(rows) {
+  const chats = getChatsList();
+  const known = new Set(chats.map((chat) => chat.id));
+  for (const row of rows) {
+    if (row?.id && !known.has(row.id)) chats.push({ ...row, _fromArchiveCatalog: true });
+  }
 }
 
 /**

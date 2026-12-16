@@ -332,6 +332,10 @@
       "lines": 148,
       "innerHTML": 0
     },
+    "app_front/core/api/androidLab.js": {
+      "lines": 58,
+      "innerHTML": 0
+    },
     "app_front/core/api/chats.js": {
       "lines": 782,
       "innerHTML": 0
@@ -350,6 +354,10 @@
     },
     "app_front/core/api/index.js": {
       "lines": 13,
+      "innerHTML": 0
+    },
+    "app_front/core/api/periodicJobs.js": {
+      "lines": 33,
       "innerHTML": 0
     },
     "app_front/core/api/runtime.js": {
@@ -566,6 +574,14 @@
     },
     "app_front/features/apps/takeoverPids.js": {
       "lines": 34,
+      "innerHTML": 0
+    },
+    "app_front/features/backgroundJobs/backgroundJobsSettings.js": {
+      "lines": 184,
+      "innerHTML": 0
+    },
+    "app_front/features/backgroundJobs/backgroundJobsView.js": {
+      "lines": 224,
       "innerHTML": 0
     },
     "app_front/features/browser/browserAccessDialog.js": {
@@ -786,6 +802,14 @@
     },
     "app_front/features/chat/chatHistoryMountedParking.js": {
       "lines": 111,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/chatHistoryPollScheduler.js": {
+      "lines": 171,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/chatHistoryPushRevisions.js": {
+      "lines": 126,
       "innerHTML": 0
     },
     "app_front/features/chat/chatHistorySyncPoll.js": {
@@ -1014,6 +1038,10 @@
     },
     "app_front/features/chat/history/index.js": {
       "lines": 49,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/history/revealHistorySeq.js": {
+      "lines": 114,
       "innerHTML": 0
     },
     "app_front/features/chat/history/services/historyApply.js": {
@@ -1364,6 +1392,10 @@
       "lines": 104,
       "innerHTML": 0
     },
+    "app_front/features/chat/services/sdkQueueEdit.js": {
+      "lines": 59,
+      "innerHTML": 0
+    },
     "app_front/features/chat/services/voiceChats.js": {
       "lines": 262,
       "innerHTML": 0
@@ -1676,6 +1708,10 @@
       "lines": 76,
       "innerHTML": 0
     },
+    "app_front/features/decisions/decisionProject.js": {
+      "lines": 38,
+      "innerHTML": 0
+    },
     "app_front/features/decisions/decisionsPanel.js": {
       "lines": 60,
       "innerHTML": 0
@@ -1683,6 +1719,34 @@
     "app_front/features/delegations/delegationCenter.js": {
       "lines": 488,
       "innerHTML": 3
+    },
+    "app_front/features/devices/androidLabModel.js": {
+      "lines": 229,
+      "innerHTML": 0
+    },
+    "app_front/features/devices/androidLabPanel.js": {
+      "lines": 146,
+      "innerHTML": 0
+    },
+    "app_front/features/devices/androidLabResults.js": {
+      "lines": 102,
+      "innerHTML": 0
+    },
+    "app_front/features/devices/androidLabState.js": {
+      "lines": 212,
+      "innerHTML": 0
+    },
+    "app_front/features/devices/androidLive.js": {
+      "lines": 192,
+      "innerHTML": 0
+    },
+    "app_front/features/devices/androidPairingState.js": {
+      "lines": 666,
+      "innerHTML": 0
+    },
+    "app_front/features/devices/androidPairingWizard.js": {
+      "lines": 291,
+      "innerHTML": 0
     },
     "app_front/features/devices/androidPanel.js": {
       "lines": 44,
@@ -1834,6 +1898,10 @@
     },
     "app_front/features/docs/docsSettings.js": {
       "lines": 83,
+      "innerHTML": 0
+    },
+    "app_front/features/docs/docsWorkspaceGroups.js": {
+      "lines": 82,
       "innerHTML": 0
     },
     "app_front/features/files/components/filesPreview.js": {
@@ -2060,6 +2128,10 @@
       "lines": 124,
       "innerHTML": 0
     },
+    "app_front/features/projects/projectWorkspace.js": {
+      "lines": 108,
+      "innerHTML": 0
+    },
     "app_front/features/projects/projectsPanel.js": {
       "lines": 267,
       "innerHTML": 0
@@ -2078,6 +2150,10 @@
     },
     "app_front/features/projects/sshKeysTab.js": {
       "lines": 141,
+      "innerHTML": 0
+    },
+    "app_front/features/projects/workspaceSettingsNotice.js": {
+      "lines": 55,
       "innerHTML": 0
     },
     "app_front/features/pwa/chatMuteStore.js": {
@@ -2412,6 +2488,14 @@
       "lines": 362,
       "innerHTML": 0
     },
+    "app_front/features/settings/operatorGrantsSettings.js": {
+      "lines": 123,
+      "innerHTML": 0
+    },
+    "app_front/features/settings/performanceSettings.js": {
+      "lines": 67,
+      "innerHTML": 0
+    },
     "app_front/features/settings/reviewLessonsBulk.js": {
       "lines": 72,
       "innerHTML": 0
@@ -2490,6 +2574,10 @@
     },
     "app_front/features/settings/uploadsSettings.js": {
       "lines": 147,
+      "innerHTML": 0
+    },
+    "app_front/features/settings/voiceAuthoritySettings.js": {
+      "lines": 142,
       "innerHTML": 0
     },
     "app_front/features/settings/watcher/api.js": {
@@ -2580,6 +2668,10 @@
       "lines": 129,
       "innerHTML": 0
     },
+    "app_front/features/sidebar/cr-sidebar-content-search.js": {
+      "lines": 322,
+      "innerHTML": 0
+    },
     "app_front/features/sidebar/cr-sidebar-native-subagents.js": {
       "lines": 91,
       "innerHTML": 0
@@ -2614,6 +2706,10 @@
     },
     "app_front/features/sidebar/sidebarArchiveGroupPass.js": {
       "lines": 58,
+      "innerHTML": 0
+    },
+    "app_front/features/sidebar/sidebarArchiveNeighbor.js": {
+      "lines": 50,
       "innerHTML": 0
     },
     "app_front/features/sidebar/sidebarArchiveSidebarFocus.js": {
@@ -2680,6 +2776,10 @@
       "lines": 75,
       "innerHTML": 0
     },
+    "app_front/features/sidebar/sidebarChatSearchState.js": {
+      "lines": 66,
+      "innerHTML": 0
+    },
     "app_front/features/sidebar/sidebarChatStatus.js": {
       "lines": 175,
       "innerHTML": 3
@@ -2694,6 +2794,14 @@
     },
     "app_front/features/sidebar/sidebarContentMode.js": {
       "lines": 120,
+      "innerHTML": 0
+    },
+    "app_front/features/sidebar/sidebarContentSearch.js": {
+      "lines": 111,
+      "innerHTML": 0
+    },
+    "app_front/features/sidebar/sidebarContentSearchModel.js": {
+      "lines": 113,
       "innerHTML": 0
     },
     "app_front/features/sidebar/sidebarDateSeparators.js": {
@@ -2730,6 +2838,10 @@
     },
     "app_front/features/sidebar/sidebarOpenedOrder.js": {
       "lines": 44,
+      "innerHTML": 0
+    },
+    "app_front/features/sidebar/sidebarPrefsSync.js": {
+      "lines": 372,
       "innerHTML": 0
     },
     "app_front/features/sidebar/sidebarRenderMetrics.js": {
@@ -3152,6 +3264,10 @@
       "lines": 60,
       "innerHTML": 0
     },
+    "app_front/features/todo/todoWorkspaceGroups.js": {
+      "lines": 257,
+      "innerHTML": 0
+    },
     "app_front/features/todo/todoWorkspaceScope.js": {
       "lines": 51,
       "innerHTML": 0
@@ -3344,6 +3460,10 @@
       "lines": 29,
       "innerHTML": 0
     },
+    "app_front/features/voice/realtimeManageDeps.js": {
+      "lines": 152,
+      "innerHTML": 0
+    },
     "app_front/features/voice/realtimeSession.js": {
       "lines": 637,
       "innerHTML": 0
@@ -3454,6 +3574,10 @@
     },
     "app_front/features/voice/voiceLog.js": {
       "lines": 47,
+      "innerHTML": 0
+    },
+    "app_front/features/voice/voiceManageTools.js": {
+      "lines": 268,
       "innerHTML": 0
     },
     "app_front/features/voice/voiceModeButton.js": {

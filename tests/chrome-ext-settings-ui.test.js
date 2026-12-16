@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url';
 import { en } from '../app_front/i18n/en.js';
 import { pl } from '../app_front/i18n/pl.js';
 import {
-  state, statusKey, refreshChromeExtSettings, pair, unpair, setKilled, addDomain, removeDomain,
+  state, statusKey, permissionKey, updateKey, extensionUrls, refreshChromeExtSettings, pair, unpair, setKilled, setDiagnostics, addDomain, removeDomain,
+  saveInstallDir,
 } from '../app_front/features/settings/chromeExtModel.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -42,9 +43,11 @@ function reset(handlers = {}) {
 const STATUS = { ok: true, paired: true, connected: true, killed: false, label: 'Chrome', allowedDomains: ['a.example.com'], pendingDomains: ['b.example.com'] };
 
 test('refresh loads status and audit and picks the status text', async () => {
-  reset({ [`GET ${B}/status`]: () => reply(200, STATUS), [`GET ${B}/audit?limit=50`]: () => reply(200, { ok: true, entries: [{ domain: 'a.example.com' }] }) });
+  reset({ [`GET ${B}/status`]: () => reply(200, STATUS), [`GET ${B}/audit?limit=50`]: () => reply(200, { ok: true, entries: [{ domain: 'a.example.com' }] }),
+    [`GET ${B}/local-install`]: () => reply(200, { ok: true, installDir: 'C:\\Cretli\\cretli-chrome', configured: true, installedVersion: '0.2.6', publishedVersion: '0.2.6' }) });
   await refreshChromeExtSettings();
-  assert.deepEqual(calls.map((c) => `${c.method} ${c.url}`), [`GET ${B}/status`, `GET ${B}/audit?limit=50`]);
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.url}`), [`GET ${B}/status`, `GET ${B}/audit?limit=50`, `GET ${B}/local-install`]);
+  assert.equal(state.installDirDraft, 'C:\\Cretli\\cretli-chrome');
   assert.equal(state.status.allowedDomains[0], 'a.example.com');
   assert.equal(state.audit.length, 1);
   assert.equal(statusKey(state.status), 'settings.chromeExtStatusConnected');
@@ -105,8 +108,23 @@ test('403 human-required shows the dedicated message; other errors show the serv
   assert.equal(state.message, 'Boom');
 });
 
+test('extensionUrls computes local ws:// and remote wss:// URLs for HTTPS, HTTP and disabled loopback', () => {
+  assert.deepEqual(
+    extensionUrls({ loopbackWsPort: 3012 }, { protocol: 'https:', host: 'cretli.tailnet.ts.net:3011', port: '3011' }),
+    { localUrl: 'ws://localhost:3012/ws-chrome-ext', remoteUrl: 'wss://cretli.tailnet.ts.net:3011/ws-chrome-ext' },
+  );
+  assert.deepEqual(
+    extensionUrls({ loopbackWsPort: null }, { protocol: 'https:', host: '127.0.0.1:3011', port: '3011' }),
+    { localUrl: null, remoteUrl: 'wss://127.0.0.1:3011/ws-chrome-ext' },
+  );
+  assert.deepEqual(
+    extensionUrls({ loopbackWsPort: null }, { protocol: 'http:', host: '127.0.0.1:3011', port: '3011' }),
+    { localUrl: 'ws://localhost:3011/ws-chrome-ext', remoteUrl: 'wss://127.0.0.1:3011/ws-chrome-ext' },
+  );
+});
+
 test('template renders the controls, binds the kill switch and uses cr-* components', () => {
-  for (const role of ['status', 'pair', 'unpair', 'pairing', 'kill', 'domains', 'pending', 'add-domain', 'approve-domain', 'remove-domain', 'audit']) {
+  for (const role of ['status', 'ws-urls', 'local-url', 'remote-url', 'pair', 'unpair', 'pairing', 'kill', 'domains', 'pending', 'add-domain', 'approve-domain', 'remove-domain', 'audit']) {
     assert.match(panel, new RegExp(`data-role="${role}"`), `${role} is rendered`);
   }
   assert.match(panel, /data-role="kill" \.checked=\$\{state\.status\?\.killed === true\}/);
@@ -138,4 +156,74 @@ test('settings keys used exist in en and pl; no Polish literals or hardcoded col
   }
   assert.doesNotMatch(panel + model, /[ąćęłńóśźż]/i);
   assert.doesNotMatch(panel, /#[0-9a-f]{3,6}\b/i);
+});
+
+test('saving the install folder PUTs it and reports the sync', async () => {
+  reset({ [`PUT ${B}/local-install`]: () => reply(200, { ok: true, installDir: 'C:\\X\\cretli-chrome', configured: true, sync: { ok: true, version: '0.2.6', copied: true } }) });
+  state.installDirDraft = 'C:\\X\\cretli-chrome';
+  await saveInstallDir();
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.url}`), [`PUT ${B}/local-install`]);
+  assert.equal(state.localInstall.configured, true);
+  assert.equal(state.messageTone, '');
+});
+
+
+test('diagnostics toggle adopts server setting, refreshes audit and exposes translated UI', async () => {
+  reset({ [`PUT ${B}/diagnostics`]: () => reply(200, { ...STATUS, diagnosticsEnabled: true }),
+    [`GET ${B}/audit?limit=50`]: () => reply(200, { entries: [{ tool: 'diagnostics_setting' }] }) });
+  await setDiagnostics(true);
+  assert.deepEqual(calls[0], { method: 'PUT', url: `${B}/diagnostics`, body: { enabled: true } });
+  assert.equal(state.status.diagnosticsEnabled, true);
+  assert.equal(state.audit[0].tool, 'diagnostics_setting');
+  assert.match(panel, /data-role="diagnostics"/);
+  assert.match(panel, /chromeExtAuditTool/);
+  for (const dict of [en, pl]) for (const key of ['chromeExtDiagnostics', 'chromeExtDiagnosticsHint', 'chromeExtAuditTool']) assert.ok(dict.settings[key]);
+});
+
+
+test('permission, stopped and update states are reported without guessing offline data', async () => {
+  const extensionStatus = { webRequest: true, debugger: false, advancedEnabled: false, version: '0.2.16', update: { latestVersion: '0.2.17', available: true, localInstall: true, failed: false } };
+  reset({ [`GET ${B}/status`]: () => reply(200, { ...STATUS, stopped: true, extensionStatus }) });
+  await refreshChromeExtSettings();
+  assert.equal(statusKey(state.status), 'settings.chromeExtStatusStopped');
+  assert.equal(statusKey({ ...state.status, killed: true }), 'settings.chromeExtStatusKilled');
+  assert.equal(permissionKey(state.status), 'settings.chromeExtPermissionGranted');
+  assert.equal(updateKey(state.status), 'settings.chromeExtUpdateReload');
+  assert.equal(permissionKey({ ...STATUS, extensionStatus: { webRequest: false } }), 'settings.chromeExtPermissionDenied');
+  for (const status of [STATUS, { ...STATUS, connected: false, extensionStatus }]) {
+    assert.equal(permissionKey(status), 'settings.chromeExtUnknown');
+    assert.equal(updateKey(status), 'settings.chromeExtUpdateUnknown');
+  }
+  const updated = (update) => ({ ...STATUS, extensionStatus: { ...extensionStatus, update } });
+  assert.equal(updateKey(updated({ latestVersion: '0.2.16', available: false })), 'settings.chromeExtUpdateCurrent');
+  assert.equal(updateKey(updated({ latestVersion: '0.2.17', available: true })), 'settings.chromeExtUpdateAvailable');
+  assert.equal(updateKey(updated({ latestVersion: '0.2.17', available: true, failed: true })), 'settings.chromeExtUpdateFailed');
+  assert.match(panel, /data-role="web-request"[\s\S]*permissionKey\(state.status\)/);
+  assert.match(panel, /data-role="update-state"[\s\S]*extensionStatus\?\.version[\s\S]*extensionStatus\?\.update\?\.latestVersion/);
+  for (const dict of [en, pl]) for (const key of ['chromeExtWebRequest', 'chromeExtPermissionGranted', 'chromeExtPermissionDenied', 'chromeExtUnknown', 'chromeExtStatusStopped', 'chromeExtUpdateVersions', 'chromeExtUpdateUnknown', 'chromeExtUpdateFailed', 'chromeExtUpdateCurrent', 'chromeExtUpdateReload', 'chromeExtUpdateAvailable']) assert.ok(dict.settings[key], key);
+});
+
+test('authenticated status report is allowlisted, connection scoped and cannot resume a stopped agent', async () => {
+  const { createFixture, OWNER } = await import('./helpers/chrome-ext-fixture.js');
+  const fx = await createFixture();
+  try {
+    const client = await fx.pairedClient();
+    const flush = async () => { client.json({ type: 'ping' }); await client.next('pong'); };
+    assert.equal(fx.bridge.status(OWNER).extensionStatus, null);
+    client.json({ type: 'agent.state', stopped: true });
+    client.json({ type: 'extension.status', stopped: false, webRequest: true, version: '0.2.16', update: { latestVersion: '0.2.17', available: true, localInstall: false, error: 'private error', downloadUrl: 'private URL' } });
+    await flush();
+    assert.deepEqual(fx.bridge.status(OWNER).extensionStatus, { webRequest: true, debugger: false, advancedEnabled: false, version: '0.2.16', update: { latestVersion: '0.2.17', available: true, localInstall: false, failed: true } });
+    assert.equal(fx.bridge.status(OWNER).stopped, true);
+    client.json({ type: 'extension.status', webRequest: 'yes', version: 'private', update: { latestVersion: 'bad' } });
+    await flush();
+    assert.equal(fx.bridge.status(OWNER).extensionStatus.webRequest, null);
+    assert.equal(fx.bridge.status(OWNER).extensionStatus.version, null);
+    const replacement = await fx.pairedClient();
+    await client.closed;
+    assert.equal(fx.bridge.status(OWNER).extensionStatus, null, 'a new connection cannot inherit a prior report');
+    replacement.ws.close();
+    await replacement.closed;
+    assert.equal(fx.bridge.status(OWNER).extensionStatus, null);
+  } finally { await fx.close(); }
 });

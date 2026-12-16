@@ -147,7 +147,15 @@ retry protocol.
 
 ## Queue and priorities
 
-Classes, highest first: `stop`, `claim`, `intent`, `final`, `normal` (default).
+Classes, highest first: `stop`, `claim`, `intent`, `final`, `normal` (default),
+`background`. `background` is for retention, backup, the worktree janitor and other
+periodic jobs; interactive routes stay `normal`, so a background backlog never sits
+in front of a user request. A request without an explicit `priority` that is issued
+inside `runAsStorageBackground(fn)` (`lib/storage/fair-queue.js`; periodic jobs use
+it through `runBackgroundJob` in `lib/periodic-job-runner.js`) gets `background`;
+everywhere else the default stays `normal`. An explicit priority is never demoted.
+The exported `STORAGE_PRIORITIES` keeps the five foreground classes; the full list is
+`STORAGE_CLASSES`.
 The A1 gate ([storage-gates.md](../../docs/storage-gates.md), group commit) is:
 **"Priority bypass: Stop, claims, intents, final flush — never starved > 500 ms"**,
 together with the interactive budget "SQLite worker queue wait + execute"
@@ -155,7 +163,7 @@ p95 80 ms / p99 180 ms. The scheduler protects the priority classes first.
 
 Algorithm (strict priority with a bounded aging bypass):
 
-1. Every class is a FIFO; a dispatch compares at most five class heads.
+1. Every class is a FIFO; a dispatch compares at most six class heads.
 2. Default pick: the head of the **highest** non-empty class (strict order).
 3. A head that has waited at least `agingMs` (default 250 ms) is *aged*. Each strict
    dispatch that passes over an aged head of a **lower** class increments a counter.
@@ -163,6 +171,10 @@ Algorithm (strict priority with a bounded aging bypass):
    exists, the oldest aged lower head (arrival order) is dispatched instead and the
    counter resets to 0. So at most one bypass is served per K strict dispatches that
    passed over aged work, and never before a lower request has aged.
+4. `background` takes part in the same bypass as every other lower class (no second
+   starvation mechanism): an aged `background` head competes for the bypass slot with
+   an aged `normal` head by arrival order. Under a constant `normal` stream an aged
+   `background` head is therefore dispatched within K + 1 dispatches after it ages.
 
 Worst-case bounds, with S = the longest single transaction and one request in flight:
 
@@ -170,7 +182,8 @@ Worst-case bounds, with S = the longest single transaction and one request in fl
   one bypass** and requests of strictly higher classes. For `stop`: `<= 2 × S` plus
   earlier `stop` requests (FIFO). Lower-class backlog of any size or age can delay a
   higher class by one bypassed transaction at most, so Stop/claim/intent/final stay
-  well under the 500 ms gate as long as single transactions stay short.
+  well under the 500 ms gate as long as single transactions stay short. Adding
+  `background` does not change these bounds: it is a lower class like `normal`.
 - Under continuous higher-priority load an aged lower head is served within K + 1
   dispatches after it ages: the lower classes together keep at least 1/(K+1) of the
   dispatch slots. A lower request with n aged lower requests ahead of it waits at most
@@ -180,6 +193,10 @@ Worst-case bounds, with S = the longest single transaction and one request in fl
   still wait a long time. The hard bound is `maxQueueAgeMs` (or its own `deadlineMs`):
   it then expires with retryable `busy` (`operation: deadline`), never dispatched,
   so never committed. `maxQueueDepth` refuses the excess up front.
+- Only the protected classes (`stop`, `claim`, `intent`, `final`) get the host's
+  extra expiry windows (`protectedExpiryRetries`); `normal` and `background` shed
+  on expiry. A background job sees a retryable `busy` and runs again on its next
+  period.
 
 Bounds (backpressure, never unbounded growth):
 
@@ -194,6 +211,7 @@ Bounds (backpressure, never unbounded growth):
 | per request `signal` (AbortSignal) | – | validated **before** enqueue (anything else: `io`, `invalid_request`, nothing queued); removed from the queue, rejected with `signal.reason`; ignored once dispatched (the request settles with its real outcome) |
 | `maxExecutionMs` | 30000 ms | worker terminated as a loss (see below) |
 | `agingMs` / `bypassEvery` | 250 ms / 4 | scheduler parameters above |
+| `classLimits` | `{ background: 64 }` | concurrency limit per class: requests of that class queued at once; over it immediate `busy` (`operation: class_depth`), so background work can never take the depth budget of interactive requests |
 
 ## Lifecycle
 

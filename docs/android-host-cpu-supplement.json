@@ -1,0 +1,141 @@
+{
+  "timestamp": "2026-12-15T22:28:37.228Z",
+  "cpuOnly": true,
+  "image": "system-images/android-35/google_apis/x86_64/",
+  "variants": [
+    {
+      "count": 1,
+      "trials": [
+        {
+          "coldMs": [
+            24891.510272
+          ],
+          "reusedMs": 381.038655999997,
+          "queueWaitMs": 0,
+          "screenshotMs": 318.3301169999977,
+          "cpuSamples": [
+            {
+              "sampledAt": "2026-12-15T22:29:02.126Z",
+              "processes": [
+                {
+                  "serial": "emulator-5554",
+                  "avd": "cretli_bench_1_0_0",
+                  "pid": 537224,
+                  "generation": 1,
+                  "rssMb": 3478.4,
+                  "cpuTicks": 6296,
+                  "cpuPercent": null,
+                  "cpuSampleMs": null,
+                  "clockTicksPerSecond": 100,
+                  "processCount": 3
+                }
+              ],
+              "host": {
+                "sampledAt": "2026-12-15T22:29:02.127Z",
+                "cpuCores": 28,
+                "load1m": 4.12,
+                "load5m": 2.47,
+                "load15m": 2.77,
+                "cpuLoadPercent": 14.7,
+                "totalRamMb": 24029,
+                "availableRamMb": 6143,
+                "usedRamMb": 17886,
+                "usedRamPercent": 74.4
+              }
+            },
+            {
+              "sampledAt": "2026-12-15T22:29:03.131Z",
+              "processes": [
+                {
+                  "serial": "emulator-5554",
+                  "avd": "cretli_bench_1_0_0",
+                  "pid": 537224,
+                  "generation": 1,
+                  "rssMb": 3564.7,
+                  "cpuTicks": 6821,
+                  "cpuPercent": 522.51,
+                  "cpuSampleMs": 1004.7723360000018,
+                  "clockTicksPerSecond": 100,
+                  "processCount": 2
+                }
+              ],
+              "host": {
+                "sampledAt": "2026-12-15T22:29:03.131Z",
+                "cpuCores": 28,
+                "load1m": 4.12,
+                "load5m": 2.47,
+                "load15m": 2.77,
+                "cpuLoadPercent": 14.7,
+                "totalRamMb": 24029,
+                "availableRamMb": 6045,
+                "usedRamMb": 17984,
+                "usedRamPercent": 74.8
+              }
+            },
+            {
+              "sampledAt": "2026-12-15T22:29:04.135Z",
+              "processes": [
+                {
+                  "serial": "emulator-5554",
+                  "avd": "cretli_bench_1_0_0",
+                  "pid": 537224,
+                  "generation": 1,
+                  "rssMb": 3571,
+                  "cpuTicks": 7291,
+                  "cpuPercent": 467.9,
+                  "cpuSampleMs": 1004.4805410000008,
+                  "clockTicksPerSecond": 100,
+                  "processCount": 2
+                }
+              ],
+              "host": {
+                "sampledAt": "2026-12-15T22:29:04.136Z",
+                "cpuCores": 28,
+                "load1m": 4.12,
+                "load5m": 2.47,
+                "load15m": 2.77,
+                "cpuLoadPercent": 14.7,
+                "totalRamMb": 24029,
+                "availableRamMb": 6038,
+                "usedRamMb": 17991,
+                "usedRamPercent": 74.9
+              }
+            },
+            {
+              "sampledAt": "2026-12-15T22:29:05.140Z",
+              "processes": [
+                {
+                  "serial": "emulator-5554",
+                  "avd": "cretli_bench_1_0_0",
+                  "pid": 537224,
+                  "generation": 1,
+                  "rssMb": 3571.1,
+                  "cpuTicks": 7723,
+                  "cpuPercent": 430.01,
+                  "cpuSampleMs": 1004.6301429999985,
+                  "clockTicksPerSecond": 100,
+                  "processCount": 2
+                }
+              ],
+              "host": {
+                "sampledAt": "2026-12-15T22:29:05.140Z",
+                "cpuCores": 28,
+                "load1m": 4.12,
+                "load5m": 2.47,
+                "load15m": 2.77,
+                "cpuLoadPercent": 14.7,
+                "totalRamMb": 24029,
+                "availableRamMb": 6019,
+                "usedRamMb": 18010,
+                "usedRamPercent": 75
+              }
+            }
+          ]
+        }
+      ],
+      "medianColdMs": 24891.510272,
+      "medianReuseMs": 381.038655999997
+    }
+  ],
+  "remaining": []
+}

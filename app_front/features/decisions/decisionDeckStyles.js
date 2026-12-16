@@ -34,7 +34,6 @@ export const decisionDeckStyles = css`
   }
 
   :host([fullscreen]) .deck-topbar,
-  :host([fullscreen]) .deck-undo-bar,
   :host([fullscreen]) .deck-stage,
   :host([fullscreen]) .deck-actions,
   :host([fullscreen]) .deck-empty {
@@ -127,19 +126,14 @@ export const decisionDeckStyles = css`
     font-size: var(--cr-font-size-xs);
   }
 
+  /* Rendered after the card and pinned to the bottom of the scroll view: showing or hiding it never moves the card. */
+  /* Plain sticky slot: cr-countdown-bar draws its own frame, a second border here doubled it. */
   .deck-undo-bar {
+    position: sticky;
+    bottom: var(--cr-space-3);
+    z-index: 2;
     width: 100%;
     box-sizing: border-box;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--cr-space-2);
-    padding: var(--cr-space-2) var(--cr-space-3);
-    background: var(--cr-surface);
-    border: 1px solid var(--cr-accent);
-    border-radius: var(--cr-radius-md);
-    font-size: var(--cr-font-size-sm);
   }
 
   .deck-undo-label {
@@ -356,48 +350,6 @@ export const decisionDeckStyles = css`
     color: var(--cr-text-strong);
   }
 
-  .deck-lightbox {
-    position: fixed;
-    inset: 0;
-    z-index: 16000;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: var(--cr-space-3);
-    padding: var(--cr-space-4);
-    background: var(--cr-overlay-strong);
-    box-sizing: border-box;
-  }
-
-  .deck-lightbox-head {
-    width: 100%;
-    max-width: 64rem;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--cr-space-2);
-    color: var(--cr-text-strong);
-    font-size: var(--cr-font-size-sm);
-  }
-
-  .deck-lightbox img {
-    max-width: 100%;
-    max-height: 78dvh;
-    object-fit: contain;
-    border-radius: var(--cr-radius-md);
-    border: 1px solid var(--cr-border-strong);
-    background: var(--cr-surface-inset);
-  }
-
-  .deck-lightbox-foot {
-    display: flex;
-    align-items: center;
-    gap: var(--cr-space-2);
-    color: var(--cr-text-muted);
-    font-size: var(--cr-font-size-sm);
-  }
-
   .deck-media-caption {
     display: flex;
     align-items: center;
@@ -438,6 +390,12 @@ export const decisionDeckStyles = css`
     border: 1px solid var(--cr-border-strong);
     background: var(--cr-bg);
     color: var(--cr-text-muted);
+  }
+
+  .deck-badge.project {
+    gap: var(--cr-space-1);
+    max-width: 100%;
+    color: var(--cr-text);
   }
 
   .deck-badge.kind {

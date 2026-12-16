@@ -74,13 +74,14 @@ class CrSupervisorSettings extends LitElement {
     const controlled = s?.active && !s.stale && s.controlVersion === 1;
     const disabled = this.busy || this.data?.restarting;
     const date = (value) => value ? new Date(value).toLocaleString() : t('settings.autostartNoData');
-    return html`<div class="cr-card supervisor-settings-card">
-      <div class="supervisor-settings-heading">
+    const statusTone = !s ? 'muted' : s.safeMode ? 'error' : s.enabled ? 'success' : 'warn';
+    return html`<div class="cr-card cr-settings-card supervisor-settings-card">
+      <div class="cr-card-head supervisor-settings-heading">
         <h3 class="cr-section-title">${t('settings.supervisorTitle')}</h3>
         <cr-bar-button ?disabled=${this.busy} @click=${() => this.refresh()}>${t('settings.autostartRefresh')}</cr-bar-button>
       </div>
       ${s ? html`
-        <p class="supervisor-settings-status" data-tone=${s.safeMode ? 'error' : s.enabled ? 'success' : 'muted'}>
+        <p class="cr-status-bar supervisor-settings-status" data-status-tone=${statusTone} data-tone=${s.safeMode ? 'error' : s.enabled ? 'success' : 'muted'}>
           ${t(!s.active ? 'settings.autostartInactive' : !s.enabled ? 'settings.supervisorPaused' : STATES[s.state] || 'settings.autostartActive')}
         </p>
         <dl class="supervisor-settings-facts">
@@ -90,20 +91,20 @@ class CrSupervisorSettings extends LitElement {
           <dt>${t('settings.autostartLastCrash')}</dt><dd>${date(s.lastCrash?.at)} ${s.lastCrash?.reason || ''}</dd>
           <dt>${t('settings.autostartLastLoop')}</dt><dd>${date(s.crashLoopAt)} ${s.crashLoopReason || ''}</dd>
         </dl>
-        ${s.safeMode ? html`<p class="cr-hint">${t('settings.supervisorSafeMode')}</p>` : nothing}
+        ${s.safeMode ? html`<p class="cr-alert" data-tone="error">${t('settings.supervisorSafeMode')}</p>` : nothing}
         ${s.busy ? html`<p class="cr-hint">${t(s.busy === 'boot' ? 'settings.supervisorBootBusy' : 'settings.supervisorLoopBusy')}</p>` : nothing}
         ${s.active && !controlled ? html`<p class="cr-hint">${t('settings.supervisorLegacy')}</p>` : nothing}
-        <div class="supervisor-settings-actions">
-          <cr-bar-button ?disabled=${disabled || (s.active && (!controlled || s.enabled))}
+        <div class="cr-row supervisor-settings-actions">
+          <cr-bar-button variant="primary" ?disabled=${disabled || (s.active && (!controlled || s.enabled))}
             @click=${() => { this.pending = s.active ? 'enable' : 'restart'; }}>${t(s.active ? 'settings.supervisorEnable' : 'settings.supervisorStart')}</cr-bar-button>
-          <cr-bar-button ?disabled=${disabled || !controlled || !s.enabled}
+          <cr-bar-button variant="danger" ?disabled=${disabled || !controlled || !s.enabled}
             @click=${() => { this.pending = 'disable'; }}>${t('settings.supervisorDisable')}</cr-bar-button>
           <cr-bar-button ?disabled=${disabled} @click=${() => { this.pending = 'restart'; }}>${t('settings.supervisorRestart')}</cr-bar-button>
         </div>
         <p class="cr-hint">${t('settings.supervisorDisableHint')}</p>
-      ` : html`<p>${t('settings.loading')}</p>`}
+      ` : html`<p class="cr-hint">${t('settings.loading')}</p>`}
       <p class="cr-status" role="status" data-tone=${this.error ? 'error' : 'success'}>${this.message}</p>
-      <details @toggle=${(event) => { this.logsOpen = event.target.open; if (this.logsOpen) void this.refresh(); }}>
+      <details class="cr-disclosure" @toggle=${(event) => { this.logsOpen = event.target.open; if (this.logsOpen) void this.refresh(); }}>
         <summary>${t('settings.supervisorLogs')}</summary>
         <p class="cr-hint">${t('settings.supervisorLogsHint')}</p>
         <h4>${t('settings.supervisorEvents')}</h4>

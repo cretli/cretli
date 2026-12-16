@@ -43,6 +43,7 @@
  * no runtime imports; the production wiring lives in the route layer.
  */
 
+import path from 'node:path';
 import { getRun, registerAttempt, transitionRun } from './recovery-store.ts';
 import { finishRun } from './recovery-lifecycle.ts';
 import { getRunWaiting, isRunCancelled } from './recovery-queue.ts';
@@ -50,6 +51,8 @@ import { createRecoveryIds, isRecoveryId } from './recovery-ids.ts';
 import { RUN_ACTIVE_STATES } from './recovery-contract.ts';
 import { withTimeout } from '../with-timeout.js';
 import type { ThrownLike } from './recovery-types.ts';
+import { assertCredentialProfileSnapshotCurrent, isIntegrationProfilesEnabled } from '../integration-profiles/contract.js';
+import { loadProfileRegistry } from '../integration-profiles/registry.js';
 
 /** Fixed neutral continuation prompt: never the previous prompt or command. */
 export const RESUME_CONTINUATION_PROMPT = [
@@ -73,6 +76,7 @@ export const RESUME_STATUSES = Object.freeze([
   'waiting',
   'stopping',
   'limit_blocked',
+  'profile_blocked',
   'family_blocked',
   'liveness_unknown',
   'executor_alive',
@@ -97,6 +101,10 @@ export const RESUME_ERROR_CODES = Object.freeze([
   'acceptance_unconfirmed',
   'start_lock_timeout',
   'adapter_start_timeout',
+  'profile_unavailable',
+  'profile_harness_mismatch',
+  'profile_identity_generation_stale',
+  'profile_chat_unpinned',
 ]);
 
 /**
@@ -260,9 +268,30 @@ function withStoredResult(run: Record<string, any>, key: string, value: Record<s
  *   isAdapterValidated?: (harness: string) => boolean,
  *   reattach?: (input: { run: object, attemptId: string }) => Promise<{ accepted: boolean, adapterRunId?: string }>,
  *   startContinuation?: (input: { run: object, attemptId: string, requestId: string, prompt: string, sessionId: string }) => Promise<{ accepted: boolean, adapterRunId?: string }>,
+ *   onStep?: (label: string, tookMs: number) => void,
  * }} deps
  */
-export function createRecoveryResumeService(deps: { store?: Record<string, any>, now?: () => number, uuid?: () => string, probeLiveness?: (input: { run: Record<string, any> }) => ('alive'|'dead'|'unknown'), getCapabilities?: (harness: string) => { canReattach?: boolean, canResumeSession?: boolean, transcriptLost?: boolean }, checkLimits?: (input: { run: Record<string, any>, actor: string }) => { allowed: boolean, reason?: string }, isAdapterValidated?: (harness: string) => boolean, authorizeFamily?: (input: { run: Record<string, any>, actor: string }) => { allowed: boolean, reason?: string }, isRunStopping?: (input: { run: Record<string, any> }) => boolean, getCurrentSessionId?: (input: { run: Record<string, any> }) => string, cancelLaunched?: (input: { run: Record<string, any>, attemptId: string, adapterRunId: string, reason?: string }) => Promise<unknown>, reattach?: (input: { run: Record<string, any>, attemptId: string }) => Promise<{ accepted: boolean, adapterRunId?: string }>, startContinuation?: (input: { run: Record<string, any>, attemptId: string, requestId: string, prompt: string, sessionId: string }) => Promise<{ accepted: boolean, adapterRunId?: string }>, } = {}) {
+/**
+ * Default profile gate for a recovered run. Off while the rollout gate is off;
+ * with it on, a run without a snapshot (written before the gate) stays allowed
+ * because legacy execution never had a profile to diverge from.
+ */
+export function defaultCheckCredentialProfile(input: { run: Record<string, any>, store?: Record<string, any> }, env: NodeJS.ProcessEnv = process.env): { allowed: boolean, reason?: string } {
+  if (!isIntegrationProfilesEnabled(env)) return { allowed: true };
+  if (!input.run?.credentialProfile) return { allowed: true, reason: 'no_snapshot' };
+  try {
+    const storeFilePath = text(input.store?.filePath);
+    const registryInput = storeFilePath
+      ? { filePath: path.join(path.dirname(storeFilePath), 'integration-profiles.json') }
+      : undefined;
+    assertCredentialProfileSnapshotCurrent(input.run.credentialProfile, loadProfileRegistry(registryInput));
+    return { allowed: true };
+  } catch (err) {
+    return { allowed: false, reason: text((err as { code?: unknown } | null)?.code) || 'profile_unavailable' };
+  }
+}
+
+export function createRecoveryResumeService(deps: { store?: Record<string, any>, now?: () => number, uuid?: () => string, probeLiveness?: (input: { run: Record<string, any> }) => ('alive'|'dead'|'unknown'), getCapabilities?: (harness: string) => { canReattach?: boolean, canResumeSession?: boolean, transcriptLost?: boolean }, checkLimits?: (input: { run: Record<string, any>, actor: string }) => { allowed: boolean, reason?: string }, isAdapterValidated?: (harness: string) => boolean, authorizeFamily?: (input: { run: Record<string, any>, actor: string }) => { allowed: boolean, reason?: string }, isRunStopping?: (input: { run: Record<string, any> }) => boolean, checkCredentialProfile?: (input: { run: Record<string, any> }) => { allowed: boolean, reason?: string }, getCurrentSessionId?: (input: { run: Record<string, any> }) => string, cancelLaunched?: (input: { run: Record<string, any>, attemptId: string, adapterRunId: string, reason?: string }) => Promise<unknown>, reattach?: (input: { run: Record<string, any>, attemptId: string }) => Promise<{ accepted: boolean, adapterRunId?: string }>, startContinuation?: (input: { run: Record<string, any>, attemptId: string, requestId: string, prompt: string, sessionId: string }) => Promise<{ accepted: boolean, adapterRunId?: string }>, onStep?: (label: string, tookMs: number) => void, } = {}) {
   const store = deps.store;
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
   const mintIds = () => createRecoveryIds({ uuid: typeof deps.uuid === 'function' ? deps.uuid() : undefined });
@@ -275,7 +304,17 @@ export function createRecoveryResumeService(deps: { store?: Record<string, any>,
     ((input: { run: Record<string, any>, actor: string }) => (input.run?.family === 'chat'
       ? { allowed: true, reason: 'chat_family' }
       : { allowed: false, reason: 'family_owner_required' }));
+  const checkCredentialProfile = deps.checkCredentialProfile
+    || ((input: { run: Record<string, any> }) => defaultCheckCredentialProfile({ ...input, store }));
   const inflight: Map<string, Promise<ResumeResult>> = new Map();
+  const reportStep = (label: string, started: number) => {
+    try { deps.onStep?.(label, Date.now() - started); } catch { /* Diagnostics must not change recovery. */ }
+  };
+  const measured = <T>(label: string, work: () => T): T => {
+    const started = Date.now();
+    try { return work(); }
+    finally { reportStep(label, started); }
+  };
 
   /**
    * Run the pre-claim gates. Returns a refusal result or `null`.
@@ -312,6 +351,12 @@ export function createRecoveryResumeService(deps: { store?: Record<string, any>,
     const family = authorizeFamily({ run, actor: input.actor });
     if (!family.allowed) {
       return result({ ...base, status: 'family_blocked', reason: text(family.reason) || 'family_blocked' });
+    }
+    // The run continues only under the profile and identity generation it was
+    // launched with; no other profile is substituted (fail closed).
+    const profile = checkCredentialProfile({ run });
+    if (!profile.allowed) {
+      return result({ ...base, status: 'profile_blocked', reason: text(profile.reason) || 'profile_unavailable' });
     }
     const limits = checkLimits({ run, actor: input.actor });
     if (!limits.allowed) {
@@ -378,7 +423,7 @@ export function createRecoveryResumeService(deps: { store?: Record<string, any>,
     // The finishing CAS lands on claimed.revision + 1, so the stored result
     // already carries the revision a client must use for its next request.
     const final = { ...rawFinal, revision: claimed.revision + 1 };
-    const moved = transitionRun(
+    const moved = measured('finish_claim', () => transitionRun(
       {
         logicalRunId: claimed.logicalRunId,
         expectedRevision: claimed.revision,
@@ -388,14 +433,14 @@ export function createRecoveryResumeService(deps: { store?: Record<string, any>,
         patch: { ...patch, resumeRequests: withStoredResult(claimed, key, final) },
       },
       store
-    );
+    ));
     return { moved, final };
   }
 
   async function execute(input: Record<string, any>): Promise<ResumeResult> {
     const logicalRunId = text(input.logicalRunId);
     const key = text(input.idempotencyKey);
-    const run = getRun(logicalRunId, store);
+    const run = measured('load_run', () => getRun(logicalRunId, store));
     if (!run || (text(input.chatId) && text(run.chatId) !== text(input.chatId))) {
       return result({ status: 'not_found', reason: 'run_not_found', logicalRunId });
     }
@@ -413,9 +458,9 @@ export function createRecoveryResumeService(deps: { store?: Record<string, any>,
       });
     }
 
-    const refusal = gate(run, input);
+    const refusal = measured('gate', () => gate(run, input));
     if (refusal) return refusal;
-    const selected = selectPath(run, input);
+    const selected = measured('select_path', () => selectPath(run, input));
     if (selected.refusal) return selected.refusal;
     const path = selected.path;
 
@@ -430,7 +475,7 @@ export function createRecoveryResumeService(deps: { store?: Record<string, any>,
       logicalRunId,
       revision: run.revision + 1,
     });
-    const claim = transitionRun(
+    const claim = measured('claim', () => transitionRun(
       {
         logicalRunId,
         expectedRevision: run.revision,
@@ -447,7 +492,7 @@ export function createRecoveryResumeService(deps: { store?: Record<string, any>,
         },
       },
       store
-    );
+    ));
     if (!claim.applied) {
       const state = claim.run?.state;
       if (state === 'recovering') {
@@ -458,17 +503,17 @@ export function createRecoveryResumeService(deps: { store?: Record<string, any>,
     const claimed = claim.run as Record<string, any>;
 
     try {
-      registerAttempt(
+      measured('register_attempt', () => registerAttempt(
         { logicalRunId, attemptId, requestId, cause: 'manual_resume', now: now() },
         store
-      );
+      ));
     } catch {
       const failed = result({ status: 'launch_failed', path, attemptId, reason: 'attempt_write_failed', logicalRunId });
       return finishClaim(claimed, key, 'interrupted', failed, { resumeFailure: 'attempt_write_failed' }).final;
     }
 
     // Stop or a sweep may have landed between the claim and the launch.
-    const fresh = getRun(logicalRunId, store);
+    const fresh = measured('check_claim', () => getRun(logicalRunId, store));
     if (isRunCancelled(logicalRunId, store)) {
       const stopped = result({ status: 'cancelled', path, attemptId, reason: 'cancelled_during_resume', logicalRunId });
       return finishClaim(claimed, key, 'cancelled', stopped).final;
@@ -482,7 +527,8 @@ export function createRecoveryResumeService(deps: { store?: Record<string, any>,
 
     let launch: { accepted: boolean, adapterRunId?: string, error?: string } | undefined;
     try {
-      launch = path === 'reattach'
+      const launchStarted = Date.now();
+      try { launch = path === 'reattach'
         ? await deps.reattach!({ run: claimed, attemptId })
         : await deps.startContinuation!({
           run: claimed,
@@ -491,6 +537,7 @@ export function createRecoveryResumeService(deps: { store?: Record<string, any>,
           prompt: RESUME_CONTINUATION_PROMPT,
           sessionId: text(claimed.sessionId),
         });
+      } finally { reportStep('launch', launchStarted); }
     } catch (err) {
       // The result only carries an allowlisted code; the cause stays in the server log.
       console.warn('[recovery-resume] launch failed:', logicalRunId, (err as Error | null)?.message || err);
@@ -534,7 +581,7 @@ export function createRecoveryResumeService(deps: { store?: Record<string, any>,
     // Adapter ack: link the new adapter run to the new attempt (fenced).
     if (text(launch.adapterRunId)) {
       try {
-        recordResumedAttemptAck({ logicalRunId, attemptId, adapterRunId: text(launch.adapterRunId), now: now() }, store);
+        measured('ack_attempt', () => recordResumedAttemptAck({ logicalRunId, attemptId, adapterRunId: text(launch.adapterRunId), now: now() }, store));
       } catch { /* the run stays `starting`; boot reconciliation classifies it */ }
     }
     return finished.final;

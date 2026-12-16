@@ -4,7 +4,6 @@ import { t } from '../../i18n/index.js';
 import { selectNativeSubagentParent } from '../../features/chat/services/chatSelection.js';
 import { syncNativeSubagentPanels, syncNativeSubagentLocation } from '../../features/native-subagents/nativeSubagentNavigation.js';
 import { selectChat } from '../../features/chat/index.js';
-import { openTodo } from '../../features/todo/index.js';
 import { getTerminalSession } from '../../core/api/index.js';
 import { applyGitSubviewFromRoute } from '../../features/git/worktreeList.js';
 import { loadPanelModule } from './lazyPanelModules.js';
@@ -16,6 +15,7 @@ import { restoreViewMemoryForRoute } from './viewMemoryBridge.js';
 import { showNavigationResourceNotice } from './navigationResourceNotice.js';
 import { whenViewContextScopedAccessAllowed } from './viewContextBridge.js';
 import { APP_MODES } from './startup.js';
+import { confirmSettingsLeave } from '../../features/settings/settingsUnsavedChanges.js';
 
 /**
  * @param {{
@@ -65,7 +65,7 @@ export function createSpaNavigationController({
         else selectChat(chatId);
         syncNativeSubagentLocation();
       },
-      restoreTodo: (todoId) => openTodo(todoId),
+      restoreTodo: (todoId) => import('../../features/todo/index.js').then((panel) => panel.openTodo(todoId)),
       restoreFilesPath: async (path) => (await loadAnyPanel('files')).openFilesRoutePath(path),
       listTerminalSessionIds: async () => {
         try {
@@ -113,6 +113,7 @@ export function createSpaNavigationController({
       },
       restoreViewMemory: (route) => restoreViewMemoryForRoute(route),
       isPanelAllowed,
+      confirmLeave: confirmSettingsLeave,
       getModeConfig: () => spaNavModeConfig,
       whenScopedAccessAllowed: () => whenViewContextScopedAccessAllowed(),
       registerPopstate: (handler) => {

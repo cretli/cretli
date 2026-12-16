@@ -2,6 +2,7 @@
  * Delegated listeners bound once per rendered panel.
  */
 
+import { registerSettingsUnsavedForm } from '../settingsUnsavedChanges.js';
 import { ws } from './store.js';
 import { SCOUT_INBOX_ACTIONS } from '../../watcher/scoutFindingsInboxView.js';
 import { SCOUT_HISTORY_ACTIONS } from '../../watcher/scoutHistoryView.js';
@@ -202,6 +203,10 @@ export function bindWatcherPanel(root, data) {
   syncQuietFields();
 
   queryField(root, '#watcher-save')?.addEventListener('click', () => saveWatcher(root));
+  registerSettingsUnsavedForm(['watcher'], {
+    isDirty: () => ws.scoutEditorState.dirty === true,
+    discard: () => { ws.scoutEditorState = { ...ws.scoutEditorState, draft: null, dirty: false, fieldErrors: {} }; },
+  }, { owner: 'scout-editor' });
   queryField(root, '#watcher-reset')?.addEventListener('click', () => resetWatcherForm(root));
   queryField(root, '#watcher-tick')?.addEventListener('click', () => watcherAction(root, 'tick'));
   queryField(root, '#watcher-run-cycle')?.addEventListener('click', () => watcherAction(root, 'run_cycle'));

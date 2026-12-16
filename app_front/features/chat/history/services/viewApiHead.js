@@ -17,6 +17,17 @@ import '../../../../components/chat/cr-sdk-retry.js';
 export function installViewApiHead(rv) {
   const { chat, mountEl, hooks } = rv;
 
+  /**
+   * @param {string} requestId
+   * @returns {any} the sent user block bound to this server request, if shown
+   */
+  function findUserBlockByRequestId(requestId) {
+    if (!requestId) return null;
+    return Array.from(rv.stream.children).find(
+      (node) => /** @type {any} */ (node)?.originRequestId === requestId && !(/** @type {any} */ (node).queued),
+    ) || null;
+  }
+
   const viewPublicApi = {
     syncRetry(retry) {
       if (retry?.reason !== 'capacity' || !Number.isFinite(retry.retryAt)) {
@@ -217,6 +228,34 @@ export function installViewApiHead(rv) {
       return rv.hasQueuedOrSentUserText(text);
     },
 
+    /** Whether a sent user block for this server request id is already shown. */
+    hasUserPromptRequestId(requestId) {
+      const id = typeof requestId === 'string' ? requestId.trim() : '';
+      return !!findUserBlockByRequestId(id);
+    },
+
+    /**
+     * Ties the server request id to the newest sent echo of this prompt that has none yet,
+     * so a replayed `sdkPromptStarted` for the same request is recognised later.
+     *
+     * @param {string} text
+     * @param {string} requestId
+     */
+    bindUserPromptRequestId(text, requestId) {
+      const id = typeof requestId === 'string' ? requestId.trim() : '';
+      const raw = rv.normalizeUserPromptText(text);
+      if (!id || !raw || findUserBlockByRequestId(id)) return;
+      const blocks = Array.from(rv.stream.children);
+      for (let i = blocks.length - 1; i >= 0; i -= 1) {
+        const node = /** @type {any} */ (blocks[i]);
+        if (node?.localName !== 'cr-sdk-block' || node.variant !== 'user' || node.queued) continue;
+        if (node.originRequestId) continue;
+        if (rv.normalizeUserPromptText(node.copyText) !== raw) continue;
+        node.originRequestId = id;
+        return;
+      }
+    },
+
     /** Whether a pending (still queued) block shows this prompt text. */
     hasQueuedPrompt(text) {
       const raw = rv.normalizeUserPromptText(text);
@@ -299,7 +338,12 @@ export function installViewApiHead(rv) {
     },
 
     appendBannerConnected(opts = {}) {
+      // At most one "connected" row per view session: later socket opens (tab/app resume, new
+      // socket generation) add nothing; the status indicator shows connection loss and return.
+      // Every socket open still closes the "waiting for a response" series, banner or not.
       rv.stopTimeoutProgressSeries();
+      if (rv.connectedBannerShown === true) return;
+      rv.connectedBannerShown = true;
       const silent = opts.silent === true;
       const transport = typeof opts.transport === 'string' ? opts.transport : 'sdk';
       const label = resolveHarnessDisplayLabel(transport);
@@ -315,6 +359,14 @@ export function installViewApiHead(rv) {
       rv.stopTimeoutProgressSeries();
       const silent = opts.silent === true;
       const raw = text == null ? '' : String(text);
+      // A WS replay after a reconnect re-delivers `sdkPromptStarted` for a turn this view
+      // already shows; a second bubble (stamped with the current time) would be a copy.
+      const requestId = typeof opts.requestId === 'string' ? opts.requestId.trim() : '';
+      const shown = requestId ? findUserBlockByRequestId(requestId) : null;
+      if (shown) {
+        chat._sdkLastLocalUserEcho = rv.normalizeUserPromptText(shown.copyText);
+        return;
+      }
       // A new prompt jumps to the bottom; the parked newer tail goes back first so the
       // previous answers land above the prompt, not after it. The instant restore
       // applies its records synchronously before its first await.
@@ -416,6 +468,21 @@ export function installViewApiHead(rv) {
         item.block.steerable = rv.queuedSteerable;
         item.block.steerReady = rv.queuedSteerReady;
       });
+    },
+
+    /**
+     * Marks a pending queue block as paused (held) or released after `sdkQueueHeld`.
+     *
+     * @param {string} text
+     * @param {boolean} held
+     */
+    setQueuedPromptHeld(text, held) {
+      const raw = rv.normalizeUserPromptText(text);
+      if (!raw) return;
+      const item = rv.queuedUserBlocks.find((entry) => rv.normalizeUserPromptText(entry.text) === raw);
+      if (!item) return;
+      item.held = held === true;
+      rv.relabelQueuedBlocks();
     },
 
     /**

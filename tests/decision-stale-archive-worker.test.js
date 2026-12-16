@@ -308,3 +308,39 @@ test('periodic job definition, non-overlapping runner guard, and runtime boot re
   assert.match(bootSrc, /decisionStaleArchiveJob/);
   assert.match(bootSrc, /periodicJobRunnerInstance\.register\(decisionStaleArchiveJob\)/);
 });
+
+test('only conversational questions expire after a completed human turn and a further prompt', async () => {
+  const question = { ...makeCard({ kind: 'question' }), producer: 'chat-1' };
+  const ws = question.workspaceFolder;
+  const key = `request:${ws}:chat-1:${question.subject.updatedAt}`;
+  const cards = [{}, { kind: 'permission' }, { kind: 'plan_approval' }, { humanOnly: true },
+    { risk: 'high' }, { gateContext: {} }, { dedupeKey: 'question:chat-1:host' },
+    { expiresAt: '2026-11-30T00:00:00Z' }, { producer: 'other' }, { status: 'deciding' },
+    { subject: { ...question.subject, updatedAt: 'new' }, dedupeKey: `request:${ws}:chat-1:new`, createdAt: NOW_ISO },
+  ].map((patch, i) => ({ ...question, id: String(i), dedupeKey: key, ...patch }));
+  const first = { kind: 'localUser', text: 'More', createdAt: '2026-11-29T11:00:00Z' };
+  const done = { kind: 'meta', variant: 'runFinished', payload: 'completed' };
+  const next = { ...first, createdAt: NOW_ISO };
+  async function check(records, expected) {
+    const archived = [];
+    let reads = 0;
+    const counts = await sweepStaleDecisions({
+      now: NOW, listWorkspaces: async () => [ws], listPending: async () => cards,
+      readHistory: async (chatId) => {
+        reads++;
+        return { ok: true, chatId, events: records.map(rec => ({ rec })) };
+      },
+      changeDecision: async (_, id, revision, status, details, from) => {
+        archived.push([id, status, details.staleReason, from]);
+        return true;
+      },
+    });
+    assert.equal(counts.errors, 0);
+    assert.equal(reads, 1);
+    assert.deepEqual(archived, expected ? [['0', 'stale', 'chat_continued', 'pending']] : []);
+  }
+  await check([first, done], false);
+  await check([first, done, { ...next, origin: 'watcher' }], false);
+  await check([first, { ...done, payload: 'failed' }, next], false);
+  await check([first, done, next], true);
+});

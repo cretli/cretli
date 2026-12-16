@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
  */
 const PANEL_FILES = [
   'features/todo/state/todoPanelState.js',
+  'features/todo/todoPassCache.js',
   'features/todo/services/todoPanelContext.js',
   'features/todo/views/todoToolbar.js',
   'features/todo/views/todoBatchView.js',

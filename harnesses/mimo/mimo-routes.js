@@ -16,14 +16,15 @@ export function registerMimoRoutes(app) {
       ...keyMeta,
     });
   });
-  app.get('/api/mimo/models', async (_req, res) => {
-    const payload = await listMimoModels();
+  app.get('/api/mimo/models', async (req, res) => {
+    const payload = await listMimoModels({ refresh: req.query?.refresh === '1' });
     return res.json({
       ok: true,
       models: payload.models,
       catalog: payload.catalog,
       chatEnabledModels: payload.catalog.map((row) => row.value),
       defaultModel: payload.defaultModel,
+      ...(req.query?.refresh === '1' ? { refreshRequested: true } : {}),
       modelsSource: payload.modelsSource,
     });
   });

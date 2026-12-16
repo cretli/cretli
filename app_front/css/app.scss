@@ -17,6 +17,7 @@
 @use './features/chat/chat-completion';
 @use './features/chat/chat-toolbar-and-modals';
 @use './features/chat/new-chat-dialog';
+@use './features/accounts/accounts';
 @use './features/chat/restart-modal-and-send-bar';
 @use './features/chat/clipboard-suggestion';
 @use './features/chat/sdk-rich-chat';
@@ -33,6 +34,7 @@
 @use './features/todo/todo-editor';
 @use './features/todo/todo-usage';
 @use './features/settings/harness-diagnostics';
+@use './features/settings/model-usage';
 @use './features/car/voice-listen';
 @use './features/car/car-view';
 @use './features/settings/category-navigation';
@@ -103,6 +105,12 @@
 }
 
 .sdk-rich-recovery-status {
+  color: var(--cr-text-muted);
+  font-size: var(--cr-font-size-sm);
+}
+
+.sdk-rich-recovery-hint {
+  flex-basis: 100%;
   color: var(--cr-text-muted);
   font-size: var(--cr-font-size-sm);
 }

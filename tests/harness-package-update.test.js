@@ -1,7 +1,7 @@
 /**
  * Unit tests for the harness package update plan, npm commands and route.
  */
-
+import './helpers/isolated-data-dir.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';

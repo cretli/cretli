@@ -33,6 +33,7 @@ function harness() {
   const reads = [];
   const context = vm.createContext({
     ...helpers,
+    guardSettingsContextSwitch: (switchNow) => switchNow,
     VIEW_CONTEXT_STATUS,
     createViewContextStore,
     hasExplicitWorkspace,

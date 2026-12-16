@@ -4,8 +4,8 @@ const middle = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
 
 /** Keeps local navigation separate from remote input so pinching never clicks the PC. */
 export class DesktopGestures {
-  constructor({ send, changed, bounds }) {
-    this.send = send; this.changed = changed; this.bounds = bounds;
+  constructor({ send, changed, bounds, longPress = null }) {
+    this.send = send; this.changed = changed; this.bounds = bounds; this.longPress = longPress;
     this.mode = 'mouse'; this.enabled = false;
     this.scale = 1; this.panX = 0; this.panY = 0;
     this.cursor = { x: 0.5, y: 0.5 }; this.points = new Map(); this.drag = false;
@@ -72,7 +72,9 @@ export class DesktopGestures {
       if (this.points.size !== 1 || point.moved || this.multi || !this.enabled || this.drag) return;
       point.held = true;
       if (this.mode === 'mouse') this.cursor = this.normalize(point.x, point.y);
-      this.click(2); this.changed();
+      if (this.longPress) this.longPress(this.normalize(point.x, point.y));
+      else this.click(2);
+      this.changed();
     }, 550);
   }
   getPair() {

@@ -45,7 +45,8 @@ export function createCodexSteering({ room, enqueue, delivered, broadcast, recor
     enqueue(entry.text, entry.mode, entry.displayText, entry.selection);
   }
   return {
-    async steer(text: unknown, mode?: string, displayText: string = '', selection: unknown = null) {
+    async steer(text: unknown, mode?: string, displayText: string = '', selection: unknown = null, signal?: AbortSignal) {
+      if (signal?.aborted) return;
       const trimmed = String(text || '').trim();
       if (!trimmed) return;
       const client = room._appServer;
@@ -66,6 +67,7 @@ export function createCodexSteering({ room, enqueue, delivered, broadcast, recor
         const result = await client.steer(trimmed, entry.turnId);
         accepted = result.turnId === entry.turnId;
       } catch { /* RPC rejection falls back to the regular queue. */ }
+      if (signal?.aborted || (runId && room.currentRun?.id !== runId)) return;
       // An observed user item proves delivery even if its RPC reply was lost.
       accepted = accepted || entry.seen;
       if (accepted) {

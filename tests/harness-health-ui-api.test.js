@@ -10,6 +10,7 @@
  * without a cache-buster query (GETs already send cache: 'no-store').
  */
 
+import './helpers/isolated-data-dir.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getHarnessHealth } from '../app_front/core/api/index.js';
@@ -104,4 +105,23 @@ test('the forced cache load after invalidate+POST never commits the pre-POST pay
   } finally {
     restore();
   }
+});
+
+test('account and identity generation are separate health and catalog dedupe keys; chat context is forwarded', async () => {
+  const { getHarnessCatalog } = await import('../app_front/core/api/chats.js');
+  const { requests, restore } = stubFetch();
+  try {
+    const scopes = [
+      { credentialProfileId: 'profile:a', credentialProfileGeneration: 1 },
+      { credentialProfileId: 'profile:b', credentialProfileGeneration: 1 },
+      { credentialProfileId: 'profile:b', credentialProfileGeneration: 2 },
+    ];
+    const pending = scopes.flatMap(profile => [getHarnessHealth({ harness: 'claude', profile }), getHarnessCatalog({ harness: 'claude', profile })]);
+    pending.push(getHarnessHealth({ chatId: 'pinned-chat' }));
+    assert.equal(requests.length, 7);
+    assert.equal(new Set(requests.map(request => request.url)).size, 7);
+    assert.ok(requests.some(request => new URL(request.url, 'http://fixture').searchParams.get('chatId') === 'pinned-chat'));
+    for (const request of requests) request.respond({ ok: true });
+    await Promise.all(pending);
+  } finally { restore(); }
 });

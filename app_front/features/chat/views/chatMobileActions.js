@@ -1,7 +1,9 @@
 /**
- * Chat action drawer, opened with the composer status button or a mobile pull-up gesture.
+ * Chat action drawer, opened with the composer status button, a mobile pull-up gesture or,
+ * on desktop, by scrolling further down past the bottom of the chat.
  */
 import { isChatArchived, isForkSubtreeBusy } from '../../../../lib/chat-tree.js';
+import { arrow, autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom';
 import { t } from '../../../i18n/index.js';
 import { operatorChatActions } from '../operatorChat.js';
 import { hasLiveHarnessWork } from '../chatStatusMeta.js';
@@ -25,6 +27,7 @@ import {
   insertChatQuickReply,
   isChatQuickRepliesAiEnabled,
   resolveAiQuickReplyRowState,
+  sendChatQuickReplies,
   setCachedAiQuickReplies,
 } from '../chatQuickReplies.js';
 
@@ -46,10 +49,15 @@ export function startsInNestedScroller(event, container) {
   return false;
 }
 
-/** Hold time on a touch screen before an AI chip shows "Why this suggestion?" instead of inserting. */
-const AI_WHY_LONG_PRESS_MS = 500;
+/**
+ * Hold time on a touch screen before an AI chip shows "Why this suggestion?" instead of inserting.
+ * Deliberately longer than the multi-select hold: keep holding past the selection to see the reason.
+ */
+const AI_WHY_LONG_PRESS_MS = 1000;
 /** Finger travel (px) that turns a hold into a scroll of the chip row. */
 const AI_WHY_MOVE_TOLERANCE_PX = 10;
+/** Hold time on any reply chip that starts multi-select (several replies sent together or as a series). */
+const MULTI_SELECT_LONG_PRESS_MS = 450;
 
 /**
  * Mount the action drawer behind the chat viewport.
@@ -77,19 +85,68 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
   aiRefreshIcon.className = 'mdi mdi-refresh';
   aiRefreshIcon.setAttribute('aria-hidden', 'true');
   aiRefreshButton.append(aiRefreshIcon);
-  // "Why this suggestion?" bubble for touch screens (desktop uses the chip tooltip). It floats
-  // above the AI row, so showing it never changes the drawer height.
-  const aiWhy = document.createElement('div');
-  aiWhy.className = 'chat-mobile-ai-reply-why';
-  aiWhy.setAttribute('role', 'status');
-  aiWhy.hidden = true;
-  aiReplies.append(aiList, aiRefreshButton, aiWhy);
+  aiReplies.append(aiList, aiRefreshButton);
   const quickReplies = document.createElement('div');
   quickReplies.className = 'chat-mobile-quick-replies';
   quickReplies.setAttribute('role', 'group');
   const actionRow = document.createElement('div');
   actionRow.className = 'chat-mobile-action-row';
-  mobileActions.append(statusLabel, aiReplies, quickReplies, actionRow);
+  // Multi-select bar: shown while at least one chip is selected by a long press.
+  const multiBar = document.createElement('div');
+  multiBar.className = 'chat-mobile-quick-multi';
+  multiBar.setAttribute('role', 'group');
+  multiBar.hidden = true;
+  const multiCount = document.createElement('span');
+  multiCount.className = 'chat-mobile-quick-multi-count';
+  multiCount.setAttribute('role', 'status');
+  const appendMultiButton = (action, icon, label, title, variant) => {
+    const button = document.createElement('cr-bar-button');
+    if (variant) button.setAttribute('variant', variant);
+    button.dataset.quickMulti = action;
+    button.title = title;
+    const iconEl = document.createElement('span');
+    iconEl.className = `mdi ${icon}`;
+    iconEl.setAttribute('aria-hidden', 'true');
+    const labelEl = document.createElement('span');
+    labelEl.textContent = label;
+    button.append(iconEl, labelEl);
+    multiBar.appendChild(button);
+  };
+  multiBar.appendChild(multiCount);
+  appendMultiButton('series', 'mdi-playlist-play', t('quickReplies.multiSeries'), t('quickReplies.multiSeriesTitle'));
+  appendMultiButton('joined', 'mdi-message-text-outline', t('quickReplies.multiJoined'), t('quickReplies.multiJoinedTitle'));
+  appendMultiButton('cancel', 'mdi-close', t('quickReplies.multiCancel'), t('quickReplies.multiCancel'));
+  mobileActions.append(statusLabel, multiBar, aiReplies, quickReplies, actionRow);
+  /** Selected reply texts in the order they were picked. */
+  /** @type {string[]} */
+  let multiSelected = [];
+  /** Chip the last multi-select hold toggled; a longer hold on it reverts that and shows the reason. */
+  let multiToggledChip = null;
+  const syncMultiSelect = () => {
+    const present = new Set();
+    for (const chip of mobileActions.querySelectorAll('[data-quick-reply]')) {
+      const picked = multiSelected.includes(/** @type {HTMLElement} */ (chip).dataset.quickReply || '')
+        && !aiChipItems.has(chip);
+      chip.classList.toggle('is-selected', picked);
+      chip.setAttribute('aria-pressed', picked ? 'true' : 'false');
+      if (picked) present.add(/** @type {HTMLElement} */ (chip).dataset.quickReply);
+    }
+    multiSelected = multiSelected.filter((text) => present.has(text));
+    multiBar.hidden = multiSelected.length === 0;
+    mobileActions.classList.toggle('is-multi-select', multiSelected.length > 0);
+    multiCount.textContent = t('quickReplies.multiCount', { count: multiSelected.length });
+  };
+  const toggleMultiSelect = (chip) => {
+    const text = chip.dataset.quickReply || '';
+    if (!text || aiChipItems.has(chip)) return;
+    multiSelected = multiSelected.includes(text) ? multiSelected.filter((item) => item !== text) : [...multiSelected, text];
+    syncMultiSelect();
+  };
+  const clearMultiSelect = () => {
+    if (!multiSelected.length) return;
+    multiSelected = [];
+    syncMultiSelect();
+  };
   /** AI chip → its suggestion, so a click on an action chip knows the action to carry out. */
   const aiChipItems = new WeakMap();
   const createReplyButton = (item) => {
@@ -170,20 +227,18 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
       placeholder.textContent = t(row.state === 'error' ? 'quickReplies.aiError' : 'quickReplies.aiEmpty');
       aiList.appendChild(placeholder);
     }
+    syncMultiSelect();
     return true;
   };
   // The `single` layout shows one row: static replies first, then the AI chips and the refresh
   // button at its end (never before the static ones). The `rows` layout keeps the AI row above.
-  // The "why" bubble then floats above the whole drawer, out of the scrolling chip row.
   function placeAiRow() {
     const single = getAiQuickReplyLayout() === 'single';
     aiReplies.classList.toggle('is-inline', single);
     if (single) {
       if (quickReplies.lastElementChild !== aiReplies) quickReplies.append(aiReplies);
-      if (aiWhy.parentElement !== mobileActions) mobileActions.append(aiWhy);
     } else {
       if (aiReplies.parentElement !== mobileActions) mobileActions.insertBefore(aiReplies, quickReplies);
-      if (aiWhy.parentElement !== aiReplies) aiReplies.append(aiWhy);
     }
   }
   function syncStaticRowHidden() {
@@ -205,6 +260,7 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
     // Replace only the static chips: in the `single` layout the AI row lives at the row's end.
     for (const el of quickReplies.querySelectorAll(':scope > [data-quick-reply]')) el.remove();
     quickReplies.prepend(...items.map(createReplyButton));
+    syncMultiSelect();
     syncStaticRowHidden();
     return true;
   };
@@ -244,15 +300,66 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
     aiFailed = false;
     aiSettled = false;
     renderAiReplies();
+    clearMultiSelect();
+    hideAiWhy();
   };
   // Long press on an AI chip (touch): show why it was suggested, and swallow the click that
   // may follow so the hold does not also insert the reply.
   /** @type {{ timer: number, x: number, y: number } | null} */
   let aiLongPress = null;
   let suppressAiClick = false;
+  // "Why this suggestion?" popover. It lives on <body> and is positioned next to the chip, so the
+  // drawer's clipping and scrolling rows can never cut it off.
+  /** @type {{ el: HTMLElement, stop: () => void } | null} */
+  let aiWhyPopover = null;
   function hideAiWhy() {
-    aiWhy.hidden = true;
-    aiWhy.textContent = '';
+    if (!aiWhyPopover) return;
+    aiWhyPopover.stop();
+    aiWhyPopover.el.remove();
+    aiWhyPopover = null;
+    document.removeEventListener('pointerdown', onOutsideWhy, true);
+  }
+  function onOutsideWhy(event) {
+    if (aiWhyPopover && !(event.target instanceof Node && aiWhyPopover.el.contains(event.target))) hideAiWhy();
+  }
+  /** @param {HTMLElement} chip */
+  function showAiWhy(chip) {
+    hideAiWhy();
+    const [title, ...lines] = String(chip.title || '').split('\n');
+    const el = document.createElement('div');
+    el.className = 'chat-ai-reply-why';
+    el.setAttribute('role', 'status');
+    const titleEl = document.createElement('div');
+    titleEl.className = 'chat-ai-reply-why-title';
+    titleEl.textContent = title;
+    el.appendChild(titleEl);
+    for (const line of lines) {
+      const lineEl = document.createElement('div');
+      lineEl.className = 'chat-ai-reply-why-line';
+      lineEl.textContent = line;
+      el.appendChild(lineEl);
+    }
+    const arrowEl = document.createElement('div');
+    arrowEl.className = 'chat-ai-reply-why-arrow';
+    el.appendChild(arrowEl);
+    document.body.appendChild(el);
+    const place = () => {
+      void computePosition(chip, el, {
+        placement: 'top',
+        strategy: 'fixed',
+        middleware: [offset(10), flip({ padding: 8 }), shift({ padding: 8 }), arrow({ element: arrowEl, padding: 10 })],
+      }).then(({ x, y, placement, middlewareData }) => {
+        if (aiWhyPopover?.el !== el) return;
+        el.style.left = `${x}px`;
+        el.style.top = `${y}px`;
+        el.dataset.placement = placement;
+        const a = middlewareData.arrow;
+        arrowEl.style.left = a?.x != null ? `${a.x}px` : '';
+        arrowEl.style.top = a?.y != null ? `${a.y}px` : '';
+      });
+    };
+    aiWhyPopover = { el, stop: autoUpdate(chip, el, place) };
+    document.addEventListener('pointerdown', onOutsideWhy, true);
   }
   const cancelAiLongPress = () => {
     if (!aiLongPress) return;
@@ -272,8 +379,12 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
       timer: window.setTimeout(() => {
         aiLongPress = null;
         suppressAiClick = true;
-        aiWhy.textContent = /** @type {HTMLElement} */ (chip).title;
-        aiWhy.hidden = false;
+        // A plain chip was selected by the shorter hold; this longer one asks for the reason instead.
+        if (multiToggledChip === chip) {
+          multiToggledChip = null;
+          toggleMultiSelect(/** @type {HTMLElement} */ (chip));
+        }
+        showAiWhy(/** @type {HTMLElement} */ (chip));
         navigator.vibrate?.(10);
       }, AI_WHY_LONG_PRESS_MS),
     };
@@ -288,13 +399,46 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
     if (suppressAiClick) window.setTimeout(() => { suppressAiClick = false; }, 500);
   }, { passive: true });
   aiList.addEventListener('touchcancel', cancelAiLongPress, { passive: true });
-  // Touching anything else in the drawer dismisses the explanation.
-  mobileActions.addEventListener('touchstart', (event) => {
-    if (!aiWhy.hidden && !(event.target instanceof Node && aiList.contains(event.target))) hideAiWhy();
-  }, { passive: true });
   // The browser's own long-press menu would cover the explanation.
-  aiList.addEventListener('contextmenu', (event) => {
-    if (event.target instanceof Element && event.target.closest('[data-quick-reply-source="ai"]')) event.preventDefault();
+  mobileActions.addEventListener('contextmenu', (event) => {
+    if (event.target instanceof Element && event.target.closest('[data-quick-reply]')) event.preventDefault();
+  });
+  // Long press on any plain reply chip (touch or mouse) starts multi-select; the click that ends
+  // the hold is swallowed so it does not also insert the reply.
+  /** @type {{ timer: number, x: number, y: number, chip: HTMLElement } | null} */
+  let multiPress = null;
+  let suppressMultiClick = false;
+  const cancelMultiPress = () => {
+    if (!multiPress) return;
+    clearTimeout(multiPress.timer);
+    multiPress = null;
+  };
+  mobileActions.addEventListener('pointerdown', (event) => {
+    cancelMultiPress();
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const chip = event.target instanceof Element ? event.target.closest('[data-quick-reply]') : null;
+    if (!(chip instanceof HTMLElement) || aiChipItems.has(chip)) return;
+    suppressMultiClick = false;
+    multiToggledChip = null;
+    multiPress = {
+      x: event.clientX,
+      y: event.clientY,
+      chip,
+      timer: window.setTimeout(() => {
+        multiPress = null;
+        suppressMultiClick = true;
+        multiToggledChip = chip;
+        toggleMultiSelect(chip);
+        navigator.vibrate?.(10);
+      }, MULTI_SELECT_LONG_PRESS_MS),
+    };
+  });
+  mobileActions.addEventListener('pointermove', (event) => {
+    if (multiPress && Math.hypot(event.clientX - multiPress.x, event.clientY - multiPress.y) > AI_WHY_MOVE_TOLERANCE_PX) cancelMultiPress();
+  });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) mobileActions.addEventListener(type, cancelMultiPress);
+  mobileActions.addEventListener('pointerup', () => {
+    if (suppressMultiClick) window.setTimeout(() => { suppressMultiClick = false; }, 500);
   });
   refreshQuickReplies();
   const appendActionButton = (action, variant, icon, label) => {
@@ -408,6 +552,7 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
     // the pull-up would otherwise preventDefault it once the chat itself sits at the bottom.
     if (startsInNestedScroller(event, container)) { gesture = null; return; }
     gesture = { startY: touch.clientY, anchorY: actionsOpen || isAtBottom() ? touch.clientY : null, committed: false };
+    watchDetachedTouchEnd(event);
   }, { passive: true });
   viewportWrap.addEventListener('touchmove', (event) => {
     const touch = event.changedTouches[0];
@@ -441,6 +586,20 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
     if (!moved) return;
     setActionsOpen(actionsOpen ? wasCommitted : wasCommitted);
   };
+  // Touch events stay bound to the node the finger landed on. A streaming re-render can remove
+  // that node mid-drag, and then they no longer bubble to the viewport: finish the gesture from
+  // the node itself, otherwise the drawer stays half open.
+  function watchDetachedTouchEnd(startEvent) {
+    const target = startEvent.composedPath()[0];
+    if (!(target instanceof EventTarget)) return;
+    const onEnd = () => {
+      target.removeEventListener('touchend', onEnd);
+      target.removeEventListener('touchcancel', onEnd);
+      if (target instanceof Node && !target.isConnected) finishGesture();
+    };
+    target.addEventListener('touchend', onEnd, { passive: true });
+    target.addEventListener('touchcancel', onEnd, { passive: true });
+  }
   viewportWrap.addEventListener('touchend', finishGesture, { passive: true });
   container.addEventListener('click', () => { if (actionsOpen) setActionsOpen(false); });
   // A quick flick can scroll the chat away from the bottom while the bar is open (or being
@@ -466,20 +625,111 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
     if (actionsOpen && event.target instanceof Element && event.target.classList.contains('send-keys-input')) setActionsOpen(false);
   });
   viewportWrap.addEventListener('touchcancel', finishGesture, { passive: true });
+  // Desktop counterpart of the pull-up: scrolling further down (mouse wheel or touchpad) while the
+  // chat already sits at the bottom slides it up over the drawer; scrolling up closes the drawer.
+  // A wheel stream counts as one gesture until it has been idle for WHEEL_IDLE_MS, so touchpad
+  // momentum after a commit cannot close or reopen the drawer right away.
+  const WHEEL_RESISTANCE = 0.5;
+  const WHEEL_IDLE_MS = 220;
+  let wheelPull = 0;
+  let wheelLocked = false;
+  let wheelIdleTimer = 0;
+  const endWheelGesture = () => {
+    wheelIdleTimer = 0;
+    wheelLocked = false;
+    if (wheelPull <= 0) return;
+    wheelPull = 0;
+    if (!actionsOpen) setSlide(0, true);
+  };
+  viewportWrap.addEventListener('wheel', (event) => {
+    if (event.ctrlKey || gesture || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    if (mobileActions.contains(/** @type {Node} */ (event.target))) return;
+    if (startsInNestedScroller(/** @type {any} */ (event), container)) return;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? container.clientHeight : 1;
+    const delta = event.deltaY * unit;
+    if (!actionsOpen && wheelPull <= 0 && (delta <= 0 || !isAtBottom())) return;
+    if (event.cancelable) event.preventDefault();
+    clearTimeout(wheelIdleTimer);
+    wheelIdleTimer = window.setTimeout(endWheelGesture, WHEEL_IDLE_MS);
+    if (wheelLocked) return;
+    if (actionsOpen) {
+      if (delta < 0) {
+        wheelLocked = true;
+        setActionsOpen(false);
+      }
+      return;
+    }
+    const height = getOpenDistance();
+    wheelPull = Math.max(0, wheelPull + delta * WHEEL_RESISTANCE);
+    if (wheelPull >= Math.min(height * 1.35, 90)) {
+      wheelPull = 0;
+      wheelLocked = true;
+      refreshArchiveButton();
+      setActionsOpen(true);
+      return;
+    }
+    refreshArchiveButton();
+    setSlide(Math.min(height, wheelPull), false);
+  }, { passive: false });
   mobileActions.addEventListener('click', (event) => {
     if (!(event.target instanceof HTMLElement)) return;
+    const multiButton = /** @type {HTMLElement | null} */ (event.target.closest('[data-quick-multi]'));
+    if (multiButton) {
+      const mode = multiButton.dataset.quickMulti;
+      if (mode === 'cancel') { clearMultiSelect(); return; }
+      const sent = sendChatQuickReplies(pane._sendBar, multiSelected, { mode: mode === 'joined' ? 'joined' : 'series' });
+      if (sent > 0) {
+        clearMultiSelect();
+        setActionsOpen(false);
+      }
+      return;
+    }
     const replyButton = /** @type {HTMLElement | null} */ (event.target.closest('[data-quick-reply]'));
     if (replyButton) {
+      if (suppressMultiClick) {
+        suppressMultiClick = false;
+        return;
+      }
+      if (multiSelected.length) {
+        // While selecting, a tap toggles the chip; action chips never take part.
+        toggleMultiSelect(replyButton);
+        return;
+      }
       if (suppressAiClick && replyButton.dataset.quickReplySource === 'ai') {
         suppressAiClick = false;
         return;
       }
       const actionItem = aiChipItems.get(replyButton);
       if (actionItem) {
-        // Action chips never send automatically: they insert a request, register a skill, open a file or open completion check.
+        // Action chips never send a message: they archive the chat (after confirmation), insert a request, register a skill, open a file or open completion check.
         if (applyAiQuickReplyAction(pane._sendBar, actionItem, {
           registerSkill: registerPickedSkill,
           navigate: navigateSpa,
+          integrateTodo: (mode) => {
+            const todoId = String(chat?.todoId || '').trim();
+            const folder = String(chat?.workspaceFolder || '').trim();
+            if (!todoId || !folder) return;
+            // The picker is the confirmation: nothing starts until the user chooses an agent.
+            void Promise.all([
+              import('../../../core/api/index.js'),
+              import('../../todo/views/todoRowMenu.js'),
+            ]).then(async ([api, menu]) => {
+              const data = await api.getTodo(todoId, folder).catch(() => null);
+              const item = data?.item || null;
+              if (!item?.id) return;
+              if (mode === 'verify') menu.openVerifyIntegrationPicker(item);
+              else menu.openSmartMergePicker(item, []);
+            });
+          },
+          restartServer: () => {
+            // The coordinator's own dialog lists the chats a restart would interrupt and asks to confirm.
+            void import('../../../app/serverRestartCoordinator.js').then(({ restartServer }) => restartServer({ source: 'chat-action' }));
+          },
+          archiveChat: () => {
+            // Same guard and forced confirmation as the drawer's own archive button.
+            if (!chat?.id || isChatArchived(chat) || isForkSubtreeBusy(chats, chat.id, hasLiveHarnessWork)) return;
+            void requestArchiveChatConfirmed(chat.id, { forceConfirm: true });
+          },
           checkCompletion: () => {
             if (!chat?.id || isChatArchived(chat) || !operatorChatActions(chat).archive) return;
             void Promise.all([

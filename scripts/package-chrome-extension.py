@@ -9,9 +9,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = (
-    'manifest.json', 'service-worker.js', 'content-script.js', 'domains.js',
-    'fetch-document.js', 'lifecycle.js', 'updates.js', 'messaging.js', 'popup.html', 'popup.js',
-    'options.html', 'options.js',
+    'manifest.json', 'service-worker.js', 'agent-tabs.js', 'content-script.js', 'page-read.js', 'domains.js',
+    'fetch-document.js', 'lifecycle.js', 'updates.js', 'messaging.js', 'glow.js', 'agent-cursor.js', 'blob-hook.js', 'click-download.js', 'diagnostics.js',
+    'advanced.js', 'recorder.html', 'recorder.js', 'theme.css', 'popup.html', 'popup.js', 'options.html', 'options.js',
 )
 README = '''Cretli Chrome extension
 

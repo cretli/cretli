@@ -43,3 +43,16 @@ test('failed discovery clears selection, capture failure clears old image and al
   await state.refresh(); assert.equal(state.serial, ''); assert.deepEqual(state.devices, []);
   state.request = async () => json({ devices: [] }); await state.refresh(); assert.equal(state.error, ''); assert.equal(state.loaded, true);
 });
+
+test('emulator selected from the merged live list becomes the still-capture target', async () => {
+  const bodies = [];
+  const { state } = setup(async (_url, options) => {
+    if (options.method === 'GET') return json({ devices });
+    bodies.push(JSON.parse(options.body)); return new Response('PNG');
+  });
+  await state.setWorkspace('/project');
+  state.select('emulator-5554', { serial: 'emulator-5554', model: 'Pixel_Test' });
+  await state.screenshot();
+  assert.equal(state.serial, 'emulator-5554');
+  assert.deepEqual(bodies, [{ serial: 'emulator-5554' }]);
+});

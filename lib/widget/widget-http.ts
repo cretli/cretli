@@ -154,6 +154,9 @@ export function installWidgetApiGate(app: WidgetApp) {
     if (reqPath === '/api/chats/history-revisions-batch' && req.method === 'POST') return next();
     if (reqPath === '/api/chats/history-batch' && req.method === 'POST') return next();
     if (reqPath === '/api/chats/agent-states' && req.method === 'GET') return next();
+    // Chat content search: the route limits a widget to its own scoped chats (allow-list in the engine SQL).
+    // Exact path only, so the index admin routes under /api/chats/search/index/* stay host-only.
+    if (reqPath === '/api/chats/search' && req.method === 'GET') return next();
     if (reqPath === '/api/delegations/executors' && req.method === 'GET') return next();
     // Global aggregates stay host-only: a widget session may read one delegation
     // it owns via `/:id`, but not the cross-workspace stats feed. This explicit

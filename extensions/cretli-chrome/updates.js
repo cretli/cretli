@@ -1,7 +1,9 @@
 // Unpacked extensions cannot replace their own files. Only release metadata is
-// fetched; the user downloads the ZIP and reloads the existing installation.
+// fetched; the user downloads the ZIP and reloads the existing installation,
+// unless the Cretli server mirrors releases into the install folder
+// (`localInstall` in the feed): then the extension reloads itself once per version.
 export const UPDATE_ALARM = 'cretli-extension-updates';
-export const UPDATE_PERIOD_MINUTES = 6 * 60;
+export const UPDATE_PERIOD_MINUTES = 60;
 const FEED_PATH = '/extensions/cretli-chrome-update.json';
 
 function versionParts(version) {
@@ -51,6 +53,7 @@ export async function checkRelease(serverUrl, currentVersion, fetchImpl = fetch)
     available: newerVersion(release.version, currentVersion),
     currentVersion, latestVersion: release.version,
     downloadUrl: origin + release.downloadPath, sha256: release.sha256,
+    localInstall: release.localInstall === release.version,
     checkedAt: Date.now(), error: '',
   };
 }
@@ -75,4 +78,15 @@ export async function checkExtensionUpdate(chromeApi, serverUrl, fetchImpl = fet
   await chromeApi.action.setBadgeText({ text: update.available ? 'NEW' : '' });
   await chromeApi.action.setTitle({ title: update.available ? `Cretli: update ${update.latestVersion} available` : 'Cretli' });
   return update;
+}
+
+/**
+ * True when the server already copied this release into the install folder, nothing is
+ * running and this version was not tried yet (a folder Chrome does not load cannot loop).
+ * @param {{ available?: boolean, localInstall?: boolean, latestVersion?: string } | null | undefined} update
+ * @param {{ running: number, lastReloadFor?: string }} state
+ */
+export function shouldSelfReload(update, { running, lastReloadFor = '' }) {
+  return !!update?.available && update.localInstall === true && running === 0
+    && typeof update.latestVersion === 'string' && update.latestVersion !== lastReloadFor;
 }

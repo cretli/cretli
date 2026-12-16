@@ -1,0 +1,1458 @@
+{
+  "schema": "cretli-perf-bench-v2",
+  "generatedAt": "2026-12-04T23:35:36.940Z",
+  "mode": "quick",
+  "seed": 1,
+  "materialRevision": "0ffaf75f2acd6e01249cc691f87316dc56307346",
+  "environment": {
+    "node": "v22.23.4",
+    "platform": "linux",
+    "arch": "x64",
+    "cpu": "Intel(R) Core(TM) i7-14700KF",
+    "cpus": 28,
+    "memoryBytes": 25196249088
+  },
+  "parameters": {
+    "chats": 20000,
+    "delegations": 10000,
+    "decisions": 20000,
+    "openDecisions": 50,
+    "todos": 2000,
+    "workspaces": 12,
+    "historyMb": 200,
+    "idleSeconds": 15,
+    "loadSeconds": 75,
+    "concurrency": 12,
+    "streams": 24
+  },
+  "dataset": {
+    "counts": {
+      "chats": 20000,
+      "todos": 24000,
+      "historyEvents": 60000,
+      "historyTextBytes": 244106670,
+      "decisions": 20000,
+      "openDecisions": 50,
+      "delegations": 10000
+    },
+    "historyPerChat": 3,
+    "generationMs": 16872
+  },
+  "durationMs": 89016,
+  "measured": {
+    "boot_ms": 6073,
+    "idle_loop_p99_ms": 577.2,
+    "idle_elu": 0.747,
+    "load_latency_p99_ms": 4599,
+    "load_loop_p99_ms": 3961.5,
+    "load_error_rate": 0.018518518518518517
+  },
+  "routes": {
+    "GET /api/health": {
+      "count": 18,
+      "errors": 0,
+      "errorRate": 0,
+      "statuses": {
+        "200": 18
+      },
+      "p50": 156.1,
+      "p95": 4599,
+      "p99": 4599,
+      "max": 4599
+    },
+    "GET /api/workspace-watcher": {
+      "count": 19,
+      "errors": 0,
+      "errorRate": 0,
+      "statuses": {
+        "200": 19
+      },
+      "p50": 8280.7,
+      "p95": 11686.8,
+      "p99": 11686.8,
+      "max": 11686.8
+    },
+    "GET /api/workspace-watcher/blocked": {
+      "count": 19,
+      "errors": 0,
+      "errorRate": 0,
+      "statuses": {
+        "200": 19
+      },
+      "p50": 6874,
+      "p95": 12738.1,
+      "p99": 12738.1,
+      "max": 12738.1
+    },
+    "POST /api/workspace-watcher/tick": {
+      "count": 81,
+      "errors": 0,
+      "errorRate": 0,
+      "statuses": {
+        "200": 81
+      },
+      "p50": 11960,
+      "p95": 14683.7,
+      "p99": 16085,
+      "max": 16085
+    },
+    "GET /api/decisions": {
+      "count": 23,
+      "errors": 5,
+      "errorRate": 0.2174,
+      "statuses": {
+        "200": 18,
+        "500": 5
+      },
+      "p50": 21761.8,
+      "p95": 38169.8,
+      "p99": 38609.7,
+      "max": 38609.7,
+      "lastError": "HTTP 500 {\"ok\":false,\"error\":\"Storage request expired in queue\"}"
+    },
+    "POST /api/decisions/:id": {
+      "count": 5,
+      "errors": 0,
+      "errorRate": 0,
+      "statuses": {
+        "200": 5
+      },
+      "p50": 310.6,
+      "p95": 42650.6,
+      "p99": 42650.6,
+      "max": 42650.6
+    },
+    "POST /api/chats/history-batch": {
+      "count": 12,
+      "errors": 0,
+      "errorRate": 0,
+      "statuses": {
+        "200": 12
+      },
+      "p50": 2281.8,
+      "p95": 4421.3,
+      "p99": 4421.3,
+      "max": 4421.3
+    },
+    "GET /api/native-subagents/discovery": {
+      "count": 13,
+      "errors": 0,
+      "errorRate": 0,
+      "statuses": {
+        "200": 13
+      },
+      "p50": 2731.6,
+      "p95": 8114.4,
+      "p99": 8114.4,
+      "max": 8114.4
+    },
+    "GET /api/chats/:parentId/native-subagents": {
+      "count": 14,
+      "errors": 0,
+      "errorRate": 0,
+      "statuses": {
+        "200": 14
+      },
+      "p50": 26.6,
+      "p95": 704.1,
+      "p99": 704.1,
+      "max": 704.1
+    },
+    "GET /api/chats/agent-states": {
+      "count": 15,
+      "errors": 0,
+      "errorRate": 0,
+      "statuses": {
+        "200": 15
+      },
+      "p50": 810.8,
+      "p95": 6103.1,
+      "p99": 6103.1,
+      "max": 6103.1
+    },
+    "GET /api/todos": {
+      "count": 16,
+      "errors": 0,
+      "errorRate": 0,
+      "statuses": {
+        "200": 16
+      },
+      "p50": 431.3,
+      "p95": 5610.8,
+      "p99": 5610.8,
+      "max": 5610.8
+    },
+    "GET /api/chats": {
+      "count": 17,
+      "errors": 0,
+      "errorRate": 0,
+      "statuses": {
+        "200": 17
+      },
+      "p50": 2479.2,
+      "p95": 10277.6,
+      "p99": 10277.6,
+      "max": 10277.6
+    },
+    "GET /api/notifications": {
+      "count": 18,
+      "errors": 0,
+      "errorRate": 0,
+      "statuses": {
+        "200": 18
+      },
+      "p50": 676.6,
+      "p95": 3377,
+      "p99": 3377,
+      "max": 3377
+    }
+  },
+  "server": {
+    "samples": 9,
+    "elu": {
+      "max": 0.994,
+      "last": 0.982
+    },
+    "eventLoopDelayP99Ms": {
+      "max": 3961.5
+    },
+    "heapUsedBytes": {
+      "max": 802493160,
+      "last": 802493160
+    },
+    "rssBytes": 1647894528,
+    "loopBlocks": {
+      "distinct": 152,
+      "byContext": {
+        "unknown": {
+          "count": 3,
+          "totalMs": 889,
+          "maxMs": 391.2
+        },
+        "Watcher tick": {
+          "count": 30,
+          "totalMs": 17836.9,
+          "maxMs": 3110.3
+        },
+        "POST /tick": {
+          "count": 81,
+          "totalMs": 72071.1,
+          "maxMs": 3936.6
+        },
+        "GET /:panel,/:panel/:settingsTab": {
+          "count": 14,
+          "totalMs": 8263.5,
+          "maxMs": 3128.1
+        },
+        "GET /blocked": {
+          "count": 15,
+          "totalMs": 11092.6,
+          "maxMs": 2338.7
+        },
+        "GET /api/chats/agent-states": {
+          "count": 3,
+          "totalMs": 1818.1,
+          "maxMs": 980.9
+        },
+        "GET /api/todos": {
+          "count": 1,
+          "totalMs": 241.7,
+          "maxMs": 241.7
+        },
+        "GET /api/chats": {
+          "count": 5,
+          "totalMs": 1697.9,
+          "maxMs": 507.8
+        }
+      },
+      "incidents": 22
+    },
+    "storageQueue": {
+      "depthMax": {
+        "stop": 0,
+        "claim": 0,
+        "intent": 0,
+        "final": 0,
+        "normal": 27
+      },
+      "last": {
+        "stop": {
+          "depth": 0,
+          "windows": {
+            "1m": {
+              "count": 0,
+              "p95": 0,
+              "expired": 0,
+              "expiryRetried": 0
+            },
+            "5m": {
+              "count": 0,
+              "p95": 0,
+              "expired": 0,
+              "expiryRetried": 0
+            },
+            "15m": {
+              "count": 0,
+              "p95": 0,
+              "expired": 0,
+              "expiryRetried": 0
+            }
+          }
+        },
+        "claim": {
+          "depth": 0,
+          "windows": {
+            "1m": {
+              "count": 0,
+              "p95": 0,
+              "expired": 0,
+              "expiryRetried": 0
+            },
+            "5m": {
+              "count": 0,
+              "p95": 0,
+              "expired": 0,
+              "expiryRetried": 0
+            },
+            "15m": {
+              "count": 0,
+              "p95": 0,
+              "expired": 0,
+              "expiryRetried": 0
+            }
+          }
+        },
+        "intent": {
+          "depth": 0,
+          "windows": {
+            "1m": {
+              "count": 0,
+              "p95": 0,
+              "expired": 0,
+              "expiryRetried": 0
+            },
+            "5m": {
+              "count": 0,
+              "p95": 0,
+              "expired": 0,
+              "expiryRetried": 0
+            },
+            "15m": {
+              "count": 0,
+              "p95": 0,
+              "expired": 0,
+              "expiryRetried": 0
+            }
+          }
+        },
+        "final": {
+          "depth": 0,
+          "windows": {
+            "1m": {
+              "count": 0,
+              "p95": 0,
+              "expired": 0,
+              "expiryRetried": 0
+            },
+            "5m": {
+              "count": 0,
+              "p95": 0,
+              "expired": 0,
+              "expiryRetried": 0
+            },
+            "15m": {
+              "count": 0,
+              "p95": 0,
+              "expired": 0,
+              "expiryRetried": 0
+            }
+          }
+        },
+        "normal": {
+          "depth": 0,
+          "windows": {
+            "1m": {
+              "count": 1130,
+              "totalMs": 711290.450837,
+              "max": 4984.053411000001,
+              "errors5xx": 0,
+              "expired": 15,
+              "expiryRetried": 0,
+              "p50": 8,
+              "p95": 4096,
+              "p99": 4984.053411000001
+            },
+            "5m": {
+              "count": 1524,
+              "totalMs": 988273.4788679997,
+              "max": 4984.053411000001,
+              "errors5xx": 0,
+              "expired": 15,
+              "expiryRetried": 0,
+              "p50": 4,
+              "p95": 4096,
+              "p99": 4984.053411000001
+            },
+            "15m": {
+              "count": 1524,
+              "totalMs": 988273.4788679997,
+              "max": 4984.053411000001,
+              "errors5xx": 0,
+              "expired": 15,
+              "expiryRetried": 0,
+              "p50": 4,
+              "p95": 4096,
+              "p99": 4984.053411000001
+            }
+          }
+        }
+      }
+    },
+    "serverRoutes": [
+      {
+        "route": "POST /api/workspace-watcher/tick",
+        "interactive": true,
+        "windows": {
+          "1m": {
+            "count": 62,
+            "totalMs": 709433.2675860001,
+            "max": 16037.520094,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 16037.520094,
+            "p95": 16037.520094,
+            "p99": 16037.520094
+          },
+          "5m": {
+            "count": 81,
+            "totalMs": 902983.3160489999,
+            "max": 16037.520094,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 16037.520094,
+            "p95": 16037.520094,
+            "p99": 16037.520094
+          },
+          "15m": {
+            "count": 81,
+            "totalMs": 902983.316049,
+            "max": 16037.520094,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 16037.520094,
+            "p95": 16037.520094,
+            "p99": 16037.520094
+          },
+          "24h": {
+            "count": 81,
+            "totalMs": 902983.3160490004,
+            "max": 16037.520094,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 16037.520094,
+            "p95": 16037.520094,
+            "p99": 16037.520094
+          }
+        }
+      },
+      {
+        "route": "GET /api/decisions",
+        "interactive": true,
+        "windows": {
+          "1m": {
+            "count": 22,
+            "totalMs": 461651.997173,
+            "max": 38605.554454,
+            "errors5xx": 5,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 32768,
+            "p95": 38605.554454,
+            "p99": 38605.554454
+          },
+          "5m": {
+            "count": 23,
+            "totalMs": 478654.859483,
+            "max": 38605.554454,
+            "errors5xx": 5,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 32768,
+            "p95": 38605.554454,
+            "p99": 38605.554454
+          },
+          "15m": {
+            "count": 23,
+            "totalMs": 478654.859483,
+            "max": 38605.554454,
+            "errors5xx": 5,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 32768,
+            "p95": 38605.554454,
+            "p99": 38605.554454
+          },
+          "24h": {
+            "count": 23,
+            "totalMs": 478654.859483,
+            "max": 38605.554454,
+            "errors5xx": 5,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 32768,
+            "p95": 38605.554454,
+            "p99": 38605.554454
+          }
+        }
+      },
+      {
+        "route": "GET /api/workspace-watcher",
+        "interactive": true,
+        "windows": {
+          "1m": {
+            "count": 11,
+            "totalMs": 88915.980246,
+            "max": 11440.44614,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 8192,
+            "p95": 11440.44614,
+            "p99": 11440.44614
+          },
+          "5m": {
+            "count": 19,
+            "totalMs": 133438.386393,
+            "max": 11440.44614,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 8192,
+            "p95": 11440.44614,
+            "p99": 11440.44614
+          },
+          "15m": {
+            "count": 19,
+            "totalMs": 133438.386393,
+            "max": 11440.44614,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 8192,
+            "p95": 11440.44614,
+            "p99": 11440.44614
+          },
+          "24h": {
+            "count": 19,
+            "totalMs": 133438.38639300002,
+            "max": 11440.44614,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 8192,
+            "p95": 11440.44614,
+            "p99": 11440.44614
+          }
+        }
+      },
+      {
+        "route": "GET /api/workspace-watcher/blocked",
+        "interactive": true,
+        "windows": {
+          "1m": {
+            "count": 12,
+            "totalMs": 93204.61168000002,
+            "max": 10312.564545,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 8192,
+            "p95": 10312.564545,
+            "p99": 10312.564545
+          },
+          "5m": {
+            "count": 19,
+            "totalMs": 126100.49209100001,
+            "max": 10312.564545,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 8192,
+            "p95": 10312.564545,
+            "p99": 10312.564545
+          },
+          "15m": {
+            "count": 19,
+            "totalMs": 126100.49209100001,
+            "max": 10312.564545,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 8192,
+            "p95": 10312.564545,
+            "p99": 10312.564545
+          },
+          "24h": {
+            "count": 19,
+            "totalMs": 126100.49209099998,
+            "max": 10312.564545,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 8192,
+            "p95": 10312.564545,
+            "p99": 10312.564545
+          }
+        }
+      },
+      {
+        "route": "GET /api/chats",
+        "interactive": true,
+        "windows": {
+          "1m": {
+            "count": 11,
+            "totalMs": 33787.198329000006,
+            "max": 9727.602592,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 2048,
+            "p95": 9727.602592,
+            "p99": 9727.602592
+          },
+          "5m": {
+            "count": 17,
+            "totalMs": 66615.83502,
+            "max": 9727.602592,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 4096,
+            "p95": 9727.602592,
+            "p99": 9727.602592
+          },
+          "15m": {
+            "count": 17,
+            "totalMs": 66615.83502,
+            "max": 9727.602592,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 4096,
+            "p95": 9727.602592,
+            "p99": 9727.602592
+          },
+          "24h": {
+            "count": 17,
+            "totalMs": 66615.83502,
+            "max": 9727.602592,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 4096,
+            "p95": 9727.602592,
+            "p99": 9727.602592
+          }
+        }
+      },
+      {
+        "route": "POST /api/decisions/:id",
+        "interactive": true,
+        "windows": {
+          "1m": {
+            "count": 5,
+            "totalMs": 42883.30442600001,
+            "max": 41767.073082,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 512,
+            "p95": 41767.073082,
+            "p99": 41767.073082
+          },
+          "5m": {
+            "count": 5,
+            "totalMs": 42883.304426,
+            "max": 41767.073082,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 512,
+            "p95": 41767.073082,
+            "p99": 41767.073082
+          },
+          "15m": {
+            "count": 5,
+            "totalMs": 42883.304426,
+            "max": 41767.073082,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 512,
+            "p95": 41767.073082,
+            "p99": 41767.073082
+          },
+          "24h": {
+            "count": 5,
+            "totalMs": 42883.30442600001,
+            "max": 41767.073082,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 512,
+            "p95": 41767.073082,
+            "p99": 41767.073082
+          }
+        }
+      },
+      {
+        "route": "GET /api/native-subagents/discovery",
+        "interactive": true,
+        "windows": {
+          "1m": {
+            "count": 10,
+            "totalMs": 25240.869738999998,
+            "max": 7065.897102,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 2048,
+            "p95": 7065.897102,
+            "p99": 7065.897102
+          },
+          "5m": {
+            "count": 13,
+            "totalMs": 33191.296867,
+            "max": 7065.897102,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 4096,
+            "p95": 7065.897102,
+            "p99": 7065.897102
+          },
+          "15m": {
+            "count": 13,
+            "totalMs": 33191.296867,
+            "max": 7065.897102,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 4096,
+            "p95": 7065.897102,
+            "p99": 7065.897102
+          },
+          "24h": {
+            "count": 13,
+            "totalMs": 33191.296867,
+            "max": 7065.897102,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 4096,
+            "p95": 7065.897102,
+            "p99": 7065.897102
+          }
+        }
+      },
+      {
+        "route": "POST /api/chats/history-batch",
+        "interactive": true,
+        "windows": {
+          "1m": {
+            "count": 10,
+            "totalMs": 13007.649203,
+            "max": 1879.416522,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 1879.416522,
+            "p95": 1879.416522,
+            "p99": 1879.416522
+          },
+          "5m": {
+            "count": 12,
+            "totalMs": 18982.143729,
+            "max": 3641.813279,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 2048,
+            "p95": 3641.813279,
+            "p99": 3641.813279
+          },
+          "15m": {
+            "count": 12,
+            "totalMs": 18982.143729,
+            "max": 3641.813279,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 2048,
+            "p95": 3641.813279,
+            "p99": 3641.813279
+          },
+          "24h": {
+            "count": 12,
+            "totalMs": 18982.143729,
+            "max": 3641.813279,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 2048,
+            "p95": 3641.813279,
+            "p99": 3641.813279
+          }
+        }
+      },
+      {
+        "route": "GET /api/chats/agent-states",
+        "interactive": true,
+        "windows": {
+          "1m": {
+            "count": 11,
+            "totalMs": 10441.017667999999,
+            "max": 2432.199445,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 512,
+            "p95": 2432.199445,
+            "p99": 2432.199445
+          },
+          "5m": {
+            "count": 15,
+            "totalMs": 15647.455376,
+            "max": 2432.199445,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 512,
+            "p95": 2432.199445,
+            "p99": 2432.199445
+          },
+          "15m": {
+            "count": 15,
+            "totalMs": 15647.455376,
+            "max": 2432.199445,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 512,
+            "p95": 2432.199445,
+            "p99": 2432.199445
+          },
+          "24h": {
+            "count": 15,
+            "totalMs": 15647.455376,
+            "max": 2432.199445,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 512,
+            "p95": 2432.199445,
+            "p99": 2432.199445
+          }
+        }
+      },
+      {
+        "route": "GET /api/todos",
+        "interactive": true,
+        "windows": {
+          "1m": {
+            "count": 11,
+            "totalMs": 3123.033318,
+            "max": 1124.287347,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 128,
+            "p95": 1124.287347,
+            "p99": 1124.287347
+          },
+          "5m": {
+            "count": 16,
+            "totalMs": 13798.663534000001,
+            "max": 5091.627987,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 128,
+            "p95": 5091.627987,
+            "p99": 5091.627987
+          },
+          "15m": {
+            "count": 16,
+            "totalMs": 13798.663533999998,
+            "max": 5091.627987,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 128,
+            "p95": 5091.627987,
+            "p99": 5091.627987
+          },
+          "24h": {
+            "count": 16,
+            "totalMs": 13798.663534000001,
+            "max": 5091.627987,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 128,
+            "p95": 5091.627987,
+            "p99": 5091.627987
+          }
+        }
+      },
+      {
+        "route": "GET /api/health",
+        "interactive": true,
+        "windows": {
+          "1m": {
+            "count": 9,
+            "totalMs": 2757.9215480000003,
+            "max": 1269.326041,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 64,
+            "p95": 1269.326041,
+            "p99": 1269.326041
+          },
+          "5m": {
+            "count": 23,
+            "totalMs": 10107.247736999998,
+            "max": 3379.645741,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 128,
+            "p95": 3379.645741,
+            "p99": 3379.645741
+          },
+          "15m": {
+            "count": 23,
+            "totalMs": 10107.247736999998,
+            "max": 3379.645741,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 128,
+            "p95": 3379.645741,
+            "p99": 3379.645741
+          },
+          "24h": {
+            "count": 23,
+            "totalMs": 10107.247737,
+            "max": 3379.645741,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 128,
+            "p95": 3379.645741,
+            "p99": 3379.645741
+          }
+        }
+      },
+      {
+        "route": "GET /api/notifications",
+        "interactive": true,
+        "windows": {
+          "1m": {
+            "count": 11,
+            "totalMs": 1099.051893,
+            "max": 297.271633,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 128,
+            "p95": 297.271633,
+            "p99": 297.271633
+          },
+          "5m": {
+            "count": 18,
+            "totalMs": 2117.4477559999996,
+            "max": 414.976002,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 128,
+            "p95": 414.976002,
+            "p99": 414.976002
+          },
+          "15m": {
+            "count": 18,
+            "totalMs": 2117.447756,
+            "max": 414.976002,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 128,
+            "p95": 414.976002,
+            "p99": 414.976002
+          },
+          "24h": {
+            "count": 18,
+            "totalMs": 2117.4477559999996,
+            "max": 414.976002,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 128,
+            "p95": 414.976002,
+            "p99": 414.976002
+          }
+        }
+      },
+      {
+        "route": "GET /api/diagnostics/performance",
+        "interactive": true,
+        "windows": {
+          "1m": {
+            "count": 5,
+            "totalMs": 620.558907,
+            "max": 395.105185,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 128,
+            "p95": 395.105185,
+            "p99": 395.105185
+          },
+          "5m": {
+            "count": 8,
+            "totalMs": 711.112967,
+            "max": 395.105185,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 64,
+            "p95": 395.105185,
+            "p99": 395.105185
+          },
+          "15m": {
+            "count": 8,
+            "totalMs": 711.112967,
+            "max": 395.105185,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 64,
+            "p95": 395.105185,
+            "p99": 395.105185
+          },
+          "24h": {
+            "count": 8,
+            "totalMs": 711.112967,
+            "max": 395.105185,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 64,
+            "p95": 395.105185,
+            "p99": 395.105185
+          }
+        }
+      },
+      {
+        "route": "GET /api/chats/:parentId/native-subagents",
+        "interactive": true,
+        "windows": {
+          "1m": {
+            "count": 10,
+            "totalMs": 98.558195,
+            "max": 69.186158,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 4,
+            "p95": 69.186158,
+            "p99": 69.186158
+          },
+          "5m": {
+            "count": 14,
+            "totalMs": 633.8134620000001,
+            "max": 303.40524,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 4,
+            "p95": 303.40524,
+            "p99": 303.40524
+          },
+          "15m": {
+            "count": 14,
+            "totalMs": 633.8134620000002,
+            "max": 303.40524,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 4,
+            "p95": 303.40524,
+            "p99": 303.40524
+          },
+          "24h": {
+            "count": 14,
+            "totalMs": 633.8134620000001,
+            "max": 303.40524,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 4,
+            "p95": 303.40524,
+            "p99": 303.40524
+          }
+        }
+      },
+      {
+        "route": "PATCH /api/workspace-watcher",
+        "interactive": true,
+        "windows": {
+          "1m": {
+            "count": 0,
+            "totalMs": 0,
+            "max": 0,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 0,
+            "p95": 0,
+            "p99": 0
+          },
+          "5m": {
+            "count": 12,
+            "totalMs": 120.20835399999999,
+            "max": 49.070758,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 8,
+            "p95": 49.070758,
+            "p99": 49.070758
+          },
+          "15m": {
+            "count": 12,
+            "totalMs": 120.20835399999999,
+            "max": 49.070758,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 8,
+            "p95": 49.070758,
+            "p99": 49.070758
+          },
+          "24h": {
+            "count": 12,
+            "totalMs": 120.20835399999999,
+            "max": 49.070758,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 8,
+            "p95": 49.070758,
+            "p99": 49.070758
+          }
+        }
+      },
+      {
+        "route": "POST /api/setup",
+        "interactive": true,
+        "windows": {
+          "1m": {
+            "count": 0,
+            "totalMs": 0,
+            "max": 0,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 0,
+            "p95": 0,
+            "p99": 0
+          },
+          "5m": {
+            "count": 1,
+            "totalMs": 30.695745,
+            "max": 30.695745,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 30.695745,
+            "p95": 30.695745,
+            "p99": 30.695745
+          },
+          "15m": {
+            "count": 1,
+            "totalMs": 30.695745,
+            "max": 30.695745,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 30.695745,
+            "p95": 30.695745,
+            "p99": 30.695745
+          },
+          "24h": {
+            "count": 1,
+            "totalMs": 30.695745,
+            "max": 30.695745,
+            "errors5xx": 0,
+            "expired": 0,
+            "expiryRetried": 0,
+            "p50": 30.695745,
+            "p95": 30.695745,
+            "p99": 30.695745
+          }
+        }
+      }
+    ]
+  },
+  "workload": {
+    "requests": 270,
+    "websocket": {
+      "streams": 24,
+      "framesReceived": 3768,
+      "errors": 0,
+      "closedEarly": 0,
+      "driver": {
+        "ticks": 157,
+        "frames": 3768,
+        "roomsMissing": 0,
+        "persisted": 24,
+        "persistErrors": 0,
+        "skippedPersistBatches": 6,
+        "lastError": ""
+      }
+    },
+    "watchers": {
+      "count": 12,
+      "mode": "observe",
+      "ticksByWorkspace": [
+        7,
+        8,
+        7,
+        7,
+        7,
+        7,
+        7,
+        7,
+        6,
+        6,
+        6,
+        6
+      ],
+      "decisions": {
+        "observe_ready": 72,
+        "snapshot_error": 9
+      },
+      "agentStarts": 0
+    },
+    "decisionCards": {
+      "open": 50,
+      "attempted": 5,
+      "resolved": 5
+    },
+    "background": [],
+    "failures": []
+  },
+  "limitations": [
+    "Synthetic deltas pass through the production broadcastRoom and WebSocket path; no model or agent runs.",
+    "Native subagents scan synthetic chats without private harness transcripts.",
+    "Client-side latency includes local loopback only; p99 with fewer than ~1000 samples is indicative."
+  ],
+  "budgets": [
+    {
+      "name": "boot_ms",
+      "value": 6073,
+      "budget": 60000,
+      "pass": true
+    },
+    {
+      "name": "idle_loop_p99_ms",
+      "value": 577.2,
+      "budget": 200,
+      "pass": false
+    },
+    {
+      "name": "idle_elu",
+      "value": 0.747,
+      "budget": 0.25,
+      "pass": false
+    },
+    {
+      "name": "load_latency_p99_ms",
+      "value": 4599,
+      "budget": 1000,
+      "pass": false
+    },
+    {
+      "name": "load_loop_p99_ms",
+      "value": 3961.5,
+      "budget": 500,
+      "pass": false
+    },
+    {
+      "name": "load_error_rate",
+      "value": 0.018518518518518517,
+      "budget": 0.01,
+      "pass": false
+    }
+  ],
+  "sloViolations": [
+    {
+      "route": "GET /api/health",
+      "metric": "p95",
+      "value": 4599,
+      "limit": 100
+    },
+    {
+      "route": "GET /api/health",
+      "metric": "p99",
+      "value": 4599,
+      "limit": 100
+    },
+    {
+      "route": "GET /api/workspace-watcher",
+      "metric": "p95",
+      "value": 11686.8,
+      "limit": 200
+    },
+    {
+      "route": "GET /api/workspace-watcher",
+      "metric": "p99",
+      "value": 11686.8,
+      "limit": 1000
+    },
+    {
+      "route": "GET /api/workspace-watcher/blocked",
+      "metric": "p95",
+      "value": 12738.1,
+      "limit": 200
+    },
+    {
+      "route": "GET /api/workspace-watcher/blocked",
+      "metric": "p99",
+      "value": 12738.1,
+      "limit": 1000
+    },
+    {
+      "route": "POST /api/workspace-watcher/tick",
+      "metric": "p95",
+      "value": 14683.7,
+      "limit": 200
+    },
+    {
+      "route": "POST /api/workspace-watcher/tick",
+      "metric": "p99",
+      "value": 16085,
+      "limit": 1000
+    },
+    {
+      "route": "GET /api/decisions",
+      "metric": "p95",
+      "value": 38169.8,
+      "limit": 200
+    },
+    {
+      "route": "GET /api/decisions",
+      "metric": "p99",
+      "value": 38609.7,
+      "limit": 1000
+    },
+    {
+      "route": "POST /api/decisions/:id",
+      "metric": "p95",
+      "value": 42650.6,
+      "limit": 200
+    },
+    {
+      "route": "POST /api/decisions/:id",
+      "metric": "p99",
+      "value": 42650.6,
+      "limit": 1000
+    },
+    {
+      "route": "POST /api/chats/history-batch",
+      "metric": "p95",
+      "value": 4421.3,
+      "limit": 200
+    },
+    {
+      "route": "POST /api/chats/history-batch",
+      "metric": "p99",
+      "value": 4421.3,
+      "limit": 1000
+    },
+    {
+      "route": "GET /api/native-subagents/discovery",
+      "metric": "p95",
+      "value": 8114.4,
+      "limit": 200
+    },
+    {
+      "route": "GET /api/native-subagents/discovery",
+      "metric": "p99",
+      "value": 8114.4,
+      "limit": 1000
+    },
+    {
+      "route": "GET /api/chats/:parentId/native-subagents",
+      "metric": "p95",
+      "value": 704.1,
+      "limit": 200
+    },
+    {
+      "route": "GET /api/chats/agent-states",
+      "metric": "p95",
+      "value": 6103.1,
+      "limit": 200
+    },
+    {
+      "route": "GET /api/chats/agent-states",
+      "metric": "p99",
+      "value": 6103.1,
+      "limit": 1000
+    },
+    {
+      "route": "GET /api/todos",
+      "metric": "p95",
+      "value": 5610.8,
+      "limit": 200
+    },
+    {
+      "route": "GET /api/todos",
+      "metric": "p99",
+      "value": 5610.8,
+      "limit": 1000
+    },
+    {
+      "route": "GET /api/chats",
+      "metric": "p95",
+      "value": 10277.6,
+      "limit": 200
+    },
+    {
+      "route": "GET /api/chats",
+      "metric": "p99",
+      "value": 10277.6,
+      "limit": 1000
+    },
+    {
+      "route": "GET /api/notifications",
+      "metric": "p95",
+      "value": 3377,
+      "limit": 200
+    },
+    {
+      "route": "GET /api/notifications",
+      "metric": "p99",
+      "value": 3377,
+      "limit": 1000
+    }
+  ],
+  "pass": false
+}

@@ -2,9 +2,11 @@
  * Pure view model of the `todo` chat widget. DOM-free so the card states can be unit tested in
  * node; the Lit component only renders what this module derives from the lean Todo list.
  */
+import { isTodoAwaitingIntegration, resolveTodoIntegrationNextAction } from '../../../../../lib/todo-integration-state.js';
+import { canConfirmIntegrationFromMenu, canIntegrateWorktree } from '../../../todo/services/todoIntegrationRules.js';
 import { parseScopeRequest } from '../../../../../lib/todo-parallel-scope.js';
 import { isFeedbackDerivedTodo } from '../../../../../lib/feedback-marker.js';
-import { resolveTodoTrack, TODO_TRACKS } from '../../../../../lib/todo-track.js';
+import { resolveTodoTrack, resolveTodoMode, TODO_TRACKS, TODO_PRESETS, TODO_PRESET_IDS, TODO_PLANNING, TODO_CHECKING } from '../../../../../lib/todo-track.js';
 import { countTodoChildren, findTodoForWidget, hasApprovedTodoAncestor, resolveTodoPlanState } from '../../../../../lib/chat-widgets/types/todo.js';
 import { shouldOfferPlanApproval } from '../../../todo/planApprovalVisibility.js';
 import { todoStatusLabelKey } from '../../todoMention.js';
@@ -48,6 +50,8 @@ export function normalizeTodoWidgetMode(mode) {
  *   workspaceId?: string,
  *   workspaceFile?: string,
  *   crossWorkspace?: boolean,
+ *   startBlock?: TodoWidgetCard['startBlock'],
+ *   targetId?: string,
  * }} TodoWidgetWorkspaceMeta
  * @typedef {{ found: false, ref: string }} TodoWidgetMissing
  * @typedef {{
@@ -84,14 +88,18 @@ export function normalizeTodoWidgetMode(mode) {
  *   canStartWork: boolean,
  *   track: 'quick' | 'standard' | 'sensitive',
  *   ownTrack: string,
+ *   mode: ReturnType<typeof resolveTodoMode>,
+ *   parentMode: ReturnType<typeof resolveTodoMode> | null,
  *   parentTrack: string,
  *   isRoot: boolean,
  *   feedback: boolean,
  *   reviewPlanState: string,
  *   integrationState: string,
+ *   integrationAction: '' | 'smartMerge' | 'verifyIntegration',
  *   runChatId: string,
  *   activeStart?: { mode: string, chatId: string, startedAt: string } | null,
  *   item: Record<string, any>,
+ *   startBlock?: { reason: 'manual' | 'plan' | 'sibling' | 'scope', todoId: string, title: string } | null,
  *   workspaceName: string,
  *   workspaceFolder: string,
  *   workspaceId: string,
@@ -172,7 +180,11 @@ export function buildTodoWidgetCard(items, ref, meta) {
     // Plan review and execution (here or in a new chat) are offered while the work is still open.
     canStartWork: START_FROM.has(status),
     track: /** @type {'quick' | 'standard' | 'sensitive'} */ (resolveTodoTrack(list, item)),
-    ownTrack: TODO_TRACKS.includes(text(item.track)) ? text(item.track) : '',
+    // Effective axes (planning × checking) and the preset they match; the track stays for old consumers.
+    mode: resolveTodoMode(list, item),
+    parentMode: parent ? resolveTodoMode(list, parent) : null,
+    ownTrack: TODO_TRACKS.includes(text(item.track)) ? text(item.track)
+      : (TODO_PLANNING.includes(text(item.planning)) || TODO_CHECKING.includes(text(item.checking)) ? 'custom' : ''),
     // Effective track the parent chain imposes (a child may only raise it); '' for a root.
     parentTrack: parent ? resolveTodoTrack(list, parent) : '',
     isRoot: !parentId,
@@ -180,14 +192,35 @@ export function buildTodoWidgetCard(items, ref, meta) {
     reviewPlanState: text(item.review?.plan?.state) || 'none',
     activeStart: item.activeStart && typeof item.activeStart === 'object' ? item.activeStart : null,
     integrationState: text(item.integrationState) || text(item.integrationSummary?.state) || text(item.integration?.state),
+    integrationAction: resolveTodoWidgetIntegrationAction(list, item),
     runChatId: text(item.orchestratorChatId) || text(item.chatId),
     item,
+    startBlock: meta?.startBlock && meta.startBlock.todoId && id === meta.targetId ? meta.startBlock : null,
     workspaceName: text(meta?.workspaceName),
     workspaceFolder: text(meta?.workspaceFolder),
     workspaceId: text(meta?.workspaceId),
     workspaceFile: text(meta?.workspaceFile),
     crossWorkspace: meta?.crossWorkspace === true,
   };
+}
+
+/**
+ * The agent-driven integration step the card can start, by the same rules as the Todo row menu:
+ * a live worktree is smart-merged; a finished todo without one only has its result verified.
+ * `worktree` comes with the detail read of the card's own todo, so tree rows never offer it.
+ *
+ * @param {Record<string, any>[]} items
+ * @param {Record<string, any>} item
+ * @returns {'' | 'smartMerge' | 'verifyIntegration'}
+ */
+function resolveTodoWidgetIntegrationAction(items, item) {
+  if (resolveTodoIntegrationNextAction(item) === 'merge_running') return '';
+  if (text(item.integrationSummary?.detail) === 'no_code_changes') return '';
+  if (canIntegrateWorktree(item)) {
+    return text(item.status) === 'done' || isTodoAwaitingIntegration(item) ? 'smartMerge' : '';
+  }
+  // `worktree` is absent on resolver rows, so wait for the detail read before offering a verify.
+  return item.integrationSummary && canConfirmIntegrationFromMenu(item, items) ? 'verifyIntegration' : '';
 }
 
 /**
@@ -251,6 +284,8 @@ export function buildTodoWidgetCardFromEntry(entry) {
     workspaceId: text(entry.workspaceId),
     workspaceFile: text(entry.workspaceFile),
     crossWorkspace: entry.crossWorkspace === true,
+    startBlock: entry.startBlock,
+    targetId: text(entry.id),
   });
 }
 
@@ -269,6 +304,8 @@ export function buildTodoWidgetTreeFromEntry(entry) {
     workspaceId: text(entry.workspaceId),
     workspaceFile: text(entry.workspaceFile),
     crossWorkspace: entry.crossWorkspace === true,
+    startBlock: entry.startBlock,
+    targetId: text(entry.id),
   });
 }
 
@@ -371,12 +408,17 @@ export function mergeTodoWidgetItems(items, updates) {
  * @typedef {'noPlan' | 'draft' | 'reviewPending' | 'reviewPassed' | 'reviewFailed' | 'roundCap' | 'approved' | 'running' | 'done' | 'deferred'} TodoWidgetFlowState
  * @typedef {'buildPlan' | 'reviewPlan' | 'approve' | 'approveAndRun' | 'approveAnyway' | 'run' | 'continue' | 'moreRound' | 'open' | 'openChat'} TodoWidgetPrimaryAction
  * @typedef {{ chatId?: string, status?: string, plan?: string, reviewPlanState?: string } | null | undefined} TodoWidgetStarted
- * @typedef {{ id: 'todo' | 'plan' | 'planReview' | 'approval' | 'execution' | 'integration', status: 'done' | 'current' | 'pending', progress?: { done: number, total: number } }} TodoWidgetStage
+ * @typedef {{ id: 'todo' | 'plan' | 'planReview' | 'approval' | 'execution' | 'integration', status: 'done' | 'current' | 'pending' | 'skipped', progress?: { done: number, total: number } }} TodoWidgetStage
  */
 
 const INTEGRATED_STATES = new Set(['integrated', 'no_code_changes']);
 /** Primary actions that hand the todo to an agent; they need the card's own workspace. */
-const START_ACTIONS = new Set(['buildPlan', 'reviewPlan', 'approveAndRun', 'run', 'moreRound']);
+const START_ACTIONS = new Set(['buildPlan', 'buildPlanHere', 'reviewPlan', 'approveAndRun', 'run', 'moreRound']);
+
+/** True for an action the server refuses while the card waits for something (see `startBlock`). */
+export function isTodoWidgetActionBlocked(card, action) {
+  return Boolean(card.startBlock) && (action === 'startHere' || START_ACTIONS.has(action));
+}
 
 /**
  * Next step per track (rows) and flow state (columns). Every cell is exactly one primary action:
@@ -438,12 +480,16 @@ export function buildTodoWidgetStages(card, state) {
   const done = card.progress.total ? card.progress.done : (executionDone ? 1 : 0);
   /** @type {TodoWidgetStage[]} */
   const stages = [{ id: 'todo', status: 'done' }];
-  stages.push({ id: 'plan', status: card.plan === 'none' && !executing && !executionDone ? 'current' : 'done' });
-  if (card.track === 'sensitive') {
-    stages.push({ id: 'planReview', status: reviewDone || executing || executionDone ? 'done' : card.plan === 'none' ? 'pending' : 'current' });
+  const planning = card.mode?.planning || 'approve';
+  // Work that already runs (or finished) without passing a gate skipped it: shown as skipped, never as done.
+  const started = executing || executionDone;
+  // planning none: the body is the plan, so there is no Plan and no Approval stage; draft has no approval.
+  if (planning !== 'none') stages.push({ id: 'plan', status: card.plan !== 'none' ? 'done' : started ? 'skipped' : 'current' });
+  if (planning === 'approve' && card.track === 'sensitive') {
+    stages.push({ id: 'planReview', status: reviewDone ? 'done' : started ? 'skipped' : card.plan === 'none' ? 'pending' : 'current' });
   }
   const awaitingApproval = card.plan === 'draft' && (card.track !== 'sensitive' || reviewDone || state === 'roundCap');
-  stages.push({ id: 'approval', status: approved || executing || executionDone ? 'done' : awaitingApproval ? 'current' : 'pending' });
+  if (planning === 'approve') stages.push({ id: 'approval', status: approved ? 'done' : started ? 'skipped' : awaitingApproval ? 'current' : 'pending' });
   stages.push({ id: 'execution', status: executionDone ? 'done' : executing || (approved && done > 0) ? 'current' : 'pending', progress: { done, total } });
   stages.push({
     id: 'integration',
@@ -453,9 +499,24 @@ export function buildTodoWidgetStages(card, state) {
 }
 
 /**
+ * A manual start from the card skips the plan gate (only the Watcher enforces it), so on a track that
+ * requires an approved plan the human confirms it first. Work already in progress is not asked again:
+ * the gate was skipped before and the stage bar shows it.
+ *
+ * @param {TodoWidgetCard} card
+ * @param {string} action
+ * @returns {boolean}
+ */
+export function needsUnapprovedStartConfirm(card, action) {
+  if (action !== 'run' && action !== 'startHere') return false;
+  if (card.status === 'doing' || card.status === 'done') return false;
+  return (card.mode?.planning || 'approve') === 'approve' && card.plan !== 'approved';
+}
+
+/**
  * The card's one primary action plus the actions that stay visible next to it (round cap) and the
- * rest for the "More" menu. Actions that start an agent fall back when the card is from another
- * workspace (starts go through the active workspace).
+ * rest for the "More" menu. Execution actions fall back for another workspace; plan review
+ * explicitly runs in the card's owning workspace.
  *
  * A start from this card (`started`) holds while the todo is where it was when clicked: the agent
  * it opened is still working on that step, so a second click would only open a duplicate chat.
@@ -472,18 +533,33 @@ export function resolveTodoWidgetFlow(card, options = {}) {
   const started = options.started || (activeStart ? { chatId: activeStart.chatId, status: card.status, plan: card.plan, reviewPlanState: card.reviewPlanState } : null);
   const startLocked = Boolean(activeStart?.chatId) || isTodoWidgetStartLocked(card, started);
   const canStart = card.canStartWork && !startLocked && !shouldShowWorkspaceBadge(card, options.activeWorkspaceFolder);
+  // Review uses the card's explicit workspace; execution in this chat still needs the active one.
+  const canReview = card.canStartWork && !startLocked && card.reviewPlanState !== 'pending';
   let primary = TODO_WIDGET_PRIMARY_TABLE[card.track][state];
   // A feedback report is refined before anyone drafts or approves it.
   if (card.feedback && (state === 'noPlan' || state === 'draft')) primary = 'reviewPlan';
-  if (!canStart && START_ACTIONS.has(primary)) primary = primary === 'approveAndRun' && card.canApprovePlan ? 'approve' : 'open';
+  // planning none/draft: there is no plan to write or approve, the one action is to run the work.
+  if (!card.feedback && card.mode.planning !== 'approve' && ['noPlan', 'draft', 'reviewPending', 'reviewPassed', 'reviewFailed', 'roundCap', 'approved'].includes(state)) primary = 'run';
+  const canStartPrimary = primary === 'reviewPlan' || primary === 'moreRound' ? canReview : canStart;
+  if (!canStartPrimary && START_ACTIONS.has(primary)) primary = primary === 'approveAndRun' && card.canApprovePlan ? 'approve' : 'open';
+  // Approval alone is still possible on a blocked card; the combined approve-and-run is not.
+  if (card.startBlock && primary === 'approveAndRun' && card.canApprovePlan) primary = 'approve';
   const roundCap = state === 'roundCap';
   /** @type {string[]} */
-  const secondary = roundCap && card.canApprovePlan ? ['approveAnyway'] : [];
+  // A failed plan review keeps "review again" as the primary action, but the human can still
+  // overrule it right next to it instead of digging through the "More" menu.
+  const secondary = (roundCap || state === 'reviewFailed') && card.canApprovePlan ? ['approveAnyway'] : [];
+  if (canReview && card.hasOwnPlan && card.plan === 'draft' && primary !== 'reviewPlan' && primary !== 'moreRound') secondary.push('reviewPlan');
+  // Integration starts go through the active workspace, like execution.
+  if (card.integrationAction && !startLocked && !shouldShowWorkspaceBadge(card, options.activeWorkspaceFolder)) {
+    secondary.push(card.integrationAction);
+  }
+  // Writing the draft in this chat reuses its context, so it sits next to the new-chat start.
+  if (primary === 'buildPlan' && card.canBuildPlan) secondary.push('buildPlanHere');
   /** @type {string[]} */
   const candidates = [];
-  if (canStart && card.canBuildPlan) candidates.push('buildPlan');
-  if (canStart && card.hasOwnPlan && card.plan === 'draft') candidates.push('reviewPlan');
-  if (card.canApprovePlan && !roundCap) candidates.push('approve');
+  if (canStart && card.canBuildPlan) candidates.push('buildPlan', 'buildPlanHere');
+  if (card.canApprovePlan && !roundCap && state !== 'reviewFailed') candidates.push('approve');
   if (card.canApprovePlan && canStart && !roundCap) candidates.push('approveAndRun');
   if (canStart && card.plan === 'approved' && state !== 'running') candidates.push('run');
   if (canStart) candidates.push('startHere');
@@ -531,15 +607,19 @@ export function isTodoWidgetStartLocked(card, started) {
  */
 export function resolveTodoTrackSwitch(card) {
   if (!card.isRoot && !card.ownTrack) return null;
-  const floor = card.parentTrack ? TODO_TRACKS.indexOf(card.parentTrack) : -1;
-  return {
-    value: card.track,
-    options: TODO_TRACKS.map((id, rank) => {
-      if (card.feedback && id !== 'sensitive') return { id, disabled: true, reason: /** @type {const} */ ('feedback') };
-      if (rank < floor) return { id, disabled: true, reason: /** @type {const} */ ('parent') };
-      return { id, disabled: false, reason: /** @type {const} */ ('') };
-    }),
-  };
+  const floorPlanning = card.parentMode ? TODO_PLANNING.indexOf(card.parentMode.planning) : -1;
+  const floorChecking = card.parentMode ? TODO_CHECKING.indexOf(card.parentMode.checking) : -1;
+  const options = TODO_PRESET_IDS.map((id) => {
+    const preset = TODO_PRESETS[id];
+    if (card.feedback && id !== 'sensitive') return { id, disabled: true, reason: /** @type {const} */ ('feedback') };
+    if (TODO_PLANNING.indexOf(preset.planning) < floorPlanning || TODO_CHECKING.indexOf(preset.checking) < floorChecking) {
+      return { id, disabled: true, reason: /** @type {const} */ ('parent') };
+    }
+    return { id, disabled: false, reason: /** @type {const} */ ('') };
+  });
+  // An axis combination that matches no preset is shown, but cannot be picked again.
+  if (card.mode.preset === 'custom') options.push({ id: 'custom', disabled: true, reason: '' });
+  return { value: card.mode.preset, options };
 }
 
 /**

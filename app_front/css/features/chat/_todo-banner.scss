@@ -1,30 +1,38 @@
-.terminal-viewport-wrap:has(> .chat-todo-banner) {
-  position: relative;
+// Keep scrolled-to cards clear of the sticky banner.
+#chat-panel .sdk-rich-chat-mount:has(> .chat-todo-banner:not([hidden])) {
+  scroll-padding-top: calc(var(--cr-control-height) + 4 * var(--cr-space-1) + 2px);
 }
 
-// The initial message clears the floating banner; scrolled messages pass beneath it.
-#chat-panel .terminal-viewport-wrap:has(> .chat-todo-banner:not([hidden])) > .sdk-rich-chat-mount {
-  padding-top: calc(var(--cr-control-height) + 4 * var(--cr-space-1) + 2px);
-}
-
+// Sticky inside `.sdk-rich-chat-mount` so the banner matches message-card width
+// across desktop, mobile and scrollbar states while scrolled messages pass beneath it.
 .chat-todo-banner {
-  position: absolute;
+  position: sticky;
   z-index: 4;
-  top: 0;
-  left: 0;
-  right: 0;
+  top: var(--cr-space-1);
   display: flex;
-  flex: 0 0 auto;
   align-items: center;
   gap: var(--cr-space-2);
   min-width: 0;
-  margin: var(--cr-space-1) var(--cr-space-2);
+  margin: var(--cr-space-1) 0 0.45rem;
   padding: var(--cr-space-1) var(--cr-space-2);
   border: 1px solid var(--cr-border-strong);
-  border-radius: var(--cr-radius-sm);
+  border-radius: var(--cr-radius-md);
   background: color-mix(in srgb, var(--cr-accent) 10%, var(--cr-surface));
   color: var(--cr-text);
   font-size: var(--cr-font-size-sm);
+  box-sizing: border-box;
+}
+
+// Mask scrolled messages peeking through the top gap above the sticky banner.
+.chat-todo-banner::before {
+  content: '';
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  bottom: calc(100% + 1px);
+  height: calc(var(--cr-space-1) + 1px);
+  background: var(--cr-bg);
+  pointer-events: none;
 }
 
 .chat-todo-banner[hidden] {

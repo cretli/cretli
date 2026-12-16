@@ -119,6 +119,16 @@ test('orderDeckCards prioritizes pending cards and rotates skipped cards to the 
   assert.deepEqual(orderDeckCards(cards, ['c2', 'c1']).map((c) => c.id), ['c3', 'c2', 'c1']);
 });
 
+test('orderDeckCards keeps the card being read on top when a higher-priority card arrives', () => {
+  const cards = [
+    { id: 'old', status: 'pending', kind: 'plan_approval', createdAt: '2026-11-01T10:00:00Z' },
+    { id: 'reading', status: 'pending', kind: 'plan_approval', createdAt: '2026-11-01T11:00:00Z' },
+  ];
+  assert.deepEqual(orderDeckCards(cards, [], Date.now(), 'priority', 'reading').map((c) => c.id), ['reading', 'old']);
+  // A pinned id that is no longer pending falls back to the normal order.
+  assert.deepEqual(orderDeckCards(cards, [], Date.now(), 'priority', 'gone').map((c) => c.id), ['old', 'reading']);
+});
+
 test('resolveSwipeCommit and computeDragTransform enforce horizontal swipe thresholds and clamp transforms', () => {
   assert.equal(resolveSwipeCommit({ dx: 95, dy: 10 }), 'right');
   assert.equal(resolveSwipeCommit({ dx: -100, dy: 15 }), 'left');

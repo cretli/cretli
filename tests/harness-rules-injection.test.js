@@ -15,6 +15,7 @@ test('non-SDK harness prompt includes cretli-browser skill and alwaysApply rule'
   assert.match(prompt, /cretli-browser/);
   assert.match(prompt, /\[WORKSPACE CURSOR RULES\]/);
   assert.match(prompt, /browser_\*/);
+  assert.match(prompt, /never combine `pkill -f` or\s+`pgrep -f \| kill` with further work/);
   assert.equal(prompt.endsWith('inspect the page'), true);
 });
 

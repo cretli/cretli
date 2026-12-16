@@ -13,7 +13,8 @@
  * keeps reordering whole rows (card included).
  */
 
-import { getHarnessHealth, clearHarnessUsageLimit, ackUnclassifiedError } from '../../core/api/index.js';
+import { getHarnessHealth, clearHarnessUsageLimit, ackUnclassifiedError, getIntegrationProfiles } from '../../core/api/index.js';
+import { ACCOUNT_HARNESSES, healthProfileOfHarness } from '../accounts/accountsModel.js';
 import { t, getCurrentLang } from '../../i18n/index.js';
 import { addDaysIso } from '../usage/usageCharts.js';
 import { paintHarnessBilling } from '../usage/billingPanel.js';
@@ -28,14 +29,18 @@ import {
   createHarnessHealthCache,
 } from './harnessHealthCache.js';
 import { crConfirm } from '../../lib/crDialogs.js';
+import { beginHealthProfileTransaction, isCurrentHealthProfileTransaction } from '../accounts/healthProfileCoordinator.js';
 
 export { HARNESS_HEALTH_CACHE_TTL_MS };
 
 /** @type {Map<string, { harnessId: string, label: string, toggle: HTMLElement, card: HTMLElement, summary: HTMLElement, state: string, notice: string }>} */
 const cards = new Map();
+/** @typedef {{ harnessId: string, label: string, card: HTMLElement, state: string, notice: string }} HealthCardRecord */
 /** @type {Set<string>} */
 const expanded = new Set();
 const statisticsPanels = new Map();
+/** Rendered context, captured before any asynchronous confirmation. */
+const renderedScopes = new WeakMap();
 let langListenerWired = false;
 let resetTimer = null;
 
@@ -48,21 +53,178 @@ export function harnessHealthRangeQuery(now = Date.now()) {
   return { from: addDaysIso(to, -(HARNESS_HEALTH_RANGE_DAYS - 1)), to };
 }
 
+/**
+ * Managed-account selections per harness (`credentialProfileId` + current generation). A harness
+ * without an entry keeps the legacy, unscoped view and unlock.
+ *
+ * @type {Map<string, { credentialProfileId: string, credentialProfileGeneration: number }>}
+ */
+const harnessProfiles = new Map();
+let healthScopeVersion = 0;
+let listingSyncSeq = 0;
+let healthContextAvailable = false;
+
+/**
+ * Scopes one harness card to a managed account (null restores the legacy view). The shared cache
+ * is dropped so the next read is account-scoped.
+ *
+ * @param {string} harnessId
+ * @param {{ credentialProfileId: string, credentialProfileGeneration: number } | null} profile
+ * @returns {void}
+ */
+export function setHarnessHealthProfile(harnessId, profile) {
+  listingSyncSeq += 1;
+  healthContextAvailable = true;
+  if (storeHarnessProfile(harnessId, profile)) {
+    healthCache.invalidate();
+    // A changed default must repaint the open cards instead of waiting for the next manual refresh.
+    const open = [...cards.values()].find((record) => expanded.has(record.harnessId)) || [...statisticsPanels.values()][0];
+    if (open) void reloadCard(open, true);
+  }
+}
+
+/**
+ * Retains confirmed profile ids while making reads and clears fail closed until a
+ * current authoritative listing succeeds.
+ * @param {{ revision: number }} token
+ * @returns {boolean}
+ */
+export function markHarnessHealthContextUnavailable(token) {
+  if (!isCurrentHealthProfileTransaction(token)) return false;
+  listingSyncSeq += 1;
+  healthContextAvailable = false;
+  healthScopeVersion += 1;
+  healthCache.invalidate();
+  return true;
+}
+
+/**
+ * Stores one harness selection without touching the cache.
+ *
+ * @param {string} harnessId
+ * @param {{ credentialProfileId: string, credentialProfileGeneration: number } | null} profile
+ * @returns {boolean} whether the selection changed
+ */
+function storeHarnessProfile(harnessId, profile) {
+  const id = String(harnessId || '').trim().toLowerCase();
+  if (!id) return false;
+  const next = profile?.credentialProfileId && Number.isSafeInteger(profile.credentialProfileGeneration)
+    ? { credentialProfileId: profile.credentialProfileId, credentialProfileGeneration: profile.credentialProfileGeneration }
+    : null;
+  const prev = harnessProfiles.get(id) || null;
+  if (prev?.credentialProfileId === next?.credentialProfileId
+    && prev?.credentialProfileGeneration === next?.credentialProfileGeneration) return false;
+  if (next) harnessProfiles.set(id, next); else harnessProfiles.delete(id);
+  healthScopeVersion += 1;
+  return true;
+}
+
+/**
+ * Re-reads the account listing so a direct Harness-tab visit (or card expansion) never depends on
+ * the Accounts tab having been opened. A failed listing is unknown context: retain the last
+ * confirmed selection and block health reads rather than changing scope to legacy.
+ *
+ * @returns {Promise<{ revision: number, source: string } | false>}
+ */
+async function syncProfilesFromListing() {
+  const syncSeq = ++listingSyncSeq;
+  const transaction = beginHealthProfileTransaction('harness');
+  try {
+    const data = await getIntegrationProfiles();
+    if (syncSeq !== listingSyncSeq || !isCurrentHealthProfileTransaction(transaction)) return false;
+    if (!data?.ok) {
+      healthContextAvailable = false;
+      return false;
+    }
+    for (const harness of ACCOUNT_HARNESSES) storeHarnessProfile(harness, healthProfileOfHarness(data, harness));
+    healthContextAvailable = true;
+    return transaction;
+  } catch {
+    if (syncSeq === listingSyncSeq) healthContextAvailable = false;
+    return false;
+  }
+}
+
+/**
+ * Current account selection of a harness card (a copy; null = legacy view).
+ *
+ * @param {string} harnessId
+ * @returns {{ credentialProfileId: string, credentialProfileGeneration: number } | null}
+ */
+export function getHarnessHealthProfile(harnessId) {
+  const profile = harnessProfiles.get(String(harnessId || '').trim().toLowerCase());
+  return profile ? { ...profile } : null;
+}
+
+/**
+ * Clears a lockout for the harness card, scoped to its selected account when there is one.
+ *
+ * @param {string} harnessId
+ * @param {string} model
+ * @returns {Promise<any>}
+ */
+export function clearHarnessLimitForCard(harnessId, model, scopeVersion = healthScopeVersion) {
+  if (scopeVersion !== healthScopeVersion) return Promise.reject(new Error('health scope changed'));
+  if (!healthContextAvailable) return Promise.reject(new Error('integration profile context unavailable'));
+  return clearHarnessUsageLimit(harnessId, { model, profile: harnessProfiles.get(String(harnessId || '').trim().toLowerCase()) });
+}
+
+/**
+ * Host view plus, for every harness with a selected account, that harness's entry re-read for the
+ * account so the card (and its unlock button) reflect the account's own limits.
+ *
+ * @param {{ from: string, to: string, fresh?: boolean }} query
+ * @returns {Promise<Record<string, any> | null>}
+ */
+export async function fetchHealthWithProfiles({ from, to, fresh }) {
+  const transaction = await syncProfilesFromListing();
+  if (!transaction) throw new Error('integration profile context unavailable');
+  const scopeVersion = healthScopeVersion;
+  const contextToken = listingSyncSeq;
+  const isCurrent = () => scopeVersion === healthScopeVersion && contextToken === listingSyncSeq
+    && healthContextAvailable && isCurrentHealthProfileTransaction(transaction);
+  let base;
+  try {
+    base = await getHarnessHealth({ from, to, fresh });
+    if (base && !base.ok) throw new Error(base.error || 'health request failed');
+  } catch (error) {
+    if (!isCurrent()) return null;
+    // The listing sync above may have moved the scope after the cache captured it.
+    throw Object.assign(error instanceof Error ? error : new Error(String(error)), { healthScopeVersion: scopeVersion });
+  }
+  if (!isCurrent()) return null;
+  if (!base || harnessProfiles.size === 0) return base ? { ...base, healthScopeVersion: scopeVersion } : base;
+  const harnesses = { ...base.harnesses };
+  const entries = [...harnessProfiles];
+  const results = await Promise.all(entries.map(([harness, profile]) => getHarnessHealth({ from, to, fresh, harness, profile }).catch(() => null)));
+  if (!isCurrent()) return null;
+  entries.forEach(([harness], index) => {
+    const scoped = results[index];
+    // A refused selection (stale generation, archived account) is never replaced by host data.
+    harnesses[harness] = scoped?.ok && scoped.harnesses?.[harness] ? scoped.harnesses[harness] : null;
+  });
+  return { ...base, harnesses, healthScopeVersion: scopeVersion };
+}
+
 const healthCache = createHarnessHealthCache({
   // The wrapper keeps the request shape explicit for the UI contract test.
-  fetchHealth: ({ from, to, fresh }) => getHarnessHealth({ from, to, fresh }),
+  fetchHealth: fetchHealthWithProfiles,
   rangeQuery: harnessHealthRangeQuery,
   ttlMs: HARNESS_HEALTH_CACHE_TTL_MS,
+  getScopeVersion: () => healthScopeVersion,
+  getPayloadScopeVersion: (data) => data.healthScopeVersion,
 });
 
 /**
  * Repaints one card from the cached payload and restores its sticky notice.
  *
- * @param {{ harnessId: string, label: string, card: HTMLElement, notice: string }} record
+ * @param {HealthCardRecord} record
  * @returns {void}
  */
 function renderCard(record) {
   const payload = healthCache.getCached();
+  if (!payload || payload.healthScopeVersion !== healthScopeVersion) return;
+  renderedScopes.set(record, payload.healthScopeVersion);
   const entry = payload?.harnesses ? payload.harnesses[record.harnessId] : null;
   const model = buildHealthCardModel(entry, { now: Date.now(), lang: getCurrentLang() });
   record.card.innerHTML = renderHealthCardHtml(model, {
@@ -121,6 +283,7 @@ function renderExpandedCards() {
  * @returns {void}
  */
 function setCardState(record, state) {
+  renderedScopes.delete(record);
   record.state = state;
   record.card.hidden = false;
   if (state === 'loading') {
@@ -199,7 +362,7 @@ function markExpandedError() {
 }
 
 /**
- * @param {Record<string, any>} record
+ * @param {HealthCardRecord} record
  * @returns {Promise<void>}
  */
 async function loadAndRender(record) {
@@ -214,7 +377,7 @@ async function loadAndRender(record) {
 }
 
 /**
- * @param {Record<string, any>} record
+ * @param {HealthCardRecord} record
  * @param {boolean} force
  * @returns {Promise<void>}
  */
@@ -234,24 +397,31 @@ async function reloadCard(record, force) {
  * Dropping the cache first means a failing refresh can never re-render the
  * lockout that the POST just cleared.
  *
- * @param {Record<string, any>} record
+ * @param {HealthCardRecord} record
  * @param {string} model
  * @returns {Promise<void>}
  */
 async function unlockHarness(record, model) {
+  const unlockVersion = renderedScopes.get(record);
+  if (unlockVersion === undefined || unlockVersion !== healthScopeVersion || !healthContextAvailable) return;
   const label = record.label || record.harnessId;
   if (!(await crConfirm(t('harnessHealth.unlockConfirm', { harness: label })))) return;
+  if (unlockVersion !== healthScopeVersion || !healthContextAvailable) return;
   setNotice(record, t('harnessHealth.unlocking'));
   const button = record.card.querySelector('[data-action="unlock"]');
   if (button instanceof HTMLButtonElement) button.disabled = true;
   try {
-    const data = await clearHarnessUsageLimit(record.harnessId, { model });
+    if (unlockVersion !== healthScopeVersion) throw new Error('health scope changed');
+    const data = await clearHarnessLimitForCard(record.harnessId, model, unlockVersion);
+    if (unlockVersion !== healthScopeVersion) return;
     if (!data?.ok) throw new Error(data?.error || 'clear failed');
     healthCache.invalidate();
     renderExpandedCards();
     await reloadCard(record, true);
+    if (unlockVersion !== healthScopeVersion) return;
     setNotice(record, data.removed > 0 ? t('harnessHealth.unlockDone') : t('harnessHealth.unlockNone'));
   } catch {
+    if (unlockVersion !== healthScopeVersion) return;
     const stillThere = record.card.querySelector('[data-action="unlock"]');
     if (stillThere instanceof HTMLButtonElement) stillThere.disabled = false;
     setNotice(record, t('harnessHealth.unlockFailed'));
@@ -262,7 +432,7 @@ async function unlockHarness(record, model) {
  * Marks one unrecognized-error signature as reviewed. A 409 (a newer occurrence won
  * the race) keeps the entry visible; either way the card reloads from the server.
  *
- * @param {{ card: HTMLElement, notice: string }} record
+ * @param {HealthCardRecord} record
  * @param {string} id
  * @param {string} version
  * @returns {Promise<void>}
@@ -387,7 +557,7 @@ export function attachHarnessHealthRow(itemEl, harnessId, label) {
   bindCardActions(record);
 
   if (isOpen) {
-    if (healthCache.hasCache()) renderCard(record);
+    if (healthCache.isCacheFresh()) renderCard(record);
     else void loadAndRender(record);
   }
 
@@ -429,7 +599,7 @@ export async function showHarnessStatistics(harnessId) {
   let record = statisticsPanels.get(harnessId);
   if (!record || record.card !== card) {
     const label = document.querySelector(`#settings-harness-tabs [data-harness-tab="${harnessId}"]`)?.textContent || harnessId;
-    record = { harnessId, label, card, state: 'idle', notice: '' };
+        record = { harnessId, label, card, state: 'idle', notice: '' };
     statisticsPanels.set(harnessId, record);
     bindCardActions(record);
   }

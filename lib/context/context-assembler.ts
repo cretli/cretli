@@ -44,6 +44,7 @@ import { ensureCursorShare } from '../sdk/cursor-share.ts';
 import { buildAgentsMdBlockForTurn, resolveChatProjectRootForSettings } from './context-settings-runtime.ts';
 import { buildContextBudget } from './context-budget.ts';
 import { buildCommunicationLanguageBlock } from '../communication-language.js';
+import { buildVoiceDictationStaticBlock } from '../voice-dictation.js';
 import { resolveChatContextProfile } from './delegation-context-profile.ts';
 import {
   PROMPT_DECORATION_BLOCK,
@@ -93,6 +94,7 @@ export interface AssembleContext {
   now?: () => Date;
   /** Pinned language block (tests); resolved from settings when omitted. */
   communicationLanguageBlock?: string;
+  voiceDictationBlock?: string;
 }
 
 export const CONTEXT_ADAPTERS: Readonly<Record<'sdk' | 'harness', ContextAdapter>> = Object.freeze({
@@ -281,9 +283,12 @@ export function assemble(context: AssembleContext, adapter: ContextAdapter): {
   const languageBlock = typeof context.communicationLanguageBlock === 'string'
     ? context.communicationLanguageBlock
     : buildCommunicationLanguageBlock();
+  const voiceDictationBlock = typeof context.voiceDictationBlock === 'string'
+    ? context.voiceDictationBlock
+    : buildVoiceDictationStaticBlock();
 
-  const staticBlock = [catalog, ...agentsPart, ...ruleParts, languageBlock].filter(Boolean).join('\n\n');
-  const legacyStaticBlock = [[catalog, selected].filter(Boolean).join('\n'), ...agentsPart, ...ruleParts, languageBlock]
+  const staticBlock = [catalog, ...agentsPart, ...ruleParts, languageBlock, voiceDictationBlock].filter(Boolean).join('\n\n');
+  const legacyStaticBlock = [[catalog, selected].filter(Boolean).join('\n'), ...agentsPart, ...ruleParts, languageBlock, voiceDictationBlock]
     .filter(Boolean)
     .join('\n\n');
 
@@ -309,6 +314,7 @@ export function assemble(context: AssembleContext, adapter: ContextAdapter): {
     { id: 'workspace_rules', kind: 'static' as const, text: renderWorkspaceRulesBlock(workspace.chunks), entryIds: workspace.ids },
     { id: 'shared_rules', kind: 'static' as const, text: renderSharedRulesBlock(shared.chunks), entryIds: shared.ids },
     { id: 'communication_language', kind: 'static' as const, text: languageBlock, entryIds: [] },
+    { id: 'voice_dictation', kind: 'static' as const, text: voiceDictationBlock, entryIds: [] },
     ...PROMPT_DECORATION_VOLATILE_ORDER.map((key) => ({
       id: key,
       kind: 'dynamic' as const,

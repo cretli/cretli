@@ -32,8 +32,11 @@ import {
 
 import {
   SIDEBAR_HIDE_WATCHER_CHATS_KEY,
+  SIDEBAR_ONLY_MANUAL_CHATS_KEY,
   readSidebarHideWatcherChatsFlag,
+  readSidebarOnlyManualChatsFlag,
   writeSidebarHideWatcherChatsFlag,
+  writeSidebarOnlyManualChatsFlag,
 } from './sidebarWatcherChat.js';
 import {
   SIDEBAR_HIDE_DELEGATION_SUBCHATS_KEY,
@@ -59,6 +62,14 @@ const FILTERS = [
     labelKey: 'sidebar.filterFavorites',
     read: readSidebarOnlyFavoritesFlag,
     write: writeSidebarOnlyFavoritesFlag,
+  },
+  {
+    id: 'onlyManual',
+    storageKey: SIDEBAR_ONLY_MANUAL_CHATS_KEY,
+    labelKey: 'sidebar.filterOnlyManual',
+    hintKey: 'sidebar.filterOnlyManualHint',
+    read: readSidebarOnlyManualChatsFlag,
+    write: writeSidebarOnlyManualChatsFlag,
   },
   {
     id: 'hideWatcher',
@@ -214,6 +225,9 @@ export function initSidebarFilterMenu(deps = {}) {
       writeGroupByWorkspaceFlag(checked === true);
       renderRows();
       deps.onFilterChanged?.();
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('cretli:sidebar-scope-changed', { detail: { source: 'chats' } }));
+      }
       return;
     }
     const filter = [...FILTERS, FAVORITES_FIRST].find((entry) => entry.id === value);

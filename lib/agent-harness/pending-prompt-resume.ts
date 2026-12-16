@@ -36,6 +36,29 @@ export function resumePendingPromptQueues(): void {
   }
 }
 
+/**
+ * Chats whose agent is blocked on a human: an open question (AskUserQuestion) or a tool
+ * permission prompt. A restart ends those sessions and the human's later answer has nowhere
+ * to go, so the restart gate counts them like running delegations.
+ */
+export function listRoomsAwaitingHuman(): Array<{ chatId: string, pending: number }> {
+  const out: Array<{ chatId: string, pending: number }> = [];
+  for (const getRooms of roomSources) {
+    let rooms: Iterable<any> | undefined;
+    try {
+      rooms = getRooms();
+    } catch {
+      continue;
+    }
+    if (!rooms) continue;
+    for (const room of rooms) {
+      const pending = room?._pendingQuestions instanceof Map ? room._pendingQuestions.size : 0;
+      if (pending > 0) out.push({ chatId: String(room.chatId || ''), pending });
+    }
+  }
+  return out;
+}
+
 export function resetPendingPromptRoomSourcesForTest(target: Set<() => Iterable<object>> = roomSources): void {
   target.clear();
 }

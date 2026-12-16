@@ -34,3 +34,12 @@ test('a failed first request is not cached', async () => {
   fail = false;
   assert.deepEqual(await getCachedSdkModelRows('k', fetchRows), [{ id: 'ok' }]);
 });
+
+test('explicit connection checks bypass a fresh SDK cache', async () => {
+  resetAgentSdkModelsCache();
+  let calls = 0;
+  const read = async () => [{ id: String(++calls) }];
+  await getCachedSdkModelRows('k', read);
+  assert.deepEqual(await getCachedSdkModelRows('k', read, Date.now(), true), [{ id: '2' }]);
+  assert.equal(calls, 2);
+});

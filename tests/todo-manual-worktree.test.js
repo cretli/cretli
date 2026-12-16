@@ -8,8 +8,8 @@
  * start a Watcher cycle.
  */
 
-import { getExecutionSettings } from '../lib/persist/execution-settings-persist.js';
 import './helpers/isolated-data-dir.js';
+import { getExecutionSettings, saveExecutionSettings } from '../lib/persist/execution-settings-persist.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -268,12 +268,30 @@ test('a flipped override with a live record keeps the frozen folder', async (t) 
   assert.equal(second.body.chat.executionFolder, first.body.chat.executionFolder);
 });
 
-test('a dirty main tree refuses the start with a translated message and no chat', async (t) => {
+test('with no explicit dirtyPolicy a manual start does not force block and uses the default head', async (t) => {
+  const suite = makeSuite('dirty-default');
+  t.after(suite.cleanup);
+  clearManualStartJobs();
+  clearWorktreePrepareLocks();
+  setWorktreePolicy(suite.dataDir, suite.repo, suite.baseDir);
+  const loadPolicy = (folder) => getWorkspaceWatcher(folder, { dataDir: suite.dataDir });
+  const app = makeApp(loadPolicy, { dataDir: suite.dataDir, repo: suite.repo });
+  const root = addTodo(suite.dataDir, suite.repo, { title: 'dirty default', status: 'ready', executionMode: 'worktree' }).item;
+  fs.writeFileSync(path.join(suite.repo, 'uncommitted.txt'), 'x\n');
+  const result = await startAndSettle(app, root.id, suite.repo);
+  assert.equal(result.status, 200, JSON.stringify(result.body).slice(0, 400));
+  const record = getWorktreeRecord(root.id, { dataDir: suite.dataDir });
+  assert.equal(record.baseKind, 'head');
+  assert.equal(fs.existsSync(path.join(record.worktreePath, 'uncommitted.txt')), false);
+});
+
+test('a saved block dirtyPolicy refuses the start with a translated message and no chat', async (t) => {
   const suite = makeSuite('dirty');
   t.after(suite.cleanup);
   clearManualStartJobs();
   clearWorktreePrepareLocks();
   setWorktreePolicy(suite.dataDir, suite.repo, suite.baseDir);
+  saveExecutionSettings(suite.repo, { worktree: { dirtyPolicy: 'block' } }, { dataDir: suite.dataDir });
   const loadPolicy = (folder) => getWorkspaceWatcher(folder, { dataDir: suite.dataDir });
   const app = makeApp(loadPolicy, { dataDir: suite.dataDir, repo: suite.repo });
   const root = addTodo(suite.dataDir, suite.repo, { title: 'dirty', status: 'ready', executionMode: 'worktree' }).item;
@@ -920,3 +938,64 @@ test('delegated mutation in a worktree folder does not collide with the main fol
 });
 
 registerChatsBackendTeardown();
+
+test('a draft plan stays in the project folder unless a worktree is asked for', async (t) => {
+  const suite = makeSuite('plan-choice');
+  t.after(suite.cleanup);
+  clearManualStartJobs();
+  clearWorktreePrepareLocks();
+  setWorktreePolicy(suite.dataDir, suite.repo, suite.baseDir);
+  const loadPolicy = (folder) => getWorkspaceWatcher(folder, { dataDir: suite.dataDir });
+  const app = makeApp(loadPolicy, { dataDir: suite.dataDir, repo: suite.repo });
+
+  const plain = addTodo(suite.dataDir, suite.repo, { title: 'plain plan', status: 'ready' }).item;
+  const inProject = await startAndSettle(app, plain.id, suite.repo, { mode: 'plan' });
+  assert.equal(inProject.status, 200, JSON.stringify(inProject.body));
+  assert.equal(inProject.body.chat.executionFolder || '', '');
+  assert.equal(getWorktreeRecord(plain.id, { dataDir: suite.dataDir }) || null, null);
+
+  const isolated = addTodo(suite.dataDir, suite.repo, { title: 'isolated plan', status: 'ready' }).item;
+  const inWorktree = await startAndSettle(app, isolated.id, suite.repo, {
+    mode: 'plan',
+    forceNew: true,
+    executionMode: 'worktree',
+    persistExecutionMode: true,
+  });
+  assert.equal(inWorktree.status, 200, JSON.stringify(inWorktree.body));
+  const record = getWorktreeRecord(isolated.id, { dataDir: suite.dataDir });
+  assert.equal(inWorktree.body.chat.executionFolder, record.worktreePath);
+  const stored = getTodoById(suite.dataDir, suite.repo, isolated.id);
+  assert.equal(stored.executionMode, 'worktree');
+  assert.equal(stored.status, 'ready', 'a plan start does not move the todo to doing');
+});
+
+test('the start dialog default follows the settings, and a persisted choice overrides it', async (t) => {
+  const suite = makeSuite('start-choice');
+  t.after(suite.cleanup);
+  clearManualStartJobs();
+  clearWorktreePrepareLocks();
+  setWorktreePolicy(suite.dataDir, suite.repo, suite.baseDir, { executionMode: 'project', executionModeExplicit: true });
+  const loadPolicy = (folder) => getWorkspaceWatcher(folder, { dataDir: suite.dataDir });
+  const app = makeApp(loadPolicy, { dataDir: suite.dataDir, repo: suite.repo });
+  const root = addTodo(suite.dataDir, suite.repo, { title: 'choice', status: 'ready' }).item;
+  const readTarget = () => app.invoke('GET', '/api/todos/:id/execution-target', {
+    params: { id: root.id },
+    query: { workspaceFolder: suite.repo },
+  });
+
+  const before = await readTarget();
+  assert.deepEqual(before.body, { ok: true, mode: 'project', frozen: false, available: true });
+
+  const result = await startAndSettle(app, root.id, suite.repo, {
+    forceNew: true,
+    executionMode: 'worktree',
+    persistExecutionMode: true,
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.body));
+  const record = getWorktreeRecord(root.id, { dataDir: suite.dataDir });
+  assert.equal(result.body.chat.executionFolder, record.worktreePath);
+  assert.equal(getTodoById(suite.dataDir, suite.repo, root.id).executionMode, 'worktree');
+
+  const after = await readTarget();
+  assert.deepEqual(after.body, { ok: true, mode: 'worktree', frozen: true, available: true });
+});

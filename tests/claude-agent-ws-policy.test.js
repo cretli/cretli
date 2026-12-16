@@ -179,7 +179,7 @@ const fastRoom = {
   _activeQuery: { interrupt: async () => {}, close: () => { fastCloses += 1; } },
   _abortController: { abort: () => { fastAborts += 1; } },
 };
-await interruptActiveQuery(fastRoom, 20, 60_000);
+assert.equal(await interruptActiveQuery(fastRoom, 20, 60_000), 'clean');
 assert.equal(fastAborts, 0);
 assert.equal(fastCloses, 0);
 // On success the handles are kept so a second cancel/interrupt still reaches
@@ -250,7 +250,7 @@ const sameTurnRoom = {
   _activeQuery: { interrupt: () => new Promise(() => {}), close: () => {} },
   _abortController: { abort: () => { sameTurnAborts += 1; } },
 };
-await interruptActiveQuery(sameTurnRoom, 30, 60_000);
+assert.equal(await interruptActiveQuery(sameTurnRoom, 30, 60_000), 'forced');
 assert.equal(sameTurnAborts, 1);
 assert.equal(sameTurnRoom._activeQuery, null);
 
@@ -275,7 +275,7 @@ const failRoom = {
   },
   _abortController: { abort: () => { failAborts += 1; } },
 };
-await interruptActiveQuery(failRoom, 20);
+assert.equal(await interruptActiveQuery(failRoom, 20), 'forced');
 assert.equal(failAborts, 1);
 assert.equal(failCloses, 1);
 assert.equal(failRoom._activeQuery, null);

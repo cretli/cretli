@@ -25,7 +25,7 @@ import {
   readClientSkillSelection,
   withSkillSelection,
 } from '../../lib/skills/skill-selection.js';
-import { handleQueueControlMessage } from '../../lib/agent-harness/queue-controls.ts';
+import { handleQueueControlMessage, listHeldPromptTexts } from '../../lib/agent-harness/queue-controls.ts';
 import { createCodeBuddyUsageState, normalizeCodeBuddyMessage } from './codebuddy-event-normalizer.js';
 import { createAgentRoomKernel } from '../../lib/agent-harness/room-kernel.ts';
 import { isCodeBuddyChat } from '../../lib/agent-transport.js';
@@ -655,6 +655,7 @@ export async function handleCodeBuddyAgentWebSocket(ws, sessionKey, deps) {
     eventStreamId: room.eventStreamId,
     busy: !!room.busy,
     queuedPrompts: room.pendingPrompts.map((item) => resolveQueuedPromptUiText(item)),
+    heldPrompts: listHeldPromptTexts(room),
   });
   if (ws.readyState === 1) ws.send(JSON.stringify(hello));
   sendRoomState(room);

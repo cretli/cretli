@@ -33,6 +33,7 @@ for (const mobile of [false, true]) {
         resolveWorkspaceTargetForChat: () => ({ workspaceFile: '/projects/acme.code-workspace', workspaceFolder: '/projects/acme' }),
         listWorkspaceWatcherPinnedChats: () => [],
         listCloneFoldersForWorkspaceFile: () => [],
+        buildFolderOwnerIndex: () => new Map(),
         chatBelongsToWorkspaceGroup: () => true,
       });
       vm.runInContext(source, context);

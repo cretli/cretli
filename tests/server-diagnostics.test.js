@@ -242,6 +242,40 @@ test('preserves fatal records beyond the daily cap and attaches pending counts t
   assert.equal(Object.hasOwn(processExitEntry.details, 'suppressedCount'), false);
 });
 
+test('preserves bounded long-stall incidents after the daily cap', (context) => {
+  const dataDir = createTempDirectory();
+  const date = new Date().toISOString().slice(0, 10);
+  const filePath = path.join(dataDir, `server-diagnostics-${date}.jsonl`);
+  writeFileSync(filePath, `${' '.repeat(4 * 1024 * 1024 - 1)}\n`);
+  const recorder = createRecorder(dataDir);
+  context.after(() => { recorder.stop(); rmSync(dataDir, { recursive: true, force: true }); });
+  const incident = {
+    signature: 'abcdef123456', startedAt: new Date().toISOString(), stalledForMs: 12000,
+    attribution: 'test-operation',
+    samples: Array.from({ length: 20 }, (_, index) => ({
+      at: new Date().toISOString(), summary: { causes: [{ functionName: `hot${index}`, file: 'lib/test.js', line: 1, inclusiveMs: 80 }] },
+    })),
+  };
+  assert.equal(recorder.record('sample'), null);
+  const saved = recorder.record('long-event-loop-stall', incident);
+  assert.equal(saved.details.samples.length, 8);
+  assert.equal(recorder.readRecent(1)[0].details.attribution, 'test-operation');
+  assert.ok(statSync(filePath).size > 4 * 1024 * 1024);
+  for (let index = 1; index < 16; index += 1) assert.ok(recorder.record('long-event-loop-stall', incident));
+  assert.equal(recorder.record('long-event-loop-stall', incident), null);
+});
+
+test('keeps a bounded supervisor outside view on long-stall incidents', (context) => {
+  const dataDir = createTempDirectory();
+  const recorder = createRecorder(dataDir);
+  context.after(() => { recorder.stop(); rmSync(dataDir, { recursive: true, force: true }); });
+  const base = { signature: 'abcdef123456', startedAt: new Date().toISOString(), stalledForMs: 12000, samples: [] };
+  const saved = recorder.record('long-event-loop-stall', { ...base, outsideView: `stall-snapshot main=S/futex ${'x'.repeat(600)}` });
+  assert.match(saved.details.outsideView, /^stall-snapshot main=S\/futex x+$/);
+  assert.equal(saved.details.outsideView.length, 400);
+  assert.equal(Object.hasOwn(recorder.record('long-event-loop-stall', base).details, 'outsideView'), false);
+});
+
 test('separates server RSS from child process RSS in the snapshot', async (context) => {
   const dataDir = createTempDirectory();
   const recorder = createRecorder(dataDir);
@@ -316,6 +350,10 @@ test('write-stats records a bounded, validated top list', (context) => {
   recorder.record('write-stats', { writeStats: rows, ignored: 'nope' });
   const entry = recorder.readRecent(1)[0];
   assert.equal(entry.event, 'write-stats');
+  assert.equal(entry.pid, process.pid);
+  assert.equal(entry.serverInstanceToken, 'test-instance');
+  assert.equal(entry.largestProcesses, undefined);
+  assert.equal(entry.processTree, undefined);
   assert.ok(entry.details.writeStats.length <= 20);
   assert.ok(entry.details.writeStats.every((row) => row.key.length <= 120 && row.writesPerMin === 0));
   assert.equal(entry.details.ignored, undefined);

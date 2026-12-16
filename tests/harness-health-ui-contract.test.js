@@ -72,7 +72,13 @@ test('card controller is lazy, cached and accessible', () => {
   assert.match(cardSource, /toggle\.setAttribute\('aria-expanded'/);
   assert.match(cardSource, /aria-controls/);
   assert.match(cardSource, /crConfirm\(t\('harnessHealth\.unlockConfirm'/);
-  assert.match(cardSource, /clearHarnessUsageLimit\(record\.harnessId, \{ model \}\)/);
+  assert.match(cardSource, /clearHarnessLimitForCard\(record\.harnessId, model, unlockVersion\)/);
+  assert.match(cardSource, /clearHarnessUsageLimit\(harnessId, \{ model, profile: harnessProfiles\.get\(/);
+  assert.match(cardSource, /export function setHarnessHealthProfile\(/);
+  // Managed accounts read their own scoped health and unlock with id + generation; legacy sends no selector.
+  assert.match(cardSource, /getHarnessHealth\(\{ from, to, fresh, harness, profile \}\)/);
+  assert.match(cardSource, /credentialProfileGeneration: profile\.credentialProfileGeneration/);
+  assert.match(cardSource, /scoped\?\.ok && scoped\.harnesses\?\.\[harness\] \? scoped\.harnesses\[harness\] : null/);
   assert.match(cardSource, /data-role="notice"/);
 });
 

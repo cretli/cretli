@@ -8,7 +8,7 @@ import config from '../app_front/webpack.dev.js';
 const output = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-android-front-'));
 const testConfig = /** @type {import('webpack').Configuration} */ ({
   ...config, mode: 'development', watch: false, cache: false,
-  entry: { android: './features/devices/androidPanel.js' },
+  entry: { android: ['./features/devices/androidPanel.js', './features/devices/androidDeviceSettings.js'] },
   output: { ...config.output, path: output, publicPath: '/bundle/' },
   // This entry contains no icons; avoid generating assets in the working tree.
   plugins: config.plugins.filter((plugin) => plugin.constructor.name !== 'BuildMdiSubsetPlugin'),

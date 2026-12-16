@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 
-const panelSource = fs.readFileSync(new URL('../../app_front/features/todo/views/todoPanel.js', import.meta.url), 'utf8');
+const panelSource = fs.readFileSync(new URL('../../app_front/features/todo/views/todoToolbar.js', import.meta.url), 'utf8');
 const searchStart = panelSource.indexOf('function ensureTodoSearchUi(');
 const searchSource = panelSource.slice(searchStart, panelSource.indexOf('\n/**', searchStart));
 
@@ -21,15 +21,14 @@ for (const width of [390, 1440]) {
         };
         // Exercise the actual panel wiring with the real Lit primitives and stylesheet.
         window.searchState = new Function('t', `
-          let todoSearchQuery = '';
-          let todoSearchUseFilters = false;
-          const latestItems = [{}];
-          const listEl = null;
+          const S = { todoSearchQuery: '', todoSearchUseFilters: false, latestItems: [{}], listEl: null };
+          const TODO_SEARCH_DEBOUNCE_MS = 0;
+          const createSpan = (className) => Object.assign(document.createElement('span'), { className });
           const renderList = () => {};
           const scheduleTodoViewMemoryCapture = () => {};
           ${source}
           ensureTodoSearchUi(document.querySelector('.todo-toolbar'), document.querySelector('#anchor'));
-          return () => ({ query: todoSearchQuery, useFilters: todoSearchUseFilters });
+          return () => ({ query: S.todoSearchQuery, useFilters: S.todoSearchUseFilters });
         `)((key) => labels[key] || key);
       }, { source: searchSource, theme });
       await page.getByRole('button', { name: 'Search', exact: true }).click();

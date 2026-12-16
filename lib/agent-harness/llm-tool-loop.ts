@@ -6,6 +6,7 @@ import {
   buildAssistantFullEvent,
   buildToolCallEvent,
 } from './event-normalizer.ts';
+import { getMcpAppWidgetBridge } from '../chat-widgets/types/mcp-app.js';
 
 // Orchestrator runs (delegation_wait polling, model picks, fanout) routinely
 // exceed 25 single-tool-call iterations on harnesses that do not batch calls.
@@ -77,6 +78,32 @@ export interface RunLlmToolLoopOptions {
    */
   onHistoryTrimmed?: (info: { dropped: number; kept: number }) => void;
   callbacks: AgentLoopCallbacks;
+  /**
+   * Creates the `mcp-app` widget instance for a tool call that yielded an MCP Apps View.
+   * Defaults to the process-wide bridge (`lib/chat-widgets/types/mcp-app.js`); tests inject one.
+   */
+  mcpAppWidgets?: {
+    createForToolCall: (input: { chatId: unknown; callId: unknown; ui: Record<string, unknown> | null | undefined }) => { id?: unknown } | null;
+  };
+}
+
+/**
+ * Creates the `mcp-app` instance for a call with a View and returns the event `ui` with its id.
+ * A failed creation keeps the `ui` without `widgetId`; the call result is never affected.
+ */
+function attachMcpAppWidget(
+  options: RunLlmToolLoopOptions,
+  callId: string,
+  ui: Record<string, unknown>,
+): Record<string, unknown> {
+  const chatId = options.operatorChatId || (options.mcpContext as { chatId?: string } | undefined)?.chatId || '';
+  let created: { id?: unknown } | null = null;
+  try {
+    created = (options.mcpAppWidgets || getMcpAppWidgetBridge()).createForToolCall({ chatId, callId, ui });
+  } catch {
+    created = null;
+  }
+  return typeof created?.id === 'string' ? { ...ui, widgetId: created.id } : ui;
 }
 
 /** Result of {@link runLlmToolLoop}. */
@@ -292,13 +319,21 @@ export async function runLlmToolLoop(options: RunLlmToolLoopOptions): Promise<Ru
       const toolContent = result.ok
         ? result.output
         : `Error: ${result.error || 'tool failed'}\n${result.output || ''}`.trim();
+      const ui = result.ok && result.ui ? attachMcpAppWidget(options, call.id, result.ui) : undefined;
       callbacks.onEvent(
         buildToolCallEvent({
           callId: call.id,
           name: call.name,
           status: result.ok ? 'completed' : 'error',
           args: parsedArgs,
-          result: { output: toolContent, ok: result.ok },
+          result: {
+            output: toolContent,
+            ok: result.ok,
+            ...(ui && Array.isArray(result.content) ? { content: result.content } : {}),
+            ...(ui && Object.prototype.hasOwnProperty.call(result, 'structuredContent') ? { structuredContent: result.structuredContent } : {}),
+            ...(ui && typeof result.isError === 'boolean' ? { isError: result.isError } : {}),
+          },
+          ...(ui ? { ui } : {}),
         }),
       );
       messages.push({

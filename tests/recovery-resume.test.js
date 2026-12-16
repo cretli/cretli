@@ -681,3 +681,47 @@ test('a resumed run reaches terminal through noteChatRunFinished; a stale adapte
   assert.equal(getRun(ids.logicalRunId, store).state, 'completed');
   closeRecoveryStore(store);
 });
+
+
+test('A7: resumeRun blocks stale profiles before limits, liveness and either adapter path without mutating durable data', async () => {
+  for (const liveness of ['alive', 'dead']) {
+    const { store, ids } = setup({ credentialProfile: { id: 'profile:c', harness: 'claude', identityGeneration: 1 } });
+    try {
+      const run = interrupt(store, ids);
+      let limitCalls = 0;
+      let probeCalls = 0;
+      const { service, calls } = build(store, {
+        checkCredentialProfile: () => ({ allowed: false, reason: 'profile_identity_generation_stale' }),
+        checkLimits: () => { limitCalls += 1; return { allowed: true }; },
+        probeLiveness: () => { probeCalls += 1; return liveness; },
+      });
+      const before = getRun(ids.logicalRunId, store);
+      const result = await service.resumeRun(req(ids, run));
+      assert.equal(result.status, 'profile_blocked');
+      assert.equal(result.reason, 'profile_identity_generation_stale');
+      assert.equal(limitCalls, 0);
+      assert.equal(probeCalls, 0);
+      assert.equal(calls.reattach.length, 0);
+      assert.equal(calls.start.length, 0);
+      assert.deepEqual(getRun(ids.logicalRunId, store), before);
+    } finally { closeRecoveryStore(store); }
+  }
+});
+
+test('defaultCheckCredentialProfile reads integration-profiles.json from the recovery store directory', async () => {
+  const { defaultCheckCredentialProfile } = await import('../lib/recovery/recovery-resume.ts');
+  const { createLegacyProfile } = await import('../lib/integration-profiles/contract.js');
+  const { saveProfileRegistry } = await import('../lib/integration-profiles/registry.js');
+  const { store, ids } = setup({
+    credentialProfile: { id: 'legacy:codex', harness: 'codex', identityGeneration: 1, authMethod: 'legacy', endpoint: '', accountId: '' },
+  });
+  try {
+    const registryPath = path.join(path.dirname(store.filePath), 'integration-profiles.json');
+    saveProfileRegistry({ profiles: [createLegacyProfile('codex')], defaults: { codex: 'legacy:codex' } }, { filePath: registryPath });
+    const run = getRun(ids.logicalRunId, store);
+    const check = defaultCheckCredentialProfile({ run, store }, { CRETLI_INTEGRATION_PROFILES_ENABLED: '1' });
+    assert.deepEqual(check, { allowed: true });
+  } finally {
+    closeRecoveryStore(store);
+  }
+});

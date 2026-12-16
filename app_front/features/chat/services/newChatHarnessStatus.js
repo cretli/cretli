@@ -1,4 +1,5 @@
 /** New-chat modal: per-harness status refreshers and late default harness selection. */
+import { readHarnessAccountSelector, loadAccountListing } from '../../accounts/newChatAccount.js';
 import * as api from '../../../core/api/index.js';
 import { applyDefaultNewChatHarnessToModal } from '../../settings/models/harnessSettings.js';
 import { readDelegationExecutionMode } from '../chatDelegations.js';
@@ -311,9 +312,12 @@ function refreshNewChatQwenStatus(token) {
     });
 }
 
-function refreshNewChatClaudeStatus(token) {
+async function refreshNewChatClaudeStatus(token) {
+  await loadAccountListing();
+  if (token && !isNewChatHarnessStatusLatest(token)) return;
+  const profile = readHarnessAccountSelector('claude');
   return api
-    .getClaudeStatus()
+    .getClaudeStatus(profile)
     .then((status) => {
       if (token && !isNewChatHarnessStatusLatest(token)) return null;
       const ready = !!(status && status.ready);
@@ -325,8 +329,7 @@ function refreshNewChatClaudeStatus(token) {
         token,
       );
       if (!status?.sdkAvailable) return null;
-      return newChatCatalogCache
-        .fetchDeduped('claude', () => api.getClaudeModels())
+      return (profile ? api.getClaudeModels(profile) : newChatCatalogCache.fetchDeduped('claude', () => api.getClaudeModels()))
         .then((models) => {
           if (token && !isNewChatHarnessStatusLatest(token)) return;
           if (models?.ok) chatRuntime.chatModelSelectApi.applyAvailableModels('claude', models);
@@ -339,9 +342,12 @@ function refreshNewChatClaudeStatus(token) {
     });
 }
 
-function refreshNewChatCodexStatus(token) {
+async function refreshNewChatCodexStatus(token) {
+  await loadAccountListing();
+  if (token && !isNewChatHarnessStatusLatest(token)) return;
+  const profile = readHarnessAccountSelector('codex');
   return api
-    .getCodexStatus()
+    .getCodexStatus(profile)
     .then((status) => {
       if (token && !isNewChatHarnessStatusLatest(token)) return null;
       const ready = !!(status && status.ready);
@@ -355,8 +361,7 @@ function refreshNewChatCodexStatus(token) {
         token,
       );
       if (!status?.ready) return null;
-      return newChatCatalogCache
-        .fetchDeduped('codex', () => api.getCodexModels())
+      return (profile ? api.getCodexModels({ profile }) : newChatCatalogCache.fetchDeduped('codex', () => api.getCodexModels()))
         .then((models) => {
           if (token && !isNewChatHarnessStatusLatest(token)) return;
           if (models?.ok) chatRuntime.chatModelSelectApi.applyAvailableModels('codex', models);
@@ -432,7 +437,7 @@ export function reloadOpenCodeModelsCatalog(chat = null) {
  * check settling cannot delete a newer one.
  *
  * @param {string} harness
- * @param {{ forceCloseDropdown?: boolean }} [options]
+ * @param {{ forceCloseDropdown?: boolean, profileChanged?: boolean }} [options]
  * @returns {Promise<unknown>}
  */
 export function runNewChatHarnessStatusCheck(harness, options = {}) {
@@ -445,7 +450,7 @@ export function runNewChatHarnessStatusCheck(harness, options = {}) {
     return Promise.resolve();
   }
   const inFlight = newChatHarnessStatusTracker.getInFlight(resolvedHarness);
-  if (inFlight) return inFlight;
+  if (inFlight && !options.profileChanged) return inFlight;
   const token = beginNewChatHarnessStatusCheck(resolvedHarness);
   const refreshStatus = NEW_CHAT_STATUS_REFRESHERS[resolvedHarness] || NEW_CHAT_STATUS_REFRESHERS.sdk;
   const refreshPromise = refreshStatus(options, token);

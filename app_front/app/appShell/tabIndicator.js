@@ -15,7 +15,7 @@ export function initTabIndicator(root = document.querySelector('.tabs')) {
 
   function place() {
     frame = 0;
-    const btn = /** @type {HTMLElement | null} */ (root.querySelector('.tab.active:not([hidden])'));
+    const btn = /** @type {HTMLElement | null} */ (root.querySelector('.tab.active:not([hidden]), .tabs-more-btn.active:not([hidden])'));
     if (!btn || !btn.offsetWidth) {
       bar.style.opacity = '0';
       return;

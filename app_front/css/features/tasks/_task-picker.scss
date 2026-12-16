@@ -128,17 +128,6 @@
   }
 }
 
-#github-panel {
-  display: none;
-  flex: 1;
-  overflow: hidden;
-  flex-direction: column;
-
-  &.active {
-    display: flex;
-  }
-}
-
 .files-layout {
   display: flex;
   flex: 1;

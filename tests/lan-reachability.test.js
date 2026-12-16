@@ -9,6 +9,10 @@ await new Promise((resolve) => listener.once('listening', resolve));
 const { port } = listener.address();
 assert.equal(await probeTcp('127.0.0.1', port), true);
 await new Promise((resolve) => listener.close(resolve));
+// A forwarded loopback listener may outlive close() briefly on WSL.
+for (let retry = 0; retry < 20 && await probeTcp('127.0.0.1', port); retry++) {
+  await new Promise((resolve) => setTimeout(resolve, 25));
+}
 assert.equal(await probeTcp('127.0.0.1', port), false);
 
 // Cached reachability reports only after a sample and lists dead addresses.

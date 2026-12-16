@@ -102,6 +102,39 @@ test('slow steps are reported by name', async () => {
     expectedRevision: run.revision, idempotencyKey: 'stall-2', actor: 'manual', confirmUnknown: true,
   });
   assert.ok(warnings.some((w) => w.includes('prefetch_chat')));
+  assert.ok(warnings.every((w) => /^\[\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\] /.test(w)));
+  closeRecoveryStore(store);
+});
+
+test('slow continuation names launch and its chat start phase', async () => {
+  const { store, ids, run } = seed();
+  const warnings = [];
+  const service = createRuntimeRecoveryResumeService({
+    store,
+    slowStepMs: 10,
+    warn: (message) => warnings.push(message),
+    loadSettings: () => ({ chatRestartRecoveryMode: 'manual' }),
+    isAdapterValidated: () => true,
+    probeLiveness: () => ({ known: true, busy: false, reason: 'idle' }),
+    getCapabilities: () => ({ canResumeSession: true }),
+    getHarnessUsageLimit: () => null,
+    assertCanAcceptNewRun: () => {},
+    assertChatCanReceiveMessages: () => {},
+    getChatByIdAsync: async (id) => ({ id, cursorSessionId: 'sess-1' }),
+    startChatRun: async ({ onTiming }) => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      onTiming('adapter_start', 25);
+      return { accepted: true, runId: 'a1' };
+    },
+  });
+  const outcome = await service.resumeRun({
+    chatId: 'chat-1', logicalRunId: ids.logicalRunId, expectedState: run.state,
+    expectedRevision: run.revision, idempotencyKey: 'timed-launch', actor: 'manual', confirmUnknown: true,
+  });
+  assert.equal(outcome.status, 'resumed');
+  assert.ok(warnings.some((message) => message.includes('slow step launch:')));
+  assert.ok(warnings.some((message) => message.includes('slow step start_chat.adapter_start:')));
+  assert.ok(warnings.every((message) => /^\[\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z\] /.test(message)));
   closeRecoveryStore(store);
 });
 

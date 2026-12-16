@@ -1,5 +1,6 @@
 /** Chat settings modal: tabs, load, save and title history. */
 import * as api from '../../../core/api/index.js';
+import { cretliApiFetch } from '../../../lib/cretliApiRequest.js';
 import { appLogger } from '../../../core/logging/logger.js';
 import { t } from '../../../i18n/index.js';
 import { normalizeSdkUiMode } from '../../../../lib/sdk/sdk-ui-mode.ts';
@@ -89,6 +90,7 @@ export function openChatSettingsModal() {
   titleInput.value = chat.title || '';
   titleInput.dataset.baseTitle = chat.title || '';
   void refreshChatTitleHistorySection(chat);
+  void refreshChatModuleSection(chat);
   if (showSendFieldCheckbox) {
     showSendFieldCheckbox.checked = getShowSendFieldEnabled();
   }
@@ -209,6 +211,59 @@ function isChatSettingsModalOpenFor(chatId) {
   return !!(modal && !modal.hidden && chatId && chatId === chatRuntime.activeChatId);
 }
 
+/**
+ * Load the chat's project modules and populate the module selector (explicit
+ * chat choice overrides the project default). Hidden when the project has no
+ * modules configured.
+ * @param {any} chat
+ */
+async function refreshChatModuleSection(chat) {
+  const row = document.getElementById('chat-settings-module-row');
+  const select = /** @type {(ValueEl & { options: Array<{ value: string, label: string }> }) | null} */ (
+    document.getElementById('chat-settings-module-select')
+  );
+  const hint = document.getElementById('chat-settings-module-hint');
+  if (!row || !select) return;
+  row.hidden = true;
+  if (hint) hint.textContent = '';
+  if (!chat?.id) return;
+  try {
+    const res = await cretliApiFetch(`/api/chats/${encodeURIComponent(chat.id)}/module-context`);
+    if (!res.ok) return;
+    const data = await res.json().catch(() => null);
+    if (!data || !isChatSettingsModalOpenFor(chat.id)) return;
+    const modules = Array.isArray(data.availableModules) ? data.availableModules : [];
+    if (modules.length === 0) return;
+    const defaultMod = data.defaultModuleId ? modules.find((m) => m.id === data.defaultModuleId) : null;
+    const defaultLabel = defaultMod
+      ? t('chat.projectModuleDefaultNamed', { name: defaultMod.name })
+      : t('chat.projectModuleDefault');
+    const options = [
+      { value: '', label: defaultLabel },
+      ...modules.map((mod) => ({ value: mod.id, label: `${mod.name} (${mod.id})` })),
+    ];
+    const current = typeof chat.moduleId === 'string' ? chat.moduleId.trim() : '';
+    if (current && !modules.some((m) => m.id === current)) {
+      options.push({ value: current, label: `${current} (${t('chat.projectModuleMissing')})` });
+    }
+    select.options = options;
+    select.value = current;
+    select.dataset.baseModuleId = current;
+    if (hint) {
+      if (data.module && data.resolvedPath) {
+        hint.textContent = data.isWorktree
+          ? t('chat.projectModuleWorktreeHint', { path: data.resolvedPath })
+          : t('chat.projectModulePathHint', { path: data.resolvedPath });
+      } else {
+        hint.textContent = t('chat.projectModuleHint');
+      }
+    }
+    row.hidden = false;
+  } catch {
+    // Keep hidden when module context cannot be loaded.
+  }
+}
+
 const TITLE_REASON_KEYS = {
   first: 'chat.titleReasonFirst',
   continuous: 'chat.titleReasonContinuous',
@@ -236,56 +291,68 @@ async function refreshChatTitleHistorySection(chat, loaded = null) {
   listEl.textContent = '';
   if (history.length === 0) {
     const empty = document.createElement('li');
+    empty.className = 'chat-settings-title-history-empty';
     empty.textContent = t('chat.titleHistoryEmpty');
     listEl.appendChild(empty);
     return;
   }
   const currentTitle = typeof data.title === 'string' ? data.title : (chat.title || '');
   const firstTitleIndex = history.findIndex((entry) => entry?.kind !== 'summary');
+  const chip = (text, modifier = '') => {
+    const el = document.createElement('span');
+    el.className = `chat-settings-title-history-chip${modifier ? ` chat-settings-title-history-chip--${modifier}` : ''}`;
+    el.textContent = text;
+    return el;
+  };
   history.forEach((entry, index) => {
+    // Card layout: a wrapping head row (time, chips, action) above the full-width title,
+    // so a long title can never be squeezed into a zero-width flex column.
     const li = document.createElement('li');
-    const at = document.createElement('span');
+    li.className = 'chat-settings-title-history-item';
+    const head = document.createElement('div');
+    head.className = 'chat-settings-title-history-head';
+    const at = document.createElement('time');
     at.className = 'chat-settings-title-history-at';
     const when = new Date(entry.at);
-    at.textContent = Number.isNaN(when.getTime()) ? '' : when.toLocaleString();
+    if (!Number.isNaN(when.getTime())) {
+      at.dateTime = when.toISOString();
+      at.textContent = when.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+    }
+    head.appendChild(at);
+    const body = document.createElement('div');
+    body.className = 'chat-settings-title-history-text';
     if (entry.kind === 'summary') {
-      const summaryText = document.createElement('span');
-      summaryText.className = 'chat-settings-title-history-text';
-      summaryText.textContent = entry.summary || '';
-      const meta = document.createElement('span');
-      meta.className = 'chat-settings-title-history-meta';
-      meta.textContent = t('chat.titleHistorySummaryEntry');
-      li.append(at, summaryText, meta);
+      li.classList.add('chat-settings-title-history-item--summary');
+      head.appendChild(chip(t('chat.titleHistorySummaryEntry')));
+      body.textContent = entry.summary || '';
+      li.append(head, body);
       listEl.appendChild(li);
       return;
     }
-    const text = document.createElement('span');
-    text.className = 'chat-settings-title-history-text';
-    text.textContent = entry.title || '';
-    const meta = document.createElement('span');
-    meta.className = 'chat-settings-title-history-meta';
-    const sourceLabel = t(entry.source === 'manual' ? 'chat.titleSourceManual' : 'chat.titleSourceAuto');
+    body.textContent = entry.title || '';
+    head.appendChild(chip(t(entry.source === 'manual' ? 'chat.titleSourceManual' : 'chat.titleSourceAuto')));
     const reasonKey = TITLE_REASON_KEYS[entry.reason];
-    meta.textContent = reasonKey ? `${sourceLabel} · ${t(reasonKey)}` : sourceLabel;
-    li.append(at, text, meta);
+    if (reasonKey) head.appendChild(chip(t(reasonKey)));
+    const spacer = document.createElement('span');
+    spacer.className = 'chat-settings-title-history-spacer';
+    head.appendChild(spacer);
     if (index === firstTitleIndex && entry.title === currentTitle) {
-      const current = document.createElement('span');
-      current.className = 'chat-settings-title-history-meta';
-      current.textContent = `(${t('chat.titleHistoryCurrent')})`;
-      li.appendChild(current);
+      li.classList.add('chat-settings-title-history-item--current');
+      head.appendChild(chip(t('chat.titleHistoryCurrent'), 'current'));
     } else if (entry.title) {
       const restore = document.createElement('button');
       restore.type = 'button';
-      restore.className = 'chat-settings-btn-secondary';
+      restore.className = 'chat-settings-btn-secondary chat-settings-title-history-restore';
       restore.textContent = t('chat.titleHistoryRestore');
       restore.addEventListener('click', () => {
         void restoreChatTitleFromHistory(chat, entry.title, restore);
       });
-      li.appendChild(restore);
+      head.appendChild(restore);
     }
+    li.append(head, body);
     if (entry.summary) {
       const summaryLine = document.createElement('div');
-      summaryLine.className = 'chat-settings-title-history-meta';
+      summaryLine.className = 'chat-settings-title-history-summary';
       summaryLine.textContent = entry.summary;
       li.appendChild(summaryLine);
     }
@@ -412,6 +479,15 @@ export function saveChatSettings() {
   if (nextSdkUiMode !== normalizeSdkUiMode(chat.sdkUiMode)) {
     payload.sdkUiMode = nextSdkUiMode;
   }
+  const moduleRow = document.getElementById('chat-settings-module-row');
+  const moduleSelect = /** @type {ValueEl | null} */ (document.getElementById('chat-settings-module-select'));
+  if (moduleRow && !moduleRow.hidden && moduleSelect && chatHost.isChatSettingsControlOnVisibleTab(moduleSelect)) {
+    const nextModuleId = String(moduleSelect.value || '').trim();
+    const baseModuleId = String(moduleSelect.dataset.baseModuleId || '').trim();
+    if (nextModuleId !== baseModuleId) {
+      payload.moduleId = nextModuleId || null;
+    }
+  }
   const sdkSystemPromptInput = document.getElementById('chat-settings-sdk-system-prompt');
   if (
     sdkSystemPromptInput
@@ -530,6 +606,11 @@ export function saveChatSettings() {
     if (payload.sdkUiMode !== undefined) {
       chat.sdkUiMode = nextSdkUiMode;
       chat._sdkRichView?.setUiMode?.(nextSdkUiMode);
+    }
+    if (Object.prototype.hasOwnProperty.call(payload, 'moduleId')) {
+      if (payload.moduleId) chat.moduleId = payload.moduleId;
+      else delete chat.moduleId;
+      window.dispatchEvent(new CustomEvent('cr-chat-module-changed', { detail: { chatId: chat.id } }));
     }
     if (Object.prototype.hasOwnProperty.call(payload, 'sdkSystemPrompt')) {
       if (payload.sdkSystemPrompt) chat.sdkSystemPrompt = payload.sdkSystemPrompt;

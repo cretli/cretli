@@ -23,6 +23,9 @@ import {
   LIVE_FRAME_INTERVAL_MS, LIVE_PULL_INTERVAL_MS, PHONE_VIEWPORT, PULL_LIMIT, PULL_RENDER_MAX, SCROLL_INPUT_MIN_INTERVAL_MS, TYPE_TEXT_MAX,
 } from './browserPanelTuning.js';
 import { crConfirm } from '../../lib/crDialogs.js';
+import { createBrowserTab } from './services/createBrowserTab.js';
+import { createWebPreviewPanel } from './services/webPreviewPanel.js';
+import { createCloseBrowserTab } from './services/closeBrowserTab.js';
 
 const API_BASE = '/api/browser';
 
@@ -62,6 +65,8 @@ let liveView = null;
 
 /** @type {((path: string, init: Record<string, unknown>) => Promise<Record<string, any>>) | null} */
 let testApiImpl = null;
+const webPreview = createWebPreviewPanel({ state, createSession, createTab, navigate, setStatus });
+const closeTab = createCloseBrowserTab({ state, api, resetScrollInputCoalesce, releaseLease: webPreview.releaseTab, reloadTabs, setStatus });
 
 const frameGesture = createBrowserGestureController({
   getPoint: framePointFromEvent,
@@ -622,6 +627,8 @@ export async function createSession() {
   }
 }
 
+export const openWebPreviewUrl = webPreview.open;
+
 async function releaseExternalSession() {
   if (state.busy) return;
   const holderText = externalHolderText(String(state.external?.holder || ''));
@@ -630,6 +637,7 @@ async function releaseExternalSession() {
   try {
     await api('/external/release', { method: 'POST' });
     resetScrollInputCoalesce();
+    await webPreview.releaseSession(state.sessionId);
     state.sessionId = '';
     state.tabId = '';
     setStatus(t('browser.externalReleased'), 'ok');
@@ -652,6 +660,7 @@ async function closeSession() {
   try {
     resetScrollInputCoalesce();
     await api(`/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+    await webPreview.releaseSession(sessionId);
     state.sessionId = '';
     state.tabId = '';
     setStatus('', '');
@@ -664,36 +673,12 @@ async function closeSession() {
 }
 
 async function createTab() {
-  if (!state.sessionId) return;
-  try {
-    const data = await api(`/sessions/${encodeURIComponent(state.sessionId)}/tabs`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    });
-    resetScrollInputCoalesce();
-    state.tabId = String(data?.tab?.browserTabId || '');
-    await reloadTabs();
-  } catch (err) {
-    setStatus(errorText(err), 'error');
-  }
-}
-
-async function closeTab(tabId) {
-  if (!state.sessionId || !tabId) return;
-  if (state.tabId === tabId) resetScrollInputCoalesce();
-  try {
-    await api(`/sessions/${encodeURIComponent(state.sessionId)}/tabs/${encodeURIComponent(tabId)}`, { method: 'DELETE' });
-    if (state.tabId === tabId) state.tabId = '';
-    await reloadTabs();
-  } catch (err) {
-    setStatus(errorText(err), 'error');
-  }
+  return createBrowserTab({ state, api, resetScrollInputCoalesce, reloadTabs, setStatus })();
 }
 
 async function navigate(rawUrl) {
   const url = String(rawUrl || '').trim();
-  if (!state.sessionId || !state.tabId || !url) return;
+  if (!state.sessionId || !state.tabId || !url) return false;
   resetScrollInputCoalesce();
   setStatus(t('browser.navigating'));
   try {
@@ -707,8 +692,10 @@ async function navigate(rawUrl) {
     await refreshTabState();
     await refreshFrame();
     pullBoth();
+    return true;
   } catch (err) {
     setStatus(errorText(err), 'error');
+    return false;
   }
 }
 

@@ -336,6 +336,21 @@ try {
       await client.callMcpBridgeTool(`mcp__cretli_builtincretl__${tool}`, {});
       assert.ok(seen.filter((s) => s.path === '/api/mcp/bridge/call').every((s) => s.ms === BRIDGE_CHROME_TIMEOUT_MS));
     }
+    // android_install: the bridge budget outlasts the tool's own adb install timeout.
+    const { BRIDGE_ANDROID_INSTALL_TIMEOUT_MS, BRIDGE_ANDROID_TEST_RUN_TIMEOUT_MS, bridgeAndroidToolTimeoutMs } = await import('../lib/remote-api-client.js');
+    const { ANDROID_INSTALL_TIMEOUT_MS } = await import('../lib/mcp/mcp-tool-names.js');
+    const { CONSENT_WAIT_MS } = await import('../lib/mcp/builtin/android-test-tools.js');
+    assert.ok(ANDROID_INSTALL_TIMEOUT_MS >= 10 * 60 * 1000);
+    assert.ok(BRIDGE_ANDROID_INSTALL_TIMEOUT_MS > ANDROID_INSTALL_TIMEOUT_MS);
+    assert.ok(BRIDGE_ANDROID_TEST_RUN_TIMEOUT_MS > CONSENT_WAIT_MS + 30_000);
+    assert.equal(bridgeAndroidToolTimeoutMs('mcp__other__android_install'), 0);
+    for (const [tool, ms] of [['android_install', BRIDGE_ANDROID_INSTALL_TIMEOUT_MS], ['android_test_run', BRIDGE_ANDROID_TEST_RUN_TIMEOUT_MS], ['android_tap', 30000]]) {
+      seen.length = 0;
+      await client.callMcpBridgeTool(`mcp__cretli_builtincretl__${tool}`, {});
+      const bridgeCalls = seen.filter((s) => s.path === '/api/mcp/bridge/call');
+      assert.ok(bridgeCalls.length > 0, `${tool} reached the bridge`);
+      assert.ok(bridgeCalls.every((s) => s.ms === ms), `${tool} bridge timeout`);
+    }
   } finally {
     http.ClientRequest.prototype.setTimeout = original;
     await new Promise((resolve) => bridge.close(resolve));

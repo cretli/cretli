@@ -310,7 +310,7 @@ export function renderFullscreenDock(p) {
  * @param {string} code
  */
 export function desktopErrorText(code) {
-  const known = ['video-unavailable', 'video-display-unsupported', 'video-failed', 'video-decoder-unsupported', 'video-decoder-failed', 'desktop-unavailable', 'helper-unavailable', 'helper-missing', 'helper-timeout', 'helper-exited', 'desktop-busy', 'network', 'session-expired', 'clipboard-failed', 'control-disabled', 'secure-not-installed'];
+  const known = ['session-replaced', 'video-unavailable', 'video-display-unsupported', 'video-failed', 'video-decoder-unsupported', 'video-decoder-failed', 'desktop-unavailable', 'helper-unavailable', 'helper-missing', 'helper-timeout', 'helper-exited', 'desktop-busy', 'network', 'session-expired', 'clipboard-failed', 'control-disabled', 'secure-not-installed'];
   return known.includes(code) ? t(`desktop.err_${code.replace(/-/g, '_')}`) : t('desktop.error', { code });
 }
 

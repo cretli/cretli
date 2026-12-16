@@ -35,9 +35,9 @@ export function registerDeepSeekRoutes(app) {
     }
   });
 
-  app.get('/api/deepseek/models', async (_req, res) => {
+  app.get('/api/deepseek/models', async (req, res) => {
     try {
-      const listed = await listDeepSeekModels();
+      const listed = await listDeepSeekModels({ refresh: req.query?.refresh === '1' });
       const chatEnabledModels = getDeepSeekChatEnabledModels();
       return res.json({
         ok: true,
@@ -45,6 +45,7 @@ export function registerDeepSeekRoutes(app) {
         catalog: listed.catalog,
         chatEnabledModels,
         defaultModel: listed.defaultModel,
+        ...(req.query?.refresh === '1' ? { refreshRequested: true } : {}),
         modelsSource: listed.modelsSource,
       });
     } catch (err) {

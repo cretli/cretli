@@ -44,3 +44,17 @@ test('MCP model_pick does not exclude the orchestrator model for implement', asy
   const out = await pick('implement', 'sonnet::effort=medium');
   assert.equal(out, 'claude-sonnet-5-5');
 });
+
+test('MCP model_pick text output carries the pick id for text-only MCP clients', async () => {
+  const chat = addChat(crypto.randomUUID(), 'orch', null, ISOLATED_DATA_DIR, 'sonnet', {
+    agentTransport: 'claude',
+    sdkMode: 'agent',
+  });
+  const res = await modelPick.handler(
+    { role: 'implement', explore: false, shadow: false },
+    { client, session: { chatId: chat.id, workspaceFolder: ISOLATED_DATA_DIR } },
+  );
+  const pickId = res.structuredContent?.pickId;
+  assert.ok(pickId, 'structuredContent.pickId is set');
+  assert.match(res.content[0].text, new RegExp(`\\npick_id=${pickId}(\\s|$)`));
+});

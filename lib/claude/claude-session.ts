@@ -499,7 +499,13 @@ export function createClaudeStreamingSession(params: CreateClaudeStreamingSessio
     throw new Error('Claude Agent SDK is missing query().');
   }
   const input = createClaudeInputStream();
-  const query = params.sdk.query({ prompt: input, options: params.options });
+  const queryStarted = Date.now();
+  let query;
+  try { query = params.sdk.query({ prompt: input, options: params.options }); }
+  finally {
+    const took = Date.now() - queryStarted;
+    if (took > 500) console.warn(`[${new Date().toISOString()}] [claude] slow session stage sdk_query: ${took}ms`);
+  }
   const session: ClaudeSession = {
     query,
     input,
@@ -522,6 +528,7 @@ export function createClaudeStreamingSession(params: CreateClaudeStreamingSessio
     abortController: (params.options?.abortController as AbortController | undefined) || null,
     idleTimer: null,
   };
+  const consumerStarted = Date.now();
   session.consumer = (async () => {
     let endError: unknown = null;
     try {
@@ -544,6 +551,8 @@ export function createClaudeStreamingSession(params: CreateClaudeStreamingSessio
       // ignore end-handler failures
     }
   })();
+  const consumerTook = Date.now() - consumerStarted;
+  if (consumerTook > 500) console.warn(`[${new Date().toISOString()}] [claude] slow session stage consumer_start: ${consumerTook}ms`);
   if (params.room && typeof params.room === 'object') {
     params.room._claudeSession = session;
   }

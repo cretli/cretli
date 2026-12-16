@@ -26,6 +26,8 @@ export interface AgentHelloOptions {
   eventStreamId?: string;
   busy?: boolean;
   queuedPrompts?: string[];
+  /** UI texts of queued prompts the user paused (a subset of `queuedPrompts`). */
+  heldPrompts?: string[];
 }
 
 /**
@@ -48,6 +50,7 @@ export function buildAgentHelloPayload(options: AgentHelloOptions): Record<strin
     replayTagged: true,
     busy: !!options.busy,
     queuedPrompts: Array.isArray(options.queuedPrompts) ? options.queuedPrompts : [],
+    heldPrompts: Array.isArray(options.heldPrompts) ? options.heldPrompts : [],
   };
 }
 

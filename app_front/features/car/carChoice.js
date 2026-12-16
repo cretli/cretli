@@ -111,7 +111,7 @@ export function parseOptionNumber(value) {
 /**
  * @param {{
  *   getCards: () => Array<Record<string, any>>,
- *   submit: (pick: { card: Record<string, any>, optionId: string, openedMs: number }) => Promise<{ ok: boolean, error?: string, stale?: boolean }>,
+ *   submit: (pick: { card: Record<string, any>, optionId: string, openedMs: number, source?: string }) => Promise<{ ok: boolean, error?: string, stale?: boolean }>,
  *   now?: () => number,
  *   ttlMs?: number,
  * }} deps
@@ -193,6 +193,8 @@ export function createCarChoiceFlow(deps) {
         card,
         optionId: current.optionId,
         openedMs: Math.max(0, now() - current.at),
+        // A spoken confirmation is marked so the server applies the voice refusals (touch-only matters).
+        source: args.source === CAR_TOUCH ? CAR_TOUCH : 'voice',
       }));
       return result.ok
         ? { ok: true, cardId: current.cardId, optionId: current.optionId }

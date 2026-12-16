@@ -335,15 +335,31 @@ table. The kill switch deletes the token, so the extension must be paired again.
 
 ### Pairing connection problems
 
-Open the extension options and click **Open Cretli server** in the same Chrome
-profile. Check the HTTPS certificate and allow local-network access if Chrome
-requests it. `localhost` and `127.0.0.1` are different origins: use the exact
-origin configured in the WebSocket URL. For the local server the default is
-`wss://127.0.0.1:3011/ws-chrome-ext`.
+For local installations (including Chrome on Windows with Cretli in WSL2 over
+WSL's default `localhostForwarding=true` or `networkingMode=mirrored`), the
+extension defaults to **`ws://localhost:3012/ws-chrome-ext`** (version 0.2.3).
+When Cretli runs over HTTPS, it opens a loopback-only plain-HTTP listener on
+`CRETLI_CHROME_EXT_WS_PORT` (default: main port + 1, i.e. `3012`; set `0` or
+`off` to disable) that serves only `/ws-chrome-ext`, a minimal `/api/health`,
+the extension update feed/ZIPs, and a `/` redirect to the main HTTPS UI. No
+HTTPS certificate setup is needed for local pairing, and Settings -> Interface
+-> Browser shows the exact local and remote URLs to paste. When Cretli runs
+over plain HTTP, no extra listener is started and the local URL uses the main
+port (`ws://localhost:<port>/ws-chrome-ext`).
+
+For **remote** installations (Chrome on another machine), use
+`wss://<host>:<port>/ws-chrome-ext` with a certificate trusted by the OS:
+Tailscale (`tailscale cert`), your own domain with Let's Encrypt DNS-01, or a
+local CA added to the OS trust store. A shared certificate cannot be shipped
+with Cretli because its private key would be public and public CAs do not issue
+certificates for `localhost`. For `wss://`, click **Open Cretli server** in
+extension Options to verify reachability and certificate trust, and allow
+local-network access if Chrome requests it (`localhost` and `127.0.0.1` are
+different origins).
 
 Click **Pair**, allow the optional server host permission, and use a freshly
-issued code (valid for two minutes). Version 0.2.1 checks reachability first and
-waits for server authentication before reporting success. Certificate/network
+issued code (valid for two minutes). Reachability is checked first and pairing
+waits for server authentication before reporting success. Connection/network
 failures, rejected codes and timeouts appear inline; the popup also shows
 connection errors. No TLS validation is disabled and failed codes are not
 silently retried. The workspace Browser policy must also enable Cretli Chrome

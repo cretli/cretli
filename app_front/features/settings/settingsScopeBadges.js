@@ -24,6 +24,11 @@ export function setSettingsScopeName(source, name) {
   refreshSettingsScopeBadges();
 }
 
+/** @param {'global' | 'server' | 'workspace' | 'folder' | 'per-item'} scope */
+export function settingsScopeLabel(scope) {
+  return t(`settings.${keys[scope]}`);
+}
+
 /** Refresh from the tab context, including dynamically rendered delegation fields. */
 export function refreshSettingsScopeBadges() {
   const { workspaceFile, workspaceFolder } = getViewContextRuntimeScope();
@@ -38,7 +43,7 @@ export function refreshSettingsScopeBadges() {
       element.prepend(badge);
     }
     badge.scope = scope;
-    badge.label = t(`settings.${keys[scope]}`);
+    badge.label = settingsScopeLabel(/** @type {any} */ (scope));
     // A panel-supplied name beats the header context; a workspace badge that
     // only has a folder (no registry workspace) names the folder, never blank.
     const own = element.getAttribute(NAME_ATTR);

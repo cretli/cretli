@@ -126,6 +126,8 @@ class CrBarSelect extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     if (!this.size) this.size = 'md';
+    // Moving a dialog to its portal disconnects its children after their first render.
+    if (this.hasUpdated) void this.updateComplete.then(() => { if (this.isConnected) this._ensureDropdown(); });
   }
 
   disconnectedCallback() {
@@ -227,13 +229,13 @@ class CrBarSelect extends LitElement {
     if (this.disabled) return;
     const normalized = nextValue != null ? String(nextValue) : '';
     if (normalized === String(this.value)) {
-      this._dropdownApi?.close();
+      this.closeDropdown('select');
       return;
     }
     this.value = normalized;
     this._syncTriggerLabel();
     this._renderPanelItems();
-    this._dropdownApi?.close();
+    this.closeDropdown('select');
     this.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
     this.dispatchEvent(
       new CustomEvent('cr-change', {
@@ -284,24 +286,42 @@ class CrBarSelect extends LitElement {
       minWidthPx: 140,
       maxHeightPx: 280,
       onOpen: () => this._renderPanelItems(),
-    });
-
-    this._triggerEl.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (this.disabled) return;
-      this._dropdownApi.toggle();
-    });
-    this._triggerEl.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      e.preventDefault();
-      if (this.disabled) return;
-      this._dropdownApi.toggle();
+      onClose: (reason) => {
+        if (reason === 'escape' || reason === 'select') this._triggerEl?.focus({ preventScroll: true });
+      },
     });
 
     this._dropdownReady = true;
     this._syncTriggerLabel();
     this._renderPanelItems();
+  }
+
+  openDropdown() {
+    if (this.disabled) return;
+    this._ensureDropdown();
+    this._dropdownApi?.open();
+  }
+
+  closeDropdown(reason = '') {
+    this._dropdownApi?.close(reason);
+  }
+
+  isDropdownOpen() {
+    return this._dropdownApi?.isOpen() === true;
+  }
+
+  // Lit owns trigger listeners so moving the host cannot duplicate them.
+  _handleTriggerClick(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (this.disabled) return;
+    this._ensureDropdown();
+    this._dropdownApi?.toggle();
+  }
+
+  _handleTriggerKeydown(event) {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    this._handleTriggerClick(event);
   }
 
   render() {
@@ -314,6 +334,8 @@ class CrBarSelect extends LitElement {
         aria-expanded="false"
         aria-label=${this.ariaLabel || this._labelForValue()}
         ?disabled=${this.disabled}
+        @click=${this._handleTriggerClick}
+        @keydown=${this._handleTriggerKeydown}
       >
         <span class="label">${this._labelForValue()}</span>
         <span class="arrow" aria-hidden="true">

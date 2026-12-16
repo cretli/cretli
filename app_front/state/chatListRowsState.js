@@ -30,6 +30,8 @@ export function slimChatRow(chat) {
     archived: chat?.archived || chat?.archivedAt ? 1 : 0,
     agentTransport: String(chat?.agentTransport || ''),
     isTemporary: chat?.isTemporary ? 1 : 0,
+    // Watcher / Scout badge (sidebarWatcherChat.getWatcherChatKind).
+    pickPurpose: String(chat?.pickPurpose || ''),
     pushPreview: preview,
     harnessStateCode: String(harnessState?.code || ''),
     harnessPluginLabel: String(harnessState?.plugin?.label || ''),

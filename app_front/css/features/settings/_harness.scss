@@ -420,18 +420,134 @@
   }
 }
 
-/* Narrow phones: drop the duplicated "enabled" caption (the checkbox keeps its
-   aria-label) so all five controls still fit on one line at 320 px. */
-@media (max-width: 380px) {
-  .harness-health-row .harness-setup-enable {
-    min-width: 0;
+.provider-roles-link {
+  display: block;
+  padding: var(--cr-space-1) 0;
+  background: transparent;
+  color: var(--cr-text);
+  border: none;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  font: inherit;
+  text-align: start;
+}
+
+#harness-default-field {
+  margin-bottom: var(--cr-space-4);
+  &[hidden] { display: none; }
+}
+
+.harness-setup-status {
+  container-type: inline-size;
+  gap: var(--cr-space-2);
+}
+
+.harness-setup-status-row.cr-card {
+  display: grid;
+  padding: var(--cr-space-2);
+  min-width: 0;
+
+  .harness-setup-enable { min-width: 0; }
+
+  .harness-setup-status-item {
+    border-color: transparent;
+    background: transparent;
+    &:hover { border-color: var(--cr-border-strong); }
   }
 
-  .harness-health-row .harness-setup-enable span {
-    display: none;
+  .harness-setup-status-item img {
+    width: 1.25rem;
+    height: 1.25rem;
+    vertical-align: middle;
+    margin-inline-end: var(--cr-space-2);
+  }
+
+  .provider-default { color: var(--cr-accent); }
+
+  .harness-setup-usage, .provider-account {
+    padding: var(--cr-space-1);
+    background: transparent;
+    border: 0;
+    color: var(--cr-text);
+    cursor: pointer;
+    font-size: var(--cr-font-size-sm);
+    overflow-wrap: anywhere;
+    &:hover { text-decoration: underline; }
+  }
+
+  .provider-actions {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cr-space-1) var(--cr-space-2);
+    border-top: 1px solid var(--cr-border);
+    padding-top: var(--cr-space-2);
+
+    .provider-account { text-align: start; margin-right: auto; }
+    .cr-row { flex-wrap: wrap; }
+    [role='status'] {
+      flex-basis: 100%;
+      color: var(--cr-warn);
+      &:empty { display: none; }
+      &[data-result='checking'], &[data-result='localOk'], &[data-result='unverified'] { color: var(--cr-text-muted); }
+      &[data-result='catalogOk'], &[data-result='serviceOk'] { color: var(--cr-success); }
+    }
   }
 }
 
+body:not(.theme-light) .harness-setup-status-row:is([data-harness-id='sdk'], [data-harness-id='opencode']) .harness-setup-status-item img,
+body.theme-light .harness-setup-status-row[data-harness-id='codex'] .harness-setup-status-item img {
+  filter: invert(1);
+}
+
+.harness-setup-status-item strong {
+  color: var(--cr-text);
+  font-size: var(--cr-font-size-md);
+}
+
+.harness-setup-detail {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.harness-setup-status-item.is-disabled-harness {
+  opacity: 1;
+  background: transparent;
+}
+
+/* Keep the provider name and installation message together above the controls. */
+@container (max-width: 38rem) {
+  .harness-health-row.cr-card {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    gap: var(--cr-space-1);
+    padding: var(--cr-space-2);
+    border: 1px solid var(--cr-border);
+    border-radius: var(--cr-radius-md);
+    background: var(--cr-surface);
+
+    .harness-setup-status-item {
+      grid-column: 2 / -1;
+      grid-row: 1;
+      border-color: transparent;
+      padding: var(--cr-space-1);
+      &:hover { border-color: var(--cr-border-strong); }
+    }
+
+    .harness-setup-enable {
+      grid-column: 1 / 3;
+      min-width: 0;
+      padding-inline: var(--cr-space-1);
+    }
+
+    .harness-setup-usage {
+      min-width: 0;
+      text-align: center;
+      overflow-wrap: anywhere;
+    }
+  }
+}
 
 /* Dedicated harness statistics: readable groups with compact mobile alerts. */
 .harness-health-card[data-role='harness-statistics'] {
@@ -831,14 +947,180 @@
 .harness-version-overview-row {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: var(--cr-space-2);
   padding: 0.35rem 0;
   border-bottom: 1px solid var(--cr-border-strong);
   font-size: var(--cr-font-size-md);
 }
 
-.harness-version-overview-status.is-behind {
+.harness-version-overview-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  min-width: 0;
+  text-align: right;
+  font-size: var(--cr-font-size-sm);
+}
+
+.harness-version-overview-status.is-behind,
+.harness-version-overview-status.is-done {
   color: var(--cr-success);
+}
+
+.harness-version-overview-status.is-queued {
+  color: var(--cr-text-muted);
+}
+
+.harness-version-overview-status.is-running {
+  color: var(--cr-accent);
+}
+
+.harness-version-overview-status.is-failed {
+  color: var(--cr-error);
+  overflow-wrap: anywhere;
+}
+
+.harness-version-overview-status.is-missing {
+  color: var(--cr-text-muted);
+}
+
+.harness-version-row-install-btn {
+  min-height: 1.5rem;
+  padding: 0 0.65rem;
+  border-radius: var(--cr-radius-sm);
+  border: 1px solid var(--cr-border-subtle);
+  background: var(--cr-control-idle-bg);
+  color: var(--cr-text);
+  font-family: inherit;
+  font-size: var(--cr-font-size-xs);
+  line-height: 1;
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--cr-hover);
+    border-color: var(--cr-border-strong);
+  }
+
+  &:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+}
+
+.harness-version-job-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-1);
+}
+
+.harness-version-job-progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: var(--cr-font-size-xs);
+  color: var(--cr-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.harness-version-progress-track {
+  position: relative;
+  height: 0.35rem;
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-surface-2);
+  border: 1px solid var(--cr-border-subtle);
+  overflow: hidden;
+}
+
+.harness-version-progress-fill {
+  height: 100%;
+  background: var(--cr-primary);
+  transition: width var(--cr-transition);
+}
+
+.harness-version-indeterminate {
+  position: relative;
+  display: inline-block;
+  width: 4.5rem;
+  height: 0.3rem;
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-surface-2);
+  border: 1px solid var(--cr-border-subtle);
+  overflow: hidden;
+  flex-shrink: 0;
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    width: 45%;
+    background: var(--cr-accent);
+    animation: cr-harness-indeterminate 1.2s ease-in-out infinite;
+  }
+}
+
+@keyframes cr-harness-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(230%);
+  }
+}
+
+.harness-version-step-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cr-space-2);
+  padding: var(--cr-space-2);
+  border: 1px solid var(--cr-border-subtle);
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-surface-2);
+  font-size: var(--cr-font-size-xs);
+  color: var(--cr-text);
+
+  &.is-queued {
+    color: var(--cr-text-muted);
+  }
+
+  &.is-running {
+    border-color: var(--cr-accent);
+    color: var(--cr-accent);
+  }
+
+  &.is-done {
+    border-color: var(--cr-success);
+    color: var(--cr-success);
+  }
+
+  &.is-failed {
+    border-color: var(--cr-error);
+    color: var(--cr-error);
+    overflow-wrap: anywhere;
+  }
+}
+
+.harness-version-restart-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cr-space-2);
+  padding: var(--cr-space-2);
+  border: 1px solid var(--cr-border-subtle);
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-surface-2);
+}
+
+.harness-version-restart-btn {
+  border-color: var(--cr-primary);
+  background: var(--cr-primary);
+  color: var(--cr-color-fff);
+
+  &:hover:not(:disabled) {
+    background: var(--cr-primary-hover);
+  }
 }
 
 /* Settings → Harness: read-only model diagnostics. Tokens only; the tables

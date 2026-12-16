@@ -7,6 +7,7 @@ import { tryRecordContextSend } from '../context/context-send-manifest.ts';
 import { resolveHarnessPlanPolicy } from '../agent-harness/harness-plan-policy.ts';
 import { buildChatPlanPromptContext } from '../chat-plan-persist.js';
 import { collectDelegationReportsForPrompt } from '../delegation-report-context.js';
+import { prefixTodoWidgetActionNotes } from '../chat-widgets/todo-action-context.js';
 import { buildSkillPromptBlocks } from '../skills/skill-context.js';
 import { resolveChatContextProfile } from '../context/delegation-context-profile.ts';
 import { findChatById, buildAgentsMdBlockForTurn, resolveChatProjectRootForSettings, resolveInstructionDeliveryForTurn } from '../context/context-settings-runtime.ts';
@@ -18,6 +19,7 @@ import {
 } from './shared-cursor-context.ts';
 import { buildAgentTitleHint } from '../chat-title-agent.js';
 import { buildCommunicationLanguageBlock } from '../communication-language.js';
+import { buildVoiceDictationStaticBlock, extractVoiceTranscriptForPrompt } from '../voice-dictation.js';
 import { isAskSdkMode } from './sdk-mode.ts';
 import { getContextRestartForChat } from '../usage/context-restarts.ts';
 import {
@@ -42,6 +44,8 @@ type DecorationBlocks = {
   claudeMdBlock?: string;
   /** `[COMMUNICATION LANGUAGE]` instruction ('' for English). Last part of `staticBlock`. */
   communicationLanguageBlock?: string;
+  /** `[VOICE DICTATION]` instruction ('' when disabled). */
+  voiceDictationBlock?: string;
   /** `staticBlock` without the AGENTS.md and CLAUDE.md blocks (the legacy baseline shape). */
   coreStaticBlock?: string;
   agentsMdWarnings?: string[];
@@ -118,6 +122,8 @@ function buildDecorationBlocks(input: {
   profile?: { skillsCatalog?: boolean } | null;
   /** Pinned language block (tests); resolved from settings when omitted. */
   communicationLanguageBlock?: string;
+  /** Pinned voice dictation block (tests); resolved from settings when omitted. */
+  voiceDictationBlock?: string;
 }): DecorationBlocks {
   const cwd = input.cwd || process.cwd();
   const builtSkills = buildSkillPromptBlocks(cwd, input.skillOptions || {}, input.prompt || '', input.selection || null);
@@ -142,25 +148,37 @@ function buildDecorationBlocks(input: {
   const agentsMdBlock = input.agentsMd?.text || '';
   const claudeMdBlock = buildClaudeMdPromptBlock({ cwd, projectRoot: input.projectRoot, transport: input.transport });
   const agentsPart = [agentsMdBlock, claudeMdBlock].filter(Boolean);
-  // Static, so it is re-sent when the language changes (hash change) and deduped otherwise.
+  // Static, so it is re-sent when the language or voice dictation toggle changes (hash change) and deduped otherwise.
   const communicationLanguageBlock = typeof input.communicationLanguageBlock === 'string'
     ? input.communicationLanguageBlock
     : buildCommunicationLanguageBlock();
+  const voiceDictationBlock = typeof input.voiceDictationBlock === 'string'
+    ? input.voiceDictationBlock
+    : buildVoiceDictationStaticBlock();
   return {
-    staticBlock: [skills.catalog, ...agentsPart, ...ruleParts, communicationLanguageBlock].filter(Boolean).join('\n\n'),
-    legacyStaticBlock: [combinedSkills, ...agentsPart, ...ruleParts, communicationLanguageBlock].filter(Boolean).join('\n\n'),
+    staticBlock: [skills.catalog, ...agentsPart, ...ruleParts, communicationLanguageBlock, voiceDictationBlock].filter(Boolean).join('\n\n'),
+    legacyStaticBlock: [combinedSkills, ...agentsPart, ...ruleParts, communicationLanguageBlock, voiceDictationBlock].filter(Boolean).join('\n\n'),
     coreStaticBlock: [skills.catalog, ...ruleParts].filter(Boolean).join('\n\n'),
     agentsMdBlock,
     claudeMdBlock,
     communicationLanguageBlock,
+    voiceDictationBlock,
     agentsMdWarnings: input.agentsMd?.warnings || [],
     skillsBlock: skills.selected,
     selection: summarizeSkillSelection(skills.selectionResult, skills.selection),
   };
 }
 
+// Native Plan/Ask modes can skip the mode hint, so keep this rule independent.
+// An explicit card supplies the decision ID that the chat can resolve.
+const DECISION_WIDGET_HINT =
+  'In direct Cretli chats, when you need the user to choose (including yes/no deployment consent), use Cretli MCP instead of native input requests or Markdown lists. ' +
+  'Find and call decision_request with question, 2–4 options [{id,label,effect}], recommended option id and one-sentence why. ' +
+  'Call widget_show {type:"decision",props:{decision_id:decision.id}} and copy the returned cretli-widget id= line verbatim on its own line. ' +
+  'Wait for the answer before the dependent action. Preserve dedicated plan, todo and permission flows.';
+
 /**
- * Mode hint kept byte-identical to the previous behaviour.
+ * Mode restrictions for the current turn.
  *
  * @param {{ skipPlanHint?: boolean, mode?: unknown, transport?: unknown }} input
  * @returns {string}
@@ -169,8 +187,7 @@ function buildModeHint(input: { skipPlanHint?: boolean; mode?: unknown; transpor
   if (input.skipPlanHint === true) return '';
   const mode = String(input.mode || '').trim().toLowerCase();
   if (isAskSdkMode(mode)) return HARNESS_ASK_MODE_HINT;
-  const policy = resolveHarnessPlanPolicy(input.transport);
-  if (mode === 'plan' && policy.promptHint) return HARNESS_PLAN_MODE_HINT;
+  if (mode === 'plan' && resolveHarnessPlanPolicy(input.transport).promptHint) return HARNESS_PLAN_MODE_HINT;
   return '';
 }
 
@@ -206,6 +223,7 @@ export function buildVolatileDecorationBlocks(input: Record<string, any>, skills
     [PROMPT_DECORATION_BLOCK.SKILLS]: String(skillsBlock || ''),
     [PROMPT_DECORATION_BLOCK.PAGE_CONTEXT]: '',
     [PROMPT_DECORATION_BLOCK.MODE_HINT]: buildModeHint(input),
+    [PROMPT_DECORATION_BLOCK.DECISION_HINT]: DECISION_WIDGET_HINT,
     [PROMPT_DECORATION_BLOCK.CHAT_PLAN]: buildChatPlanPromptContext({
       cwd: input.cwd,
       chatId: input.chatId,
@@ -227,9 +245,10 @@ export function buildVolatileDecorationBlocks(input: Record<string, any>, skills
  * @returns {string}
  */
 function composeDecoratedPrompt(parts: string[], prompt: string): string {
-  const filtered = parts.filter(Boolean);
-  if (filtered.length === 0) return prompt;
-  return `${filtered.join('\n\n')}\n\n${prompt}`;
+  const voice = extractVoiceTranscriptForPrompt(prompt);
+  const filtered = [...parts, voice.voiceBlock].filter(Boolean);
+  if (filtered.length === 0) return voice.text;
+  return `${filtered.join('\n\n')}\n\n${voice.text}`;
 }
 
 /**
@@ -394,6 +413,7 @@ export function buildHarnessDecorationParts(
     sharedDirs: input.sharedDirs,
     profile: input.profile !== undefined ? input.profile : resolveChatContextProfile(input.chatId),
     ...(typeof input.communicationLanguageBlock === 'string' ? { communicationLanguageBlock: input.communicationLanguageBlock } : {}),
+    ...(typeof input.voiceDictationBlock === 'string' ? { voiceDictationBlock: input.voiceDictationBlock } : {}),
     agentsMd: buildAgentsMdBlockForTurn({
       cwd: input.cwd,
       chatId: input.chatId,
@@ -466,6 +486,25 @@ export function applySdkHarnessOutboundPrompt(
 }
 
 /**
+ * Final SDK payload for a turn that is about to be sent: the decorated prompt
+ * plus pending todo-card notes. Consumes the notes, so only the send path may
+ * call it (previews and comparisons use `applySdkHarnessOutboundPrompt`).
+ *
+ * @param {any} room
+ * @param {unknown} text
+ * @param {NonNullable<Parameters<typeof applySdkHarnessOutboundPrompt>[1]>} input
+ * @returns {string}
+ */
+export function buildSdkDispatchPrompt(
+  room: any,
+  text: unknown,
+  input: NonNullable<Parameters<typeof applySdkHarnessOutboundPrompt>[1]>
+): string {
+  const sent = applySdkHarnessOutboundPrompt(text, input);
+  return prefixTodoWidgetActionNotes(sent, { room, chatId: input.chatId, userText: text });
+}
+
+/**
  * Volatile blocks of the SDK send path (see `buildSdkDecorationParts`).
  *
  * @param {Record<string, any>} input
@@ -479,6 +518,7 @@ export function buildSdkVolatileDecorationBlocks(input: Record<string, any>, ski
     [PROMPT_DECORATION_BLOCK.PAGE_CONTEXT]: String(input.pageContext || ''),
     // The SDK uses a native Plan/Ask mode; it has no textual mode hint.
     [PROMPT_DECORATION_BLOCK.MODE_HINT]: '',
+    [PROMPT_DECORATION_BLOCK.DECISION_HINT]: DECISION_WIDGET_HINT,
     [PROMPT_DECORATION_BLOCK.CHAT_PLAN]: buildChatPlanPromptContext({
       cwd: input.cwd,
       chatId: input.chatId,
@@ -526,6 +566,7 @@ export function buildSdkDecorationParts(
     sharedDirs: input.sharedDirs,
     profile: input.profile !== undefined ? input.profile : resolveChatContextProfile(input.chatId),
     ...(typeof input.communicationLanguageBlock === 'string' ? { communicationLanguageBlock: input.communicationLanguageBlock } : {}),
+    ...(typeof input.voiceDictationBlock === 'string' ? { voiceDictationBlock: input.voiceDictationBlock } : {}),
     agentsMd: buildAgentsMdBlockForTurn({
       cwd: input.cwd,
       chatId: input.chatId,
@@ -577,7 +618,7 @@ export async function decorateHarnessPrompt(
     // the runner (set per run, so a queued or retried prompt keeps its own).
     selection: options.selection ?? room?._activeSelection ?? null,
   };
-  const sent = !room || !sessionKey
+  const decorated = !room || !sessionKey
     ? applyHarnessOutboundPrompt(text, baseInput)
     : applyHarnessOutboundPrompt(text, {
       ...baseInput,
@@ -588,6 +629,9 @@ export async function decorateHarnessPrompt(
         room._promptDecorationState = state;
       },
     });
+  // Single model-bound point of the non-SDK harnesses: refused, archived and
+  // native-command turns never get here, so their notes stay pending.
+  const sent = prefixTodoWidgetActionNotes(decorated, { room, chatId: room?.chatId, userText: text });
   const recorded = recordOutboundContextManifest(
     { ...baseInput, prompt: String(text || ''), staticDelivery: delivery },
     'harness',

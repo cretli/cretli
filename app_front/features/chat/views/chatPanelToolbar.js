@@ -1,12 +1,16 @@
 /**
  * Chat toolbar action buttons and settings copy-id buttons.
  */
+import { loadAccountListing } from '../../accounts/newChatAccount.js';
+import { getReadMode } from '../../voice/voicePrefs.js';
+import { toggleReadAloud } from '../../voice/voiceReadControls.js';
 import { isForkSubtreeBusy } from '../../../../lib/chat-tree.js';
 import { checkChatCompletion } from '../services/chatCompletionCheck.js';
 import { t } from '../../../i18n/index.js';
 import { writeTextToClipboard } from '../../../lib/clipboard.js';
 import { hasLiveHarnessWork } from '../chatStatusMeta.js';
 import { sendKeySequenceToActiveChat } from '../services/chatComposer.js';
+import { setChatSdkMode } from '../services/chatSdkMode.js';
 import {
   resetChatSdkContext,
   runIntentionalSummary,
@@ -46,6 +50,32 @@ export function bindChatPanelToolbar({ toggleChatFullscreen }) {
     });
   }
 
+  const modeSwitch = document.getElementById('chat-toolbar-mode-switch');
+  modeSwitch?.addEventListener('cr-segmented-change', (event) => {
+    const chat = chats.find((c) => c.id === chatRuntime.activeChatId);
+    if (!chat) {
+      setTransientChatActionHint(document.getElementById('chat-toolbar-status-hint'), t('chat.noActiveChat'));
+      return;
+    }
+    void setChatSdkMode(chat, /** @type {CustomEvent} */ (event).detail.value);
+  });
+
+  const readAloudBtn = document.getElementById('chat-read-aloud-menu-btn');
+  if (readAloudBtn) {
+    const syncReadAloudItem = () => {
+      const active = getReadMode() !== 'off';
+      readAloudBtn.setAttribute('aria-checked', active ? 'true' : 'false');
+      const icon = readAloudBtn.querySelector('.mdi');
+      if (icon) icon.className = `mdi ${active ? 'mdi-volume-high' : 'mdi-volume-off'}`;
+    };
+    bindChatToolbarActionItem(readAloudBtn, () => {
+      closeChatActionsModal();
+      toggleReadAloud();
+    });
+    window.addEventListener('cr-voice-read-mode-changed', syncReadAloudItem);
+    syncReadAloudItem();
+  }
+
   const settingsBtn = document.getElementById('chat-settings-btn');
   if (settingsBtn) {
     bindChatToolbarActionItem(settingsBtn, () => {
@@ -80,6 +110,25 @@ export function bindChatPanelToolbar({ toggleChatFullscreen }) {
         return;
       }
       void resetChatSdkContext(chat, hint);
+    });
+  }
+  // Explicit account change of an existing chat = a fork: the modal preselects the source account.
+  const forkAccountBtn = document.getElementById('chat-fork-account-btn');
+  if (forkAccountBtn) {
+    void loadAccountListing().then((listing) => { forkAccountBtn.hidden = !listing?.enabled; });
+    bindChatToolbarActionItem(forkAccountBtn, () => {
+      closeChatActionsModal();
+      const chat = chatRuntime.activeChatId ? chats.find((entry) => entry.id === chatRuntime.activeChatId) : null;
+      if (!chat?.id) {
+        void crAlert(t('chat.noActiveChat'));
+        return;
+      }
+      openNewChatModal({
+        forkFromChatId: chat.id,
+        workspaceFile: chat.workspaceFile,
+        workspaceFolder: chat.workspaceFolder,
+      });
+      setTimeout(() => document.getElementById('chat-new-account')?.focus?.(), 0);
     });
   }
   const forkMenuBtn = document.getElementById('chat-fork-menu-btn');

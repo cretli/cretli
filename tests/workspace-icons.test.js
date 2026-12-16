@@ -6,12 +6,17 @@ import path from 'node:path';
 const { saveWorkspaceIcon, isWorkspaceImageIcon, isValidWorkspaceIconFileName, workspaceIconFile } = await import('../lib/workspace-icons.js');
 const { sanitizeWorkspaceIcon, sanitizeWorkspaceSidebarConfig } = await import('../lib/persist/settings-sidebar.js');
 const { renderWorkspaceMarkerHtml, workspaceIconImageUrl } = await import('../app_front/features/sidebar/sidebarWorkspaceMarker.js');
+const { normalizeWorkspaceSidebarConfig } = await import('../app_front/app/appShell/workspaceHelpers.js');
 
 const esc = (v) => String(v).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const TOKEN = 'img:0123456789abcdef01234567.png';
 
-// Sanitizer keeps emoji and image tokens, rejects anything else that is long or path-like.
+// Sanitizer keeps emoji (including ZWJ / flag tag sequences) and image tokens, rejects anything else that is long or path-like.
 assert.equal(sanitizeWorkspaceIcon('🚀'), '🚀');
+assert.equal(sanitizeWorkspaceIcon('👕'), '👕');
+assert.equal(sanitizeWorkspaceIcon('🏴󠁧󠁢󠁥󠁮󠁧󠁿'), '🏴󠁧󠁢󠁥󠁮󠁧󠁿');
+assert.equal(sanitizeWorkspaceIcon('👨‍👩‍👧‍👦'), '👨‍👩‍👧‍👦');
+assert.equal(sanitizeWorkspaceIcon('a'.repeat(17)), '');
 assert.equal(sanitizeWorkspaceIcon(TOKEN), TOKEN);
 assert.equal(sanitizeWorkspaceIcon('img:../../etc/passwd.png'), '');
 assert.equal(sanitizeWorkspaceIcon('img:0123456789abcdef01234567.svg'), '');
@@ -19,6 +24,18 @@ assert.equal(sanitizeWorkspaceSidebarConfig({ k: { icon: TOKEN } }).k.icon, TOKE
 assert.equal(isWorkspaceImageIcon(TOKEN), true);
 assert.equal(isValidWorkspaceIconFileName('../x.png'), false);
 assert.throws(() => workspaceIconFile('/tmp', '../x.png'));
+
+// Frontend sidebar config normalizer must preserve color and icon (emoji or uploaded image token).
+{
+  const normalized = normalizeWorkspaceSidebarConfig({
+    'cretli:ws:a': { color: 'blue', icon: '👕', label: 'Shop' },
+    'cretli:ws:b': { color: 'green', icon: TOKEN },
+  });
+  assert.equal(normalized['cretli:ws:a'].color, 'blue');
+  assert.equal(normalized['cretli:ws:a'].icon, '👕');
+  assert.equal(normalized['cretli:ws:b'].color, 'green');
+  assert.equal(normalized['cretli:ws:b'].icon, TOKEN);
+}
 
 // Marker renders an <img> for a token and plain text for an emoji.
 assert.equal(workspaceIconImageUrl(TOKEN), '/api/workspace-icons/0123456789abcdef01234567.png');

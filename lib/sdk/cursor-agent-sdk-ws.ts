@@ -16,6 +16,7 @@ import {
   setChatSdkAgentIdAsync,
   updateChatAsync as updateChatAsyncRaw,
 } from '../persist/chats-persist.js';
+import { noteUserPromptRecord } from '../chat-prompt-mark.js';
 import { runChatWrite } from '../chat-write-async.js';
 import {
   extractPlanTextFromSdkEvent,
@@ -99,7 +100,7 @@ import {
 import { resolveSdkCwdList } from './shared-cursor-context.ts';
 import { resolveInstructionDeliveryForTurn } from '../context/context-settings-runtime.ts';
 import {
-  applySdkHarnessOutboundPrompt,
+  buildSdkDispatchPrompt,
   recordOutboundContextManifest,
   resolvePromptDecorationSessionKey,
 } from './harness-plan-prompt.ts';
@@ -201,7 +202,7 @@ import {
 } from './sdk-context-advisory.ts';
 import { getServerInstanceId } from './sdk-instance-id.ts';
 import { resolveExecutionFolderForChat } from '../execution-folder.js';
-import { handleQueueSteer, moveQueuedPrompt } from '../agent-harness/queue-controls.ts';
+import { handleQueueSteer, holdQueuedPrompt, listHeldPromptTexts, moveQueuedPrompt } from '../agent-harness/queue-controls.ts';
 import {
   isQueuedPromptText,
   readClientDisplayText,
@@ -247,6 +248,7 @@ import {
   stampWatcherOrchestratorRoom,
 } from '../mcp/watcher-orchestrator-mcp-gate.js';
 import { disposeMcpContext } from '../mcp/mcp-service.js';
+import { attachSdkBridgeUi } from './sdk-bridge-ui.ts';
 import { toCursorMcpServers } from '../mcp/mcp-vendor-map.js';
 import { bindHarnessPlanSync } from './harness-plan-sync.ts';
 import { bindRoomToDelegation, noteDelegationRoomEvent, syncRoomDelegationAssignment, applyDelegationFinalReportRunFinished, applyDelegationFinalReportSdkEvent } from '../delegation-run-bridge.js';
@@ -918,6 +920,7 @@ function persistRoomEvent(room: SdkRoom, rec: Record<string, unknown>, flushNow 
   room._persistBuf.push({ rec: { ...rec, createdAt } });
   historyFlusher.enqueue(room);
   schedulePersistFlush(room, flushNow);
+  noteUserPromptRecord(String(room.chatId), rec, createdAt);
 }
 
 /**
@@ -2688,7 +2691,7 @@ function bindSdkPromptRunner(room: SdkRoom, chat: SdkChatRow, roomDeps: SdkRoomD
         transport: 'sdk',
         chat: contextChat,
       });
-      const promptWithPageContext = applySdkHarnessOutboundPrompt(promptText, {
+      const promptWithPageContext = buildSdkDispatchPrompt(room, promptText, {
         cwd: room.cwd,
         chat: contextChat,
         chatId: room.chatId || chat.id,
@@ -2861,7 +2864,7 @@ function bindSdkPromptRunner(room: SdkRoom, chat: SdkChatRow, roomDeps: SdkRoomD
         captureSdkStreamStatusError(room, event);
         const bgNote = noteSdkBackgroundWorkEvent(room._sdkBackgroundWork, event);
         maybeBroadcastSdkBackgroundWork(room, bgNote, run?.id || '');
-        broadcastRoom(room, { type: 'sdkEvent', event: jsonSafe(event) });
+        broadcastRoom(room, { type: 'sdkEvent', event: jsonSafe(attachSdkBridgeUi(room, event)) });
         const planText = extractPlanTextFromSdkEvent(event);
         if (planText) {
           room._currentRunPlanMarkdown = pickRicherPlanMarkdown(room._currentRunPlanMarkdown, planText);
@@ -2977,7 +2980,7 @@ function bindSdkPromptRunner(room: SdkRoom, chat: SdkChatRow, roomDeps: SdkRoomD
           captureSdkStreamStatusError(room, followEvent);
           const followBgNote = noteSdkBackgroundWorkEvent(room._sdkBackgroundWork, followEvent);
           maybeBroadcastSdkBackgroundWork(room, followBgNote, run?.id || '');
-          broadcastRoom(room, { type: 'sdkEvent', event: jsonSafe(followEvent) });
+          broadcastRoom(room, { type: 'sdkEvent', event: jsonSafe(attachSdkBridgeUi(room, followEvent)) });
           const followPlanText = extractPlanTextFromSdkEvent(followEvent);
           if (followPlanText) {
             room._currentRunPlanMarkdown = pickRicherPlanMarkdown(
@@ -3442,6 +3445,14 @@ registerChatRunAdapter({
   transport: 'sdk',
   start: startSdkChatRun,
   cancel: cancelSdkChatRun,
+  listLiveRuns() {
+    return [...sdkRooms.entries()].map(([sessionId, room]) => ({
+      chatId: String(room.chatId || ''),
+      sessionId,
+      busy: room.busy === true,
+      canSteer: false,
+    })).filter((run) => run.chatId);
+  },
   getState({ chat, runId }: SdkCancelRunInput) {
     const room = sdkRooms.get(String(chat?.cursorSessionId || ''));
     if (!room) return null;
@@ -3536,6 +3547,7 @@ export async function handleAgentSdkWebSocket(ws: SdkWs, sessionKey: string, dep
         remoteStub: isSdkRemoteRoomStub(room),
         ownerInstanceId: room.ownerInstanceId || null,
         queuedPrompts: room.pendingPrompts.map((item: SdkPromptItem) => resolveQueuedPromptUiText(item)),
+        heldPrompts: listHeldPromptTexts(room),
         lastRunId: runOutcome.lastRunId || null,
         lastRunStatus: runOutcome.lastRunStatus || null,
         lastRunStatusNormalized: runOutcome.lastRunStatusNormalized || null,
@@ -3657,6 +3669,10 @@ export async function handleAgentSdkWebSocket(ws: SdkWs, sessionKey: string, dep
       moveQueuedPrompt(room, msg.text, msg.direction, { broadcast: broadcastRoom });
       return;
     }
+    if (msg.type === 'queueHold' && typeof msg.text === 'string') {
+      holdQueuedPrompt(room, msg.text, msg.held, { broadcast: broadcastRoom });
+      return;
+    }
     if (msg.type === 'queueSteer' && typeof msg.text === 'string') {
       const target = String(msg.text).trim();
       if (!target) return;
@@ -3682,6 +3698,7 @@ export async function handleAgentSdkWebSocket(ws: SdkWs, sessionKey: string, dep
           }
         }
         const [item] = room.pendingPrompts.splice(idx, 1);
+        delete (item as { held?: boolean }).held;
         room.pendingPrompts.unshift(item);
         if (room.currentRun && typeof room.currentRun.cancel === 'function') {
           void room.currentRun.cancel();

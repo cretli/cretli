@@ -15,8 +15,20 @@ test('Chrome versions compare numerically with zero-padded components', () => {
 
 test('update URLs are derived from the paired server and require TLS except loopback', () => {
   assert.equal(releaseOrigin(server), 'https://cretli.example:3011');
+  assert.equal(releaseOrigin('ws://localhost:3012/ws-chrome-ext'), 'http://localhost:3012');
   assert.equal(releaseOrigin('ws://127.0.0.1:3011/ws-chrome-ext'), 'http://127.0.0.1:3011');
   for (const url of ['ws://192.168.1.1/ws', 'https://cretli.example', 'wss://user:pass@cretli.example']) assert.throws(() => releaseOrigin(url));
+});
+
+test('ws://localhost:3012 update check fetches feed and download URL from http://localhost:3012', async () => {
+  let request;
+  const result = await checkRelease('ws://localhost:3012/ws-chrome-ext', '0.2.3', async (...args) => {
+    request = args;
+    return response()();
+  });
+  assert.equal(request[0], 'http://localhost:3012/extensions/cretli-chrome-update.json');
+  assert.equal(result.available, true);
+  assert.equal(result.downloadUrl, 'http://localhost:3012' + metadata.downloadPath);
 });
 
 test('feed request omits credentials, disallows redirects and bypasses caches', async () => {

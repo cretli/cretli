@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildFolderOwnerIndex,
   chatBelongsToWorkspaceGroup,
   findWorkspaceFileContainingFolder,
   listCloneFoldersForWorkspaceFile,
@@ -278,4 +279,56 @@ test('Shop folder-only Scout chats are visible only in Shop, including archived 
   assert.deepEqual(inGroup(fresh, true), ['scout', 'review', 'archive']);
   assert.deepEqual(inGroup(backend, false), ['backend']);
   assert.deepEqual(inGroup('/www/unrelated', true), []);
+});
+
+
+test('a project that split off keeps the chats stored in its folder, whatever file they name', () => {
+  const shopFile = '/ws/shop.code-workspace';
+  const splitFile = 'cretli:ws:split';
+  const rows = [
+    { workspaceFile: shopFile, sidebarKey: shopFile, isClone: false },
+    { workspaceFile: splitFile, sidebarKey: splitFile, isClone: false },
+  ];
+  const folders = { [shopFile]: '/ws/shop', [splitFile]: '/ws/split' };
+  const folderOwners = buildFolderOwnerIndex(rows, (key) => folders[key]);
+  const chat = { workspaceFile: shopFile, workspaceFolder: '/ws/split' };
+  const shopGroup = { workspaceFile: shopFile, groupFolder: '/ws/shop', isClone: false, cloneFolders: [] };
+  const splitGroup = { workspaceFile: splitFile, groupFolder: '/ws/split', isClone: false, cloneFolders: [] };
+
+  // Without the owner index the old file rule applies.
+  assert.equal(chatBelongsToWorkspaceGroup(chat, shopGroup), true);
+  assert.equal(chatBelongsToWorkspaceGroup(chat, splitGroup), false);
+  // With it the owner of the folder wins.
+  assert.equal(chatBelongsToWorkspaceGroup(chat, { ...shopGroup, folderOwners }), false);
+  assert.equal(chatBelongsToWorkspaceGroup(chat, { ...splitGroup, folderOwners }), true);
+  // A chat in another folder of the old project stays with it.
+  const own = { workspaceFile: shopFile, workspaceFolder: '/ws/shop/worktrees/a' };
+  assert.equal(chatBelongsToWorkspaceGroup(own, { ...shopGroup, folderOwners }), true);
+  assert.equal(chatBelongsToWorkspaceGroup(own, { ...splitGroup, folderOwners }), false);
+});
+
+test('a folder pinned by two rows has no owner and keeps the file rule', () => {
+  const rows = [
+    { workspaceFile: '/ws/a.code-workspace', sidebarKey: 'a', isClone: false },
+    { workspaceFile: '/ws/b.code-workspace', sidebarKey: 'b', isClone: false },
+  ];
+  const owners = buildFolderOwnerIndex(rows, () => '/ws/shared');
+  assert.equal(owners.size, 0);
+});
+
+test('clones still own their folder and the parent still excludes it with an owner index', () => {
+  const rows = [
+    { workspaceFile, sidebarKey: workspaceFile, isClone: false },
+    { workspaceFile, sidebarKey: `${workspaceFile}#clone-landing`, isClone: true },
+  ];
+  const folders = { [workspaceFile]: parentFolder, [`${workspaceFile}#clone-landing`]: landingFolder };
+  const folderOwners = buildFolderOwnerIndex(rows, (key) => folders[key]);
+  const cloneChat = { workspaceFile, workspaceFolder: landingFolder };
+  const parentChat = { workspaceFile, workspaceFolder: parentFolder };
+  const parentGroup = { workspaceFile, groupFolder: parentFolder, isClone: false, cloneFolders: [landingFolder], folderOwners };
+  const cloneGroup = { workspaceFile, groupFolder: landingFolder, isClone: true, cloneFolders: [landingFolder], folderOwners };
+  assert.equal(chatBelongsToWorkspaceGroup(cloneChat, cloneGroup), true);
+  assert.equal(chatBelongsToWorkspaceGroup(cloneChat, parentGroup), false);
+  assert.equal(chatBelongsToWorkspaceGroup(parentChat, parentGroup), true);
+  assert.equal(chatBelongsToWorkspaceGroup(parentChat, cloneGroup), false);
 });

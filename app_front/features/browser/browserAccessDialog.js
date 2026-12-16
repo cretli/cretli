@@ -92,8 +92,14 @@ export class CrBrowserAccessDialog extends LitElement {
   }
 
   _scopeOptions(prompt) {
-    const labels = { run: 'chat.browserAccessScopeRun', chat: 'chat.browserAccessScopeChat', workspace: 'chat.browserAccessScopeWorkspace',
-      tree: 'chat.browserAccessScopeTree', operator: 'chat.browserAccessScopeOperator' };
+    const labels = {
+      run: 'chat.browserAccessScopeRun',
+      chat: 'chat.browserAccessScopeChat',
+      workspace: 'chat.browserAccessScopeWorkspace',
+      global: prompt.actor === 'operator' ? 'chat.browserAccessScopeGlobalOperator' : 'chat.browserAccessScopeGlobal',
+      tree: 'chat.browserAccessScopeTree',
+      operator: 'chat.browserAccessScopeOperator',
+    };
     return (prompt.scopes || []).filter((scope) => labels[scope]).map((scope) => ({ value: scope, label: t(labels[scope]) }));
   }
 
@@ -111,6 +117,7 @@ export class CrBrowserAccessDialog extends LitElement {
     if (!prompt) return nothing;
     const chrome = prompt.kind === 'chrome';
     const scopes = chrome ? this._scopeOptions(prompt) : [];
+    const canAllowAlwaysGlobal = chrome && prompt.persistentAvailable === true && Array.isArray(prompt.scopes) && prompt.scopes.includes('global');
     const subject = prompt.actor === 'operator' ? t('chat.browserAccessActorOperator') : (prompt.chatTitle || t('chat.browserAccessUntitled'));
     return html`<cr-dialog open persistent .heading=${t('chat.browserAccessTitle')}>
       <p>${t('chat.browserAccessChat', { chat: subject })}</p>
@@ -124,19 +131,27 @@ export class CrBrowserAccessDialog extends LitElement {
         <label>${t('chat.browserAccessDurationLabel')}
           <cr-bar-select .options=${this._durationOptions(prompt)} .value=${this._duration}
             @cr-change=${(event) => { this._duration = event.detail.value; }}></cr-bar-select></label>
-        ${prompt.persistentAvailable === true ? nothing : html`<p class="detail">${t('chat.browserAccessPersistentUnavailable')}</p>`}
+        ${prompt.persistentAvailable === true
+          ? html`<p class="detail">${t('chat.browserAccessManageHint')}</p>`
+          : html`<p class="detail">${t('chat.browserAccessPersistentUnavailable')}</p>`}
       </div>` : nothing}
       ${this._prompts.length > 1 ? html`<p class="detail">${t('chat.browserAccessQueue', { count: this._prompts.length })}</p>` : nothing}
       ${this._error ? html`<p class="error" role="alert">${t('chat.browserConsentError')}</p>` : nothing}
       <div slot="actions" class="actions">
         <cr-bar-button ?disabled=${this._busy} @click=${() => this.answer(prompt, 'deny')}>${t('chat.browserConsentDeny')}</cr-bar-button>
-        ${scopes.length ? html`<cr-bar-button ?disabled=${this._busy}
-          @click=${() => this.answer(prompt, 'grant', { scope: this._scope, duration: this._duration })}>${t('chat.browserAccessAllowSelected')}</cr-bar-button>` : nothing}
-        ${chrome && prompt.actor !== 'operator' ? html`<cr-bar-button ?disabled=${this._busy} @click=${() => this.answer(prompt, 'session')}>${t('chat.browserAccessSession')}</cr-bar-button>` : nothing}
-        ${!chrome ? html`<cr-bar-button ?disabled=${this._busy} @click=${() => this.answer(prompt, 'allow')}>${t('chat.browserConsentAlways')}</cr-bar-button>` : nothing}
-        <cr-bar-button variant="primary" ?disabled=${this._busy || (chrome && prompt.actor === 'operator')} @click=${() => this.answer(prompt, chrome ? 'allow' : 'once')}>
-          ${t(chrome ? 'chat.browserAccessAllow' : 'chat.browserConsentOnce')}
-        </cr-bar-button>
+        ${scopes.length ? html`
+          ${canAllowAlwaysGlobal ? html`<cr-bar-button ?disabled=${this._busy}
+            @click=${() => this.answer(prompt, 'grant', { scope: 'global', duration: 'until-revoked' })}>${t('chat.browserAccessAllowAlwaysGlobal')}</cr-bar-button>` : nothing}
+          <cr-bar-button variant="primary" ?disabled=${this._busy}
+            @click=${() => this.answer(prompt, 'grant', { scope: this._scope, duration: this._duration })}>${t('chat.browserAccessAllowSelected')}</cr-bar-button>
+        ` : html`
+          ${chrome && prompt.actor !== 'operator' ? html`<cr-bar-button ?disabled=${this._busy} @click=${() => this.answer(prompt, 'session')}>${t('chat.browserAccessSession')}</cr-bar-button>` : nothing}
+          ${!chrome && prompt.canShare ? html`<cr-bar-button ?disabled=${this._busy} @click=${() => this.answer(prompt, 'shared')}>${t('chat.browserConsentShared')}</cr-bar-button>` : nothing}
+          ${!chrome ? html`<cr-bar-button ?disabled=${this._busy} @click=${() => this.answer(prompt, 'allow')}>${t('chat.browserConsentAlways')}</cr-bar-button>` : nothing}
+          <cr-bar-button variant="primary" ?disabled=${this._busy || (chrome && prompt.actor === 'operator')} @click=${() => this.answer(prompt, chrome ? 'allow' : 'once')}>
+            ${t(chrome ? 'chat.browserAccessAllow' : 'chat.browserConsentOnce')}
+          </cr-bar-button>
+        `}
       </div>
     </cr-dialog>`;
   }

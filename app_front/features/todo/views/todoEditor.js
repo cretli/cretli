@@ -8,6 +8,7 @@ import { sameAssignee } from '../services/todoIntegrationRules.js';
 import { findTodoRecoveryState } from '../todoRecoveryView.js';
 import { getWatcherView } from '../../watcher/watcherPanel.js';
 import { bindCardHandlers } from '../services/todoCardActions.js';
+import { resolveTodoItemWorkspace } from '../todoWorkspaceScope.js';
 import { applyEditorRelatedTodos, findItem, loadTodoDetail } from '../services/todoDetail.js';
 import { setStatus } from '../services/todoPanelContext.js';
 import { S } from '../state/todoPanelState.js';
@@ -129,6 +130,18 @@ export function saveEditorAssignee(assignee) {
   return queueEditorSave(() => patchEditorAssignee(todoId, assignee));
 }
 
+function patchEditorField(todoId, patch) {
+  const ws = resolveTodoItemWorkspace(findItem(todoId));
+  if (ws.explicitWorkspace) {
+    return api.patchTodo(todoId, {
+      ...patch,
+      workspaceFolder: ws.workspaceFolder,
+      ...(ws.workspaceId ? { workspaceId: ws.workspaceId } : {}),
+    }, { explicitWorkspace: true });
+  }
+  return api.patchTodo(todoId, patch);
+}
+
 /**
  * @param {string} todoId
  * @param {object | null} assignee
@@ -136,7 +149,7 @@ export function saveEditorAssignee(assignee) {
 export async function patchEditorAssignee(todoId, assignee) {
   if (sameAssignee(findItem(todoId), assignee)) return;
   try {
-    const data = await api.patchTodo(todoId, { assignee });
+    const data = await patchEditorField(todoId, { assignee });
     if (!data?.ok) {
       setStatus(data?.error || t('todo.saveError'), true);
       return;
@@ -170,7 +183,7 @@ export async function patchEditorRunMode(todoId, runMode) {
   const current = findItem(todoId)?.runMode === 'parallel' ? 'parallel' : 'sequential';
   if (current === next) return;
   try {
-    const data = await api.patchTodo(todoId, { runMode: next });
+    const data = await patchEditorField(todoId, { runMode: next });
     if (!data?.ok) {
       setStatus(data?.error || t('todo.saveError'), true);
       return;
@@ -206,7 +219,7 @@ export async function patchEditorExecutionMode(todoId, executionMode) {
     : 'inherit';
   if (current === next) return;
   try {
-    const data = await api.patchTodo(todoId, { executionMode: next });
+    const data = await patchEditorField(todoId, { executionMode: next });
     if (!data?.ok) {
       setStatus(data?.error || t('todo.saveError'), true);
       return;
@@ -226,7 +239,7 @@ export function onEditorExecutionModeChange(e) {
 export async function patchEditorPriority(todoId, priority) {
   if (String(findItem(todoId)?.priority || '') === priority) return;
   try {
-    const data = await api.patchTodo(todoId, { priority });
+    const data = await patchEditorField(todoId, { priority });
     if (!data?.ok) { setStatus(data?.error || t('todo.saveError'), true); return; }
     setStatus(t('todo.saved'), false);
     renderList(data);

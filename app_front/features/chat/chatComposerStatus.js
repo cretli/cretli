@@ -14,7 +14,11 @@ export function createChatComposerStatus(onOpen) {
   label.setAttribute('role', 'status');
   // No floating text bubble for transient states: it covered the message list
   // above the composer. The spinning indicator plus title/aria-label suffice.
-  root.append(indicator, label);
+  // On pointer devices hover swaps the dot for an arrow, so the button reads as "open the menu".
+  const hoverArrow = document.createElement('span');
+  hoverArrow.className = 'mdi mdi-chevron-up chat-composer-status-arrow';
+  hoverArrow.setAttribute('aria-hidden', 'true');
+  root.append(indicator, hoverArrow, label);
   root.addEventListener('click', onOpen);
 
   const update = (meta) => {

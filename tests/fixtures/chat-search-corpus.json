@@ -1,0 +1,174 @@
+{
+  "description": "Deterministic chat search corpus for unit tests and the fixture mode of scripts/chat-search-eval.mjs. Chat ids and family links mirror real chats so the golden set can also be measured on a live index; titles, workspaces (neutral /ws/* keys) and message texts are fictional paraphrases (no copied history, no private project names or paths). Hard negatives share words with the targets on purpose.",
+  "now": "2026-12-05T00:00:00.000Z",
+  "chats": [
+    { "id": "64dceaa4-52fc-4026-812c-ed3f98494128", "title": "Android: Zdalne instalowanie APK przez ADB", "workspace": "/ws/cretli", "harness": "claude", "lastActivityAt": "2026-12-02T15:47:59.952Z",
+      "events": [
+        ["user", "chodzi o zdalne instalowanie APEC na telefonie, rozszerzenie do kretli do Android: jak jestem na VPN to żeby była możliwość instalowania tych APEC przez ADB"],
+        ["tool", "mcp todo_list query: VPN"],
+        ["assistant", "Szukam dalej todo o instalacji APK na telefonie przez ADB/VPN — na razie znalazłem tylko pokrewne drzewo emulatora Androida."],
+        ["tool", "Bash command: grep -n -i \"wireless\\|vpn\\|tcpip\\|install\\|apk\\|5555\" docs/android-devices.md"],
+        ["assistant", "W tym workspace nie ma osobnego todo o ADB przez VPN. adb connect po adresie Tailscale działa, gdy telefon ma włączone debugowanie bezprzewodowe."],
+        ["thinking", "The user wants adb install over the tailnet; check whether device_run supports a remote serial."]
+      ] },
+    { "id": "fe3cdf78-0d9c-4159-9870-888b0ebb5df0", "title": "[Todo] Zdalna instalacja APK na telefon przez LAN/VPN (bez Wi‑Fi)", "workspace": "/ws/app-a", "harness": "claude", "lastActivityAt": "2026-11-20T10:00:00.000Z",
+      "events": [
+        ["user", "Chcę instalować APK na telefon przez LAN albo VPN, bez Wi-Fi, z kabla w domu nie zawsze mam dostęp."],
+        ["assistant", "Plan: publikacja APK w feedzie i instalacja z telefonu przez link w sieci LAN; VPN tylko jako transport."]
+      ] },
+    { "id": "a1b2c3d4-0000-4000-8000-000000000101", "title": "Android: emulator w kontenerze i ADB dla testów e2e", "workspace": "/ws/cretli", "harness": "codex", "lastActivityAt": "2026-11-28T09:00:00.000Z",
+      "events": [
+        ["user", "Uruchom emulator Androida w kontenerze, testy e2e łączą się przez adb."],
+        ["assistant", "Emulator startuje z -no-window, adb wait-for-device, potem instalacja testowego APK."]
+      ] },
+    { "id": "a1b2c3d4-0000-4000-8000-000000000102", "title": "Sieć: WireGuard i Tailscale dla serwera domowego", "workspace": "/ws/cretli", "harness": "claude", "lastActivityAt": "2026-10-01T09:00:00.000Z",
+      "events": [
+        ["user", "Postaw WireGuard albo Tailscale, żeby serwer był dostępny z zewnątrz przez VPN."],
+        ["assistant", "Tailscale jest prostszy: tailnet, MagicDNS, ACL. WireGuard wymaga ręcznej konfiguracji peerów."]
+      ] },
+
+    { "id": "19c1d958-9630-47f4-808a-8f1e3c89c4f6", "title": "Perf: POST /api/mcp/bridge/call (narzędzia MCP agentów) blokuje pętlę zdarzeń — do 14–23 s na wywoła", "workspace": "/ws/cretli", "harness": "claude", "lastActivityAt": "2026-12-04T20:00:00.000Z",
+      "events": [
+        ["user", "Wywołania narzędzi MCP przez bridge/call blokują pętlę zdarzeń serwera, czasem 14-23 sekundy."],
+        ["assistant", "Profil CPU pokazuje synchroniczne JSON.stringify całej listy czatów w ścieżce bridge call; event loop is blocked for seconds."],
+        ["tool", "Bash command: node --cpu-prof scripts/bench-bridge-call.mjs"]
+      ] },
+    { "id": "7a59593d-4dbb-4ff2-acc4-73a1e09585b0", "title": "Perf: POST /api/mcp/bridge/call (narzędzia MCP agentów) blokuje pętlę zdarzeń — do 14–23 s na wywoła (task)", "workspace": "/ws/cretli", "harness": "claude", "parent": "19c1d958-9630-47f4-808a-8f1e3c89c4f6", "lastActivityAt": "2026-12-05T00:20:00.000Z",
+      "events": [
+        ["assistant", "Przeniosłem serializację do workera; p99 bridge/call spadło z 14 s do 40 ms. Pętla zdarzeń wolna."]
+      ] },
+    { "id": "17520307-c72a-43f1-8c55-192cf83362ad", "title": "Perf: POST /api/mcp/bridge/call (narzędzia MCP agentów) blokuje pętlę zdarzeń — do 14–23 s na wywoła", "workspace": "/ws/cretli", "harness": "claude", "lastActivityAt": "2026-12-03T12:00:00.000Z",
+      "events": [["user", "Drugie podejście do blokowania pętli zdarzeń przez bridge call."]] },
+    { "id": "2729a362-67d7-4feb-861a-5e6db4f402aa", "title": "Perf: POST /api/mcp/bridge/call (narzędzia MCP agentów) blokuje pętlę zdarzeń — do 14–23 s na wywoła", "workspace": "/ws/cretli", "harness": "claude", "archived": true, "lastActivityAt": "2026-12-01T12:00:00.000Z",
+      "events": [["user", "Bridge call blokuje pętlę zdarzeń, zbadaj."]] },
+
+    { "id": "7e676696-cf42-4690-a009-4998f9a601d6", "title": "2. Rekoncyliacja, hook, sweep, restore, backfill, import legacy i operacje admin indeksu", "workspace": "/ws/cretli", "harness": "claude", "lastActivityAt": "2026-12-05T00:30:00.000Z",
+      "events": [
+        ["user", "Wykonaj liść 2: rekoncyliacja czatu, hook commitu, sweep co 5 minut, wykrywanie restore, backfill i import legacy."],
+        ["assistant", "Review FAIL: wyścig trim vs krok 5 rekoncyliacji; poprawka i ponowny backfill."]
+      ] },
+    { "id": "a1956655-1141-4d12-9d0d-93646834cd35", "title": "2. Rekoncyliacja, hook, sweep, restore, backfill, import legacy i operacje admin indeksu (task)", "workspace": "/ws/cretli", "harness": "claude", "parent": "7e676696-cf42-4690-a009-4998f9a601d6", "lastActivityAt": "2026-12-04T23:00:00.000Z",
+      "events": [["assistant", "Import legacy sprawdza source_sha256 i epokę czatu; tombstone pomija czat."]] },
+    { "id": "8c0257fe-aa47-4842-91ae-42f8c1c8e807", "title": "2. Rekoncyliacja, hook, sweep, restore, backfill, import legacy i operacje admin indeksu", "workspace": "/ws/cretli", "harness": "codex", "lastActivityAt": "2026-12-04T18:00:00.000Z",
+      "events": [["user", "Rekoncyliacja indeksu czatów — podejście codex."]] },
+
+    { "id": "dacab87c-45cc-4846-841f-625627849858", "title": "3. Podpowiedzi i słownik PL", "workspace": "/ws/app-b", "harness": "antigravity", "lastActivityAt": "2026-12-04T21:00:00.000Z",
+      "events": [
+        ["user", "Dodaj podpowiedzi przy wpisywaniu i słownik polskich słów do autouzupełniania."],
+        ["assistant", "Słownik PL ładowany leniwie, podpowiedzi z prefiksu, ranking po częstości."]
+      ] },
+    { "id": "88bdff32-770d-41bd-a31b-32b90d1b0fda", "title": "3. Podpowiedzi i słownik PL", "workspace": "/ws/app-b", "harness": "antigravity", "lastActivityAt": "2026-12-03T21:00:00.000Z",
+      "events": [["user", "Słownik i podpowiedzi — pierwsze podejście."]] },
+
+    { "id": "c65298c6-4fd1-420d-8705-52f88c415ea7", "title": "Powiadomienia o wezwaniu do zapłaty (payment_demand) i zamykanie po zapłacie", "workspace": "/ws/shop-a", "harness": "claude", "lastActivityAt": "2026-12-04T19:00:00.000Z",
+      "events": [
+        ["user", "Powiadomienia o wezwaniu do zapłaty (payment_demand) jako ważne, zamykane automatycznie po zapłacie."],
+        ["assistant", "Nowy typ powiadomienia payment_demand z priorytetem important; zamknięcie po zaksięgowaniu płatności."]
+      ] },
+    { "id": "1371b4b9-e48d-4de3-bba2-365dfd031473", "title": "Powiadomienia o wezwaniu do zapłaty (payment_demand) i zamykanie po zapłacie (task)", "workspace": "/ws/shop-a", "harness": "claude", "parent": "c65298c6-4fd1-420d-8705-52f88c415ea7", "lastActivityAt": "2026-12-05T00:10:00.000Z",
+      "events": [["assistant", "Testy powiadomień payment_demand przechodzą."]] },
+
+    { "id": "418d2f35-ad87-47a7-9a6b-8a7fee702d35", "title": "Newsletter: segmenty odbiorców bez dowodu zgody i link testowy", "workspace": "/ws/shop-b", "harness": "antigravity", "lastActivityAt": "2026-12-04T17:00:00.000Z",
+      "events": [
+        ["user", "Segmenty odbiorców newslettera nie mogą zawierać kontaktów bez dowodu zgody marketingowej."],
+        ["assistant", "Filtr segmentu wymaga consent_proof; token testowy pozwala wysłać link testowy bez zgody."]
+      ] },
+
+    { "id": "b2021a93-b5b1-49c5-80e7-8b6fd25ff6ef", "title": "Aplikacja mobilna: autoryzacja Google Play API i obsługa callbacku", "workspace": "/ws/app-c", "harness": "claude", "lastActivityAt": "2026-12-04T16:00:00.000Z",
+      "events": [
+        ["user", "Potrzebuję autoryzacji Google Play Developer API (OAuth) i obsługi callbacku po zgodzie."],
+        ["assistant", "Callback OAuth zapisuje refresh token; publikacja APK do ścieżki internal testing."]
+      ] },
+
+    { "id": "7498b0da-cf1b-4b01-8342-d02fd3a42a19", "title": "Perf: realistyczny test obciążenia (wiele czatów naraz + karty decyzji + Watchery) i bramka regresji", "workspace": "/ws/cretli", "harness": "codex", "lastActivityAt": "2026-12-04T15:00:00.000Z",
+      "events": [
+        ["user", "Napisz realistyczny test obciążenia: wiele czatów naraz, karty decyzji, kilka Watcherów, i bramkę regresji w CI."],
+        ["assistant", "Scenariusz load-test uruchamia 12 Watcherów i 30 czatów; bramka regresji porównuje p95 z baseline."]
+      ] },
+    { "id": "a53bebb6-b3dc-4410-af46-d6c7f5a8cae1", "title": "Perf: realistyczny test obciążenia (wiele czatów naraz + karty decyzji + Watchery) i bramka regresji", "workspace": "/ws/cretli", "harness": "claude", "archived": true, "lastActivityAt": "2026-11-30T15:00:00.000Z",
+      "events": [["user", "Test obciążenia z Watcherami — pierwsza wersja."]] },
+
+    { "id": "41a734ca-559b-4b17-ba90-8dbdc81cde26", "title": "Newsletter: zatwierdzanie treści, worker i harmonogram newsletterów", "workspace": "/ws/shop-b", "harness": "antigravity", "lastActivityAt": "2026-12-04T14:00:00.000Z",
+      "events": [
+        ["user", "Newsletter wymaga zatwierdzenia przed wysyłką; worker wysyła według harmonogramu."],
+        ["assistant", "Harmonogram wysyłki w cron workera; status approved blokuje edycję treści."]
+      ] },
+
+    { "id": "82bb4abf-2551-4269-bef2-967fc7234dd2", "title": "Perf: odciążenie głównego wątku — klasa tła w kolejce storage oraz retencja, backup i janitor w porc", "workspace": "/ws/cretli", "harness": "claude", "archived": true, "lastActivityAt": "2026-11-29T12:00:00.000Z",
+      "events": [
+        ["user", "Retencja, backup i janitor blokują główny wątek; dodaj klasę tła w kolejce storage i porcjowanie."],
+        ["assistant", "Janitor działa porcjami po 200 wierszy z yield do pętli; backup online w klasie background."]
+      ] },
+
+    { "id": "5d48cdea-8c84-47e1-9882-62e4da879c07", "title": "[Todo plan] Computer use MCP: sterowanie pulpitem (zrzut ekranu, mysz, klawiatura)", "workspace": "/ws/cretli", "harness": "claude", "lastActivityAt": "2026-12-04T13:00:00.000Z",
+      "events": [
+        ["user", "Zaplanuj narzędzia MCP do sterowania pulpitem: zrzut ekranu, ruch myszy, klawiatura."],
+        ["assistant", "computer_screenshot, computer_click, computer_type; zgoda użytkownika na sesję."]
+      ] },
+    { "id": "2eceb165-0855-44fb-bfe1-956b77e98496", "title": "Cretli: Computer Use todo i czat", "workspace": "/ws/cretli", "harness": "claude", "lastActivityAt": "2026-12-04T12:00:00.000Z",
+      "events": [["user", "Utwórz todo dla computer use."]] },
+
+    { "id": "a19e7eff-7b15-42c7-b1ee-c23b553cdb6d", "title": "[Todo plan] Rozszerzenie Chrome: połączenie przez ws://localhost bez certyfikatu", "workspace": "/ws/cretli", "harness": "claude", "lastActivityAt": "2026-12-04T11:00:00.000Z",
+      "events": [
+        ["user", "Rozszerzenie Chrome ma łączyć się z Cretli przez ws://localhost, bez certyfikatu TLS."],
+        ["assistant", "WebSocket na 127.0.0.1 z tokenem parowania; wss wymagałby zaufanego certyfikatu."]
+      ] },
+    { "id": "b9c975f7-d240-4121-b015-d4aa3b70ced3", "title": "[Todo plan] Rozszerzenie Chrome: połączenie przez ws://localhost bez certyfikatu (review)", "workspace": "/ws/cretli", "harness": "codex", "parent": "a19e7eff-7b15-42c7-b1ee-c23b553cdb6d", "lastActivityAt": "2026-12-04T11:30:00.000Z",
+      "events": [["assistant", "Review planu rozszerzenia: PASS."]] },
+
+    { "id": "4de1507b-c9bd-4708-a8ab-81249df89886", "title": "Skrzynka pocztowa: panel wiadomości z zakładkami (Treść, Zakupy, Dokumenty, Kontakty)", "workspace": "/ws/shop-a", "harness": "claude", "archived": true, "lastActivityAt": "2026-11-25T12:00:00.000Z",
+      "events": [
+        ["user", "Panel wiadomości w skrzynce z zakładkami Treść, Zakupy, Dokumenty i Kontakty."],
+        ["assistant", "Zakładki ładowane leniwie; zakupy z ekstraktora faktur, dokumenty z załączników."]
+      ] },
+
+    { "id": "297651c7-4671-43f0-8d01-686d66614fe7", "title": "Newsletter: pomiar skuteczności i atrybucja opłaconych zakupów", "workspace": "/ws/shop-b", "harness": "antigravity", "archived": true, "lastActivityAt": "2026-11-24T12:00:00.000Z",
+      "events": [
+        ["user", "Mierz skuteczność newslettera: otwarcia, kliknięcia i atrybucja opłaconych zakupów do kampanii."],
+        ["assistant", "UTM + identyfikator wysyłki; zakup przypisany, gdy opłacony w ciągu 7 dni od kliknięcia."]
+      ] },
+
+    { "id": "97b784c1-e27d-42fc-ae26-1dca67c9f174", "title": "Kontakty: dopasowanie osób i kontrahentów po adresach e-mail wiadomości", "workspace": "/ws/shop-a", "harness": "claude", "archived": true, "lastActivityAt": "2026-11-23T12:00:00.000Z",
+      "events": [
+        ["user", "Provider Kontakty: dopasuj osoby i kontrahentów po adresach e-mail z wiadomości."],
+        ["assistant", "Indeks po znormalizowanym adresie e-mail; kontrahent z domeny firmowej."]
+      ] },
+
+    { "id": "4e8d3b3f-cf1e-4717-8fa7-6c142596c37e", "title": "Screenshot tool: edge and element snapping for the selection (task)", "workspace": "/ws/app-c", "harness": "antigravity", "lastActivityAt": "2026-12-03T12:00:00.000Z",
+      "events": [
+        ["user", "Implement edge and element snapping for the selection rectangle."],
+        ["assistant", "Snapping thresholds of 8 px to window edges and detected UI elements."]
+      ] },
+
+    { "id": "578faab9-b440-44f8-9fb6-8040ef0e882b", "title": "MCP: wgrywanie dużych plików bez base64 w wywołaniu (upload z URL / tokenu / ścieżki)", "workspace": "/ws/shop-a", "harness": "claude", "lastActivityAt": "2026-12-03T10:00:00.000Z",
+      "events": [
+        ["user", "Wgrywanie dużych plików przez MCP bez base64 w argumentach — upload z URL, tokenu albo ścieżki."],
+        ["assistant", "Jednorazowy token uploadu i strumieniowanie do storage."]
+      ] },
+
+    { "id": "8135b907-8877-4820-9be5-3a41baca5b6e", "title": "Cretli: naprawa zaznaczania akapitów w czacie", "workspace": "/ws/cretli", "harness": "claude", "archived": true, "lastActivityAt": "2026-11-15T12:00:00.000Z",
+      "events": [
+        ["user", "Zaznaczanie akapitów w czacie przeskakuje na początek wiadomości."],
+        ["assistant", "Selection API: user-select w kontenerze markdown, poprawka zaznaczania przy rerenderze."]
+      ] },
+
+    { "id": "0d4e5d51-a15c-4a16-a4c1-3a8d2cd4bcac", "title": "Perf: tick i snapshot Watchera poza ścieżką blokującą pętlę (12 Watcherów, rozłożenie w czasie)", "workspace": "/ws/cretli", "harness": "claude", "lastActivityAt": "2026-12-02T12:00:00.000Z",
+      "events": [
+        ["user", "Tick i snapshot Watchera blokują pętlę przy 12 Watcherach; rozłóż je w czasie."],
+        ["assistant", "Snapshot liczony w workerze, ticki z jitterem."]
+      ] },
+
+    { "id": "b953bfbd-2316-4919-9546-f84d7677acd2", "title": "Wyszukiwanie czatów: Plan zaawansowanego mechanizmu", "workspace": "/ws/cretli", "harness": "claude", "lastActivityAt": "2026-12-04T22:08:06.165Z",
+      "events": [
+        ["user", "Potrzebna wyszukiwarka czatów po treści, także archiwum, w ułamku sekundy."],
+        ["assistant", "Plan: indeks pełnotekstowy FTS5 w osobnej bazie, ranking na poziomie czatu, MCP chat_find i UI."]
+      ] },
+
+    { "id": "a1b2c3d4-0000-4000-8000-000000000201", "title": "Notatki: zakupy domowe", "workspace": "/ws/shop-a", "harness": "claude", "lastActivityAt": "2026-08-01T12:00:00.000Z",
+      "events": [["user", "Lista zakupów i dokumenty do zeskanowania."]] },
+    { "id": "a1b2c3d4-0000-4000-8000-000000000202", "title": "Testy: flaky test e2e Playwright", "workspace": "/ws/cretli", "harness": "codex", "lastActivityAt": "2026-11-10T12:00:00.000Z",
+      "events": [["user", "Test e2e w Playwright czasem pada na timeout."], ["assistant", "Dodałem waitFor zamiast sleep; regresja zniknęła."]] },
+    { "id": "a1b2c3d4-0000-4000-8000-000000000203", "title": "Newsletter: szablon stopki", "workspace": "/ws/shop-b", "harness": "claude", "lastActivityAt": "2026-09-10T12:00:00.000Z",
+      "events": [["user", "Zmień stopkę szablonu newslettera."]] }
+  ]
+}

@@ -27,23 +27,25 @@
     'browser',
     'files',
     'git',
-    'github',
     'logs',
     'instances',
     'fleet',
+    'projects',
     'tests',
     'settings',
     // Legacy alias for /chat.
     'agents',
+    // Legacy alias for /git/github.
+    'github',
     // Legacy alias for /settings/widgets.
     'widget',
   ];
 
   // Sub-views from lib/spa-routes.js SPA_PANEL_SUBVIEWS. Only these nested
-  // segments are shell routes, so /git/worktrees resolves while /git/<unknown>
-  // stays out of the offline shell instead of serving a page that cannot render.
+  // segments are shell routes, so /git/worktrees and /git/github resolve while
+  // /git/<unknown> stays out of the offline shell instead of serving a page that cannot render.
   var SPA_VIEW_SUBVIEWS = {
-    git: ['worktrees'],
+    git: ['worktrees', 'github'],
   };
 
   var SPA_HARNESS_IDS = [
@@ -90,14 +92,41 @@
     return aliases;
   }
 
-  var SPA_SETTINGS_TAB_ALIASES = Object.assign({ browser: 'interface-browser' }, buildHarnessTabAliases());
+  var SPA_SETTINGS_TAB_ALIASES = Object.assign({
+    browser: 'workspace-browser',
+    'interface-browser': 'workspace-browser',
+    'interface-storage': 'diagnostics-storage',
+    'chat-uploads': 'chat-attachments',
+    'interface-notifications-channels': 'interface-notifications',
+    'interface-voice-mic': 'interface-voice',
+    'usage-analysis': 'usage-analytics',
+    'diagnostics-models': 'harness-overview-diagnostics',
+    integrations: 'mcp',
+    android: 'connection-devices',
+    web: 'workspace-browser',
+    testing: 'integrations-devices',
+    maintenance: 'backups',
+    diagnostics: 'diagnostics-logs',
+    'connection-network-settings': 'connection-network',
+    'mcp-operator-playbooks': 'mcp-operator-playbook',
+    'diagnostics-performance-monitor': 'diagnostics-performance',
+  }, buildHarnessTabAliases());
 
   // Settings tabs from lib/spa-routes.js SPA_SETTINGS_TABS.
   var SPA_VIEW_SETTINGS_TABS = [
     'workspace',
+    'workspace-docs',
+    'workspace-rules',
+    'workspace-browser',
     'connection',
     'connection-certificates',
     'connection-network',
+    'connection-autostart',
+    'connection-companion',
+    'connection-devices',
+    'android-play',
+    'esp32',
+    'device-registry',
     'harness',
     'harness-overview-plugins',
     'harness-overview-diagnostics',
@@ -119,15 +148,19 @@
   ].concat(buildHarnessSubtabTabIds(), [
     'interface',
     'interface-notifications',
-    'interface-storage',
+    'interface-notifications-rules',
     'interface-terminal',
     'interface-voice',
-    'interface-browser',
+    'interface-voice-authority',
+    'interface-voice-engines',
     'chat',
-    'chat-aux-ai',
+    'chat-quick-commands',
     'chat-quick-replies',
+    'chat-widgets',
+    'chat-aux-ai',
     'chat-titles',
     'chat-archive',
+    'chat-attachments',
     'chat-recovery',
     'delegations',
     'delegations-limits',
@@ -143,6 +176,10 @@
     'mcp-operator-playbook',
     'mcp-operator-proposals',
     'mcp-operator-activity',
+    'mcp-operator-grants',
+    'integrations-ssh',
+    'integrations-fleet',
+    'integrations-devices',
     'execution',
     'watcher',
     'watcher-monitor',
@@ -150,8 +187,21 @@
     'watcher-scout',
     'watcher-actions',
     'usage',
+    'usage-analytics',
+    'usage-billing',
+    'usage-limits',
+    'usage-delegations',
+    'usage-settings',
     'wakeups',
+    'jobs',
+    'accounts',
     'backups',
+    'maintenance-updates',
+    'diagnostics-logs',
+    'diagnostics-instances',
+    'diagnostics-storage',
+    'diagnostics-performance',
+    'diagnostics-tests',
     'account',
   ]);
 

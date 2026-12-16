@@ -59,7 +59,7 @@ function readCatalogFromHome(homeDir: string): import('../model-catalog.js').Mod
 /**
  * Cheap `codex exec` so CLI rewrites models_cache.json. Non-zero exit is OK.
  */
-export async function runCodexCatalogProbe(options: { homeDir?: string, cliPath?: string, cwd?: string, timeoutMs?: number, spawnFn?: typeof spawn } = {}): Promise<{ exitCode: number }> {
+export async function runCodexCatalogProbe(options: { env?: Record<string, string>, homeDir?: string, cliPath?: string, cwd?: string, timeoutMs?: number, spawnFn?: typeof spawn } = {}): Promise<{ exitCode: number }> {
   const homeDir = options.homeDir || ensureCodexHomeDir();
   const spawnFn = options.spawnFn || spawn;
   if (!options.spawnFn && !options.cliPath && !isCodexCliFound()) {
@@ -69,16 +69,17 @@ export async function runCodexCatalogProbe(options: { homeDir?: string, cliPath?
   const timeoutMs = Number.isFinite(options.timeoutMs)
     ? options.timeoutMs
     : CODEX_CATALOG_PROBE_TIMEOUT_MS;
-  const env: Record<string, string> = { ...buildCodexProcessEnv({ forceChatGpt: true }) };
+  const env: Record<string, string> = { ...(options.env || buildCodexProcessEnv({ forceChatGpt: true })) };
   env.CODEX_HOME = homeDir;
   env.NO_COLOR = '1';
   env.TERM = 'dumb';
   return new Promise((resolve) => {
     let settled = false;
+    let timedOut = false;
     const finish = (code: number | null | undefined) => {
       if (settled) return;
       settled = true;
-      resolve({ exitCode: code == null ? 1 : Number(code) });
+      resolve({ exitCode: timedOut || code == null ? 1 : Number(code) });
     };
     let child;
     try {
@@ -104,12 +105,16 @@ export async function runCodexCatalogProbe(options: { homeDir?: string, cliPath?
       /* ignore */
     }
     const timer = setTimeout(() => {
+      timedOut = true;
+      // Keep the profile lock until the process actually closes.
+      const force = setTimeout(() => child?.kill('SIGKILL'), 1000);
+      force.unref?.();
+      child.once('close', () => clearTimeout(force));
       try {
         if (child && child.exitCode == null && !child.killed) child.kill('SIGTERM');
       } catch {
-        /* ignore */
+        /* The forced kill still owns cleanup. */
       }
-      finish(1);
     }, timeoutMs);
     child.on?.('error', () => {
       clearTimeout(timer);

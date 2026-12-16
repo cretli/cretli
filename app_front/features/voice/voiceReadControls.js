@@ -44,15 +44,15 @@ const VOICE_TEST_TOKEN = 'voice-settings-test';
  * @returns {string}
  */
 export function toggleReadAloud() {
-  if (getReadMode() !== 'off') {
-    setReadMode('off');
-    getChatSpeaker().stop();
-    return 'off';
-  }
-  setReadMode(DEFAULT_ON_MODE);
+  const mode = getReadMode() === 'off' ? DEFAULT_ON_MODE : 'off';
+  setReadMode(mode);
+  if (mode === 'off') getChatSpeaker().stop();
   // iOS only allows speech started from a user gesture; this click is that gesture.
-  if (getTtsEngineId() === 'browser') primeBrowserSpeech();
-  return DEFAULT_ON_MODE;
+  else if (getTtsEngineId() === 'browser') primeBrowserSpeech();
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('cr-voice-read-mode-changed', { detail: { mode } }));
+  }
+  return mode;
 }
 
 /**

@@ -123,8 +123,13 @@ test('start/stop are idempotent and stop leaves no timers', () => {
 test('runNow runs a known job and reports unknown ids', async () => {
   const runner = createPeriodicJobRunner(fakeClock());
   runner.register(makeJob());
-  assert.equal(await runner.runNow('j'), true);
+  assert.equal(await runner.runNow('j'), true, 'legacy callers keep the boolean result');
+  const outcome = await runner.runNowDetailed('j');
+  assert.deepEqual(outcome, { ok: true, status: 'ok' });
   assert.equal(await runner.runNow('nope'), false);
+  assert.equal(await runner.runNowDetailed('nope'), false);
+  assert.equal(runner.has('j'), true);
+  assert.equal(runner.has('nope'), false);
   assert.deepEqual(runner.getJobsStatus()[0].lastResult, { ok: 1 });
 });
 
@@ -166,4 +171,33 @@ test('production auto-archive job declares jitter; random 0 keeps boot run immed
   runner.register({ ...chatAutoArchiveJob, isEnabled: () => false });
   runner.start();
   assert.deepEqual(delays, [0]);
+});
+
+test('runNow distinguishes disabled, already running and a throwing job', async () => {
+  const runner = createPeriodicJobRunner(fakeClock());
+  let enabled = false;
+  let release;
+  let runs = 0;
+  runner.register(makeJob({
+    id: 'slow',
+    isEnabled: () => enabled,
+    run: () => { runs += 1; return new Promise((resolve) => { release = resolve; }); },
+  }));
+  runner.register(makeJob({ id: 'boom', run: () => { throw new Error('kaput'); } }));
+  assert.equal(await runner.runNow('slow'), true);
+  assert.deepEqual(await runner.runNowDetailed('slow'), { ok: false, status: 'disabled' });
+  assert.equal(runs, 0, 'a manual run never enables a disabled job');
+  assert.equal(runner.getJobsStatus().find((j) => j.id === 'slow').runs, 0);
+  enabled = true;
+  const first = runner.runNowDetailed('slow');
+  await flush();
+  assert.equal(await runner.runNow('slow'), true);
+  assert.deepEqual(await runner.runNowDetailed('slow'), { ok: false, status: 'already_running' });
+  release({ done: true });
+  assert.deepEqual(await first, { ok: true, status: 'ok' });
+  assert.equal(runs, 1, 'the overlap lock keeps one run in flight');
+  assert.equal(await runner.runNow('boom'), true);
+  const failed = await runner.runNowDetailed('boom');
+  assert.deepEqual(failed, { ok: false, status: 'error', error: 'kaput' });
+  assert.equal(runner.getJobsStatus().find((j) => j.id === 'boom').lastError, 'kaput');
 });

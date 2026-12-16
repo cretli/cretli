@@ -1,3 +1,9 @@
+import { html, render } from 'lit';
+import { apiFetchJson } from '../../../core/api/runtime.js';
+import { resolveSettingsNodeIcon } from '../settingsTreeIcons.js';
+import { accountDisplayName, accountStateLabel, isManagedHarness } from '../../accounts/accountsModel.js';
+import { checkProvider, hasConnectionCheck, selectedAccount } from './providerCheck.js';
+import { navigateSpa } from '../../../app/appShell/spaNavigationBridge.js';
 import { configurationState } from '../../../state/index.js';
 /**
  * Harness tab: enable/disable backends and the default new-chat harness.
@@ -10,6 +16,7 @@ import {
   listEnabledHarnesses,
   normalizeHarnessOrder,
 } from '../../../../lib/harness-enabled.js';
+import { readLastNewChatExecutor } from '../../chat/services/newChatLastSelection.js';
 import { initHarnessOrderDrag } from '../../chat/harnessOrderDrag.js';
 import {
   loadHarnessModelUsage,
@@ -26,6 +33,7 @@ import { initHarnessModelStats, refreshHarnessModelStatsPanel } from '../../harn
 import { listHarnessUiMeta, normalizeHarnessUiId } from '../../../core/harness/harnessUiRegistry.js';
 import { initHarnessVersionCards } from '../harnessVersionCard.js';
 import { harnessTierOf } from '../../../../lib/harness-tiers.js';
+import { harnessStateText, resolveHarnessState } from '../settingsHarnessState.js';
 
 /** @typedef {'sdk' | 'openrouter' | 'opencode' | 'codebuddy' | 'deepseek' | 'mistral' | 'zai' | 'mimo' | 'antigravity' | 'codex' | 'qwen' | 'claude'} NewChatHarness */
 
@@ -40,6 +48,63 @@ let cachedHarnessStatus = null;
 /** @type {Record<string, { enabled: number, total: number }>} */
 let cachedHarnessModelUsage = Object.create(null);
 let harnessSettingsLoadSeq = 0;
+let accountListing = null;
+const openPage = settingsTab => navigateSpa({ panel: 'settings', settingsTab }, { explicit: true });
+const providerText = (key, params = {}) => t('settings.ai.provider.' + key, params);
+
+function renderDefaultSummary() {
+  const host = document.getElementById('harness-new-chat-summary');
+  if (!host) return;
+  const last = readLastNewChatExecutor();
+  const provider = harnessCatalog().find(row => row.id === last.harness);
+  const choice = provider && last.model ? provider.label + ' · ' + last.model : '';
+  render(html`
+    ${choice ? providerText('last', { choice }) : ''}
+    <button class="provider-roles-link" type="button" @click=${() => openPage('harness-overview-roles')}>
+      ${providerText('roles')}
+    </button>
+  `, host);
+}
+
+function renderProviderActions(host, row) {
+  const listing = accountListing;
+  const profile = selectedAccount(listing, row.id);
+  const managed = listing?.enabled && isManagedHarness(listing, row.id);
+  const account = profile ? accountDisplayName(profile) + (profile.usable ? '' : ' · ' + accountStateLabel(profile))
+    : providerText('chooseAccount');
+  let result = '';
+  const check = async () => {
+    if (result === 'checking') return;
+    result = 'checking';
+    paint();
+    result = await checkProvider(row.id, listing, path =>
+      apiFetchJson(path, { cache: 'no-store' }, 'checkProvider', { timeoutMs: 15000 }));
+    if (host.isConnected) paint();
+  };
+  const paint = () => render(html`
+    ${managed ? html`<button type="button" class="provider-account" @click=${() => openPage('accounts')}>
+      <span class="mdi mdi-account-outline" aria-hidden="true"></span>
+      ${providerText('account', { account })}
+    </button>` : ''}
+    <div class="cr-row">
+      <cr-bar-button @click=${() => openPage(row.tab)}>${t('settings.ai.pages.keys')}</cr-bar-button>
+      <cr-bar-button data-check-provider=${row.id} ?disabled=${result === 'checking'} @click=${check}>
+        ${providerText(hasConnectionCheck(row.id) ? 'test' : 'verify')}
+      </cr-bar-button>
+    </div>
+    <div role="status" class="cr-hint" data-result=${result}>${result ? providerText(result) : ''}</div>
+  `, host);
+  paint();
+}
+
+function updateModelCount(button, id) {
+  const usage = readHarnessModelUsage(cachedHarnessModelUsage, id);
+  const label = t('settings.ai.pages.models');
+  button.textContent = usage.total ? label + ' · ' + usage.enabled + '/' + usage.total : label;
+  button.title = usage.total ? t('settings.harnessModelUsageHint', usage) : t('settings.ai.usageNoneHint');
+  button.setAttribute('aria-label', label + ' · ' + button.title);
+}
+
 
 /**
  * @param {unknown} value
@@ -174,9 +239,8 @@ function renderHarnessSetupStatus(data) {
   }
   listEl.replaceChildren();
   for (const row of harnessRows()) {
-    const backend = status[row.id];
     const item = document.createElement('li');
-    item.className = 'harness-setup-status-row';
+    item.className = 'cr-card harness-setup-status-row';
     item.dataset.harnessId = row.id;
     const dragBtn = document.createElement('button');
     dragBtn.type = 'button';
@@ -197,35 +261,42 @@ function renderHarnessSetupStatus(data) {
       void saveEnabledHarnessesFromUi();
     });
     const enableText = document.createElement('span');
-    enableText.textContent = t('settings.harnessEnabledLabel');
+    enableText.textContent = t(checkbox.checked ? 'settings.harnessEnabledLabel' : 'settings.harnessDisabledLabel');
     enableLabel.append(checkbox, enableText);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'harness-setup-status-item';
-    const ready = !!(backend && backend.configured);
-    const detail = ready
-      ? t('settings.harnessStatusReady')
-      : row.statusMissingKey && backend && backend.available === false
-        ? t(row.statusMissingKey)
-        : t('settings.harnessStatusNeedsKey');
+    const state = resolveHarnessState(status, row.id);
+    const ready = state === 'ready';
+    const detail = harnessStateText(state, row, t);
     btn.classList.toggle('is-ready', ready);
-    btn.classList.toggle('is-missing', !ready);
+    btn.classList.toggle('is-missing', !ready && state !== 'unverified');
     btn.classList.toggle('is-disabled-harness', !checkbox.checked);
-    btn.textContent = `${row.label}: ${detail}`;
+    const name = document.createElement('strong');
+    name.textContent = row.label;
+    const icon = resolveSettingsNodeIcon({ id: 'harness-' + row.id });
+    if (icon?.kind === 'img') {
+      const logo = document.createElement('img');
+      logo.src = icon.src;
+      logo.alt = '';
+      btn.append(logo);
+    }
+    btn.append(name);
+    if (row.id === cachedDefaultHarness) {
+      const badge = document.createElement('span');
+      badge.className = 'cr-badge provider-default';
+      badge.textContent = providerText('default');
+      btn.append(' ', badge);
+    }
     if (hasFavoriteHarness(row.id)) {
       btn.insertAdjacentHTML('beforeend', ` ${favoriteStarHtml()}`);
     }
-    btn.addEventListener('click', () => {
-      const tabBtn = document.querySelector(`#settings-harness-tabs [data-settings-tab="${row.tab}"]`);
-      if (tabBtn instanceof HTMLElement) tabBtn.click();
-    });
-    const usage = readHarnessModelUsage(cachedHarnessModelUsage, row.id);
-    const usageEl = document.createElement('span');
+    btn.addEventListener('click', () => openPage(row.tab));
+    const usageEl = document.createElement('button');
+    usageEl.type = 'button';
     usageEl.className = 'harness-setup-usage';
-    usageEl.classList.toggle('is-active', usage.enabled > 0 && usage.enabled < usage.total);
-    usageEl.textContent = `${usage.enabled}/${usage.total}`;
-    usageEl.title = t('settings.harnessModelUsageHint', usage);
-    usageEl.setAttribute('aria-label', t('settings.harnessModelUsageHint', usage));
+    usageEl.addEventListener('click', () => openPage(`harness-${row.id}-models`));
+    updateModelCount(usageEl, row.id);
     // The tier pill flows inside the status button (like the favourite star) so it never
     // takes width from the row on narrow screens.
     const tier = harnessTierOf(row.id);
@@ -237,10 +308,19 @@ function renderHarnessSetupStatus(data) {
       tierEl.title = t(tier === 'recommended' ? 'settings.harnessTierRecommendedHint' : 'settings.harnessTierExperimentalHint');
       btn.append(' ', tierEl);
     }
+    const description = document.createElement('span');
+    description.className = 'harness-setup-detail';
+    description.textContent = selectedAccount(accountListing, row.id)?.legacy === false
+      ? providerText('hostStatus', { detail }) : detail;
+    btn.append(description);
     item.append(dragBtn, enableLabel, btn, usageEl);
     listEl.appendChild(item);
     // Lazy health card: chevron lives in the row, the card wraps to its own line.
     attachHarnessHealthRow(item, row.id, row.label);
+    const actions = document.createElement('div');
+    actions.className = 'provider-actions';
+    item.querySelector('.harness-health-toggle').after(actions);
+    renderProviderActions(actions, row);
   }
 }
 
@@ -293,6 +373,13 @@ async function saveEnabledHarnessesFromUi() {
     return;
   }
   const seq = ++harnessSettingsLoadSeq;
+  const previous = cachedEnabledHarnesses;
+  const previousDefault = cachedDefaultHarness;
+  const restore = () => {
+    cachedDefaultHarness = previousDefault;
+    applyEnabledHarnesses(previous);
+    renderHarnessSetupStatus({ harnessStatus: cachedHarnessStatus });
+  };
   applyEnabledHarnesses(next);
   renderHarnessSetupStatus({ harnessStatus: cachedHarnessStatus });
   if (statusEl) statusEl.textContent = t('settings.harnessEnabledSaving');
@@ -300,6 +387,7 @@ async function saveEnabledHarnessesFromUi() {
     const data = await api.patchSettings({ enabledHarnesses: next });
     if (seq !== harnessSettingsLoadSeq) return;
     if (!data?.ok) {
+      restore();
       if (statusEl) statusEl.textContent = data?.error || t('settings.harnessEnabledSaveError');
       return;
     }
@@ -312,15 +400,8 @@ async function saveEnabledHarnessesFromUi() {
     emitHarnessListChanged();
   } catch {
     if (seq !== harnessSettingsLoadSeq) return;
+    restore();
     if (statusEl) statusEl.textContent = t('settings.harnessEnabledSaveError');
-  }
-}
-
-async function refreshHarnessModelUsage(settings) {
-  try {
-    cachedHarnessModelUsage = await loadHarnessModelUsage(settings);
-  } catch {
-    cachedHarnessModelUsage = Object.create(null);
   }
 }
 
@@ -330,22 +411,43 @@ async function refreshHarnessModelUsage(settings) {
 async function loadDefaultHarnessFromServer(options = {}) {
   const includeModelUsage = options.includeModelUsage === true;
   const seq = ++harnessSettingsLoadSeq;
+  const field = document.getElementById('harness-default-field');
+  const loading = document.getElementById('harness-setup-loading');
+  const showLoadState = (key) => {
+    if (!field?.hidden || !loading) return;
+    loading.dataset.i18n = key;
+    loading.textContent = t(key);
+  };
+  showLoadState('settings.ai.stateChecking');
   try {
-    const data = await api.getSettings();
+    const [data, profiles] = await Promise.all([
+      api.getSettings(),
+      includeModelUsage ? api.getIntegrationProfiles().catch(() => null) : accountListing,
+    ]);
     if (seq !== harnessSettingsLoadSeq) return;
-    if (!data?.ok) return;
+    accountListing = profiles;
+    if (!data?.ok) {
+      showLoadState('settings.ai.stateNoData');
+      return;
+    }
     applyHarnessOrder(data.harnessOrder);
     applyEnabledHarnesses(data.enabledHarnesses);
     cachedDefaultHarness = normalizeDefaultHarness(data.defaultNewChatHarness);
     fillHarnessChoiceSelects();
+    renderDefaultSummary();
+    if (field) field.hidden = false;
+    if (loading) loading.hidden = true;
     renderHarnessSetupStatus(data);
     if (!includeModelUsage) return;
-    void refreshHarnessModelUsage(data).then(() => {
+    void loadHarnessModelUsage(data).catch(() => Object.create(null)).then(usage => {
       if (seq !== harnessSettingsLoadSeq) return;
-      renderHarnessSetupStatus(data);
+      cachedHarnessModelUsage = usage;
+      for (const button of document.querySelectorAll('#harness-setup-status .harness-setup-usage')) {
+        updateModelCount(button, button.closest('li').dataset.harnessId);
+      }
     });
   } catch {
-    /* ignore */
+    if (seq === harnessSettingsLoadSeq) showLoadState('settings.ai.stateNoData');
   }
 }
 
@@ -415,6 +517,7 @@ export function initHarnessSettings() {
       applyHarnessOrder(data.harnessOrder);
       applyEnabledHarnesses(data.enabledHarnesses);
       if (statusEl) statusEl.textContent = t('settings.harnessDefaultsSaved');
+      renderHarnessSetupStatus(data);
       configurationState.defaultHarness.set(cachedDefaultHarness);
     }).catch(() => {
       if (statusEl) statusEl.textContent = t('settings.harnessDefaultsSaveError');
@@ -423,7 +526,7 @@ export function initHarnessSettings() {
 }
 
 export function refreshHarnessSettingsPanel(tabId = 'harness') {
-  void loadDefaultHarnessFromServer({ includeModelUsage: shouldLoadHarnessModelCatalogs('settings') });
+  if (tabId === 'harness') void loadDefaultHarnessFromServer({ includeModelUsage: shouldLoadHarnessModelCatalogs('settings') });
   if (tabId === 'harness-overview-plugins') void refreshLocalHarnessPlugins();
   if (tabId === 'harness-overview-diagnostics') void refreshHarnessDiagnosticsPanel();
   if (tabId === 'harness-overview-roles') void refreshHarnessModelRoleConfigPanel();

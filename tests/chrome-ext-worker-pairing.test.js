@@ -12,6 +12,7 @@ import * as lifecycle from '../extensions/cretli-chrome/lifecycle.js';
 import * as messaging from '../extensions/cretli-chrome/messaging.js';
 import * as updates from '../extensions/cretli-chrome/updates.js';
 import { fetchDocument } from '../extensions/cretli-chrome/fetch-document.js';
+import { createAgentTabRegistry } from '../extensions/cretli-chrome/agent-tabs.js';
 
 const source = fs.readFileSync(new URL('../extensions/cretli-chrome/service-worker.js', import.meta.url), 'utf8')
   .replace(/^import .*;\n/gm, '');
@@ -45,7 +46,8 @@ function worker({ url, socketClass, slowStorage = false, timers = globalThis } =
     alarms: { create() {}, onAlarm: { addListener(fn) { alarm = fn; } } },
   };
   vm.runInNewContext(source, {
-    ...domains, ...lifecycle, ...updates, ...messaging, fetchDocument, chrome,
+    ...domains, ...lifecycle, ...updates, ...messaging, fetchDocument, createAgentTabRegistry, chrome,
+    createGlowController: () => ({ touch: async () => {}, clear: async () => {} }), GLOW_COLOR: '', paintGlow() {},
     WebSocket: socketClass || Socket, URL, AbortController, DOMException,
     setTimeout: timers.setTimeout.bind(timers), clearTimeout: timers.clearTimeout.bind(timers),
   });
@@ -85,7 +87,28 @@ test('Rejected code returns an actionable error instead of silent Not paired', a
   } finally { await ext.close(); await fx.close(); }
 });
 
-test('Transport failure returns certificate/network guidance without exposing the pairing code', async () => {
+test('Default server URL is ws://localhost:3012/ws-chrome-ext and ws:// transport failure omits certificate wording', async () => {
+  class BrokenSocket {
+    static OPEN = 1;
+    readyState = 0;
+    constructor(address) {
+      this.address = address;
+      setImmediate(() => { this.readyState = 3; this.onerror?.({}); this.onclose?.({ code: 1006, reason: '' }); });
+    }
+    close() { this.readyState = 3; }
+  }
+  const ext = worker({ socketClass: BrokenSocket });
+  try {
+    const initial = await ext.ask({ type: 'status' });
+    assert.equal(initial.serverUrl, 'ws://localhost:3012/ws-chrome-ext');
+    const status = await ext.ask({ type: 'pair', code: 'ABCDEFGH' });
+    assert.doesNotMatch(status.connectionError, /certificate/i);
+    assert.match(status.connectionError, /running locally/);
+    assert.ok(!status.connectionError.includes('ABCDEFGH'));
+  } finally { await ext.close(); }
+});
+
+test('Transport failure for wss:// returns certificate/network guidance without exposing the pairing code', async () => {
   class BrokenSocket {
     static OPEN = 1;
     readyState = 0;
@@ -96,7 +119,7 @@ test('Transport failure returns certificate/network guidance without exposing th
   }
   const ext = worker({ url: 'wss://127.0.0.1:3011/ws-chrome-ext', socketClass: BrokenSocket });
   try {
-    const status = await ext.ask({ type: 'pair', code: 'ABCDEFGH' });
+    const status = await ext.ask({ type: 'pair', code: 'ABCDEFGH', serverUrl: 'wss://127.0.0.1:3011/ws-chrome-ext' });
     assert.match(status.connectionError, /certificate/);
     assert.match(status.connectionError, /local network/);
     assert.ok(!status.connectionError.includes('ABCDEFGH'));

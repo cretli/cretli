@@ -1,3 +1,4 @@
+import { runTodoPaintPass } from '../todoPassCache.js';
 import { ensureTodoModeMenu } from './todoModeMenu.js';
 import * as api from '../../../core/api/index.js';
 import { getChatsList, getTerminalStateMetaPublic } from '../../chat/index.js';
@@ -39,10 +40,12 @@ import {
   paintBatchBanner,
   syncBatchSelectTrigger,
 } from './todoBatchView.js';
-import { renderList } from './todoListRender.js';
-import { getTodoWorkspaceFolder, getTodoWorkspaceFile } from '../todoWorkspaceScope.js';
+import { renderList, repaintTodoRowBadges } from './todoListRender.js';
+import { getTodoWorkspaceFolder, getTodoWorkspaceFile, isTodoAllWorkspacesScope } from '../todoWorkspaceScope.js';
+import { SIDEBAR_ONLY_ACTIVE_WORKSPACE_KEY } from '../../sidebar/sidebarOnlyActiveFilter.js';
+import { SIDEBAR_GROUP_BY_WORKSPACE_KEY, SIDEBAR_HIDDEN_WORKSPACES_KEY } from '../../sidebar/state/sidebarPersistence.js';
 import { onRowMenuTriggerKeydown, openWatcherChat } from './todoRowMenu.js';
-import { repaintTodoRowBadges } from './todoRowRender.js';
+import { closeEditor } from './todoEditor.js';
 import {
   ensureBatchSelectionUi,
   ensureStatusFilterUi,
@@ -54,7 +57,8 @@ import {
 } from './todoToolbar.js';
 
 export { openTodo, continueTodo, loadTodoSummary } from '../services/todoDetail.js';
-export { repaintTodoRowBadges, computeTodoRowSignature } from './todoRowRender.js';
+export { computeTodoRowSignature } from './todoRowRender.js';
+export { repaintTodoRowBadges } from './todoListRender.js';
 export { startTodoAgentForVoice } from '../services/todoAgentStart.js';
 export { refreshTodoList } from '../services/todoListRefresh.js';
 
@@ -64,7 +68,11 @@ export { refreshTodoList } from '../services/todoListRefresh.js';
 export function initTodoPanel(options = {}) {
   installPerfProbe();
   if (typeof options.showPanel === 'function') {
-    S.showPanelFn = options.showPanel;
+    S.showPanelFn = (panelId) => {
+      // The editor dialog would keep covering the chat that was just opened.
+      if (panelId === 'chat') closeEditor();
+      options.showPanel(panelId);
+    };
   }
   S.listEl = document.getElementById('todo-list');
   const listRoot = S.listEl;
@@ -129,6 +137,26 @@ export function initTodoPanel(options = {}) {
       applyTodoTab(tabs.querySelector('[aria-selected="true"]')?.dataset.tab || 'list');
     }
   });
+  window.addEventListener('cretli:sidebar-scope-changed', () => {
+    const nextScope = isTodoAllWorkspacesScope() ? 'all' : 'workspace';
+    S.onTodoViewOptionsChanged?.();
+    if (S.latestScope !== nextScope) {
+      if (document.getElementById('todo-panel')?.classList.contains('active')) {
+        void refreshTodoList();
+      } else {
+        onTodoWorkspaceChange();
+      }
+    } else if (S.latestItems.length || S.listEl?.querySelector('.todo-empty')) {
+      renderList({ items: S.latestItems, scope: S.latestScope });
+    }
+  });
+  window.addEventListener('storage', (event) => {
+    if (event.key === SIDEBAR_ONLY_ACTIVE_WORKSPACE_KEY
+      || event.key === SIDEBAR_GROUP_BY_WORKSPACE_KEY
+      || event.key === SIDEBAR_HIDDEN_WORKSPACES_KEY) {
+      window.dispatchEvent(new CustomEvent('cretli:sidebar-scope-changed'));
+    }
+  });
   document.addEventListener('visibilitychange', onBatchPanelVisibilityChange);
   if (!S.offlineListenersBound) {
     S.offlineListenersBound = true;
@@ -150,9 +178,11 @@ export function initTodoPanel(options = {}) {
     const key = `${S.latestItems.length}|${getChatsList().map((chat) => `${chat.id}:${getTerminalStateMetaPublic(chat)?.tone || ''}`).join(',')}`;
     if (key === lastStatusPatchKey && S.listEl?.querySelector('.todo-row')) return;
     lastStatusPatchKey = key;
-    S.listEl?.querySelectorAll('.todo-row').forEach((el) => {
-      const item = findItem(el.dataset.id);
-      if (item) paintTodoStatusIcon(el, item, S.latestItems);
+    runTodoPaintPass(() => {
+      S.listEl?.querySelectorAll('.todo-row').forEach((el) => {
+        const item = findItem(el.dataset.id);
+        if (item) paintTodoStatusIcon(el, item, S.latestItems);
+      });
     });
     syncEditorItem();
   });
@@ -183,6 +213,7 @@ export function initTodoPanel(options = {}) {
     modalEl.hidden = true;
     newOpenBtn?.setAttribute('aria-expanded', 'false');
     S.pendingParentId = '';
+    S.pendingWorkspaceContext = null;
   };
 
   S.openNewTodoModal = () => {
@@ -230,7 +261,17 @@ export function initTodoPanel(options = {}) {
       return;
     }
     try {
-      const data = await api.postTodo(parentId ? { title, body, parentId } : { title, body });
+      const targetWs = S.pendingWorkspaceContext;
+      const basePayload = parentId ? { title, body, parentId } : { title, body };
+      const payload = targetWs?.workspaceFolder
+        ? {
+          ...basePayload,
+          workspaceFolder: targetWs.workspaceFolder,
+          ...(targetWs.workspaceFile ? { workspaceFile: targetWs.workspaceFile } : {}),
+          ...(targetWs.workspaceId ? { workspaceId: targetWs.workspaceId } : {}),
+        }
+        : basePayload;
+      const data = await api.postTodo(payload, targetWs?.workspaceFolder ? { explicitWorkspace: true } : undefined);
       if (!data?.ok) {
         setStatus(data?.error || t('todo.error'), true);
         return;

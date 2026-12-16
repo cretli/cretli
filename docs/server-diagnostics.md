@@ -1,6 +1,8 @@
 # Server diagnostics and automatic restart
 
-Cretli writes a compact JSON Lines record to `data/server-diagnostics-YYYY-MM-DD.jsonl` once per minute. The files include process RSS and heap, host available memory and swap, the ten largest processes by RSS, load average, uptime, PID, Node version, and server instance token. Linux swap and process data come from `/proc`; on other platforms, swap is `null` and the process list is empty. Startup, listen, shutdown signals, uncaught exceptions, unhandled rejections, server errors, and process exit codes are recorded as events. Error messages are redacted and capped at 300 characters; repeated non-fatal errors are limited to one record per minute and later summarized. The `suppressedCount` includes events dropped by throttling or a failed/size-limited write. Fatal errors bypass throttling and may exceed the 4 MiB daily cap by one bounded record per process start so their cause is retained. Other entries past that limit are skipped and one warning is written to the server log. All files older than 14 days are removed at startup and on each UTC day rollover. If the diagnostics directory cannot be created, Cretli logs the issue and runs without persistent diagnostics.
+Cretli writes a compact JSON Lines record to `data/server-diagnostics-YYYY-MM-DD.jsonl` once per minute. The files include process RSS and heap, host available memory and swap, the three largest processes and three largest descendants by RSS (ten of each every fifth UTC minute and for live snapshots and incidents), load average, uptime, PID, Node version, and server instance token. The recorder reads each process status once per snapshot. Five-minute write and Scout aggregates carry the timestamp, process identity and counters only. They do not repeat host or process snapshots. Linux swap and process data come from `/proc`; on other platforms, swap is `null` and the process list is empty. Startup, listen, shutdown signals, uncaught exceptions, unhandled rejections, server errors, and process exit codes are recorded as events. Error messages are redacted and capped at 300 characters; repeated non-fatal errors are limited to one record per minute and later summarized. The `suppressedCount` includes events dropped by throttling or a failed/size-limited write. Fatal errors bypass throttling and may exceed the 4 MiB daily cap by one bounded record per process start so their cause is retained. Long event-loop stalls also bypass the cap for up to 16 bounded incident records per server process per UTC day. Other entries past that limit are skipped and one warning is written to the server log. All files older than 14 days are removed at startup and on each UTC day rollover. If the diagnostics directory cannot be created, Cretli logs the issue and runs without persistent diagnostics.
+
+For a heartbeat stall lasting more than 10 seconds, the watchdog samples the main thread again at roughly 10 seconds and every 30 seconds thereafter. It keeps at most eight CPU summaries (a 2-second window, top five frames per category), discarding raw profiles. Inspector commands are dispatched through V8 interrupts while the main JavaScript thread is busy; the worker posts one report when the heartbeat resumes. The `long-event-loop-stall` record contains the start time, full blocked duration, loop-block attribution, and the dominant frames from every sample. The corresponding stall todo retains the bounded sample sections. Normal heartbeat checks do not start an inspector session.
 
 The authenticated endpoint `GET /api/diagnostics/server` returns a current snapshot and up to 200 recent records. Set `?limit=1000` to request more. It requires a Cretli login session and rejects widget and MCP integration bearer tokens; the public `/api/health` response remains intentionally small. The response also carries `monitorAlerts`, the most recent memory/orphan monitor records, `oomMarkers`, the durable OOM/termination markers written by the external monitor (see [OOM diagnostics](#oom-diagnostics)), and `opencode`, the live/pending OpenCode instance counts with the active opt-in cap (`{ live, pending, limit }`, `limit: 0` means unlimited — see [opencode/SETUP.md](../harnesses/opencode/SETUP.md)).
 
@@ -41,7 +43,7 @@ Replace `$HOME/.local/state/cretli` with the absolute path that `%S/cretli` reso
 The in-process log cannot record `SIGKILL`, kernel OOM kills, or host shutdown because the process cannot run code after those events. A process manager records the exit result and can restart Cretli. `systemd/cretli.service.example` is a starting point for a user service:
 
 1. Copy it to `~/.config/systemd/user/cretli.service`.
-2. Set `WorkingDirectory` to the Cretli checkout and `ExecStart` to the `npm` executable available to that user. If Node is installed through a version manager, set `PATH` to include both that manager's Node and npm directories; systemd user units do not inherit the interactive shell PATH. The example's `/usr/local/bin:/usr/bin:/bin` is for system installations and must be adjusted for version managers.
+2. Set `WorkingDirectory` to the Cretli checkout and `ExecStart` to the `node` executable available to that user, running `scripts/cretli-supervisor.mjs`. If Node is installed through a version manager, set `PATH` to include its directory; systemd user units do not inherit the interactive shell PATH. The example's `/usr/local/bin:/usr/bin:/bin` is for system installations and must be adjusted for version managers.
 3. Production mode serves the checked-out `public/dist/` assets and does not run the development frontend middleware. Build them from the checkout before starting the service (`npm run build:front:prod`).
 4. If the service must start at boot without an active login session, enable lingering for the account (this may require an administrator), then run:
 
@@ -104,6 +106,31 @@ unchanged in `lib/server-health/thresholds.js`; any future threshold adjustment
 requires a separate decision. These short synthetic runs do not establish
 production tail behavior or satisfy the remaining V9 fixture/duration criteria.
 
+### Work held back after a restart
+
+For the first 60 s after `runtime-ready` (`CRETLI_BOOT_DEFER_MS`, `0` disables) the server
+postpones periodic job boot runs, the harness update check, usage maintenance and, one pass at
+a time, delegation retention, the `todo.review` repair and watcher usage finalization
+(`[boot] phase=deferred-<name>`).
+
+### Native stalls (`data/server-stall-probe.jsonl`)
+
+A CPU profile cannot see a blocking native call. For a stall of 5 s or more the watchdog worker
+records the main thread's state, `wchan`, current syscall (with the file or pipe behind its
+descriptor), major faults, CPU ticks and child processes (executable and script names only),
+then repeats every 15 s. A `read` on a pipe next to a child that still looks like the server
+means a spawn that has not reached `exec`.
+
+The `[boot] phase=delegation-family-*` lines split family recovery: `turn` (requests that were
+queued during the yield), `lease`, `mailbox`, `delegations` (store reads) and `drain-*` (one pair
+per recipient).
+
+### Lingering exit
+
+A supervised server writes `data/server-exit.json` as the last `exit` handler. If the process is
+still alive 5 s later (`CRETLI_SUPERVISOR_EXIT_GRACE_MS`), the supervisor sends `SIGKILL` and keeps
+the recorded exit code. The supervisor itself must be restarted to pick up this behavior.
+
 ## Process supervision
 
 `systemd/cretli.service.example` separates two problems that are easy to conflate:
@@ -117,7 +144,9 @@ production tail behavior or satisfy the remaining V9 fixture/duration criteria.
 
 **Readiness and health.** `Type=simple` marks the unit active when the process is forked, before the port is bound. The only probe endpoint is the unauthenticated `GET /api/health` (JSON `{"ok":true,"serverInstanceToken":...,"startedAt":...}` plus `eventLoopLagMs` with `p50`, `p99`, `max`, and `windowMs`), answered only after `server.listen`; there is no separate `/api/ready`. It is a liveness/readiness signal for the HTTP event loop, not a deep check of harnesses. Use `curl -fsk --max-time 5 https://127.0.0.1:3011/api/health` (`http://` when `USE_HTTPS=0`; `-k` because the default certificate is self-signed). To detect hangs, run that probe from a timer or monitor under the same user, require several consecutive failures, and then `systemctl --user try-restart cretli.service`. Do **not** let automatic probe code run `start` or a plain `restart`: those start a unit that the operator intentionally stopped and sidestep that deliberate stop, and repeated attempts consume the start-limit budget. `try-restart` only acts on a unit that is currently active, so an intentionally stopped unit stays stopped. If the probe finds the unit inactive or `failed` (for example `start-limit-hit`), it must only alert a human; after investigating the cause, run `systemctl --user reset-failed cretli.service` and start the unit deliberately. If `try-restart` itself fails (including a start refused because the limit is exhausted), the probe must alert and never fall back to `start` or `reset-failed`. Restarts triggered this way count toward the same start limit.
 
-**Intentional stop.** `systemctl --user stop cretli.service` sends `SIGTERM`; Cretli runs its graceful shutdown (child processes, OpenCode, browser sessions, chat-state flush at 3 s, delegation drain at 8 s) and exits. systemd does not restart a unit stopped through `systemctl`, even with `Restart=always`. A `SIGTERM` or exit sent from outside systemctl is not a stop and is restarted. `TimeoutStopSec=45` exceeds the sum of those bounded waits; after it, systemd sends `SIGKILL` to the whole control group. Without the supervisor, production (`NODE_ENV=production`) disables the in-process dev restart, so this manual systemd setup is the only restarter.
+**Intentional stop.** `systemctl --user stop cretli.service` sends `SIGTERM` to the supervisor only (`KillMode=mixed`). The supervisor signals the server, which stops new turns, gives running Claude/Codex chats a bounded 20-second grace window, records them, interrupts them through their adapters, and then shuts down its children. The supervisor allows 120 seconds before SIGKILL; systemd allows 180 seconds before escalating to the remaining control group. A second stop signal forces exit. systemd does not restart a unit stopped through `systemctl`, even with `Restart=always`. On the next boot, an external stop resumes eligible chats only within 10 minutes; later boots leave manual recovery. After updating an existing unit, replace its file with the new template and run `systemctl --user daemon-reload` (or `sudo systemctl daemon-reload` for a system unit); the new stop policy takes effect on its next start.
+
+A foreground supervisor puts its server in a separate process group, so terminal Ctrl+C reaches the supervisor first. A direct `npm start` shares the terminal process group with its harness children; use the supervisor or signal the server PID directly when a graceful interruption is required.
 
 **Restart storm protection.** `StartLimitBurst=5` within `StartLimitIntervalSec=600`, plus `RestartSec=10`, caps a crash loop at 5 starts per 10 minutes; then the unit is `failed` (start-limit-hit) instead of looping. Inspect with `systemctl --user status cretli.service`, fix the cause, then `systemctl --user reset-failed cretli.service` and start again.
 
@@ -134,6 +163,14 @@ The entrypoint keeps its setup-token, certificate and frontend preparation, then
 The healthcheck uses the same loopback `/api/health` probe as the supervisor, with `PORT` (default 3011), `USE_HTTPS` (default 1), self-signed TLS support and a 10-second request timeout. Docker runs it every 30 seconds with a 15-second timeout, three retries and a 150-second start period. It provides visibility only: `unhealthy` does not restart a container. Long boots or tolerated event-loop stalls can temporarily show unhealthy status.
 
 **Recovery scope.** With default `CRETLI_SUPERVISOR_*` settings, a healthy child at least 150 seconds old (past the 120-second startup grace), fresh supervisor state (`safeMode: false`, `crashCount: 0`) and normal startup within about two minutes, a fully stopped server (`SIGSTOP`, including its watchdog worker) should get a replacement child PID within 120 seconds. HTTP should answer within three minutes after the replacement appears; this is a smoke-test target, not a worst-case boot guarantee. A blocked event loop whose watchdog worker still makes progress can be tolerated for up to `blockedLimitMs` (10 minutes). Boot progress can be tolerated up to `bootLimitMs` (20 minutes). Persisted safe mode suppresses the normal hang kill while progress continues or until those limits; these states have no promise of automatic replacement within the SIGSTOP bounds.
+
+**Stall snapshots.** The in-process stall watchdog can only profile after the event loop moves again, so a long stall is often reported with `attribution: unknown`. The supervisor is a separate process and looks at the child while it is stuck: when the child turns `busy` (`busy:blocked` or `busy:boot`), again every `stallSnapshotIntervalMs` (60 s) up to `stallSnapshotMax` (5) times per episode, and once right before a hang kill (`hang_kill`). On Linux it reads `/proc` only: the main thread's state and kernel wait channel (`wchan`), uninterruptible (`D`) threads, the busiest threads, process CPU and disk read/write rates over one second, RSS, the largest open regular files, direct child processes (name and state only), and the last lines of the redacted server log. It records no command lines, environment or file contents. Each snapshot is appended to `data/supervisor-stall-snapshots.jsonl` (rotated like the other logs), and a one-line summary goes to `data/supervisor-events.log`, for example:
+
+```
+stall-snapshot reason=busy:blocked pid=61972 main=S/futex_wait_queue dThreads=1(folio_wait_bit_common) cpu=20% ioRead=49.1MB/s ioWrite=0KB/s rss=3.3GB largestOpen=cretli-store.sqlite(14.8GB) children=4
+```
+
+A main thread waiting in the kernel while another thread reads the disk at full speed points to I/O, for example a background database scan, rather than JavaScript work. Snapshots are best effort. They run beside the probe loop, never delay it, and are skipped on other platforms. Tune them with `CRETLI_SUPERVISOR_STALL_SNAPSHOT_INTERVAL_MS` and `CRETLI_SUPERVISOR_STALL_SNAPSHOT_MAX`. The latest summary is also kept in `data/supervisor-stall-latest.json`. `supervisor-state.json` records `busySince` next to `busy`, and the event log gets a `reason=healthy` line when the episode ends. When the server's own watchdog later records a `long-event-loop-stall`, it copies a summary taken during that stall by the same process into `outsideView`. The MCP stdio bridge quotes both in its errors (see [mcp/SETUP.md](mcp/SETUP.md#busy-or-restarting-server)).
 
 After five crashes in ten minutes, `crash_loop` deliberately leaves the supervisor running without a server. The container becomes unhealthy. Inspect `/app/data/supervisor-state.json` and `/app/data/supervisor.log`, fix the cause, then recover with:
 
@@ -442,4 +479,4 @@ full diagnostics history. Route summaries and OS CPU/load data are computed
 synchronously; these small local operations do not warrant a separate endpoint
 for the supervisor's 15 s polling interval.
 
-The [autostart installer](INSTALL.md#optional-autostart-with-supervision) generates a supervisor unit with `KillMode=mixed`: only the supervisor receives the initial stop signal, so it can let the server close its children in order; systemd can kill the remaining control group after the 45-second timeout, beyond the supervisor’s 40-second stop budget. `systemd/cretli.service.example` remains the manual server-only variant without hang detection.
+The [autostart installer](INSTALL.md#optional-autostart-with-supervision) and `systemd/cretli.service.example` both use the supervisor with `KillMode=mixed`: only the supervisor receives the initial stop signal, so the server can interrupt chats before its children receive shutdown signals. systemd can kill the remaining control group after 180 seconds, beyond the supervisor's 120-second stop budget.

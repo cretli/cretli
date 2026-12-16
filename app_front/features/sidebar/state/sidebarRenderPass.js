@@ -57,6 +57,7 @@ export function createSidebarRenderPass(ctx) {
       activeChatId: getActiveChatId() || '',
       searching: isSearchActive(),
       map: new Map(),
+      workspaceLineByFolder: new Map(),
       forkArchiveBlocked: blocked,
     };
     return state.renderPass;
@@ -112,7 +113,8 @@ export function createSidebarRenderPass(ctx) {
     if (state.renderPass && state.renderPass.map.has(key)) return state.renderPass.map.get(key);
     const activeChatId = state.renderPass ? state.renderPass.activeChatId : (getActiveChatId() || '');
     const searching = state.renderPass ? state.renderPass.searching : isSearchActive();
-    const model = buildWorkspaceChatTree(visibleChatsForWorkspace(workspace), activeChatId, searching);
+    const chats = visibleChatsForWorkspace(workspace);
+    const model = { ...buildWorkspaceChatTree(chats, activeChatId, searching), chats };
     if (state.renderPass) state.renderPass.map.set(key, model);
     return model;
   }

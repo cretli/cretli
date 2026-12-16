@@ -6,8 +6,8 @@
  * frozen worktrees and the watcher cycle start/rollback wiring.
  */
 
-import { getExecutionSettings } from '../lib/persist/execution-settings-persist.js';
 import './helpers/isolated-data-dir.js';
+import { getExecutionSettings, saveExecutionSettings } from '../lib/persist/execution-settings-persist.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,6 +16,7 @@ import { addTodo, getTodoById } from '../lib/persist/todos-legacy-adapter.js';
 import { getWorkspaceWatcher, upsertWorkspaceWatcher, normalizeWorkspaceWatcherPolicy } from '../lib/persist/workspace-watchers-persist.js';
 import { getWorktreeRecord } from '../lib/persist/worktree-registry-persist.js';
 import { startWorkspaceWatcherCycle } from '../lib/workspace-watcher-cycle.js';
+import { pickNextWorkspaceReadyTodo, tickWorkspaceWatcher } from '../lib/workspace-watcher.js';
 import { resolveWorktreeMode } from '../lib/worktree/worktree-mode.ts';
 import { WORKTREE_ERROR_CODES, WorktreeError } from '../lib/worktree/worktree-errors.ts';
 import {
@@ -82,6 +83,8 @@ test('resolveWorkspaceWatcherExecutionMode reads the todo override and policy de
 test('project mode keeps the logical workspace and creates nothing', async (t) => {
   const suite = makeSuite('project');
   t.after(suite.cleanup);
+  // A Git workspace defaults to worktree; staying in the project folder is an explicit choice.
+  saveExecutionSettings(suite.repo, { executionMode: 'project' }, { dataDir: suite.dataDir });
   const prepared = await prepareWorkspaceWatcherExecution({
     todoId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
     workspaceFolder: suite.repo,
@@ -176,7 +179,8 @@ test('worktree mode blocks a dirty logical tree and writes no record', async (t)
       todoId,
       workspaceFolder: suite.repo,
       todo: { executionMode: 'worktree' },
-      policy: { executionMode: 'worktree', worktree: worktreeConfig(suite.baseDir) },
+      // `block` is an explicit choice here; an unmarked legacy `block` is only a default.
+      policy: { executionMode: 'worktree', worktree: { ...worktreeConfig(suite.baseDir), dirtyPolicy: 'block', dirtyPolicyExplicit: true } },
       dataDir: suite.dataDir,
     }),
     (error) => error instanceof WorktreeError && error.code === WORKTREE_ERROR_CODES.DIRTY,
@@ -444,7 +448,7 @@ test('startWorkspaceWatcherCycle: a dirty tree refuses worktree mode before any 
       cooldownMs: 0,
       maxCyclesPerDay: 5,
       executionMode: 'worktree',
-      worktree: worktreeConfig(suite.baseDir),
+      worktree: { ...worktreeConfig(suite.baseDir), dirtyPolicy: 'block', dirtyPolicyExplicit: true },
     },
   }, { dataDir: suite.dataDir });
   let chatCreated = false;
@@ -527,7 +531,7 @@ for (const dirtyPolicy of ['block', 'head', 'snapshot']) {
     const beforeHead = git(suite.repo, ['rev-parse', 'HEAD']);
     const beforeIndex = git(suite.repo, ['write-tree']);
     const watcher = upsertWorkspaceWatcher(suite.repo, {
-      policy: { executionMode: 'worktree', worktree: { ...worktreeConfig(suite.baseDir), dirtyPolicy } },
+      policy: { executionMode: 'worktree', worktree: { ...worktreeConfig(suite.baseDir), dirtyPolicy, dirtyPolicyExplicit: true } },
     }, { dataDir: suite.dataDir });
     assert.equal(getWorkspaceWatcher(suite.repo, { dataDir: suite.dataDir }).policy.worktree.dirtyPolicy, dirtyPolicy);
     const prepare = () => prepareWorkspaceWatcherExecution({
@@ -554,4 +558,60 @@ test('missing and invalid watcher dirty-tree policies retain the blocking defaul
   for (const dirtyPolicy of [undefined, null, '', 'invalid']) {
     assert.equal(normalizeWorkspaceWatcherPolicy({ worktree: { dirtyPolicy } }).worktree.dirtyPolicy, 'block');
   }
+});
+
+test('worktree preparation failure backs off only the failed todo', () => {
+  const now = Date.parse('2026-12-10T18:30:00.000Z');
+  const failed = { id: 'failed-worktree', status: 'ready', updatedAt: '1', siblingIndex: 0 };
+  const other = { id: 'other-ready', status: 'ready', updatedAt: '2', siblingIndex: 1 };
+  const picked = pickNextWorkspaceReadyTodo({
+    items: [failed, other],
+    readyLeaves: [failed, other],
+    blockedBackoff: { [failed.id]: { count: 1, until: new Date(now + 60_000).toISOString() } },
+    policy: { backoffBaseMs: 1_000, backoffCapMs: 60_000 },
+    now,
+  });
+  assert.equal(picked?.id, other.id);
+});
+
+test('two watcher ticks do not retry or notify a failed worktree while unrelated future backoff exists', async (t) => {
+  const suite = makeSuite('future-backoff');
+  t.after(suite.cleanup);
+  const todo = addReadyTodo(suite.dataDir, suite.repo, 'dirty worktree', { executionMode: 'worktree' });
+  fs.writeFileSync(path.join(suite.repo, 'uncommitted.txt'), 'x\n');
+  const now = Date.now();
+  upsertWorkspaceWatcher(suite.repo, {
+    mode: 'autopilot',
+    policy: {
+      requirePlanApproval: false,
+      cooldownMs: 0,
+      maxCyclesPerDay: 5,
+      executionMode: 'worktree',
+      worktree: { ...worktreeConfig(suite.baseDir), dirtyPolicy: 'block', dirtyPolicyExplicit: true },
+    },
+    blockedBackoff: { unrelated: { count: 1, until: new Date(now + 26 * 24 * 60 * 60_000).toISOString() } },
+  }, { dataDir: suite.dataDir });
+  let resolutions = 0;
+  let notifications = 0;
+  const deps = {
+    loadTodosData: () => ({ items: [getTodoById(suite.dataDir, suite.repo, todo.id)] }),
+    listReadyTodoLeaves: (items) => items.filter((item) => item.status === 'ready'),
+    loadDelegations: () => [],
+    listWorkspaceChatIds: () => [],
+    resolveWorkspaceWatcherOrchestrator: async () => { resolutions += 1; return { ok: true, harness: 'mock', model: 'cheap', source: 'policy' }; },
+    probeChatRunLiveness: () => ({ known: true, busy: false, reason: 'idle' }),
+    notify: () => { notifications += 1; return true; },
+  };
+  const first = await tickWorkspaceWatcher({ workspaceFolder: suite.repo, dataDir: suite.dataDir, now, token: 'future-backoff', deps });
+  assert.equal(first.decision.kind, 'start_cycle');
+  const started = await startWorkspaceWatcherCycle({ workspaceFolder: suite.repo, dataDir: suite.dataDir, now, tick: first, token: 'future-backoff', deps });
+  assert.equal(started.reason, 'worktree_prepare_failed');
+  assert.equal(resolutions, 1);
+  assert.equal(notifications, 1);
+
+  const second = await tickWorkspaceWatcher({ workspaceFolder: suite.repo, dataDir: suite.dataDir, now: now + 8_000, token: 'future-backoff', deps });
+  assert.equal(second.decision.reason, 'blocked_backoff');
+  assert.equal(getWorkspaceWatcher(suite.repo, { dataDir: suite.dataDir }).blockedBackoff[todo.id]?.count, 1);
+  assert.equal(resolutions, 1);
+  assert.equal(notifications, 1);
 });

@@ -11,4 +11,6 @@ export * from './git.js';
 export * from './system.js';
 export * from './usage.js';
 export * from './voice.js';
+export * from './integrationProfiles.js';
 export * from './uploadFile.js';
+export * from './periodicJobs.js';

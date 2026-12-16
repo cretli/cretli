@@ -2,7 +2,7 @@ import { antigravityLogin, registerAntigravityLoginRoutes } from './antigravity-
 import { handleAntigravityAgentWebSocket, disposeAntigravityRoom, getAntigravityRoomDiag, syncAntigravityRoomModelFromChat } from './antigravity-agent-ws.js';
 import { readAntigravityContextUsage } from './antigravity-context-usage.js';
 import { getAntigravityPlanLimits, refreshAntigravityPlanLimits } from './antigravity-plan-limits.js';
-import { isAntigravityCliFound, fallbackCatalog, getAntigravityModelsCached } from './antigravity-config.js';
+import { isAntigravityCliFound, fallbackCatalog, getAntigravityModelsCached, normalizeAntigravityEnabledModels } from './antigravity-config.js';
 import { loadSettings } from '../../lib/persist/settings.js';
 import { registerAntigravityInstallRoute } from './antigravity-install.js';
 
@@ -30,11 +30,12 @@ export default {
         res.json({ ok: true, ...getAntigravityPlanLimits() });
       });
       app.get('/api/antigravity/models', async (_req, res) => {
+        const chatEnabledModels = normalizeAntigravityEnabledModels(loadSettings().antigravityChatEnabledModels);
         try {
-          res.json({ ok: true, ...await getAntigravityModelsCached(), chatEnabledModels: loadSettings().antigravityChatEnabledModels || [] });
+          res.json({ ok: true, ...await getAntigravityModelsCached(), chatEnabledModels });
         } catch {
           const catalog = fallbackCatalog();
-          res.json({ ok: true, models: catalog.map((row) => ({ id: row.value, name: row.label })), catalog, modelsSource: 'fallback', chatEnabledModels: loadSettings().antigravityChatEnabledModels || [] });
+          res.json({ ok: true, models: catalog.map((row) => ({ id: row.value, name: row.label })), catalog, modelsSource: 'fallback', chatEnabledModels });
         }
       });
     },

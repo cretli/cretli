@@ -7,12 +7,13 @@
  * patching, events and gestures live in `views/` as factories sharing one `ctx`.
  */
 
+import { createArchiveDaysStore } from './sidebarArchiveDays.js';
 import { installPerfProbe } from '../../lib/perfProbe.js';
 import { sharedState } from '../../state/index.js';
 import { readChatOrder } from './sidebarChatOrder.js';
-import { SIDEBAR_FAVORITES_FIRST_KEY, SIDEBAR_ONLY_FAVORITES_KEY, SIDEBAR_SORT_MODE_KEY, SIDEBAR_SORT_MODE_ALL_KEY } from './sidebarListSort.js';
-import { isChatInActiveUse, readSidebarOnlyActiveWorkspaceFlag, readSidebarOnlyLiveChatsFlag, readSidebarOnlyWorktreeFlag, readSidebarRecentUseWindowMinutes, SIDEBAR_ONLY_ACTIVE_WORKSPACE_KEY, SIDEBAR_ONLY_LIVE_CHATS_KEY, SIDEBAR_RECENT_USE_WINDOW_KEY, SIDEBAR_HIDE_ARCHIVE_KEY } from './sidebarOnlyActiveFilter.js';
-import { SIDEBAR_HIDE_WATCHER_CHATS_KEY } from './sidebarWatcherChat.js';
+import { readSidebarSortMode, readSidebarOnlyFavoritesFlag, SIDEBAR_FAVORITES_FIRST_KEY, SIDEBAR_ONLY_FAVORITES_KEY, SIDEBAR_SORT_MODE_KEY, SIDEBAR_SORT_MODE_ALL_KEY } from './sidebarListSort.js';
+import { isChatInActiveUse, readSidebarHideArchiveFlag, readSidebarOnlyActiveWorkspaceFlag, readSidebarOnlyLiveChatsFlag, readSidebarOnlyWorktreeFlag, readSidebarRecentUseWindowMinutes, SIDEBAR_ONLY_ACTIVE_WORKSPACE_KEY, SIDEBAR_ONLY_LIVE_CHATS_KEY, SIDEBAR_RECENT_USE_WINDOW_KEY, SIDEBAR_HIDE_ARCHIVE_KEY } from './sidebarOnlyActiveFilter.js';
+import { readSidebarHideWatcherChatsFlag, readSidebarOnlyManualChatsFlag, SIDEBAR_HIDE_WATCHER_CHATS_KEY } from './sidebarWatcherChat.js';
 import { SIDEBAR_HIDE_DELEGATION_SUBCHATS_KEY, SIDEBAR_HIDE_SUBAGENTS_KEY } from './sidebarHideSubagents.js';
 import {
   refreshWorkspaceWatcherRuntimeControl,
@@ -25,6 +26,9 @@ import { ALL_CHATS_KEY } from './sidebarWorkspaceMarker.js';
 import '../../components/ui/cr-segmented-control.js';
 import { getUiFreezeCounters } from '../../lib/uiFreezeCounters.js';
 import { createSidebarSearchService } from './services/sidebarSearchService.js';
+import { subscribeSidebarTitleHistoryIndex } from './sidebarTitleHistoryIndex.js';
+import { readChatSearchInputValue } from './sidebarChatSearchState.js';
+import { revealChatHistorySeq } from '../chat/history/revealHistorySeq.js';
 import {
   SIDEBAR_HIDDEN_WORKSPACES_KEY,
   readOpenFlag,
@@ -36,6 +40,8 @@ import {
   normalizePath,
 } from './state/sidebarPersistence.js';
 import { createSidebarLayoutState } from './state/sidebarLayoutState.js';
+import { isSidebarLayoutApplyingRemote } from './sidebarLayoutSync.js';
+import { SIDEBAR_PREFS_APPLIED_EVENT } from './sidebarPrefsSync.js';
 import { createSidebarRenderPass } from './state/sidebarRenderPass.js';
 import { createSidebarChrome } from './views/sidebarChrome.js';
 import { createSidebarChatRows } from './views/sidebarChatRows.js';
@@ -89,6 +95,8 @@ export function createSidebarView(deps) {
     requestDeleteChat = () => {},
     requestNewChat = () => {},
     requestLoadArchivedChats = () => {},
+    requestArchiveDays = null,
+    adoptArchiveRows = () => {},
     switchWorkspaceForChat = null,
     adoptSearchHit = null,
     expandWorkspaceChatsForSearch = null,
@@ -217,6 +225,7 @@ export function createSidebarView(deps) {
       state.searchQuery = searchService.query;
     },
     visibleChatsForWorkspace: (workspace) => searchService.visibleChatsForWorkspace(workspace),
+    matchedFormerTitleForChat: (chat, workspaceName) => searchService.matchedFormerTitleForChat(chat, workspaceName),
     archivedCountForWorkspace: (workspace) => searchService.archivedCountForWorkspace(workspace),
     chatsForWorkspace: (workspace) => searchService.chatsForWorkspace(workspace),
   });
@@ -237,6 +246,38 @@ export function createSidebarView(deps) {
       allChatsWorkspace = { sidebarKey: ALL_CHATS_KEY, workspaceFile: ALL_CHATS_KEY, name, isAllChats: true, folders: [] };
     }
     return [allChatsWorkspace];
+  };
+
+  const archiveDaysStore = requestArchiveDays
+    ? createArchiveDaysStore({
+      fetchDays: requestArchiveDays,
+      adoptRows: adoptArchiveRows,
+      onChange: () => updateScheduler.schedule(),
+    })
+    : null;
+  /**
+   * Day rows exist only where the whole flat list is date-ordered and unfiltered;
+   * elsewhere returns null.
+   */
+  ctx.syncArchiveDays = (workspace) => {
+    const mode = readSidebarSortMode(readViewMode());
+    if (!archiveDaysStore || workspace?.isAllChats !== true || (mode !== 'updated' && mode !== 'created')
+      || ctx.isSearchActive() || readSidebarHideArchiveFlag() || readSidebarOnlyLiveChatsFlag()
+      || readSidebarOnlyFavoritesFlag() || readSidebarOnlyActiveWorkspaceFlag() || ctx.activeWorktreeFilterId()) {
+      return null;
+    }
+    const params = {
+      field: mode,
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+      hideAutomatic: readSidebarHideWatcherChatsFlag() ? '1' : '',
+      onlyManual: readSidebarOnlyManualChatsFlag() ? '1' : '',
+    };
+    const total = Object.values(getArchivedCounts() || {}).reduce((sum, n) => sum + (Number(n) || 0), 0);
+    archiveDaysStore.sync(params, String(total));
+    return archiveDaysStore;
+  };
+  ctx.toggleArchiveDay = (day) => {
+    if (day) archiveDaysStore?.toggle(day);
   };
 
   // Layout state first: it owns the persisted sets the other modules destructure.
@@ -310,7 +351,19 @@ export function createSidebarView(deps) {
     window.addEventListener('storage', (event) => {
       const listKeys = [SIDEBAR_HIDE_ARCHIVE_KEY, SIDEBAR_SORT_MODE_ALL_KEY, SIDEBAR_ONLY_ACTIVE_WORKSPACE_KEY, SIDEBAR_ONLY_LIVE_CHATS_KEY, SIDEBAR_RECENT_USE_WINDOW_KEY, SIDEBAR_ONLY_FAVORITES_KEY, SIDEBAR_HIDE_WATCHER_CHATS_KEY, SIDEBAR_HIDE_SUBAGENTS_KEY, SIDEBAR_HIDE_DELEGATION_SUBCHATS_KEY, SIDEBAR_SORT_MODE_KEY, SIDEBAR_FAVORITES_FIRST_KEY, SIDEBAR_HIDDEN_WORKSPACES_KEY];
       if (!listKeys.includes(event?.key)) return;
+      if (isSidebarLayoutApplyingRemote()) return;
       forceRerender();
+    });
+    // Sort / filter prefs changed on another device: one repaint for the batch.
+    window.addEventListener(SIDEBAR_PREFS_APPLIED_EVENT, () => {
+      invalidateViewModeCache();
+      ctx.paintViewModeSwitch?.();
+      forceRerender();
+    });
+    // When the lazy title-history index arrives or updates, re-run the filter
+    // smoothly on the next frame if a title search is active.
+    subscribeSidebarTitleHistoryIndex(() => {
+      if (ctx.isSearchActive()) updateScheduler.schedule();
     });
     void refreshWorkspaceWatcherRuntimeControl().then((ok) => {
       if (ok) updateScheduler.schedule();
@@ -336,6 +389,8 @@ export function createSidebarView(deps) {
       forceRerender();
     });
     window.addEventListener('storage', (event) => {
+      // A server-synced prefs apply repaints once on SIDEBAR_PREFS_APPLIED_EVENT.
+      if (isSidebarLayoutApplyingRemote()) return;
       if (event.key && (event.key.includes('sidebar-view-mode') || event.key.includes('sidebar-group-by-workspace'))) {
         invalidateViewModeCache();
         paint();
@@ -363,7 +418,38 @@ export function createSidebarView(deps) {
     isOpen: () => state.open,
     isPinned: () => state.pinned,
     refreshLayout: ctx.applyDockLayout,
-    getSearchQuery: () => state.searchQuery,
+    // Mode-aware: each chat search mode (titles / content) owns its own query (sidebarContentSearch.js).
+    getSearchQuery: () => readChatSearchInputValue(state.searchQuery),
+    /**
+     * Open a chat from a content-search hit through the same path as a row click (archived catalog rows
+     * are adopted first; a chat in another workspace switches the workspace and awaits it), and only then
+     * scroll its history to `seq`. Never rejects: the result tells the caller what failed.
+     * @param {string} chatId
+     * @param {number | null} [seq]
+     * @returns {Promise<{ opened: boolean, revealed: boolean }>}
+     */
+    openChatAtSeq: async (chatId, seq = null) => {
+      const id = String(chatId || '');
+      if (!id) return { opened: false, revealed: false };
+      let opened = false;
+      try {
+        ctx.adoptSearchHit?.(id);
+        if (getChats().some((chat) => chat?.id === id)) {
+          opened = await ctx.selectChatRow({ dataset: { chatId: id } });
+        } else {
+          // Not in the runtime list (e.g. an archived chat outside the loaded catalog): the chat route loads it.
+          const navigated = ctx.activateChatPanelTab(id);
+          if (isMobileViewport()) closeSidebar();
+          await navigated;
+          opened = true;
+        }
+      } catch {
+        opened = false;
+      }
+      if (!opened) return { opened: false, revealed: false };
+      if (seq == null) return { opened: true, revealed: true };
+      return { opened: true, revealed: await revealChatHistorySeq(id, Number(seq)) };
+    },
     getChatNavigationIds: () => {
       render();
       return [...state.chatNavigationIds];

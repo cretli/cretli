@@ -63,6 +63,7 @@ public class MainActivity extends BridgeActivity {
     private MobileNotifications notifications;
     private MobileShare shares;
     private MobileMedia media;
+    private UsbAdbHelper usbAdb;
     private JSONObject notificationTarget;
     private ActivityResultLauncher<String> notificationPermissionLauncher;
     private Runnable permissionReply;
@@ -71,12 +72,14 @@ public class MainActivity extends BridgeActivity {
 
     @Override public void onCreate(Bundle savedInstanceState) {
         registerPlugin(CretliBootstrapPlugin.class);
+        registerPlugin(UsbAdbHelperPlugin.class);
         super.onCreate(savedInstanceState);
         if (bridge == null) return;
         preferences = getSharedPreferences("cretli-mobile", MODE_PRIVATE);
         notifications = new MobileNotifications(this);
         shares = new MobileShare(this);
         media = new MobileMedia(this);
+        usbAdb = new UsbAdbHelper(this, this::notifyUsbAdbState);
         notificationPermissionLauncher = registerForActivityResult(new ActivityResultContracts.RequestPermission(), granted -> {
             Runnable callback = permissionReply;
             permissionReply = null;
@@ -101,7 +104,8 @@ public class MainActivity extends BridgeActivity {
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setBackgroundColor(Color.parseColor("#141414"));
         ViewCompat.setOnApplyWindowInsetsListener(layout, (view, windowInsets) -> {
-            Insets insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.ime());
+            // The WebView already shrinks itself for the keyboard; padding for the IME here would apply it twice.
+            Insets insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             view.setPadding(insets.left, insets.top, insets.right, insets.bottom);
             return WindowInsetsCompat.CONSUMED;
         });
@@ -125,7 +129,10 @@ public class MainActivity extends BridgeActivity {
         if (notificationTarget != null) saved = notificationTarget.optString("origin", saved);
         if (!saved.isEmpty()) connect(saved);
         CompanionQueue.flush(this);
-        if (savedInstanceState == null) shares.receive(getIntent());
+        if (savedInstanceState == null) {
+            shares.receive(getIntent());
+            usbAdb.handleIntent(getIntent());
+        }
     }
 
     JSObject state() {
@@ -142,6 +149,34 @@ public class MainActivity extends BridgeActivity {
             event.put("detail", state());
             bridge.triggerWindowJSEvent("cretli-mobile-state", event.toString());
         }
+    }
+
+    JSObject usbAdbAction(String action) {
+        if (usbAdb == null) return new JSObject();
+        switch (action) {
+            case "start": return usbAdb.start();
+            case "retry": return usbAdb.retry();
+            case "reset": return usbAdb.reset();
+            case "openusbsettings":
+            case "openUsbSettings": return usbAdb.openUsbSettings();
+            default: return usbAdb.state();
+        }
+    }
+
+    private void notifyUsbAdbState(JSObject usbState) {
+        main.post(() -> {
+            if (bridge != null) {
+                JSObject event = new JSObject();
+                event.put("detail", usbState);
+                bridge.triggerWindowJSEvent("cretli-usb-adb-state", event.toString());
+            }
+            if (remote != null && ServerPolicy.trusted(remote.getUrl(), server)) {
+                String json = usbState.toString();
+                remote.evaluateJavascript(
+                        "window.dispatchEvent(new CustomEvent('cretli-usb-adb-state',{detail:" + json + "}))",
+                        null);
+            }
+        });
     }
 
     void showConfiguration(String reason) {
@@ -273,7 +308,8 @@ public class MainActivity extends BridgeActivity {
                     && !command.equals("notificationPermission") && !command.equals("requestNotificationPermission")
                     && !command.equals("showNotification") && !command.equals("notificationTarget")
                     && !command.matches("companion(Pair|Status|Forget|Bubble)")
-                    && !command.equals("mediaPrepare") && !command.matches("share(Pending|Confirm|Read|Validate|Complete|Cancel)")) {
+                    && !command.matches("usbAdb(Status|Start|Retry|Reset|OpenUsbSettings)")
+                    && !command.equals("mediaPrepare") && !command.equals("clipboardImage") && !command.matches("share(Pending|Confirm|Read|Validate|Complete|Cancel)")) {
                 respond(reply, id, false, "unsupported"); return;
             }
             String target = request.optString("url", "");
@@ -314,11 +350,17 @@ public class MainActivity extends BridgeActivity {
                         });
                         return;
                     }
+                    if (command.matches("usbAdb(Status|Start|Retry|Reset|OpenUsbSettings)")) {
+                        String action = command.substring(6).toLowerCase(java.util.Locale.ROOT);
+                        respond(reply, id, true, "", usbAdbAction(action));
+                        return;
+                    }
                     if (command.startsWith("share")) {
                         try { respond(reply, id, true, "", shares.command(command, request, origin, cookie)); }
                         catch (Exception invalid) { shares.clear(); respond(reply, id, false, "invalid"); }
                         return;
                     }
+                    if (command.equals("clipboardImage")) { readClipboardImages(reply, id, captured, document); return; }
                     if (command.equals("mediaPrepare")) {
                         media.prepare(request.optString("kind")); respond(reply, id, true, ""); return;
                     }
@@ -347,6 +389,49 @@ public class MainActivity extends BridgeActivity {
                 });
             });
         } catch (org.json.JSONException error) { /* Malformed messages have no native effects. */ }
+    }
+
+    /** WebView cannot read the system clipboard silently, so images are read natively while the app is in front. */
+    private void readClipboardImages(JavaScriptReplyProxy reply, String id, long captured, long document) {
+        final java.util.ArrayList<Uri> uris = new java.util.ArrayList<>();
+        try {
+            android.content.ClipboardManager manager = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            android.content.ClipData clip = manager == null ? null : manager.getPrimaryClip();
+            for (int i = 0; clip != null && i < clip.getItemCount() && uris.size() < 8; i++) {
+                Uri uri = clip.getItemAt(i).getUri();
+                String type = uri == null ? null : getContentResolver().getType(uri);
+                if (type != null && type.startsWith("image/")) uris.add(uri);
+            }
+        } catch (RuntimeException unavailable) { uris.clear(); }
+        probes.execute(() -> {
+            org.json.JSONArray images = new org.json.JSONArray();
+            long total = 0;
+            for (Uri uri : uris) {
+                try (InputStream input = getContentResolver().openInputStream(uri)) {
+                    if (input == null) continue;
+                    java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+                    byte[] buffer = new byte[16384];
+                    int count;
+                    boolean tooBig = false;
+                    while ((count = input.read(buffer)) != -1) {
+                        output.write(buffer, 0, count);
+                        if (total + output.size() > 6 * 1024 * 1024) { tooBig = true; break; }
+                    }
+                    if (tooBig) break;
+                    total += output.size();
+                    JSONObject image = new JSONObject();
+                    image.put("type", getContentResolver().getType(uri));
+                    image.put("data", android.util.Base64.encodeToString(output.toByteArray(), android.util.Base64.NO_WRAP));
+                    images.put(image);
+                } catch (Exception unreadable) { /* A vanished or protected URI is simply not offered. */ }
+            }
+            main.post(() -> {
+                if (generation != captured || load != document || remote == null) return;
+                JSObject extra = new JSObject();
+                extra.put("images", images);
+                respond(reply, id, true, "", extra);
+            });
+        });
     }
 
     private JSObject companionCommand(String command, JSONObject request, String origin) throws Exception {
@@ -415,6 +500,7 @@ public class MainActivity extends BridgeActivity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (notifications == null || preferences == null) { setIntent(intent); return; }
+        if (usbAdb != null) usbAdb.handleIntent(intent);
         if (shares.receive(intent)) return;
         JSONObject target = notifications.target(intent, preferences);
         if (target == null) return;
@@ -527,6 +613,7 @@ public class MainActivity extends BridgeActivity {
         if (remote != null) { remote.onResume(); recover(); }
     }
     @Override public void onDestroy() {
+        if (usbAdb != null) usbAdb.destroy();
         if (connectivity != null && networkCallback != null) connectivity.unregisterNetworkCallback(networkCallback);
         destroyRemote();
         probes.shutdownNow();

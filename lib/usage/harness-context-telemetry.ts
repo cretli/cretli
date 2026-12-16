@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { resolveDataPath } from '../runtime-paths.js';
 import { writeTextAtomic } from '../persist/atomic-write.js';
 import { USAGE_HARNESSES } from './usage-event.js';
+import { isUnresolvedProfiledRun, profileUsageFields, resolveRunProfile } from './run-profile.js';
 
 const MAX_SAMPLES = 5000;
 const stores = new Map();
@@ -92,7 +93,15 @@ export function recordHarnessContextSample({ room, harness, event, dataDir, role
   const prefixParts = [room._promptDecorationState?.staticHash, room._codexMcpRevision, room._codexMcpToolNames];
   const prefixFingerprint = prefixParts.some((value) => value != null)
     ? createHash('sha256').update(JSON.stringify(prefixParts)).digest('hex') : null;
+  // Frozen run profile, so a profile-scoped health view never mixes accounts.
+  const runProfile = isUnresolvedProfiledRun(room, room._runId) ? null : profileUsageFields(resolveRunProfile(room, room._runId));
+  const profileFields = runProfile
+    ? (runProfile.credentialProfileId
+      ? { credentialProfileId: runProfile.credentialProfileId, credentialProfileGeneration: runProfile.credentialProfileGeneration }
+      : {})
+    : { credentialProfileUnresolved: true };
   const sample = {
+    ...profileFields,
     v: 1, id: createHash('sha256').update(identity).digest('hex'), harness,
     prefixFingerprint, prefixEvidenceSource: prefixFingerprint ? 'cretli-instructions-and-tools' : null,
     measurementId: measurementId || null, turnId: typeof event.turnId === 'string' ? event.turnId.slice(0, 200) : null,

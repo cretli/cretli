@@ -2,7 +2,7 @@
 import { getActiveSendBar } from '../../features/chat/index.js';
 import { copyFromTerminal } from '../../features/terminal/services/panelCopy.js';
 import { t, getCurrentLang, setLang } from '../../i18n/index.js';
-import { getSettings, putLanguageSettings } from '../../core/api/index.js';
+import { getSettings, putLanguageSettings, putVoiceDictationSettings } from '../../core/api/index.js';
 import {
   getTasksTerminalState,
   getTerminalPanelState,
@@ -62,6 +62,7 @@ export function initLangSelect() {
  */
 function initCommunicationLanguage() {
   const select = /** @type {any} */ (document.getElementById('communication-lang-select'));
+  const voiceCheckbox = /** @type {any} */ (document.getElementById('voice-dictation-hint-checkbox'));
   const render = () => {
     if (!select) return;
     const current = select.value;
@@ -77,6 +78,7 @@ function initCommunicationLanguage() {
   void getSettings().then((settings) => {
     const state = settings?.communicationLanguage;
     if (select) select.value = state?.communicationLanguage || 'auto';
+    if (voiceCheckbox) voiceCheckbox.checked = settings?.voiceDictation?.enabled === true;
     if (state && state.uiLanguage !== getCurrentLang()) void report({ uiLanguage: getCurrentLang() });
   }).catch(() => {});
   window.addEventListener('cr-lang-changed', (event) => {
@@ -84,4 +86,7 @@ function initCommunicationLanguage() {
     void report({ uiLanguage: /** @type {CustomEvent} */ (event).detail?.lang || getCurrentLang() });
   });
   select?.addEventListener('change', () => void report({ communicationLanguage: select.value }));
+  voiceCheckbox?.addEventListener('change', () => {
+    void putVoiceDictationSettings(Boolean(voiceCheckbox.checked)).catch(() => null);
+  });
 }

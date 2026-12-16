@@ -34,6 +34,7 @@ export const PROMPT_DECORATION_BLOCK = Object.freeze({
   SKILLS: 'skills',
   PAGE_CONTEXT: 'pageContext',
   MODE_HINT: 'modeHint',
+  DECISION_HINT: 'decisionHint',
   CHAT_PLAN: 'chatPlan',
   DELEGATION_REPORTS: 'delegationReports',
   TITLE_HINT: 'titleHint',
@@ -47,6 +48,7 @@ export const PROMPT_DECORATION_VOLATILE_ORDER = Object.freeze([
   PROMPT_DECORATION_BLOCK.SKILLS,
   PROMPT_DECORATION_BLOCK.PAGE_CONTEXT,
   PROMPT_DECORATION_BLOCK.MODE_HINT,
+  PROMPT_DECORATION_BLOCK.DECISION_HINT,
   PROMPT_DECORATION_BLOCK.CHAT_PLAN,
   PROMPT_DECORATION_BLOCK.DELEGATION_REPORTS,
   PROMPT_DECORATION_BLOCK.TITLE_HINT,
@@ -58,6 +60,7 @@ export const PROMPT_DECORATION_VOLATILE_ORDER = Object.freeze([
  * - the mode hint is a safety instruction: the active Plan/Ask restriction has
  *   to be visible to the model on every turn, not only on the turn that
  *   switched to it; deduping it would silently drop the guard;
+ * - the decision widget flow applies even when the harness handles modes natively;
  * - the selected-skill instructions are the reason the turn is running at all.
  *   They are empty unless the request names a skill, but a second invocation of
  *   the same skill must still reach the model, so they are re-sent rather than
@@ -65,6 +68,7 @@ export const PROMPT_DECORATION_VOLATILE_ORDER = Object.freeze([
  */
 export const PROMPT_DECORATION_ALWAYS_VOLATILE = Object.freeze([
   PROMPT_DECORATION_BLOCK.MODE_HINT,
+  PROMPT_DECORATION_BLOCK.DECISION_HINT,
   PROMPT_DECORATION_BLOCK.SKILLS,
 ]);
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { listChatWidgetTypes, validateChatWidget } from '../lib/chat-widgets/registry.js';
 
-assert.deepEqual(listChatWidgetTypes(), ['todo', 'app', 'decision', 'usage', 'settings', 'archive', 'mcp-app', 'consent']);
+assert.deepEqual(listChatWidgetTypes(), ['todo', 'app', 'decision', 'desktop', 'android', 'usage', 'settings', 'archive', 'mcp-app', 'consent', 'external_action', 'secret_request']);
 assert.equal(validateChatWidget('not-registered', {}).code, 'unknown_widget_type');
 assert.equal(validateChatWidget('todo', { todo_ids: ['x'] }).ok, true);
 for (const mode of ['card', 'list', 'tree']) assert.equal(validateChatWidget('todo', { todo_ids: ['x'], mode }).ok, true);
@@ -19,3 +19,6 @@ assert.equal(validateChatWidget('todo', { todo_ids: [], mode: ['card'] }).code, 
 assert.equal(validateChatWidget('todo', { todo_ids: ['x'], snapshot: { body: 'not allowed' } }).code, 'invalid_widget_props');
 assert.equal(validateChatWidget('app', { app_id: 'terminal', data: 'x'.repeat(5000) }).code, 'widget_props_too_large');
 assert.equal(validateChatWidget('decision', { title: 'inline snapshot' }).code, 'invalid_widget_props');
+
+assert.equal(validateChatWidget('android', { serial: 'emulator-5554' }).ok, true);
+for (const props of [{ serial: 'x;id' }, { serial: 'x', workspaceFolder: '/foreign' }, { serial: '' }, { serial: 'x', control: true }]) assert.equal(validateChatWidget('android', props).ok, false);

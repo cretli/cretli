@@ -7,6 +7,7 @@ import { t } from '../../../i18n/index.js';
 import { getViewContextRuntimeScope, isViewContextScopedAccessAllowed } from '../../../app/appShell/viewContextBridge.js';
 import { dom } from '../state/filesDom.js';
 import { getShowHiddenFilesEnabled, setShowHiddenFilesEnabled } from '../services/filesPrefs.js';
+import { SIDEBAR_PREFS_APPLIED_EVENT } from '../../sidebar/sidebarPrefsSync.js';
 
 let rootRequestGeneration = 0;
 let dropdownApi = null;
@@ -121,6 +122,13 @@ export function initFilesSettingsModal(rebuild) {
   dom.settingsSave?.addEventListener('click', () => {
     setShowHiddenFilesEnabled(!!dom.showHiddenCheckbox?.checked);
     modal?.close();
+    rebuild();
+  });
+  // "Show hidden files" changed on another device: refresh the tree here too.
+  window.addEventListener(SIDEBAR_PREFS_APPLIED_EVENT, (event) => {
+    const keys = /** @type {CustomEvent<{ keys?: string[] }>} */ (event).detail?.keys || [];
+    if (!keys.includes('filesShowHidden')) return;
+    if (dom.showHiddenCheckbox) dom.showHiddenCheckbox.checked = getShowHiddenFilesEnabled();
     rebuild();
   });
 }

@@ -22,6 +22,7 @@ import {
 } from '../../app/appShell/viewContextBridge.js';
 import { initDropdown, closeAllOpenDropdowns } from '../../lib/dropdown.js';
 import { navigateSpa } from '../../app/appShell/spaNavigationBridge.js';
+import { callLoadedPanel, ensurePanelReady } from '../../app/appShell/panelLoader.js';
 import {
   registerViewMemoryRestoreHandler,
   resolveActiveRouteForViewMemory,
@@ -35,6 +36,7 @@ import {
   shortCommit,
   summarizeWorktreeChanges,
 } from './worktreeListView.js';
+import { normalizeGitSubview, paintGitSubviewDom } from './gitSubviewView.js';
 
 /** Monotonic id: a newer refresh drops every older in-flight answer. */
 let refreshRequestId = 0;
@@ -520,7 +522,7 @@ export async function refreshWorktreeList() {
  * @param {string} view
  */
 function requestGitSubviewNavigation(view) {
-  const subview = view === 'worktrees' ? 'worktrees' : 'main';
+  const subview = normalizeGitSubview(view);
   void navigateSpa({ panel: 'git', subview }, { explicit: true });
 }
 
@@ -643,26 +645,12 @@ export function showWorktreeView() {
 /**
  * Paint the Git panel sub-view without touching the URL (route apply path).
  *
- * @param {string} subview canonical route sub-view (`main` | `worktrees`)
+ * @param {string} subview canonical route sub-view (`main` | `worktrees` | `github`)
  */
 export function applyGitSubviewFromRoute(subview) {
-  const view = subview === 'worktrees' ? 'worktrees' : 'main';
-  paintGitSubview(view);
-}
-
-/**
- * @param {string} view `main` | `worktrees`
- */
-function paintGitSubview(view) {
-  document.querySelectorAll('[data-git-view]').forEach((tab) => {
-    const isActive = tab.dataset.gitView === view;
-    tab.classList.toggle('active', isActive);
-    tab.setAttribute('aria-selected', String(isActive));
-  });
-  document.getElementById('git-main-view')?.toggleAttribute('hidden', view !== 'main');
-  document.getElementById('git-worktrees')?.toggleAttribute('hidden', view !== 'worktrees');
-  document.getElementById('git-main-toolbar-actions')?.toggleAttribute('hidden', view !== 'main');
-  document.getElementById('git-worktrees-toolbar')?.toggleAttribute('hidden', view !== 'worktrees');
-  document.getElementById('git-worktrees-search-row')?.toggleAttribute('hidden', view !== 'worktrees' || document.getElementById('git-worktrees-search-toggle')?.getAttribute('aria-expanded') !== 'true');
+  const view = paintGitSubviewDom(subview);
   if (view === 'worktrees') void refreshWorktreeList();
+  if (view === 'github') {
+    void ensurePanelReady('github').then(() => callLoadedPanel('github', 'refreshGithubPanel'));
+  }
 }

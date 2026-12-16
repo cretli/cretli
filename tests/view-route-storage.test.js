@@ -105,6 +105,18 @@ test('legacy widget panel migrates to settings/widgets', () => {
   assert.equal(legacyPanelRouteFromStorage(storage), '/settings/widgets');
 });
 
+test('legacy saved settings tabs migrate to their canonical route', () => {
+  for (const [tab, expected] of [
+    ['chat-uploads', '/settings/chat-attachments'],
+    ['interface-browser', '/settings/workspace-browser'],
+    ['interface-storage', '/settings/diagnostics-storage'],
+    ['github', '/git/github'],
+  ]) {
+    const storage = memoryStorage({ 'cretli-last-panel': tab === 'github' ? 'github' : 'settings', 'cretli-settings-tab': tab });
+    assert.equal(legacyPanelRouteFromStorage(storage), expected, tab);
+  }
+});
+
 test('broken storage records are ignored without blocking boot', () => {
   assert.equal(parseViewRouteRecord('{not-json'), null);
   assert.equal(parseViewRouteRecord(JSON.stringify({ version: 2, route: '/chat', updatedAt: Date.now() })), null);

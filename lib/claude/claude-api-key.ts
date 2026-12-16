@@ -16,6 +16,14 @@ import {
   resolveClaudeSubscriptionConfigDir,
 } from './claude-subscription.ts';
 import { buildAgentChildEnv } from '../agent-env.js';
+import {
+  assertClaudeProfileUsable,
+  buildClaudeProfileEnv,
+  readClaudeProfileStatus,
+  resolveClaudeProfileContext,
+  type ClaudeProfileContext,
+  type ClaudeProfileRef,
+} from './claude-profile.ts';
 
 /**
  * Third-party Claude Code providers that authenticate with their own cloud
@@ -34,6 +42,10 @@ export interface ClaudeEnvDeps {
   platform?: string;
   exec?: typeof execFileSync;
   env?: Record<string, string | undefined>;
+  /** Pinned credential profile (chat row or run snapshot fields). Non-legacy => isolated env, no host fallback. */
+  credentialProfile?: ClaudeProfileRef | null;
+  /** Pre-resolved context (callers that already validated the profile). */
+  profileContext?: ClaudeProfileContext;
 }
 
 function isEnabledFlag(value: unknown): boolean {
@@ -103,7 +115,18 @@ export function ensureClaudeHomeDir(): string {
  * The model is passed through `Options.model`, not an environment override.
  */
 export function buildClaudeProcessEnv(deps: ClaudeEnvDeps = {}): Record<string, string | undefined> {
+  const profile = deps.profileContext || resolveClaudeProfileContext(deps.credentialProfile);
   const env: Record<string, string | undefined> = buildAgentChildEnv('claude');
+  if (!profile.legacy) {
+    // New profile: separate config dir, every inherited credential/endpoint removed, no API-key or
+    // host-login fallback. Fails closed (throws) when the method is not verified or not signed in.
+    const profileEnv = buildClaudeProfileEnv(env, profile);
+    if (!readClaudeProfileStatus(profile).signedIn) {
+      throw Object.assign(new Error('claude_profile_not_authenticated'), { code: 'claude_profile_not_authenticated' });
+    }
+    applyClaudeCacheEnv(profileEnv);
+    return profileEnv;
+  }
   // Opt-in, default-off native caching/compaction overrides. Applied before the
   // auth branches so both API-key and subscription paths see them.
   applyClaudeCacheEnv(env);
@@ -136,6 +159,13 @@ export function buildClaudeProcessEnv(deps: ClaudeEnvDeps = {}): Record<string, 
  * Foundry), whose credentials remain owned by the configured user/provider.
  */
 export function isClaudeHarnessConfigured(deps: ClaudeEnvDeps = {}): boolean {
+  let profile: ClaudeProfileContext;
+  try { profile = deps.profileContext || resolveClaudeProfileContext(deps.credentialProfile); } catch { return false; }
+  if (!profile.legacy) {
+    // Only the profile's own directory counts: never the host login, API key or provider switches.
+    try { assertClaudeProfileUsable(profile, {}, 'status'); } catch { return false; }
+    return readClaudeProfileStatus(profile).signedIn;
+  }
   const env = deps.env && typeof deps.env === 'object' ? deps.env : process.env;
   if (getClaudeAuthMode() === 'subscription') return hasClaudeSubscriptionAuth();
   if (isClaudeThirdPartyProviderConfigured(env)) return true;

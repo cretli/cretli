@@ -7,8 +7,21 @@ export const KEY_TEST_RESULTS = Object.freeze([
 ]);
 export const EDITABLE_KINDS = Object.freeze(['agent', 'bitwarden', 'external']);
 export const SSH_ERRORS = Object.freeze([
-  'sshUnsafeValue', 'sshKeyUnknown', 'sshHostUnknown', 'sshHostKeyNotPending', 'sshKeyStorageUnavailable',
+  'projectBastionUnknown', 'projectInvalid', 'sshKeyRefsFull', 'sshUnsafeValue', 'sshKeyUnknown', 'sshHostUnknown', 'sshHostKeyNotPending', 'sshKeyStorageUnavailable',
 ]);
+/** Mirrors `LIMITS.keyRefs` in lib/projects/validate.js (key references per host). */
+export const KEY_REFS_MAX = 20;
+
+/**
+ * i18n key and params for an API error code of the SSH key routes; an
+ * unknown code falls back to the generic storage error.
+ * @param {unknown} code
+ * @returns {{ key: string, vars: Record<string, number> | null }}
+ */
+export function sshErrorMessage(code) {
+  const known = typeof code === 'string' && SSH_ERRORS.includes(code) ? code : 'sshKeyStorageUnavailable';
+  return { key: `projects.keys.errors.${known}`, vars: known === 'sshKeyRefsFull' ? { max: KEY_REFS_MAX } : null };
+}
 
 /** @param {string} result */
 export function resultTone(result) {

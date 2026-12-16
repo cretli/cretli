@@ -1,3 +1,4 @@
+import { ensureChatWidget } from './ensureChatWidget.js';
 /**
  * Replaces `cretli-widget id=<id>` / `cretli-ref todo=<id>` marker lines in rendered markdown with
  * `<cr-chat-widget>` hosts. Only basic DOM methods are used (childNodes, insertBefore, removeChild,
@@ -97,6 +98,7 @@ export function replaceChatWidgetMarkers(root, chatId) {
     // paragraph; such a marker stays plain text.
     if (!isParagraph && parent !== root && !FLOW_CONTAINERS.has(String(parent.tagName || '').toUpperCase())) continue;
     const host = doc.createElement('cr-chat-widget');
+    ensureChatWidget(host);
     if ('widgetId' in marker) host.setAttribute('data-widget-id', marker.widgetId);
     else host.setAttribute('data-todo-id', marker.todoId);
     host.setAttribute('data-chat-id', String(chatId || ''));

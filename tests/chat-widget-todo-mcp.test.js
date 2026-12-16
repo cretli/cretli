@@ -99,6 +99,14 @@ try {
   const after = await client.getTodo({ workspaceFolder: trackFolder, todoId: leaf.id });
   assert.equal(after.status, 'idea');
   assert.equal(after.parentId, sensitive.id);
+  // Two-axis modes: create with a preset, agents may raise but never lower either axis.
+  const listRoot = (await create.handler({ title: 'List root', preset: 'list', idempotency_key: 'list-root' }, { client, session })).structuredContent.item;
+  assert.equal(listRoot.planning, 'none');
+  assert.equal(listRoot.checking, 'none');
+  await assert.rejects(create.handler({ title: 'Bad axis', planning: 'sometimes', idempotency_key: 'bad-axis' }, { client, session }), { code: 'VALIDATION' });
+  const raisedMode = await patch(listRoot, { checking: 'single' });
+  assert.equal(raisedMode.structuredContent.item.checking, 'single');
+  await assert.rejects(patch(raisedMode.structuredContent.item, { preset: 'list' }), { code: 'track_downgrade_human_only' });
   const move = BUILTIN_TOOLS.find((tool) => tool.name === 'todo_move');
   await assert.rejects(move.handler({ todo_id: leaf.id, expected_updated_at: leaf.updated_at, target_workspace_folder: os.tmpdir() }, { client, session }), { code: 'track_downgrade_human_only' });
   const parked = await patch(leaf, { status: 'deferred', move_to_later: true });

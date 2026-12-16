@@ -33,6 +33,24 @@ test('a dirty key absent from the draft payload is cleared', () => {
   assert.deepEqual(payload, { '/w/b': { color: 'red' } });
 });
 
+test('a card deleted from the draft (workspace clone) is removed on save', () => {
+  const cloneKey = '/w/a.code-workspace#clone-x1';
+  const draft = {
+    '/w/a.code-workspace': { folder: '/w/a' },
+    [cloneKey]: { folder: '/w/a2', workspaceFile: '/w/a.code-workspace' },
+  };
+  const baseline = Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, snapshotDraftEntry(v)]));
+  delete draft[cloneKey];
+  const dirtyKeys = listDirtyDraftKeys(draft, baseline);
+  assert.deepEqual(dirtyKeys, [cloneKey]);
+  const payload = mergeFreshSidebarPayload({
+    freshConfig: { '/w/a.code-workspace': { folder: '/w/a' }, [cloneKey]: { folder: '/w/a2' } },
+    draftPayload: { '/w/a.code-workspace': { folder: '/w/a' } },
+    dirtyKeys,
+  });
+  assert.deepEqual(payload, { '/w/a.code-workspace': { folder: '/w/a' } });
+});
+
 test('without fresh server state the draft payload is used as before', () => {
   const draftPayload = { '/w/a': { color: 'green' } };
   assert.equal(mergeFreshSidebarPayload({ freshConfig: null, draftPayload, dirtyKeys: [] }), draftPayload);

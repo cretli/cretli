@@ -44,7 +44,10 @@ test('NAT fixture covers every issue class and safe, actionable metadata', async
   assert.equal(report.partial, false);
   assert.deepEqual(new Set(report.issues.map((i) => i.code)), new Set([
     'loopback-only', 'unsafe-debug-proxy', 'stale-wsl-address', 'dead-proxy', 'missing-proxy', 'recommend-mirrored',
+    // The fixture's .wslconfig asks for mirrored while wslinfo reports nat.
+    'networking-mode-fallback',
   ]));
+  assert.equal(report.issues.find((i) => i.code === 'networking-mode-fallback').level, 'warning');
   for (const issue of report.issues) {
     assert.ok(['info', 'warning', 'error'].includes(issue.level));
     assert.ok(issue.description && issue.command);
@@ -65,6 +68,41 @@ test('mirrored mode avoids NAT forwarding and restart recommendations', async ()
   const r = await svc.getReport();
   assert.equal(r.networkingMode, 'mirrored');
   assert.ok(!r.issues.some((i) => ['missing-proxy', 'recommend-mirrored'].includes(i.code)));
+});
+
+test('mirrored mode flags NAT-era portproxy rules; the one on a WSL listener port is an error', async () => {
+  const leftovers = `Listen on ipv4:             Connect to ipv4:
+Address         Port        Address         Port
+--------------- ----------  --------------- ----------
+0.0.0.0         3011        172.16.133.244 3011
+0.0.0.0         8080        172.16.133.244 8080
+172.16.128.1   9223        127.0.0.1       9223`;
+  const svc = service({ executor: async (file) => ({ ss, wslinfo: 'mirrored', hostname: '172.16.10.33', 'powershell.exe': '7', 'netsh.exe': leftovers,
+    'cmd.exe': 'C:\\Users\\example\r\n', wslpath: '/mnt/c/Users/example/.wslconfig\n' }[file]) });
+  const r = await svc.getReport();
+  const conflict = r.issues.filter((i) => i.code === 'mirrored-proxy-conflict');
+  assert.equal(conflict.length, 1);
+  assert.equal(conflict[0].level, 'error');
+  assert.match(conflict[0].description, /Port 3011/);
+  assert.equal(conflict[0].command, 'netsh interface portproxy delete v4tov4 listenaddress=0.0.0.0 listenport=3011');
+  const stale = r.issues.filter((i) => i.code === 'stale-nat-proxy');
+  assert.deepEqual(stale.map((i) => i.level), ['warning']);
+  assert.match(stale[0].description, /Port 8080/);
+  // A loopback-target rule (for example a Windows-side debugger relay) is not a NAT leftover.
+  assert.ok(!r.issues.some((i) => /Port 9223/.test(i.description) && ['stale-nat-proxy', 'mirrored-proxy-conflict', 'dead-proxy'].includes(i.code)));
+  assert.ok(!r.issues.some((i) => i.code === 'networking-mode-fallback'));
+});
+
+test('networkingMode none (failed mirrored setup) is an error that asks for a WSL restart', async () => {
+  const svc = service({ executor: async (file) => ({ ss, wslinfo: 'none', hostname: '172.17.0.1', 'powershell.exe': '7', 'netsh.exe': '',
+    'cmd.exe': 'C:\\Users\\example\r\n', wslpath: '/mnt/c/Users/example/.wslconfig\n' }[file]) });
+  const r = await svc.getReport();
+  assert.equal(r.networkingMode, 'none');
+  const issue = r.issues.find((i) => i.code === 'networking-mode-fallback');
+  assert.equal(issue.level, 'error');
+  assert.equal(issue.needsWslRestart, true);
+  assert.match(issue.description, /although \.wslconfig asks for mirrored/);
+  assert.match(issue.command, /ProviderName -eq 'WSL'/);
 });
 
 test('missing interop yields partial report, without false missing-rule warnings', async () => {

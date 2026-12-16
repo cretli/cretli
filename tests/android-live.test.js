@@ -5,6 +5,7 @@ import express from 'express';
 import * as auth from '../lib/auth.js';
 import { registerAndroidRoutes } from '../lib/android/routes.js';
 import { MAX_SCREENSHOT_BYTES } from '../lib/android/adb.js';
+import { createDeviceLeaseManager } from '../lib/android/device-lease.js';
 import { createAndroidLiveService, parseRawScreencap, validateInput, inputArgs, LIVE_QUALITY } from '../lib/android/live.js';
 
 function raw(width = 2, height = 3, header = 12) {
@@ -19,6 +20,7 @@ function fixture(options = {}) {
     getAdbPath: () => '/sdk/adb',
     runner: async (file, args, limits) => { calls.push({ file, args, limits }); return args[0] === 'devices' ? Buffer.from(authorized ? 'usb123 device\nemulator-5554 device\noff offline\n' : '') : args.includes('screencap') ? bytes : Buffer.alloc(0); },
     encode: async (_screen, preset) => { assert.ok(Object.values(LIVE_QUALITY).includes(preset)); return Buffer.from('JPEG'); },
+    leases: createDeviceLeaseManager(),
     ...options,
   });
   return { service, calls, setFrame: (value) => { bytes = value; }, disconnect: () => { authorized = false; } };
@@ -157,4 +159,70 @@ test('input lane rejects backlog and rechecks control after pending discovery', 
   s.control('owner', id, false); release(); await assert.rejects(pending, { code: 'control-disabled' });
   assert.equal(injected, 0);
   block = false; s.control('owner', id, true); await s.input('owner', id, { type: 'key', code: 4 }); assert.equal(injected, 1);
+});
+
+test('observer gets frames during a runner lease, its control/input are observer-read-only; control conflicts with device-busy', async (t) => {
+  const leases = createDeviceLeaseManager();
+  const f = fixture({ leases }), s = f.service; t.after(() => s.dispose());
+  leases.acquire('usb123', 'test-run:run1', { ttlMs: 60000 });
+  await assert.rejects(s.start('owner', 'usb123'), (err) => err.code === 'device-busy' && err.ownerType === 'test-run');
+  await assert.rejects(s.start('owner', 'usb123', 'medium', 'spy'), { code: 'invalid-mode' });
+  const observer = await s.start('owner', 'usb123', 'medium', 'observe');
+  assert.equal(observer.mode, 'observe');
+  assert.equal((await s.frame('owner', observer.id)).jpeg.toString(), 'JPEG');
+  assert.throws(() => s.control('owner', observer.id, true), { code: 'observer-read-only', status: 403 });
+  await assert.rejects(s.input('owner', observer.id, { type: 'key', code: 4 }), { code: 'observer-read-only' });
+  assert.equal(f.calls.filter((c) => c.args.includes('input')).length, 0);
+  await assert.rejects(s.start('owner2', 'usb123', 'low', 'observe'), { code: 'android-busy' });
+  assert.equal(leases.get('usb123').ownerType, 'test-run');
+  s.stop('owner', observer.id);
+
+  // A control session holds a live lease, which other owners see and which stop releases.
+  leases.release('usb123', 'test-run:run1');
+  const control = await s.start('owner', 'usb123');
+  assert.equal(leases.get('usb123').ownerType, 'live');
+  assert.throws(() => leases.acquire('usb123', 'mcp:chatA'), { code: 'device-busy' });
+  s.control('owner', control.id, true); await s.frame('owner', control.id);
+  await s.input('owner', control.id, { type: 'key', code: 4 });
+  s.stop('owner', control.id);
+  assert.equal(leases.get('usb123'), null);
+});
+
+test('live input shares the per-serial slot with other device-changing work', async (t) => {
+  const leases = createDeviceLeaseManager();
+  const f = fixture({ leases }), s = f.service; t.after(() => s.dispose());
+  const { id } = await s.start('owner', 'usb123'); s.control('owner', id, true);
+  let release; const gate = new Promise((r) => { release = r; });
+  const busy = leases.withDeviceSlot('usb123', () => gate);
+  const pending = s.input('owner', id, { type: 'key', code: 4 });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(f.calls.filter((c) => c.args.includes('keyevent')).length, 0);
+  release(); await busy; await pending;
+  assert.equal(f.calls.filter((c) => c.args.includes('keyevent')).length, 1);
+});
+
+test('observe is project scoped and takeover rechecks policy after the foreign owner releases', async t => {
+  const leases = createDeviceLeaseManager();
+  let allowed = true;
+  const emulator = {
+    assertAccessible(_serial, { workspace }) {
+      if (workspace !== '/project-a' || !allowed) throw Object.assign(new Error('device-not-in-pool'), { code: 'device-not-in-pool', status: 403 });
+      return { record: { generation: 1 } };
+    },
+    checkProjectAccess(_serial, { workspace }) { return { allowed: workspace === '/project-a' && allowed, record: { generation: 1 } }; },
+  };
+  const { service } = fixture({ leases, emulator }); t.after(() => service.dispose());
+  leases.acquire('usb123', 'test-run:active');
+  await assert.rejects(service.start('human', 'usb123', 'medium', 'observe', { workspace: '/project-b' }), { code: 'device-not-in-pool' });
+  const observer = await service.start('human', 'usb123', 'medium', 'observe', { workspace: '/project-a' });
+  await assert.rejects(service.frame('human', observer.id, { workspace: '/project-b' }), { code: 'device-not-in-pool' });
+  await assert.rejects(service.start('human', 'usb123', 'medium', 'control', { workspace: '/project-a' }), { code: 'device-busy' });
+  assert.equal(leases.get('usb123').ownerType, 'test-run');
+  leases.release('usb123', 'test-run:active'); allowed = false;
+  await assert.rejects(service.start('human', 'usb123', 'medium', 'control', { workspace: '/project-a' }), { code: 'device-not-in-pool' });
+  assert.equal(leases.get('usb123'), null);
+  allowed = true;
+  const control = await service.start('human', 'usb123', 'medium', 'control', { workspace: '/project-a' });
+  assert.equal(leases.get('usb123').ownerType, 'live');
+  service.stop('human', control.id, { workspace: '/project-a' });
 });

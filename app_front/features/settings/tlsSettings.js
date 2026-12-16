@@ -22,36 +22,41 @@ function certificateDetails(cert) {
 function paint() {
   document.querySelectorAll('.tls-settings-root').forEach((root) => {
     if (!(root instanceof HTMLElement)) return;
+    const statusTone = data?.active?.status === 'valid' ? 'success' : 'error';
     render(html`
-    <h3 class="settings-section-title">${t('settings.tlsTitle')}</h3>
-    <div class="cr-row">
-      <cr-bar-button ?disabled=${busy} @click=${refreshTlsSettings}>${t('settings.tlsRefresh')}</cr-bar-button>
-      ${data?.enabled ? html`<cr-bar-button ?disabled=${busy} @click=${downloadCertificate}>${t('settings.tlsDownload')}</cr-bar-button>` : nothing}
+    <div class="cr-card cr-settings-card">
+      <div class="cr-card-head">
+        <h3 class="cr-section-title">${t('settings.tlsTitle')}</h3>
+        <div class="cr-row">
+          <cr-bar-button ?disabled=${busy} @click=${refreshTlsSettings}>${t('settings.tlsRefresh')}</cr-bar-button>
+          ${data?.enabled ? html`<cr-bar-button ?disabled=${busy} @click=${downloadCertificate}>${t('settings.tlsDownload')}</cr-bar-button>` : nothing}
+        </div>
+      </div>
+      <p class="cr-status" data-tone=${tone} role="status">${message}</p>
+      ${data ? data.enabled ? html`
+        <p class="cr-status-bar" data-status-tone=${statusTone} data-tone=${statusTone}>
+          ${t(`settings.tlsStatus_${data.active.status}`)} · ${t(data.active.selfSigned ? 'settings.tlsSelfSigned' : 'settings.tlsIssued')}
+        </p>
+        ${certificateDetails(data.active)}
+        ${data.fileError ? html`<p class="cr-alert" data-tone="error">${t('settings.tlsFileError')}</p>` : nothing}
+        ${data.pending ? html`<div class="cr-card">
+          <p class="cr-hint">${t('settings.tlsPending')}</p>
+          ${certificateDetails(data.pending)}
+          <cr-bar-button variant="primary" ?disabled=${busy || ['expired', 'notYetValid'].includes(data.pending.status)} @click=${reloadCertificate}>${t('settings.tlsApply')}</cr-bar-button>
+        </div>` : nothing}
+        <details class="cr-disclosure tls-help">
+          <summary>${t('settings.tlsTrustTitle')}</summary>
+          <ol>
+            <li>${t('settings.tlsTrustDownload')}</li>
+            <li>${t('settings.tlsTrustCa')}</li>
+            <li>${t('settings.tlsTrustNode')}<pre><code>NODE_EXTRA_CA_CERTS=/path/to/trusted-ca.pem</code></pre></li>
+            <li>${t('settings.tlsTrustRestart')}</li>
+          </ol>
+          <p class="cr-hint">${t('settings.tlsBrowserTrust')}</p>
+        </details>
+        <p class="cr-hint">${t('settings.tlsReplaceHint')}</p>
+      ` : html`<p class="cr-hint">${t('settings.tlsHttp')}</p>` : nothing}
     </div>
-    <p class="cr-status" data-tone=${tone} role="status">${message}</p>
-    ${data ? data.enabled ? html`
-      <p class="cr-hint" data-tone=${data.active.status === 'valid' ? 'success' : 'error'}>
-        ${t(`settings.tlsStatus_${data.active.status}`)} · ${t(data.active.selfSigned ? 'settings.tlsSelfSigned' : 'settings.tlsIssued')}
-      </p>
-      ${certificateDetails(data.active)}
-      ${data.fileError ? html`<p class="cr-status" data-tone="error">${t('settings.tlsFileError')}</p>` : nothing}
-      ${data.pending ? html`<div class="cr-card">
-        <p class="cr-hint">${t('settings.tlsPending')}</p>
-        ${certificateDetails(data.pending)}
-        <cr-bar-button variant="primary" ?disabled=${busy || ['expired', 'notYetValid'].includes(data.pending.status)} @click=${reloadCertificate}>${t('settings.tlsApply')}</cr-bar-button>
-      </div>` : nothing}
-      <details class="tls-help">
-        <summary>${t('settings.tlsTrustTitle')}</summary>
-        <ol>
-          <li>${t('settings.tlsTrustDownload')}</li>
-          <li>${t('settings.tlsTrustCa')}</li>
-          <li>${t('settings.tlsTrustNode')}<pre><code>NODE_EXTRA_CA_CERTS=/path/to/trusted-ca.pem</code></pre></li>
-          <li>${t('settings.tlsTrustRestart')}</li>
-        </ol>
-        <p class="cr-hint">${t('settings.tlsBrowserTrust')}</p>
-      </details>
-      <p class="cr-hint">${t('settings.tlsReplaceHint')}</p>
-    ` : html`<p class="cr-hint">${t('settings.tlsHttp')}</p>` : nothing}
     `, root);
   });
 }

@@ -69,6 +69,16 @@ test('no client: a plain tick resumes a confirmed interrupted run once', async (
   assert.equal(starts.length, 1);
 });
 
+test('external stop runs are owned only by the bounded continuation, even in automatic mode', async () => {
+  const { store, starts, scheduler } = build();
+  const ids = seed(store);
+  const run = getRun(ids.logicalRunId, store);
+  transitionRun({ logicalRunId: ids.logicalRunId, expectedRevision: run.revision,
+    to: 'interrupted', patch: { bootEvidence: { restartIntent: { source: 'external_stop' } } }, store });
+  assert.equal((await scheduler.tick()).decisions[0].reason, 'external_stop_fast_resume_only');
+  assert.equal(starts.length, 0);
+});
+
 test('production scheduler defers state_missing without claiming or changing the run', async () => {
   const store = openRecoveryStore({ dataDir: makeTempDir('recovery-runtime-sched-') });
   const ids = seed(store);

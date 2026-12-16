@@ -123,6 +123,7 @@ test('the tool set matches the frontend executor', () => {
     'send_nav',
     'approval',
     'work',
+    'manage',
     'chat_ops',
     'ops',
     'list_models',

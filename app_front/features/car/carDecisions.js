@@ -122,13 +122,13 @@ export async function refreshCarCards() {
 }
 
 /**
- * @param {{ card: Record<string, any>, optionId: string, openedMs: number }} pick
+ * @param {{ card: Record<string, any>, optionId: string, openedMs: number, source?: string }} pick
  * @returns {Promise<{ ok: boolean, error?: string, stale?: boolean }>}
  */
-export async function submitCarDecision({ card, optionId, openedMs }) {
+export async function submitCarDecision({ card, optionId, openedMs, source }) {
   try {
     // The big-button screen is the card's detail view, so the anti-reflex "details opened" rule holds.
-    const init = decisionRequestInit({ card, optionId, reason: '', gesture: false, detailsOpened: true, openedMs }, false);
+    const init = decisionRequestInit({ card, optionId, reason: '', gesture: false, detailsOpened: true, openedMs, source }, false);
     // A card of another workspace is answered in the workspace that owns it.
     const scope = card.workspaceFolder && card.workspaceFolder !== getTodoWorkspaceFolder()
       ? `?workspaceFolder=${encodeURIComponent(card.workspaceFolder)}`

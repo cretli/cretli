@@ -73,13 +73,20 @@ async function refreshChatContextDetailsFromServer(chat) {
   chatHost.renderChatContextDetails(chat);
 }
 
+/** Limits of a chat come from its pinned account; a legacy pin keeps the host read. */
+function pinnedAccountSelector(chat) {
+  const id = String(chat?.credentialProfileId || '');
+  if (!id || id.startsWith('legacy:')) return null;
+  return { credentialProfileId: id, credentialProfileGeneration: chat.credentialProfileGeneration || 1 };
+}
+
 async function refreshChatContextPlanLimits(chat) {
   try {
     chat._contextPlanLimits = chat.agentTransport === 'claude'
       ? await api.getClaudePlanLimits(chat.id)
       : chat.agentTransport === 'antigravity'
         ? await api.getAntigravityPlanLimits()
-        : await api.getCodexPlanLimits();
+        : await api.getCodexPlanLimits(pinnedAccountSelector(chat));
   } catch (_) {
     chat._contextPlanLimits = { available: false, reason: 'read-failed' };
   }

@@ -226,6 +226,14 @@ export function installRecoveryWidgets(rv) {
         runAction,
       ));
     }
+    if (run?.resumeUnsupported) {
+      // The server reports the harness cannot resume this run: explain the
+      // missing "Resume" up front instead of failing after a click.
+      const hint = document.createElement('span');
+      hint.className = 'sdk-rich-recovery-hint';
+      hint.textContent = t('chat.recoveryResumeUnsupported');
+      row.appendChild(hint);
+    }
     if (run?.canKeepStopped) {
       row.appendChild(createRecoveryButton(
         RECOVERY_ACTION.KEEP_STOPPED,

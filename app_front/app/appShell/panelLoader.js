@@ -6,6 +6,7 @@ import { getActiveChatIdValue, getChatsList } from '../../features/chat/index.js
 import { appLogger } from '../../core/logging/logger.js';
 import { safeFit } from '../../features/terminal/services/terminalViewport.js';
 import { loadPanelModule, getLoadedPanelModule, hasLazyPanelModule } from './lazyPanelModules.js';
+import { navigateSpa } from './spaNavigationBridge.js';
 
 let filesPanelInitialized = false;
 /** Set by the shell once the panel router exists (`showPanel` is its product). */
@@ -28,7 +29,9 @@ export function ensureFilesPanelInitialized() {
   filesPanelInitialized = true;
 }
 
-/** @type {{ getActiveTerminal?: () => object | null } | null} */
+/** @typedef {{ term: any, fitAddon: any, pane: HTMLElement }} ActiveTerminal */
+
+/** @type {{ getActiveTerminal?: () => ActiveTerminal | null } | null} */
 let terminalPanelState = null;
 
 /**
@@ -69,7 +72,13 @@ export function ensurePanelReady(panelKey) {
     }
     if (panelKey === 'github') {
       initPanelOnce(panelKey, () => {
-        mod.setGithubPanelRouter(showPanelFn);
+        mod.setGithubPanelRouter((panelId) => {
+          if (panelId === 'git') {
+            void navigateSpa({ panel: 'git', subview: 'main' }, { explicit: false, history: 'replace' });
+            return;
+          }
+          showPanelFn(panelId);
+        });
         mod.initGithubPanel();
       });
       return;
@@ -128,7 +137,7 @@ export function fitTerminalPanel() {
   if (!activeTerminal?.term || !activeTerminal.fitAddon || !activeTerminal.pane) return;
   const viewportWrap = activeTerminal.pane.querySelector('.terminal-viewport-wrap');
   if (!viewportWrap) return;
-  safeFit(activeTerminal.term, activeTerminal.fitAddon, viewportWrap);
+  safeFit(activeTerminal.term, activeTerminal.fitAddon, /** @type {HTMLElement} */ (viewportWrap));
 }
 
 export function getTerminalSendBar() {
@@ -163,7 +172,7 @@ export function callLoadedPanel(panelKey, methodName, ...args) {
   return fn(...args);
 }
 
-/** @returns {{ getActiveTerminal?: () => object | null } | null} */
+/** @returns {{ getActiveTerminal?: () => ActiveTerminal | null } | null} */
 export function getTerminalPanelState() {
   return terminalPanelState;
 }

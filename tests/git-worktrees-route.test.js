@@ -22,9 +22,9 @@ test('worktree tabs and showWorktreeView request SPA navigation, not local paint
   assert.match(source, /navigateSpa\(\{ panel: 'git', subview \}/);
   assert.doesNotMatch(source, /cretli-git-show-worktrees/,
     'App.js owns that event; a second listener would double-navigate');
-  assert.match(source, /applyGitSubviewFromRoute[\s\S]*paintGitSubview\(/);
-  const paintBody = source.slice(source.indexOf('function paintGitSubview'));
-  assert.doesNotMatch(paintBody.slice(0, paintBody.indexOf('function requestGitSubviewNavigation') || paintBody.length),
+  assert.match(source, /applyGitSubviewFromRoute[\s\S]*paintGitSubviewDom\(/);
+  const paintBody = readSource('app_front/features/git/gitSubviewView.js');
+  assert.doesNotMatch(paintBody,
     /navigateSpa\(/,
     'route apply must not write history');
 });

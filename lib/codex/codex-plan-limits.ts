@@ -1,3 +1,5 @@
+import { isIntegrationProfilesEnabled } from '../integration-profiles/contract.js';
+import { resolveCodexProfileContext, assertCodexProfileLive, type CodexProfileRef } from './codex-profile.ts';
 /** Read ChatGPT plan quotas without starting an inference turn. */
 import { spawn } from 'node:child_process';
 import { createInterface, type Interface } from 'node:readline';
@@ -137,7 +139,13 @@ export function readCodexRateLimits({ cliPath = resolveCodexCli(), env = buildCo
 }
 
 /** Coalesce UI reads and invalidate cached quotas when the login file changes. */
-export async function getCodexPlanLimits({ dataDir }: { dataDir?: string } = {}): Promise<CodexPlanLimits> {
+export async function getCodexPlanLimits({ dataDir, credentialProfile }: { dataDir?: string; credentialProfile?: CodexProfileRef } = {}): Promise<CodexPlanLimits> {
+  const explicitProfileId = String(credentialProfile?.credentialProfileId || '').trim();
+  if (explicitProfileId && !explicitProfileId.startsWith('legacy:') && !isIntegrationProfilesEnabled()) {
+    return { available: false, reason: 'profile-limits-unavailable' };
+  }
+  const profile = resolveCodexProfileContext(credentialProfile);
+  if (!profile.legacy) { assertCodexProfileLive(profile); return { available: false, reason: 'profile-limits-unavailable' }; }
   if (getCodexAuthMode() !== 'chatgpt') return { available: false, reason: 'api-key' };
   if (!hasCodexChatGptAuth()) return { available: false, reason: 'login-required' };
   if (!isCodexCliFound()) return { available: false, reason: 'cli-missing' };

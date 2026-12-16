@@ -75,7 +75,7 @@ iOS zoom that `.cr-form` natives avoid. This is Decision 1.
 | Location | Screen | Decision | Reason |
 | --- | --- | --- | --- |
 | `app_front/features/settings/executionSettings.js:85` (`#execution-prepare`) | Settings | Migrated (section 6) | Plain multi-line setting in a `.cr-field`; now `cr-bar-textarea` |
-| `public/index.html:2531` (`#browser-policy-allowed-origins`) | Settings | Exception, kept native (section 6) | URL list needs `spellcheck=false`, `autocapitalize=off`, `autocomplete=off` and monospace, which `cr-bar-textarea` cannot express |
+| `public/index.html` (`#browser-sites`) | Settings | Replaced | Per-site controls replace the multiline origin list |
 | `public/index.html:3266` (`#chat-settings-sdk-system-prompt`) | Settings (chat) | Exception, kept native (sections 6-7) | Chat module, outside the Settings leaf; legacy chat layer by owner decision |
 | `public/index.html:3854` (`#chat-new-message-input`) | New chat dialog | Exception, kept native (sections 6-7) | Chat module, outside the Settings leaf; the first-message composer reads image paste and Enter-to-send off the native field |
 | `app_front/features/watcher/scoutProfileEditorView.js:706` | Settings (watcher) | Migrated (section 6) | String-template view; now `cr-bar-textarea` |
@@ -230,7 +230,7 @@ them). They follow the area leaves in section 5.
 Textareas (`rg "<textarea|el\('textarea'|createElement\('textarea'" app_front/features/settings public/index.html`):
 
 - Migrated to `cr-bar-textarea` (each passes `aria-label` with the existing translated label, because an outer `<label>` does not reach the shadow DOM): `executionSettings.js` `#execution-prepare`; `scoutProfileEditorView.js` `#watcher-scout-editor-instructions` (component imported in `settings/watcher/scoutEditor.js` to keep the view module pure; monospace carried by `.watcher-form cr-bar-textarea` since the font inherits into the control); `agentPromptsSettings.js` prompt blocks (`readonly` kept); `reviewLessonsSettings.js` edit dialog (the primitive has no `maxlength`, so the 300-character limit is enforced in an `input` listener).
-- Native on purpose: `#browser-policy-allowed-origins` (URL list needs `spellcheck=false`, `autocapitalize=off`, `autocomplete=off` and monospace, which `cr-bar-textarea` cannot express); `#chat-settings-sdk-system-prompt` (chat module, outside the Settings leaf); `#chat-new-message-input` (new chat dialog, image paste and Enter-to-send on the native field); `#status-tests-input` (Tests panel, dark monospace paste buffer).
+- Native on purpose: `#chat-settings-sdk-system-prompt` (chat module, outside the Settings leaf); `#chat-new-message-input` (new chat dialog, image paste and Enter-to-send on the native field); `#status-tests-input` (Tests panel, dark monospace paste buffer).
 - Limitation: clicking an outer label does not focus a `cr-bar-textarea`; the accessible name is correct through `aria-label`.
 
 Native input/select in `features/settings` (no blanket claim that they sit in `.cr-form`; they do not):

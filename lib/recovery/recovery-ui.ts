@@ -31,33 +31,57 @@ function text(value: unknown): string {
  * - `unknown`                               -> `unknown` (resume needs confirmation)
  *
  * @param {Record<string, any>} run
- * @returns {{ status: string, canResume: boolean, canKeepStopped: boolean, needsConfirm: boolean }}
+ * @param {RecoveryCapabilities | null} [capabilities] live adapter capabilities of `run.harness`
+ * @returns {RecoveryRunDescription}
  */
-export function describeRecoveryRun(run: Record<string, any>): { status: string, canResume: boolean, canKeepStopped: boolean, needsConfirm: boolean } {
+export function describeRecoveryRun(run: Record<string, any>, capabilities?: RecoveryCapabilities | null): RecoveryRunDescription {
   const state = text(run?.state);
-  const none = { status: '', canResume: false, canKeepStopped: false, needsConfirm: false };
+  const none = { status: '', canResume: false, canKeepStopped: false, needsConfirm: false, resumeUnsupported: false };
   if (!UI_STATES.includes(state)) return none;
   if (state === 'recovering') return { ...none, status: 'resuming' };
   if (state === 'waiting') return { ...none, status: 'waiting' };
+  // A harness that can neither reattach nor resume the persisted session would
+  // only answer `unsupported` to a click: offer "Keep stopped" alone and let
+  // the UI explain why there is no "Resume".
+  const resumeUnsupported = isResumeUnsupported(run, capabilities);
   if (state === 'unknown') {
-    return { status: 'unknown', canResume: true, canKeepStopped: true, needsConfirm: true };
+    return { status: 'unknown', canResume: !resumeUnsupported, canKeepStopped: true, needsConfirm: !resumeUnsupported, resumeUnsupported };
   }
   const restart = text(run?.reason) === 'server_restart';
   return {
     status: restart ? 'interrupted_restart' : 'interrupted',
-    canResume: true,
+    canResume: !resumeUnsupported,
     canKeepStopped: true,
     needsConfirm: false,
+    resumeUnsupported,
   };
+}
+
+type RecoveryCapabilities = { canReattach?: boolean, canResumeSession?: boolean };
+type RecoveryRunDescription = { status: string, canResume: boolean, canKeepStopped: boolean, needsConfirm: boolean, resumeUnsupported: boolean };
+
+/**
+ * Mirrors the path selection of `recovery-resume.ts`: without capabilities the
+ * answer is unknown and the server stays the judge, so resume is offered.
+ *
+ * @param {Record<string, any>} run
+ * @param {RecoveryCapabilities | null | undefined} capabilities
+ * @returns {boolean}
+ */
+function isResumeUnsupported(run: Record<string, any>, capabilities?: RecoveryCapabilities | null): boolean {
+  if (!capabilities || typeof capabilities !== 'object') return false;
+  if (capabilities.canReattach === true) return false;
+  return !(capabilities.canResumeSession === true && text(run?.sessionId));
 }
 
 /**
  * Secret-free projection of a run (never the prompt, session or request ids).
  *
  * @param {Record<string, any>} run
+ * @param {RecoveryCapabilities | null} [capabilities]
  * @returns {Record<string, any>}
  */
-export function toRecoveryRunView(run: Record<string, any>): Record<string, any> {
+export function toRecoveryRunView(run: Record<string, any>, capabilities?: RecoveryCapabilities | null): Record<string, any> {
   return {
     logicalRunId: text(run.logicalRunId),
     chatId: text(run.chatId),
@@ -66,7 +90,7 @@ export function toRecoveryRunView(run: Record<string, any>): Record<string, any>
     reason: text(run.reason),
     keptStopped: run.keptStopped === true,
     updatedAt: run.updatedAt ?? null,
-    ...describeRecoveryRun(run),
+    ...describeRecoveryRun(run, capabilities),
   };
 }
 
@@ -80,13 +104,19 @@ export function toRecoveryRunView(run: Record<string, any>): Record<string, any>
  *
  * @param {string} chatId
  * @param {Record<string, any>} [store]
+ * @param {(harness: string) => RecoveryCapabilities | null} [getCapabilities]
  * @returns {Record<string, any>[]}
  */
-export function listChatRecoveryViews(chatId: string, store?: Record<string, any>): Record<string, any>[] {
+export function listChatRecoveryViews(chatId: string, store?: Record<string, any>, getCapabilities?: ((harness: string) => RecoveryCapabilities | null) | null): Record<string, any>[] {
   const id = text(chatId);
   if (!id) return [];
   const [latest] = listRuns({ chatIds: [id], order: 'desc', limit: 1 }, store);
-  return latest && UI_STATES.includes(text(latest.state)) ? [toRecoveryRunView(latest)] : [];
+  if (!latest || !UI_STATES.includes(text(latest.state))) return [];
+  let capabilities: RecoveryCapabilities | null = null;
+  if (typeof getCapabilities === 'function') {
+    try { capabilities = getCapabilities(text(latest.harness)); } catch { capabilities = null; }
+  }
+  return [toRecoveryRunView(latest, capabilities)];
 }
 
 /**

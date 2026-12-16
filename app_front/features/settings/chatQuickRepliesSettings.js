@@ -495,7 +495,7 @@ export function initChatQuickRepliesSettings() {
     // also the quickest place to add one key that works for every HTTP-only feature.
     const anyAvailable = providers.some((p) => p.available);
     const settingsTab = provider === 'gemini' || provider === 'openai' || !anyAvailable
-      ? 'interface-voice'
+      ? 'interface-voice-engines'
       : (provider ? `harness-${provider === 'claude-api' ? 'claude' : provider}-keys` : 'harness');
     void navigateSpa({ panel: 'settings', settingsTab }, { explicit: true });
   });

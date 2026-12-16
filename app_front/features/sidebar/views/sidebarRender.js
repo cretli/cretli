@@ -223,8 +223,9 @@ export function createSidebarRender(ctx) {
     const chatsByKey = new Map();
     for (const workspace of /** @type {any[]} */ (ordered)) {
       const sidebarKey = workspace.sidebarKey || workspace.workspaceFile || '';
-      chatsByKey.set(sidebarKey, visibleChatsForWorkspace(workspace));
-      const { grouped } = workspaceModel(workspace);
+      const model = workspaceModel(workspace);
+      chatsByKey.set(sidebarKey, Array.isArray(model.chats) ? model.chats : visibleChatsForWorkspace(workspace));
+      const { grouped } = model;
       for (const group of grouped.groups) state.settledGroupsByParent.set(group.parentId, group);
       // Per-workspace signatures are only needed on a rebuild (this branch), so
       // the signature-only skip in renderSignature() stays cheap.

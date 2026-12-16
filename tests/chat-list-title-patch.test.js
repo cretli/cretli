@@ -202,7 +202,12 @@ const serverRow = (overrides = {}) => ({
     assert.equal(h.controller.patchChatReadState('chat-a', '', '', undefined, ''), true);
     assert.equal(Object.hasOwn(row, 'lastPromptAt'), false);
     assert.equal(h.state.renders, renders, 'read patches leave repainting to the caller');
-    assert.equal(h.storage._writeCount(BOOT_CACHE_KEY), writes, 'read-only metadata does not rewrite an identical boot snapshot');
+    // lastPromptAt / lastFinishedAt are part of the boot snapshot (the "updated" sort reads
+    // them on boot), so changing them rewrites it; a seen-only marker does not.
+    assert.ok(h.storage._writeCount(BOOT_CACHE_KEY) > writes, 'sort-relevant read metadata reaches the boot snapshot');
+    const seenWrites = h.storage._writeCount(BOOT_CACHE_KEY);
+    assert.equal(h.controller.patchChatReadState('chat-a', '', 'seen-again'), true);
+    assert.equal(h.storage._writeCount(BOOT_CACHE_KEY), seenWrites, 'a seen-only marker does not rewrite an identical boot snapshot');
     const savedWrites = h.storage._writeCount(BOOT_CACHE_KEY);
     assert.equal(h.controller.patchChatReadState('missing', 'finished', 'seen'), false);
     assert.equal(h.controller.patchChatReadState('', 'finished', 'seen'), false);

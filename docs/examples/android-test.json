@@ -1,0 +1,26 @@
+{
+  "build": {
+    "commands": [["./gradlew", "--console=plain", ":app:assembleDebug"]],
+    "timeoutMs": 900000
+  },
+  "apks": {
+    "app": "app/build/outputs/apk/debug/app-debug.apk",
+    "package": "com.example.app"
+  },
+  "profiles": {
+    "debug": {
+      "variant": "debug",
+      "task": ":app:assembleDebug",
+      "apk": "app/build/outputs/apk/debug/app-debug.apk",
+      "package": "com.example.app",
+      "activity": "com.example.app.MainActivity",
+      "api": "33",
+      "abi": "arm64-v8a",
+      "language": "pl-PL",
+      "theme": "system"
+    }
+  },
+  "suites": {
+    "smoke": { "type": "smoke", "monkeyEvents": 0 }
+  }
+}

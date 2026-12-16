@@ -3,6 +3,8 @@ import { t } from '../../i18n/index.js';
 import { navigateSpa } from '../../app/appShell/spaNavigationBridge.js';
 import { ensurePanelReady } from '../../app/appShell/panelLoader.js';
 import { getViewContextRuntimeScope, isViewContextScopedAccessAllowed } from '../../app/appShell/viewContextBridge.js';
+import { createWorkspaceMarkerElement } from '../sidebar/sidebarWorkspaceMarker.js';
+import { resolveTodoWorkspaceMeta } from '../todo/todoWorkspaceGroups.js';
 import { filesState } from './state/filesState.js';
 import { dirChildrenView, loadedFilesSearchView } from './views/treeView.js';
 import { toggleFolder } from './components/filesTree.js';
@@ -71,11 +73,22 @@ class CrFilesSidebar extends LitElement {
   render() {
     const scope = getViewContextRuntimeScope();
     const folder = scope.workspaceFolder || scope.workspaceFile || '';
-    const label = folder.replaceAll('\\', '/').split('/').filter(Boolean).at(-1) || t('workspace.workspace');
+    const wsMeta = resolveTodoWorkspaceMeta({ workspaceFolder: scope.workspaceFolder, workspaceFile: scope.workspaceFile });
+    const label = wsMeta.name || folder.replaceAll('\\', '/').split('/').filter(Boolean).at(-1) || t('workspace.workspace');
     const handlers = { onToggle: toggleFolder, onOpen: (path) => void this.select(path) };
-    return html`<div class="sidebar-resource-context" title=${folder}>
-      <span class="mdi mdi-folder-outline" aria-hidden="true"></span><span class="sidebar-resource-label">${label}</span>
-      <cr-icon-button data-sidebar-files-settings title=${t('files.sectionSettings')} aria-label=${t('files.sectionSettings')} @click=${() => document.getElementById('files-settings-btn')?.click()}><span class="mdi mdi-cog-outline" aria-hidden="true"></span></cr-icon-button>
+    return html`<div class="sidebar-workspace-header files-ws-header" title=${folder}>
+      ${wsMeta.icon || wsMeta.color
+        ? createWorkspaceMarkerElement(wsMeta)
+        : html`<span class="mdi mdi-folder-outline files-ws-fallback-icon" aria-hidden="true"></span>`}
+      <span class="sidebar-workspace-title">${label}</span>
+      <button
+        type="button"
+        class="sidebar-workspace-new-btn"
+        data-sidebar-files-settings
+        title=${t('files.sectionSettings')}
+        aria-label=${t('files.sectionSettings')}
+        @click=${() => document.getElementById('files-settings-btn')?.click()}
+      ><span class="mdi mdi-cog-outline" aria-hidden="true"></span></button>
     </div>
     ${this.error ? html`<p class="cr-status" role="status">${this.error}</p>` : nothing}
     <div class="sidebar-resource-tree files-tree" role="tree" aria-label=${t('files.treeAria')}>

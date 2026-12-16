@@ -8,6 +8,9 @@ import { createTodoFieldSaver } from '../app_front/features/todo/todoFieldSaver.
 import { createTodoListModel, offlineRetryDelay } from '../app_front/features/todo/todoOfflineState.js';
 import {
   getTodoWorkspaceFolder,
+  mergeScopedTodoPayload,
+  resolveTodoItemWorkspace,
+  sameTodoItemWorkspace,
   todoWorkspaceMatches,
 } from '../app_front/features/todo/todoWorkspaceScope.js';
 import {
@@ -148,6 +151,17 @@ function makePanel() {
       querySelector: () => null,
     },
     getTodoWorkspaceFolder: () => folder,
+    isTodoAllWorkspacesScope: () => false,
+    isTodoGroupedByWorkspace: () => false,
+    resolveTodoItemWorkspace,
+    sameTodoItemWorkspace,
+    mergeScopedTodoPayload,
+    filterTodosByHiddenWorkspaces: (items) => items,
+    groupTodoItemsByWorkspace: () => [],
+    readTodoCollapsedWorkspacesSet: () => new Set(),
+    writeTodoCollapsedWorkspacesSet: () => {},
+    readHiddenWorkspacesSet: () => new Set(),
+    createWorkspaceMarkerElement: () => ({}),
     todoWorkspaceMatches: (candidate, active = folder) => todoWorkspaceMatches(candidate, active),
     isViewContextScopedAccessAllowed: () => scopedAccessAllowed,
     getViewContextState: () => null,

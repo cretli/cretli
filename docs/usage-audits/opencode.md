@@ -14,7 +14,7 @@ type declarations and the adapter code, not from real traffic.
 
 ## 1. Package, transport, auth
 
-- `[OBSERVED]` installed `@opencode-ai/sdk` is `1.19.0` (`node_modules/@opencode-ai/sdk/package.json`, dependency of Cretli). The `opencode` CLI on this machine reports `1.19.0` (`opencode --version`).
+- `[OBSERVED]` installed `@opencode-ai/sdk` is `1.19.6` (`node_modules/@opencode-ai/sdk/package.json`, dependency of Cretli). The CLI at the original audit reported `1.19.0` (`opencode --version`).
 - Transport: Cretli spawns/attaches an `opencode serve` HTTP instance (`harnesses/opencode/opencode-server-manager.js`, `opencode-instance-http.js`), creates a session with `client.session.create` and prompts with `client.session.promptAsync` (`opencode-agent-ws.js`). Usage arrives on the SSE event stream, not from the prompt response.
 - Provider/auth variants are configured per OpenCode (API key helpers `opencode-api-key.js`, `opencode-mimo-api-key.js`). `[UNCONFIRMED]` which provider/model was used in any real run: the fixtures use `example-provider`/`example-model`.
 - Official source: OpenCode docs `https://opencode.ai/docs` (SDK section). `[UNCONFIRMED]` page version/date: not fetched in this leaf.

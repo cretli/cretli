@@ -12,6 +12,7 @@ import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 import { navigateSpa } from '../../app/appShell/spaNavigationBridge.js';
 import '../../components/ui/index.js';
 import './network-settings.scss';
+import { registerSettingsUnsavedForm } from './settingsUnsavedChanges.js';
 
 const HOUR_MS = 3600_000;
 const BACKENDS = ['auto', 'wsl-nat', 'wsl-mirrored', 'linux', 'manual'];
@@ -147,7 +148,7 @@ function exposuresCard() {
         ${e.state === 'active' && e.reachability?.state === 'unreachable' ? html`<span class="network-badge" data-tone="error"
           title=${e.reachability.error || ''}>${t('settings.networkExposureUnreachable')}</span>` : nothing}
         <span class="network-meta">${e.reason || e.owner} · ${t('settings.networkExposureUntil')} ${new Date(e.expiresAt).toLocaleString()}</span>
-        <cr-bar-button ?disabled=${state.busy} @click=${() => closeExposure(e.port)}>${t('settings.networkExposureClose')}</cr-bar-button>
+        <cr-bar-button variant="danger" ?disabled=${state.busy} @click=${() => closeExposure(e.port)}>${t('settings.networkExposureClose')}</cr-bar-button>
       </div>`) : html`<p class="cr-hint">${t('settings.networkNoExposures')}</p>`}
     <div class="cr-row">
       <cr-bar-button @click=${() => navigateSpa({ panel: 'apps' }, { explicit: true })}>${t('settings.networkOpenApps')}</cr-bar-button>
@@ -158,7 +159,7 @@ function exposuresCard() {
 /** One group per finding kind: ten ports without a rule are one thing to understand, not ten. */
 function issueGroup(code, issues) {
   const repairable = state.report?.helper?.state === 'ready' && issues.some((i) => ledgerHas(ruleLedgerPort(i)));
-  return html`<details class="network-group" ?open=${repairable}>
+  return html`<details class="cr-disclosure network-group" ?open=${repairable}>
     <summary>
       <span class="network-badge" data-tone=${issues.some((i) => i.level === 'error') ? 'error' : ''}>${issues.length}</span>
       ${t(`settings.networkIssue_${code}`)}
@@ -175,7 +176,7 @@ function diagnosticsCard() {
   const groups = ISSUE_ORDER.map((code) => [code, issues.filter((i) => i.code === code)]).filter(([, list]) => list.length);
   return html`<div class="cr-card">
     ${groups.length ? groups.map(([code, list]) => issueGroup(code, list)) : html`<p class="cr-hint">${t('settings.networkNoIssues')}</p>`}
-    ${(r.portproxy || []).length ? html`<details class="network-group">
+    ${(r.portproxy || []).length ? html`<details class="cr-disclosure network-group">
       <summary><span class="network-badge">${r.portproxy.length}</span> ${t('settings.networkRules')}</summary>
       ${r.portproxy.map(ruleRow)}
     </details>` : nothing}
@@ -221,7 +222,7 @@ function helperCard(root) {
     <div class="cr-row">
       ${installed
         ? html`<cr-bar-button ?disabled=${state.installing || interopBroken} @click=${() => openConfirm('reinstall', root)}>${t('settings.networkHelperReinstall')}</cr-bar-button>
-               <cr-bar-button ?disabled=${state.installing || interopBroken} @click=${() => openConfirm('uninstall', root)}>${t('settings.networkHelperUninstall')}</cr-bar-button>`
+               <cr-bar-button variant="danger" ?disabled=${state.installing || interopBroken} @click=${() => openConfirm('uninstall', root)}>${t('settings.networkHelperUninstall')}</cr-bar-button>`
         : html`<cr-bar-button variant="primary" ?disabled=${state.installing || interopBroken} @click=${() => openConfirm('install', root)}>${t('settings.networkHelperInstall')}</cr-bar-button>`}
     </div>
     ${state.installing ? html`<p class="cr-status" role="status">${t(state.installElsewhere ? 'settings.networkInstallElsewhere' : 'settings.networkInstallWaiting')}</p>
@@ -305,7 +306,7 @@ function confirmDialog(root) {
     <div slot="actions">
       ${c?.info?.command && !uninstall ? html`<cr-bar-button @click=${() => copy(c.info.command)}>${t('settings.networkCopyCommand')}</cr-bar-button>` : nothing}
       <cr-bar-button @click=${() => { state.confirm = null; paint(); }}>${t('settings.networkCancel')}</cr-bar-button>
-      <cr-bar-button variant="primary" data-install-confirm @click=${runInstall}>${t(uninstall ? 'settings.networkHelperUninstall' : 'settings.networkInstallContinue')}</cr-bar-button>
+      <cr-bar-button variant=${uninstall ? 'danger' : 'primary'} data-install-confirm @click=${runInstall}>${t(uninstall ? 'settings.networkHelperUninstall' : 'settings.networkInstallContinue')}</cr-bar-button>
     </div>
   </cr-dialog>`;
 }
@@ -395,7 +396,7 @@ function tabBar(current, onChange, embedded) {
 /** @param {HTMLElement | null} root */
 function statusTab(root) {
   return html`<div class="cr-card">
-      <div class="network-head">
+      <div class="cr-card-head network-head">
         <h3 class="cr-section-title">${t('settings.networkLanTitle')}</h3>
         <cr-bar-button ?disabled=${state.busy || state.refreshing} @click=${() => load(true)}>${t(state.refreshing ? 'settings.networkRefreshing' : 'settings.networkRefresh')}</cr-bar-button>
       </div>
@@ -453,12 +454,6 @@ function paint() {
   document.querySelectorAll(PAGE_ROOT_SELECTOR).forEach((root) => {
     if (!(root instanceof HTMLElement)) return;
     paintRoot(root, state.tab, (tab) => { state.tab = tab; }, false);
-    // Autostart and supervisor share the Settings section but are server status, not network
-    // exposure: show them with the Status tab only, so Diagnostics and Policy stay on topic.
-    const section = root.closest('.settings-section');
-    section?.querySelectorAll(':scope > .autostart-settings-root, :scope > cr-supervisor-settings').forEach((el) => {
-      if (el instanceof HTMLElement) el.hidden = state.tab !== 'status';
-    });
   });
   for (const [root, view] of embeds) {
     if (!root.isConnected) {
@@ -535,8 +530,19 @@ export function mountNetworkSettingsEmbed(root, options = {}) {
   };
 }
 
+/** Policy drafts are compared as text: inputs return strings for numeric fields. */
+function hasPolicyEdits() {
+  if (!state.draft || !state.policy) return false;
+  const saved = toDraft(state.policy);
+  return Object.keys(saved).some((key) => String(state.draft[key]) !== String(saved[key]));
+}
+
 let saveBound = false;
 export function refreshNetworkSettings() {
+  registerSettingsUnsavedForm(['connection-network'], {
+    isDirty: hasPolicyEdits,
+    discard: () => { if (state.policy) state.draft = toDraft(state.policy); paint(); },
+  });
   const btn = document.getElementById('network-save-btn');
   if (btn && !saveBound) { btn.addEventListener('click', saveNetworkSettings); saveBound = true; }
   return load();

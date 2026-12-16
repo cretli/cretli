@@ -1,3 +1,4 @@
+import { createDesktopClient } from './desktopClient.js';
 import { LitElement } from 'lit';
 import { t } from '../../i18n/index.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
@@ -51,6 +52,7 @@ class CrDesktopPanel extends LitElement {
 
   constructor() {
     super();
+    this.client = createDesktopClient();
     this.session = '';
     this.status = null;
     this.error = '';
@@ -215,7 +217,7 @@ class CrDesktopPanel extends LitElement {
     return result;
   }
 
-  async start({ restoreControl = false } = {}) {
+  async start({ restoreControl = false, resume = false } = {}) {
     this.busy = true;
     this.error = '';
     this.notice = '';
@@ -224,7 +226,7 @@ class CrDesktopPanel extends LitElement {
     try {
       // Fresh capabilities: the server probes ffmpeg in the background after the first status call.
       this.status = await this.request('status').catch(() => this.status);
-      const { id, secure } = await this.request('start', {});
+      const { id, secure } = await this.request('start', { client: this.client, resume });
       if (epoch !== this.epoch || !this.isConnected) { await this.request('stop', { id }).catch(() => {}); return; }
       this.session = id;
       this.secureActive = secure === true;
@@ -274,7 +276,7 @@ class CrDesktopPanel extends LitElement {
     this.connState = 'reconnecting';
     await sleep(Math.min(8000, 600 * 2 ** (attempt - 1)));
     if (epoch !== this.epoch || !this.isConnected) return;
-    await this.start({ restoreControl });
+    await this.start({ restoreControl, resume: true });
   }
 
   /** Hidden page or another app tab: hold the session on the server instead of dropping it. */

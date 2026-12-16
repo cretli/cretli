@@ -230,27 +230,39 @@ test('parseSpaPath accepts interface sub-tabs', () => {
   });
   assert.deepEqual(parseSpaPath('/settings/interface-browser'), {
     panel: 'settings',
-    settingsTab: 'interface-browser',
+    settingsTab: 'workspace-browser',
+  });
+  assert.deepEqual(parseSpaPath('/settings/workspace-browser'), {
+    panel: 'settings',
+    settingsTab: 'workspace-browser',
   });
   assert.deepEqual(parseSpaPath('/settings/interface-storage'), {
     panel: 'settings',
-    settingsTab: 'interface-storage',
+    settingsTab: 'diagnostics-storage',
+  });
+  assert.deepEqual(parseSpaPath('/settings/diagnostics-storage'), {
+    panel: 'settings',
+    settingsTab: 'diagnostics-storage',
   });
   assert.equal(parseSpaPath('/settings/interface/voice'), null);
 });
 
-test('parseSpaPath aliases /settings/browser to interface-browser', () => {
+test('parseSpaPath aliases /settings/browser and /settings/interface-browser to workspace-browser', () => {
   assert.deepEqual(parseSpaPath('/settings/browser'), {
     panel: 'settings',
-    settingsTab: 'interface-browser',
+    settingsTab: 'workspace-browser',
   });
-  assert.equal(remapSettingsTab('browser'), 'interface-browser');
+  assert.equal(remapSettingsTab('browser'), 'workspace-browser');
+  assert.equal(remapSettingsTab('interface-browser'), 'workspace-browser');
+  assert.equal(remapSettingsTab('interface-storage'), 'diagnostics-storage');
   assert.equal(remapSettingsTab('interface-voice'), 'interface-voice');
   assert.equal(
     buildSpaPath({ panel: 'settings', settingsTab: 'browser' }),
-    '/settings/interface-browser',
+    '/settings/workspace-browser',
   );
   assert.equal(isSpaShellPath('/settings/browser'), true);
+  assert.equal(isSpaShellPath('/settings/interface-browser'), true);
+  assert.equal(isSpaShellPath('/settings/interface-storage'), true);
 });
 
 test('isWatcherSettingsTab covers the watcher sub-tabs', () => {
@@ -268,12 +280,16 @@ test('isWatcherSettingsTab covers the watcher sub-tabs', () => {
   assert.equal(buildSpaPath({ panel: 'settings', settingsTab: 'watcher-monitor' }), '/settings/watcher-monitor');
 });
 
-test('isInterfaceSettingsTab covers appearance, terminal, voice and storage tabs', () => {
+test('isInterfaceSettingsTab covers appearance, notifications, terminal and voice tabs', () => {
   assert.equal(isInterfaceSettingsTab('interface'), true);
+  assert.equal(isInterfaceSettingsTab('interface-notifications'), true);
+  assert.equal(isInterfaceSettingsTab('interface-notifications-rules'), true);
   assert.equal(isInterfaceSettingsTab('interface-terminal'), true);
   assert.equal(isInterfaceSettingsTab('interface-voice'), true);
-  assert.equal(isInterfaceSettingsTab('interface-browser'), true);
-  assert.equal(isInterfaceSettingsTab('interface-storage'), true);
+  assert.equal(isInterfaceSettingsTab('interface-voice-authority'), true);
+  assert.equal(isInterfaceSettingsTab('interface-voice-engines'), true);
+  assert.equal(isInterfaceSettingsTab('interface-browser'), false);
+  assert.equal(isInterfaceSettingsTab('interface-storage'), false);
   assert.equal(isInterfaceSettingsTab('harness'), false);
   assert.equal(isInterfaceSettingsTab('workspace'), false);
   assert.equal(isInterfaceSettingsTab(''), false);
@@ -602,4 +618,132 @@ test('connection sub-tab: certificates route parses and counts as a connection t
   assert.equal(isConnectionSettingsTab('connection'), true);
   assert.equal(isConnectionSettingsTab('connection-certificates'), true);
   assert.equal(isConnectionSettingsTab('harness'), false);
+});
+
+test('chat-attachments is canonical and chat-uploads aliases cleanly across SPA route helpers', async () => {
+  const { isChatSettingsTab } = await import('../lib/spa-routes.js');
+  assert.equal(SPA_SETTINGS_TABS.includes('chat-attachments'), true);
+  assert.equal(isChatSettingsTab('chat-attachments'), true);
+  assert.equal(isChatSettingsTab('chat-uploads'), true);
+  assert.deepEqual(parseSpaPath('/settings/chat-attachments'), {
+    panel: 'settings',
+    settingsTab: 'chat-attachments',
+  });
+  assert.deepEqual(parseSpaPath('/settings/chat-uploads'), {
+    panel: 'settings',
+    settingsTab: 'chat-attachments',
+  });
+  assert.equal(buildSpaPath({ panel: 'settings', settingsTab: 'chat-uploads' }), '/settings/chat-attachments');
+  assert.equal(isSpaShellPath('/settings/chat-uploads'), true);
+  assert.equal(isSpaShellPath('/settings/chat-attachments'), true);
+  const route = parseSpaRoute('/settings/chat-uploads');
+  assert.equal(route?.panel, 'settings');
+  assert.equal(route?.settingsTab, 'chat-attachments');
+  assert.equal(route?.canonical, '/settings/chat-attachments');
+});
+
+test('layout B aliases canonicalize once and preserve workspace and folder', () => {
+  for (const [alias, tab] of [
+    ['ai-connections', 'harness'],
+    ['ai-models', 'harness-overview-roles'],
+    ['ai-stats', 'harness-overview-statistics'],
+  ]) {
+    assert.equal(SPA_SETTINGS_TABS.includes(alias), false, alias);
+    assert.equal(remapSettingsTab(alias), tab);
+    assert.equal(remapSettingsTab(tab), tab);
+    assert.deepEqual(parseSpaPath(`/settings/${alias}`), { panel: 'settings', settingsTab: tab });
+    assert.equal(buildSpaPath({ panel: 'settings', settingsTab: alias }), `/settings/${tab}`);
+    const route = parseSpaRoute(`/settings/${alias}?ws=cretli:ws:abc&folder=folder-1`);
+    assert.equal(route?.canonical, `/settings/${tab}?ws=cretli:ws:abc&folder=folder-1`);
+    assert.equal(parseSpaRoute(route.canonical)?.canonical, route.canonical);
+  }
+});
+
+test('new 6-group settings routes and embedded ops/diagnostic tabs resolve in SPA routes', async () => {
+  const { isUsageSettingsTab, isDiagnosticsSettingsTab, isIntegrationsSettingsTab, isMaintenanceSettingsTab, isWorkspaceSettingsTab } = await import('../lib/spa-routes.js');
+  for (const tab of [
+    'workspace-docs', 'workspace-rules', 'workspace-browser',
+    'interface-notifications-rules', 'interface-voice-authority', 'interface-voice-engines',
+    'chat-quick-commands', 'chat-widgets', 'chat-attachments',
+    'usage-analytics', 'usage-billing', 'usage-limits', 'usage-delegations', 'usage-settings',
+    'connection-autostart', 'connection-companion', 'connection-devices',
+    'integrations-ssh', 'integrations-fleet', 'integrations-devices',
+    'maintenance-updates',
+    'diagnostics-logs', 'diagnostics-instances', 'diagnostics-storage', 'diagnostics-performance', 'diagnostics-tests',
+  ]) {
+    assert.equal(SPA_SETTINGS_TABS.includes(tab), true, tab);
+    assert.deepEqual(parseSpaPath(`/settings/${tab}`), { panel: 'settings', settingsTab: tab }, tab);
+    assert.equal(isSpaShellPath(`/settings/${tab}`), true, tab);
+  }
+  assert.equal(isWorkspaceSettingsTab('workspace-browser'), true);
+  assert.equal(isWorkspaceSettingsTab('interface-browser'), true);
+  assert.equal(isUsageSettingsTab('usage-analytics'), true);
+  assert.equal(isUsageSettingsTab('usage-analysis'), true);
+  assert.equal(isDiagnosticsSettingsTab('diagnostics-logs'), true);
+  assert.equal(isDiagnosticsSettingsTab('harness-overview-diagnostics'), true);
+  assert.equal(isIntegrationsSettingsTab('integrations-ssh'), true);
+  assert.equal(isMaintenanceSettingsTab('maintenance-updates'), true);
+  assert.equal(isMaintenanceSettingsTab('backups'), true);
+});
+
+test('/projects is a first-class SPA panel consistent with MAIN_PANELS and RESTORABLE_PANELS', async () => {
+  const { SPA_ROUTE_QUERY_KEYS } = await import('../lib/spa-routes.js');
+  const { MAIN_PANELS, RESTORABLE_PANELS } = await import('../app_front/app/appShell/panelRegistry.js');
+  assert.equal(SPA_PANELS.includes('projects'), true);
+  assert.equal(MAIN_PANELS.includes('projects'), true);
+  assert.deepEqual(SPA_ROUTE_QUERY_KEYS.projects, []);
+  assert.deepEqual(parseSpaPath('/projects'), { panel: 'projects', settingsTab: '' });
+  assert.equal(buildSpaPath({ panel: 'projects' }), '/projects');
+  assert.equal(isSpaShellPath('/projects'), true);
+  const route = parseSpaRoute('/projects?ws=cretli:ws:abc');
+  assert.equal(route?.panel, 'projects');
+  assert.equal(route?.canonical, '/projects?ws=cretli:ws:abc');
+  assert.deepEqual([...SPA_PANELS].sort(), [...RESTORABLE_PANELS].sort());
+});
+
+test('/git/github is an allowlisted Git sub-view and /github aliases to it', async () => {
+  const { SPA_PANEL_SUBVIEWS, SPA_PATH_ALIASES, remapLegacySpaPanel } = await import('../lib/spa-routes.js');
+  assert.equal(SPA_PANEL_SUBVIEWS.git.includes('github'), true);
+  assert.deepEqual(SPA_PATH_ALIASES.github, { panel: 'git', settingsTab: '', subview: 'github' });
+  assert.deepEqual(remapLegacySpaPanel('github'), { panel: 'git', settingsTab: '', subview: 'github' });
+  assert.equal(buildSpaPath({ panel: 'git', subview: 'github' }), '/git/github');
+  assert.equal(isSpaShellPath('/git/github'), true);
+  assert.equal(isSpaShellPath('/github'), true);
+  assert.equal(isSpaShellPath('/github/extra'), false);
+  assert.equal(isSpaLoginNextPath('/git/github'), true);
+  assert.equal(isSpaLoginNextPath('/github'), true);
+
+  const direct = parseSpaRoute('/git/github?ws=cretli:ws:abc');
+  assert.equal(direct?.panel, 'git');
+  assert.equal(direct?.subview, 'github');
+  assert.equal(direct?.canonical, '/git/github?ws=cretli:ws:abc');
+
+  const aliased = parseSpaRoute('/github?ws=cretli:ws:abc');
+  assert.equal(aliased?.panel, 'git');
+  assert.equal(aliased?.subview, 'github');
+  assert.equal(aliased?.canonical, '/git/github?ws=cretli:ws:abc');
+
+  const legacyQuery = parseSpaRoute('/?panel=github&ws=cretli:ws:abc');
+  assert.equal(legacyQuery?.panel, 'git');
+  assert.equal(legacyQuery?.subview, 'github');
+  assert.equal(legacyQuery?.canonical, '/git/github?ws=cretli:ws:abc');
+});
+
+test('all legacy settings tab aliases resolve to an allowlisted canonical tab', async () => {
+  const { SPA_SETTINGS_TAB_ALIASES, SPA_SETTINGS_TABS } = await import('../lib/spa-routes.js');
+  for (const [legacy, canonical] of Object.entries(SPA_SETTINGS_TAB_ALIASES)) {
+    assert.ok(SPA_SETTINGS_TABS.includes(canonical), `${legacy} -> ${canonical}`);
+    assert.equal(parseSpaRoute(`/settings/${legacy}`)?.settingsTab, canonical, legacy);
+    assert.equal(isSpaShellPath(`/settings/${legacy}`), true, legacy);
+  }
+});
+
+test('direct routes for overflow and ops panels stay routable after slimming .tabs', () => {
+  for (const panel of ['logs', 'instances', 'fleet', 'projects', 'tests', 'tasks', 'devices', 'plans']) {
+    assert.equal(SPA_PANELS.includes(panel), true, `${panel} stays in SPA_PANELS`);
+    assert.equal(isSpaShellPath(`/${panel}`), true, `/${panel} is a shell path`);
+    const route = parseSpaRoute(`/${panel}`);
+    assert.equal(route?.panel, panel);
+    assert.equal(route?.canonical, `/${panel}`);
+  }
 });

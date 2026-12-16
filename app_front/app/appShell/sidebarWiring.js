@@ -22,15 +22,19 @@ import {
   selectChat,
   toggleChatUrlPinById,
   adoptArchiveCatalogChat,
+  adoptArchiveDayRows,
   switchWorkspaceKeepingActiveChat,
 } from '../../features/chat/index.js';
 import { deriveWorkspaceKey } from '../../features/chat/chatMetadataIdbSchema.js';
 import { createSidebarView } from '../../features/sidebar/sidebarView.js';
 import { initSidebarContentMode } from '../../features/sidebar/sidebarContentMode.js';
+import { initSidebarContentSearch } from '../../features/sidebar/sidebarContentSearch.js';
+import { ensureSidebarTitleHistoryIndex } from '../../features/sidebar/sidebarTitleHistoryIndex.js';
 import {
   configureSidebarLayoutSync,
   publishSidebarLayout,
 } from '../../features/sidebar/sidebarLayoutSync.js';
+import { initSidebarPrefsSync } from '../../features/sidebar/sidebarPrefsSync.js';
 import { t } from '../../i18n/index.js';
 import { wouldCreateChatParentCycle } from '../../../lib/chat-tree.js';
 import { getActiveWorkspaceFileFromHeader, getActiveWorkspaceFolderFromHeader } from './headerLookups.js';
@@ -124,6 +128,8 @@ export function createSidebarWiring({ getWorkspacesList, switchWorkspace, getSid
       () => switchWorkspace(workspaceFile, folder),
     ),
     adoptSearchHit: adoptArchiveCatalogChat,
+    requestArchiveDays: (params) => api.getChatArchiveDays(params),
+    adoptArchiveRows: adoptArchiveDayRows,
     requestLoadArchivedChats: (workspaceFile, workspaceFolder) => loadChatsFromServer({
       includeArchived: true,
       skipAutoSelect: true,
@@ -139,7 +145,10 @@ export function createSidebarWiring({ getWorkspacesList, switchWorkspace, getSid
       });
       return expandSidebarWorkspaceSearchPool(list, workspaceKey);
     },
-    notifySidebarSearchActive: () => notifySidebarSearchHydration(),
+    notifySidebarSearchActive: () => {
+      notifySidebarSearchHydration();
+      void ensureSidebarTitleHistoryIndex(() => api.getChatTitleHistoryIndex());
+    },
     canPinChatToUrl,
     toggleChatUrlPinById,
     escapeHtml,
@@ -170,9 +179,26 @@ export function createSidebarWiring({ getWorkspacesList, switchWorkspace, getSid
       if (needsRender) sidebarView.scheduleUpdate();
     },
   });
+  // Sort / filter prefs ride the same queue; arm them before hydrateSidebarLayout().
+  initSidebarPrefsSync();
   getChatFavoritesStore().setChangeListener((ids) => {
     publishSidebarLayout({ favoriteChatIds: ids });
   });
 
-  return { ...sidebarView, init() { sidebarView.init(); initSidebarContentMode(sidebarView); } };
+  return {
+    ...sidebarView,
+    init() {
+      sidebarView.init();
+      initSidebarContentMode(sidebarView);
+      initSidebarContentSearch(sidebarView, {
+        search: (queryString) => api.searchChatsIndex(queryString),
+        status: () => api.getChatSearchIndexStatus(),
+        rebuild: () => api.rebuildChatSearchIndex(),
+        getWorkspace: () => ({
+          workspaceFolder: getActiveWorkspaceFolderFromHeader() || '',
+          workspaceFile: getActiveWorkspaceFileFromHeader() || '',
+        }),
+      });
+    },
+  };
 }

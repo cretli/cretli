@@ -56,3 +56,36 @@ test('REST starts at 202, authenticated consent resumes, API/chat scope cannot c
   assert.equal((await call('POST', '/api/devices/chat-run-consents/' + chatCard.id, { chatId: 'c', decision: 'deny' })).status, 200);
   assert.equal(await chatCard.outcome, 'deny');
 });
+
+test('registry REST validates Android fleet fields (formFactor, testPool, personal)', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'device-fleet-routes-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const { createDevicesService } = await import('../lib/devices/service.js');
+  const { createDevicesStore } = await import('../lib/devices/store.js');
+  const service = createDevicesService({ store: createDevicesStore({ file: path.join(dir, 'devices.json') }) });
+  auth.setPassword('device-fleet-fields-test');
+  const token = auth.createSession(), csrf = auth.getCsrfTokenForSessionToken(token);
+  const app = express(); app.use(express.json()); registerDevicesRoutes(app, { service });
+  const server = app.listen(0, '127.0.0.1'); await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const call = async (method, url, body) => {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + url, { method, headers: { cookie: 'cr_session=' + token, [auth.AUTH_CSRF_HEADER]: csrf, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+    return { status: response.status, body: await response.json() };
+  };
+  const base = { name: 'Tab', platform: 'android', kind: 'adb-wifi', host: '192.168.1.40', port: 5555 };
+  assert.equal((await call('POST', '/api/devices', { ...base, testPool: 'yes' })).status, 400);
+  assert.equal((await call('POST', '/api/devices', { ...base, formFactor: 'tv' })).status, 400);
+  const created = await call('POST', '/api/devices', base);
+  assert.equal(created.status, 200);
+  assert.deepEqual([created.body.device.formFactor, created.body.device.testPool, created.body.device.personal], ['auto', false, true]);
+  const updated = await call('PUT', '/api/devices/' + created.body.device.id, { testPool: true, personal: false, formFactor: 'tablet' });
+  assert.deepEqual([updated.body.device.formFactor, updated.body.device.testPool, updated.body.device.personal], ['tablet', true, false]);
+  const blocked = await call('DELETE', '/api/devices/' + created.body.device.id + '?workspaceFolder=/another-project');
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.body.error, 'use-android-fleet-route');
+  assert.ok(service.store.get(created.body.device.id), 'the generic route cannot bypass fleet delete safeguards');
+  const cdp = await call('POST', '/api/devices', { ...base, name: 'Browser', kind: 'chrome-cdp', host: '192.168.1.41' });
+  assert.equal(cdp.status, 200);
+  assert.equal((await call('DELETE', '/api/devices/' + cdp.body.device.id)).status, 200);
+  assert.equal(service.store.get(cdp.body.device.id), null);
+});

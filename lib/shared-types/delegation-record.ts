@@ -8,6 +8,8 @@ import type { Delegation } from './delegation.ts';
 /** Executor selection of a delegated child (`harness` + `model`). */
 export type DelegationExecutor = {
   harness?: string;
+  credentialProfileId?: string;
+  credentialProfileGeneration?: number;
   model?: string;
   baseModel?: string;
   [key: string]: unknown;

@@ -1,4 +1,5 @@
 import { openTerminal } from './chatPane.js';
+import { dispatchChatSocketStateChanged } from '../chatHistoryPollScheduler.js';
 import { isMobileLikeClient } from '../../../lib/mobileClient.js';
 import { syncNewChatWorktreeRow } from './newChatWorktreeRow.js';
 import { bindChatPanelWindowEvents } from './chatPanelWindowEvents.js';
@@ -168,7 +169,7 @@ import {
   requestRestoreChat,
   settleArchiveConfirm,
 } from '../services/chatDeleteArchive.js';
-export { adoptArchiveCatalogChat, switchWorkspaceKeepingActiveChat, ensureEmbedChat, openEmbedGeneralChat, expandSidebarWorkspaceSearchPool, getArchivedCounts, loadChatsFromServer, loadWorkspaces, notifySidebarSearchHydration, openChatFromNotification, selectChat, selectChatFromWidgetHost, setForcedEmbedChatId, syncEmbedChatToHostPage } from '../services/chatSelection.js';
+export { adoptArchiveCatalogChat, adoptArchiveDayRows, openChatById, switchWorkspaceKeepingActiveChat, ensureEmbedChat, openEmbedGeneralChat, expandSidebarWorkspaceSearchPool, getArchivedCounts, loadChatsFromServer, loadWorkspaces, notifySidebarSearchHydration, openChatFromNotification, selectChat, selectChatFromWidgetHost, setForcedEmbedChatId, syncEmbedChatToHostPage } from '../services/chatSelection.js';
 export { applyEnabledModelsForHarness, setWorkspaceCloneFolderLookup, setWorkspacePreferredFolderLookup } from '../services/chatWorkspaceContext.js';
 export { canPinChatToUrl, closeChatSidebar, getActiveChatIdValue, getChatFavoritesStore, getChatLastUsedAtPublic, getChatListAgentStatePublic, getChatsList, getTerminalStateMetaPublic, getWorkspacesList, openChatSidebar, setSidebarCloseHook, setSidebarOpenHook, setSidebarRenderHook, setSidebarTransientPatchHook, setWorkspaceSwitchHook, toggleChatUrlPinById } from '../services/chatSidebarHooks.js';
 export { refreshSidebarChatStates, scheduleChatListStateRefreshAll } from '../services/chatSidebarState.js';
@@ -313,7 +314,10 @@ if (typeof document !== 'undefined') {
   });
 }
 api.getSettings().then((data) => {
-  if (data?.sdkRoomBus === 'redis') chatShell.sdkRoomBusMode = 'redis';
+  if (data?.sdkRoomBus !== 'redis') return;
+  chatShell.sdkRoomBusMode = 'redis';
+  // Re-arm the history poll scheduler: push is no longer authoritative.
+  dispatchChatSocketStateChanged();
 }).catch(() => {});
 function initChatModelSelectApi() {
   chatRuntime.chatModelSelectApi = createChatModelSelect({

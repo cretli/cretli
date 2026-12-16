@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { resolveTodoTrack, assertNoTodoTrackDowngrade } from '../lib/todo-track.js';
+import { resolveTodoTrack, assertNoTodoTrackDowngrade, resolveTodoMode } from '../lib/todo-track.js';
+import { buildTodoTreeIndex, resolveTodoPlanGateApproval } from '../lib/todo-plan-gate.js';
 import { buildTodoFullOrchestratorPrompt, buildTodoPlanDraftPrompt } from '../lib/todo-agent.js';
 import { FEEDBACK_ROOT_MARKER } from '../lib/feedback-marker.js';
 
@@ -54,3 +55,29 @@ assert.equal(resolveTodoTrack([{ id: 'unset' }, { id: 'quick', parentId: 'unset'
 assert.equal(resolveTodoTrack([{ id: 'quick-root', track: 'quick' }, { id: 'unset-middle', parentId: 'quick-root' }], { id: 'quick-leaf', parentId: 'unset-middle' }), 'quick');
 const containerBefore = [{ id: 'strict', track: 'sensitive' }, { id: 'container', parentId: 'strict' }, { id: 'leaf', parentId: 'container', track: 'quick' }];
 assert.throws(() => assertNoTodoTrackDowngrade(containerBefore, containerBefore.map((row) => row.id === 'container' ? { ...row, parentId: '' } : row)), { code: 'track_downgrade_human_only' });
+
+// Indexed resolveTodoPlanGateApproval and WeakMap-cached resolveTodoMode agree with unindexed lookups.
+const gateItems = [
+  { id: 'r1', track: 'quick', plan: { markdown: 'Root plan', approvedAt: '2026-01-01T00:00:00Z' } },
+  { id: 'c1', parentId: 'r1', status: 'ready' },
+  { id: 'r2', body: FEEDBACK_ROOT_MARKER },
+  { id: 'c2', parentId: 'r2', status: 'ready', track: 'quick' },
+  { id: 'r3', mode: 'manual', track: 'standard' },
+  { id: 'c3', parentId: 'r3', status: 'ready' },
+];
+const gateIndex = buildTodoTreeIndex(gateItems);
+for (const row of gateItems) {
+  assert.deepEqual(
+    resolveTodoPlanGateApproval(gateItems, row, { index: gateIndex }),
+    resolveTodoPlanGateApproval(gateItems, row),
+    `indexed plan-gate approval matches unindexed for ${row.id}`,
+  );
+  assert.deepEqual(
+    resolveTodoMode(gateItems, row),
+    resolveTodoMode(gateItems.slice(), row),
+    `WeakMap-cached resolveTodoMode matches fresh-array lookup for ${row.id}`,
+  );
+}
+assert.equal(resolveTodoMode(gateItems, gateItems[1]).preset, 'quick');
+assert.equal(resolveTodoMode(gateItems, gateItems[3]).preset, 'sensitive');
+assert.equal(resolveTodoMode(gateItems, gateItems[5]).preset, 'standard');

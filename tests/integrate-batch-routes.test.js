@@ -5,6 +5,7 @@
 import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { test } from 'node:test';
 import express from 'express';
@@ -97,7 +98,11 @@ test('the human confirm / no-code attestation stays usable while a batch owns th
   });
   assert.equal(noCode.status, 200, JSON.stringify(noCode.body));
   assert.equal(getTodoById(world.dataDir, world.repo, plain.id).integration.noCodeReason, 'docs only');
-  // ... and so is the operator's confirm of the batch target.
+  // ... and so is the operator's confirm of the batch target, once its result
+  // is on the branch (the one-click confirm refuses a dirty, unmerged worktree).
+  fs.writeFileSync(path.join(world.repo, 'f0.txt'), 'f0\n');
+  execFileSync('git', ['add', 'f0.txt'], { cwd: world.repo });
+  execFileSync('git', ['commit', '-qm', 'integrate f0'], { cwd: world.repo });
   const target = getTodoById(world.dataDir, world.repo, world.todos[0].id);
   const confirmed = await world.call('POST', `/api/todos/${world.todos[0].id}/integration`, {
     action: 'confirm', expectedUpdatedAt: target.updatedAt, proof: { simple: true },

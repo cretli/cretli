@@ -19,10 +19,13 @@ import {
   setWorkspacePreferredFolderLookup,
 } from '../../features/chat/index.js';
 import { initGitContextBadge } from '../../features/git/gitContextBadge.js';
+import { applyGitSubviewFromRoute } from '../../features/git/worktreeList.js';
 import { readChatLocalBootCacheForColdStart } from '../../features/chat/chatLocalBootSync.js';
 import { setActivePanel } from '../../features/connection/connectionStatus.js';
 import { setSpecialCharsBarVisibility } from '../../features/terminal/components/specialChars.js';
-import { refreshTodoList } from '../../features/todo/index.js';
+import { setTodoWorkspacesLookup } from '../../features/todo/todoWorkspaceScope.js';
+import { isSidebarSelectableWorkspace } from '../../features/sidebar/sidebarSelectableWorkspace.js';
+import { setNewChatCloneLookup, setNewChatWorkspaceLookup } from '../../features/chat/newChatWorkspaceRows.js';
 import { listCloneFoldersForWorkspaceFile } from '../../features/sidebar/workspaceChatMatch.js';
 import '../../components/ui/index.js';
 import { createPanelRouter } from './panelRouter.js';
@@ -91,7 +94,9 @@ const panelRouter = createPanelRouter({
   ensureFilesPanelInitialized,
   refreshFilesPanel: () => callLoadedPanel('files', 'refreshFilesPanel'),
   refreshGitInfo: () => callLoadedPanel('git', 'refreshGitInfo'),
-  refreshGithubPanel: () => callLoadedPanel('github', 'refreshGithubPanel'),
+  refreshGithubVisibility: () =>
+    ensurePanelReady('github').then(() => callLoadedPanel('github', 'updateGithubTabVisibility')),
+  applyGitSubview: (subview) => applyGitSubviewFromRoute(subview),
   refreshAppsPanel: () => callLoadedPanel('apps', 'refreshAppsPanel'),
   refreshDevicesPanel: () => callLoadedPanel('devices', 'refreshDevicesPanel'),
   refreshInstancesPanel: () => callLoadedPanel('instances', 'refreshInstancesPanel'),
@@ -111,7 +116,7 @@ const workspaceContext = createWorkspaceContext({
   updateGithubTabVisibility: () =>
     ensurePanelReady('github').then(() => callLoadedPanel('github', 'updateGithubTabVisibility')),
   refreshGithubPanel: () => callLoadedPanel('github', 'refreshGithubPanel'),
-  refreshTodoList,
+  refreshTodoList: () => import('../../features/todo/index.js').then((panel) => panel.refreshTodoList()).catch((error) => console.warn('Todo refresh failed', error)),
   refreshBrowserPanel: () => callLoadedPanel('browser', 'refreshBrowserPanel'),
   onWorkspaceLabelChanged: () => headerContextTitle.refresh(),
   onSidebarVisibilityChanged: () => sidebarView.forceRerender(),
@@ -163,6 +168,12 @@ initWorkspaceBranchMenu({
   },
 });
 initSidebarFilterMenu({ onFilterChanged: () => sidebarView.forceRerender() });
+window.addEventListener('cretli:sidebar-scope-changed', (event) => {
+  const source = /** @type {CustomEvent<{ source?: string }>} */ (event)?.detail?.source;
+  if (source === 'todo' || source === 'docs') {
+    sidebarView.forceRerender();
+  }
+});
 const workspaceWorktreeBar = initWorkspaceWorktreeBar({
   getActiveChat: () => {
     const id = getActiveChatIdValue();
@@ -226,6 +237,11 @@ setWorkspaceCloneFolderLookup((workspaceFile) =>
   ),
 );
 setWorkspacePreferredFolderLookup(getSidebarWorkspaceFolder, getWorkspacesListFromCtx);
+setTodoWorkspacesLookup(getWorkspacesListFromCtx, getSidebarWorkspaceFolder);
+setNewChatWorkspaceLookup(() => getWorkspacesListFromCtx().filter((row) => !row.isClone && isSidebarSelectableWorkspace(row)));
+setNewChatCloneLookup(() => getWorkspacesListFromCtx()
+  .filter((row) => row.isClone)
+  .map((row) => ({ ...row, cloneFolder: getSidebarWorkspaceFolder(row.sidebarKey) })));
 
 showSettingsPanelExtras = () => {
   ensureSettingsTabsVisible();

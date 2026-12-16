@@ -1,4 +1,4 @@
-import { bindWorkspaceFileLinks } from './workspaceFileLinks.js';
+import { bindWorkspaceFileLinks, resolveWorkspaceImages } from './workspaceFileLinks.js';
 import { findReusableSdkThinkingBlockIndex, restoreSdkThinkingAccumulator } from '../../../../../lib/sdk/sdk-thinking-block-reuse.ts';
 import { registerRunItem } from '../../../../../lib/sdk/sdk-run-block-registry.ts';
 import { findReusableSdkAssistantBlockIndex, restoreSdkAssistantAccumulator } from '../../../../../lib/sdk/sdk-assistant-block-reuse.ts';
@@ -9,7 +9,6 @@ import { isTimeoutProgressSeriesBlock } from '../../timeoutProgressSeries.js';
 import { decorateCodeForCopy, mdEngine, mdReadyListeners, renderMarkdownSource, renderMermaidDiagrams, whenHljsReady } from './markdownEngine.js';
 import { appendInlineFiles, appendInlineImageThumbs, collectInlineFileRefs, collectInlineImageRefs, isImageLikeHref, screenshotPathToPreviewUrl, stripScreenshotMarkers } from './inlineImages.js';
 import { formatTimeoutProgressSeconds } from './sdkEventNormalize.js';
-import '../../widgets/cr-chat-widget.js';
 import { replaceChatWidgetMarkers } from '../../widgets/widgetMarkers.js';
 
 /**
@@ -113,15 +112,19 @@ export function installStreamBlocks(rv) {
     }
     rv.markCopyTextDirty();
     decorateCodeForCopy(mdHost);
+    const localImagesBySource = /** @type {{ _localImagesBySource?: Map<string, string> } | null} */ (mdHost.closest?.('cr-sdk-block'))?._localImagesBySource || null;
+    resolveWorkspaceImages(mdHost, chat.id, '', localImagesBySource);
     bindWorkspaceFileLinks(mdHost, chat.id);
     if (opts.diagrams !== false) void renderMermaidDiagrams(mdHost);
     const mdLinkRefs = Array.from(mdHost.querySelectorAll('a[href]'))
+      .filter((el) => el.getAttribute('data-local-image') !== '1' && el.getAttribute('data-workspace-image-fallback') !== '1')
       .map((el) => String(el.getAttribute('href') || '').trim())
       .filter((href) => isImageLikeHref(href))
-      .map((href) => ({
-        source: href,
-        href: screenshotPathToPreviewUrl(href) || href,
-      }));
+      .map((source) => ({
+        source,
+        href: screenshotPathToPreviewUrl(source),
+      }))
+      .filter((ref) => Boolean(ref.href));
     const markerRefs = collectInlineImageRefs(r);
     const thumbRefs = [];
     const seenThumbHref = new Set();

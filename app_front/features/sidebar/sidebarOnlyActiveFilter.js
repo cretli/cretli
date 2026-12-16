@@ -11,6 +11,7 @@
 import { readStorageValueWithAlias, writeStorageValueWithAlias } from '../../lib/storageKeyAlias.js';
 import { isChatArchived } from '../../../lib/chat-tree.js';
 import { normalizeWorkspacePath } from './workspaceChatMatch.js';
+import { publishSidebarPref } from './sidebarPrefsSync.js';
 
 export const SIDEBAR_ONLY_ACTIVE_WORKSPACE_KEY = 'cretli-sidebar-only-active-workspace';
 
@@ -35,6 +36,7 @@ export function writeSidebarOnlyActiveWorkspaceFlag(value) {
   try {
     writeStorageValueWithAlias(localStorage, SIDEBAR_ONLY_ACTIVE_WORKSPACE_KEY, value ? '1' : '0');
   } catch (_) {}
+  publishSidebarPref('onlyActiveWorkspace');
 }
 
 /**
@@ -159,6 +161,7 @@ export function writeSidebarOnlyWorktreeFlag(value) {
   try {
     writeStorageValueWithAlias(localStorage, SIDEBAR_ONLY_WORKTREE_KEY, value ? '1' : '0');
   } catch (_) {}
+  publishSidebarPref('onlyWorktree');
 }
 
 /**
@@ -211,6 +214,7 @@ export function writeSidebarOnlyLiveChatsFlag(value) {
   try {
     writeStorageValueWithAlias(localStorage, SIDEBAR_ONLY_LIVE_CHATS_KEY, value ? '1' : '0');
   } catch (_) {}
+  publishSidebarPref('onlyLiveChats');
 }
 
 /**
@@ -295,6 +299,7 @@ export function writeSidebarRecentUseWindowMinutes(minutes) {
   try {
     writeStorageValueWithAlias(localStorage, SIDEBAR_RECENT_USE_WINDOW_KEY, String(Number(minutes)));
   } catch (_) {}
+  publishSidebarPref('recentUseWindowMin');
 }
 
 /**
@@ -366,6 +371,7 @@ export function writeSidebarHideArchiveFlag(value) {
   try {
     writeStorageValueWithAlias(localStorage, SIDEBAR_HIDE_ARCHIVE_KEY, value ? '1' : '0');
   } catch (_) {}
+  publishSidebarPref('hideArchive');
 }
 
 /**

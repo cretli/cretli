@@ -39,6 +39,10 @@ class CrSidebarChatRow extends LitElement {
     this._statusUnsub = null;
     /** @type {object | null} */
     this._patchCtx = null;
+    /** @type {string} */
+    this._lastRowHtml = '';
+    /** @type {boolean} */
+    this._rowHtmlChanged = true;
   }
 
   createRenderRoot() {
@@ -73,6 +77,8 @@ class CrSidebarChatRow extends LitElement {
       this._statusUnsub = null;
     }
     clearSidebarChatRowPayloadFromHost(this);
+    this._lastRowHtml = '';
+    this._rowHtmlChanged = true;
     super.disconnectedCallback();
   }
 
@@ -103,6 +109,8 @@ class CrSidebarChatRow extends LitElement {
   }
 
   updated() {
+    if (!this._rowHtmlChanged && this.getRowElement()) return;
+    this._rowHtmlChanged = false;
     void this.applyRowVisualPatchFromRegistration();
   }
 
@@ -119,6 +127,8 @@ class CrSidebarChatRow extends LitElement {
     };
     const rowHtml = probeSync('sidebar.rowHtml', () => buildSidebarChatRowHtml(reg.chat, reg.activeChatId, reg.opts, reg.deps));
     if (!rowHtml) return nothing;
+    this._rowHtmlChanged = rowHtml !== this._lastRowHtml;
+    this._lastRowHtml = rowHtml;
     return html`${unsafeHTML(rowHtml)}`;
   }
 }

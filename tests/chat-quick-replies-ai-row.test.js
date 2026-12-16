@@ -208,13 +208,18 @@ test('drawer renders an AI row above static replies; loading, ready, refresh and
       }));
     };
     touchAt('touchstart');
-    await new Promise((r) => setTimeout(r, 650));
-    const why = aiRow.querySelector('.chat-mobile-ai-reply-why');
-    const longPress = { hidden: why.hidden, text: why.textContent };
+    chip.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, pointerType: 'touch', clientX: box.left + 5, clientY: box.top + 5 }));
+    await new Promise((r) => setTimeout(r, 1150));
+    const why = document.body.querySelector(':scope > .chat-ai-reply-why');
+    const longPress = { hidden: !why, text: why ? why.textContent : '' };
     touchAt('touchend');
+    chip.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, composed: true, pointerType: 'touch' }));
     chip.click();
     await flush();
     const draftAfterLongPress = input.value;
+    // The long press selected the chip: cancel the selection so the next tap inserts again.
+    document.querySelector('[data-quick-multi="cancel"]').click();
+    await flush();
     // A short tap after that: clicking an AI chip inserts its text (not the label) into the draft.
     touchAt('touchstart');
     touchAt('touchend');
@@ -256,7 +261,7 @@ test('drawer renders an AI row above static replies; loading, ready, refresh and
     },
   });
   assert.deepEqual(pageErrors, []);
-  assert.deepEqual(result.order, ['chat-mobile-menu-status', 'chat-mobile-ai-replies', 'chat-mobile-quick-replies', 'chat-mobile-action-row']);
+  assert.deepEqual(result.order, ['chat-mobile-menu-status', 'chat-mobile-quick-multi', 'chat-mobile-ai-replies', 'chat-mobile-quick-replies', 'chat-mobile-action-row']);
   assert.equal(result.closedInitially.hidden, true, 'no cache and closed: AI row reserves no space');
   assert.deepEqual(result.closedInitially.staticTexts, ['Yes', 'No', 'Continue']);
 
@@ -292,7 +297,8 @@ test('drawer renders an AI row above static replies; loading, ready, refresh and
   assert.deepEqual(result.refreshed.aiTexts, ['Open a PR']);
   assert.deepEqual(result.refreshed.aiLabels, ['PR']);
   assert.deepEqual(result.refreshed.aiIcons, ['mdi mdi-arrow-right-circle-outline chat-mobile-quick-reply-ai-icon']);
-  assert.equal(result.longPress.hidden, false, 'long press shows the explanation');
+  // Holding past the multi-select hold shows the reason and leaves the chip unselected.
+  assert.equal(result.longPress.hidden, false, 'a very long press shows the explanation');
   assert.match(result.longPress.text, /tests passed/);
   assert.equal(result.draftAfterLongPress, '', 'a long press does not insert the reply');
   assert.equal(result.refreshed.refreshDisabled, false);
@@ -458,7 +464,7 @@ test('action items: kept with their action, unusable actions dropped, why text n
   assert.ok(why[1].endsWith('Update the docs') || why[1].endsWith('Zaktualizuj dokumentację'), why[1]);
   assert.ok(why[2].endsWith('docs/quick-replies.md'), why[2]);
   assert.ok(why[3].endsWith('code without docs'), why[3]);
-  assert.deepEqual(Object.keys(AI_QUICK_REPLY_ACTION_ICONS).sort(), ['archive_chat', 'create_todo', 'open_skill', 'run_skill', 'update_docs', 'update_skill']);
+  assert.deepEqual(Object.keys(AI_QUICK_REPLY_ACTION_ICONS).sort(), ['archive_chat', 'create_todo', 'integrate_todo', 'open_skill', 'restart_server', 'run_skill', 'update_docs', 'update_skill']);
   setCachedAiQuickReplies(chat.id, []);
 });
 
@@ -576,4 +582,39 @@ test('drawer: action chips show a per-type icon; run_skill click feeds selectedS
   assert.equal(result.draftAfterOpen, '', 'open_skill inserts nothing');
   assert.deepEqual(result.navigations, [{ intent: { panel: 'files', query: { path: '.agents/skills/cretli-ui/SKILL.md' } }, options: { explicit: true } }]);
   assert.equal(result.submits, 0, 'action chips never send, even with "send immediately" on');
+});
+
+test('applyAiQuickReplyAction: archive mode archives through the dep and never touches the draft', async () => {
+  const { applyAiQuickReplyAction } = await import('../app_front/features/chat/chatQuickReplies.js');
+  let archived = 0;
+  const sendBar = { input: { value: 'draft', disabled: false, readOnly: false } };
+  const item = { mode: 'action', label: 'Archive', text: 'Archive', basis: '', model: '', action: { type: 'archive_chat', mode: 'archive' } };
+  assert.equal(applyAiQuickReplyAction(sendBar, item, { archiveChat: () => { archived += 1; } }), true);
+  assert.equal(archived, 1);
+  assert.equal(sendBar.input.value, 'draft');
+  assert.equal(applyAiQuickReplyAction(sendBar, item, {}), false);
+});
+
+test('applyAiQuickReplyAction: restart_server runs the restart dep and leaves the draft alone', async () => {
+  const { applyAiQuickReplyAction } = await import('../app_front/features/chat/chatQuickReplies.js');
+  let restarted = 0;
+  const sendBar = { input: { value: 'draft', disabled: false, readOnly: false } };
+  const item = { mode: 'action', label: 'Restart', text: 'Restart', basis: '', model: '', action: { type: 'restart_server' } };
+  assert.equal(applyAiQuickReplyAction(sendBar, item, { restartServer: () => { restarted += 1; } }), true);
+  assert.equal(restarted, 1);
+  assert.equal(sendBar.input.value, 'draft');
+  assert.equal(applyAiQuickReplyAction(sendBar, item, {}), false);
+});
+
+test('applyAiQuickReplyAction: integrate_todo hands its mode to the dep and leaves the draft alone', async () => {
+  const { applyAiQuickReplyAction } = await import('../app_front/features/chat/chatQuickReplies.js');
+  const modes = [];
+  const sendBar = { input: { value: 'draft', disabled: false, readOnly: false } };
+  const make = (mode) => ({ mode: 'action', label: 'Integrate', text: 'Integrate', basis: '', model: '', action: { type: 'integrate_todo', mode } });
+  const deps = { integrateTodo: (mode) => { modes.push(mode); } };
+  assert.equal(applyAiQuickReplyAction(sendBar, make('verify'), deps), true);
+  assert.equal(applyAiQuickReplyAction(sendBar, make('smart_merge'), deps), true);
+  assert.deepEqual(modes, ['verify', 'smart_merge']);
+  assert.equal(sendBar.input.value, 'draft');
+  assert.equal(applyAiQuickReplyAction(sendBar, make('smart_merge'), {}), false);
 });

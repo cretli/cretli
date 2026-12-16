@@ -369,6 +369,7 @@ export function buildBootEvidenceRecord(input: { classification?: Record<string,
       ? {
         restartIntent: {
           reason: text(input.restartIntent.reason),
+          source: text(input.restartIntent.source),
           signal: text(input.restartIntent.signal),
           instanceId: text(input.restartIntent.instanceId),
           writtenAt: text(input.restartIntent.writtenAt),
@@ -415,7 +416,7 @@ export function recordBootEvidence(input: { interruptRun?: boolean, unknownRun?:
     attempt: input.attempt,
     reprobeAt: input.reprobeAt,
     escalated: input.escalated,
-    restartIntent: input.restartIntent,
+    restartIntent: input.restartIntent ?? run.bootEvidence?.restartIntent,
     now: input.now,
   });
   const result = transitionRun({

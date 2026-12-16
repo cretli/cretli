@@ -4,7 +4,7 @@ import '../../components/ui/cr-bar-button.js';
 import '../../components/ui/cr-bar-input.js';
 import '../../components/ui/cr-bar-select.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
-import { EDITABLE_KINDS, SSH_ERRORS } from './sshKeys.js';
+import { EDITABLE_KINDS, sshErrorMessage } from './sshKeys.js';
 
 const headers = { 'Content-Type': 'application/json' };
 
@@ -50,8 +50,8 @@ class CrSshKeysTab extends LitElement {
 
   /** @param {any} body */
   describeError(body) {
-    const code = SSH_ERRORS.includes(body?.error) ? body.error : 'sshKeyStorageUnavailable';
-    return t(`projects.keys.errors.${code}`);
+    const { key, vars } = sshErrorMessage(body?.error);
+    return t(key, vars);
   }
 
   async load() {

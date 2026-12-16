@@ -1,9 +1,29 @@
-/** Pinch and drag stay local to the image, leaving the page and close button usable. */
-export function initImageLightboxZoom(viewport, image) {
+const TAP_SLOP = 10;
+const SWIPE_DISTANCE = 50;
+/** A single tap waits this long so a double tap can still zoom. */
+const DOUBLE_TAP_MS = 280;
+
+/**
+ * Pinch and drag stay local to the image, leaving the page and close button usable.
+ *
+ * @param {HTMLElement} viewport
+ * @param {HTMLImageElement} image
+ * @param {{ onTap?: () => void, onSwipe?: (step: 1 | -1) => void }} [handlers]
+ *   `onTap` is a single tap or click; `onSwipe` a horizontal flick of the fitted image.
+ */
+export function initImageLightboxZoom(viewport, image, { onTap, onSwipe } = {}) {
   const pointers = new Map();
   let scale = 1;
   let x = 0;
   let y = 0;
+  /** Start of a one-finger gesture; null once a second finger joins. */
+  let press = null;
+  let tapTimer = 0;
+
+  function cancelTap() {
+    clearTimeout(tapTimer);
+    tapTimer = 0;
+  }
 
   function render() {
     const maxX = Math.max(0, (image.offsetWidth * scale - viewport.clientWidth) / 2);
@@ -15,6 +35,8 @@ export function initImageLightboxZoom(viewport, image) {
   }
 
   function reset() {
+    cancelTap();
+    press = null;
     for (const id of pointers.keys()) {
       if (viewport.hasPointerCapture(id)) viewport.releasePointerCapture(id);
     }
@@ -40,11 +62,14 @@ export function initImageLightboxZoom(viewport, image) {
     if (event.button !== 0) return;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     viewport.setPointerCapture(event.pointerId);
+    cancelTap();
+    press = pointers.size === 1 ? { x: event.clientX, y: event.clientY, moved: false } : null;
   });
   viewport.addEventListener('pointermove', (event) => {
     if (!pointers.has(event.pointerId)) return;
     const previous = gesture();
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > TAP_SLOP) press.moved = true;
     const current = gesture();
     const nextScale = previous.distance > 0
       ? Math.max(1, Math.min(8, scale * current.distance / previous.distance))
@@ -61,10 +86,23 @@ export function initImageLightboxZoom(viewport, image) {
     pointers.delete(event.pointerId);
     if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
   };
-  viewport.addEventListener('pointerup', release);
+  viewport.addEventListener('pointerup', (event) => {
+    const start = pointers.has(event.pointerId) && pointers.size === 1 ? press : null;
+    release(event);
+    if (!start) return;
+    press = null;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (!start.moved && Math.hypot(dx, dy) <= TAP_SLOP) {
+      if (onTap) tapTimer = setTimeout(onTap, DOUBLE_TAP_MS);
+    } else if (scale === 1 && Math.abs(dx) >= SWIPE_DISTANCE && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      onSwipe?.(dx < 0 ? 1 : -1);
+    }
+  });
   viewport.addEventListener('pointercancel', release);
   viewport.addEventListener('lostpointercapture', release);
   viewport.addEventListener('dblclick', (event) => {
+    cancelTap();
     if (scale > 1) return reset();
     scale = 2;
     const rect = viewport.getBoundingClientRect();

@@ -43,7 +43,7 @@ import {
   repaintSingleRowSelection,
   syncBatchSelectTrigger,
 } from '../views/todoBatchView.js';
-import { repaintTodoRowBadges } from '../views/todoRowRender.js';
+import { repaintTodoRowBadges } from '../views/todoListRender.js';
 import { confirmAction } from '../views/todoToolbar.js';
 
 export function dismissBatchBanner() {

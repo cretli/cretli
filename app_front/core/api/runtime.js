@@ -121,6 +121,67 @@ export async function retryAfterRestoreGenerationRefresh(request) {
   return request();
 }
 
+/**
+ * Conditional GET cache: the last validator and raw body per URL for routes that
+ * answer `ETag` from a server revision. A `304` is parsed from the stored text, so
+ * every caller still gets its own object and may mutate it. Bounded, and dropped on
+ * a 401 (session boundary).
+ * @type {Map<string, { etag: string, text: string }>}
+ */
+export const conditionalGetCache = new Map();
+export const CONDITIONAL_GET_CACHE_MAX = 24;
+
+export function clearConditionalGetCache() {
+  conditionalGetCache.clear();
+}
+
+/**
+ * @param {string} url
+ * @param {string} etag
+ * @param {string} text
+ */
+function rememberConditionalBody(url, etag, text) {
+  conditionalGetCache.delete(url);
+  if (conditionalGetCache.size >= CONDITIONAL_GET_CACHE_MAX) {
+    const oldest = conditionalGetCache.keys().next().value;
+    if (oldest !== undefined) conditionalGetCache.delete(oldest);
+  }
+  conditionalGetCache.set(url, { etag, text });
+}
+
+/**
+ * Read a JSON response of a conditional GET: `304` reuses the stored body, a `200`
+ * with an `ETag` refreshes it, anything else forgets the URL.
+ *
+ * @param {string} url
+ * @param {Response} response
+ * @param {{ etag: string, text: string } | null} [sent] entry whose validator was sent;
+ *   a `304` answers that entry even if the cache evicted or cleared it in flight
+ * @returns {Promise<any>}
+ */
+export async function readConditionalJson(url, response, sent = null) {
+  const key = String(url || '');
+  if (response.status === 304) {
+    const hit = sent || conditionalGetCache.get(key);
+    if (hit) return JSON.parse(hit.text);
+    throw new Error('Not Modified without a cached body');
+  }
+  if (response.status === 401) {
+    conditionalGetCache.clear();
+    return json(response);
+  }
+  const etag = typeof response.headers?.get === 'function' ? response.headers.get('ETag') : null;
+  if (!response.ok || !etag || typeof response.text !== 'function') {
+    conditionalGetCache.delete(key);
+    return response.json();
+  }
+  const text = await response.text();
+  const data = JSON.parse(text);
+  if (data && data.ok !== false) rememberConditionalBody(key, etag, text);
+  else conditionalGetCache.delete(key);
+  return data;
+}
+
 export function dedupeGetJson(url, label, fetchOptions = {}) {
   const key = String(url || '');
   if (!key) return apiFetchJson(url, undefined, label, fetchOptions);
@@ -265,11 +326,18 @@ export async function apiFetchJson(url, init, label, fetchOptions = {}) {
   }
   try {
     if (isGet && !finalInit.cache) finalInit.cache = 'no-store';
+    // `no-store` keeps the browser cache out of it; the validator is sent by hand.
+    const conditional = isGet && fetchOptions.conditional === true;
+    const cachedValidator = conditional ? conditionalGetCache.get(String(url || '')) : null;
+    if (cachedValidator) {
+      finalInit.headers = { ...(finalInit.headers || {}), 'If-None-Match': cachedValidator.etag };
+    }
     const response = await cretliApiFetch(url, finalInit);
     const finishedAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const elapsedMs = (finishedAtMs - startedAtMs).toFixed(1);
     debugApiLog('END', label, `${response.status} (${elapsedMs}ms)`);
     if (timeoutId) clearTimeout(timeoutId);
+    if (conditional) return readConditionalJson(url, response, cachedValidator);
     return json(response);
   } catch (err) {
     const finishedAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now();

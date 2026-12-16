@@ -244,14 +244,22 @@ test('longer stall replaces the whole dated profile and keeps max-ms; shorter on
   assert.match(body, /secondLeaf/);
   assert.doesNotMatch(body, /thirdLeaf/);
   // A 12 s stall always replaces the profile and is logged with its signature.
-  await wd.handleReport(report(12000, 'fourthLeaf', 4000, '2026-11-07T09:00:00.000Z'));
+  const longReport = report(12000, 'fourthLeaf', 4000, '2026-11-07T09:00:00.000Z');
+  longReport.samples = [
+    { at: '2026-11-07T09:00:02.000Z', summary: longReport.summary },
+    { at: '2026-11-07T09:00:10.000Z', summary: summarizeProfile(profile('laterLeaf', 'archiveFamilyMembers', 5000), { repoRoot }) },
+  ];
+  await wd.handleReport(longReport);
   body = store.items[0].body;
   assert.match(body, /^stall-max-ms: 12000$/m);
   assert.match(body, /fourthLeaf/);
+  assert.match(body, /Sample 2 at 2026-11-07T09:00:10.000Z/);
+  assert.match(body, /laterLeaf/);
   assert.doesNotMatch(body, /secondLeaf/);
   assert.equal(diagnostics.length, 1);
   assert.equal(diagnostics[0].event, 'long-event-loop-stall');
   assert.match(diagnostics[0].details.message, /signature=[0-9a-f]{12} stalledForMs=12000/);
+  assert.equal(diagnostics[0].details.samples.length, 2);
 });
 
 test('long-stall diagnostics are recorded even when todo storage throws', async () => {

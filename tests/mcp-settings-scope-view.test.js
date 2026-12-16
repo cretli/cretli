@@ -33,13 +33,13 @@ test('scope round-trips through the picker selection, multi-workspace included',
 });
 
 test('badge name and card summary describe the scope', () => {
-  assert.equal(scopeBadgeName('all', options), 'All workspaces');
+  assert.equal(scopeBadgeName('all', options), 'All projects');
   assert.equal(scopeBadgeName(['cretli:ws:a'], options), 'Alpha');
   assert.equal(scopeBadgeName(['cretli:ws:a', 'x'], options), '2 selected');
   assert.equal(scopeBadgeName([], options), 'none');
-  assert.deepEqual(availabilitySummary({ scope: 'all' }, options), { text: 'Available in: all workspaces', warning: false });
-  assert.deepEqual(availabilitySummary({ scope: [] }, options), { text: 'Available in: no workspace', warning: true });
-  assert.equal(availabilitySummary({ scope: ['cretli:ws:a'] }, options).text, 'Available in: 1 of 2 workspaces');
+  assert.deepEqual(availabilitySummary({ scope: 'all' }, options), { text: 'Available in: all projects', warning: false });
+  assert.deepEqual(availabilitySummary({ scope: [] }, options), { text: 'Available in: no project', warning: true });
+  assert.equal(availabilitySummary({ scope: ['cretli:ws:a'] }, options).text, 'Available in: 1 of 2 projects');
 });
 
 test('history query carries the filters; usage line summarizes counters', () => {

@@ -335,6 +335,9 @@ try {
   const claudeChild = spawn(fakeClaude, [], { detached: true, stdio: 'ignore' });
   trackPid(claudeChild.pid);
   const plainSleeper = spawnSleeper({ ignoreSigterm: true });
+  // The shebang interpreter can still be replacing its command line after spawn.
+  const cliProbes = createChildProcessProbes();
+  assert.ok(await waitFor(() => classifyHeavyChildCmdline(cliProbes.readProcessCmdline(claudeChild.pid)) === 'harness-cli', 3000));
   const discovered = registerServerDescendants({ rootPid: process.pid });
   const discoveredPids = discovered.map((entry) => entry.pid);
   assert.ok(discoveredPids.includes(claudeChild.pid), `expected ${claudeChild.pid} in ${JSON.stringify(discoveredPids)}`);

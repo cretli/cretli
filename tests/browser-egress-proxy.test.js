@@ -1470,11 +1470,15 @@ test('G3 conflicting Transfer-Encoding and Content-Length denied without upstrea
   await upstream.close();
 });
 
-test('G4 client abort during plaintext connect destroys upstream socket', async () => {
+test('G4 client abort before upstream response closes the accepted socket', async () => {
   /** @type {net.Socket|null} */
   let upstreamSocket = null;
+  /** @type {(() => void)|null} */
+  let resolveUpstreamAccepted = null;
+  const upstreamAccepted = new Promise((resolve) => { resolveUpstreamAccepted = () => resolve(); });
   const upstream = await startFakeUpstream((socket) => {
     upstreamSocket = socket;
+    resolveUpstreamAccepted?.();
     socket.on('data', () => {});
   });
   const policyFile = writePolicyFile({
@@ -1487,24 +1491,24 @@ test('G4 client abort during plaintext connect destroys upstream socket', async 
   const { port } = await proxy.listen(0);
   const auth = Buffer.from('x:tok').toString('base64');
   await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('G4 upstream was not closed after client abort')), 3000);
     const client = net.connect({ host: '127.0.0.1', port }, () => {
       client.write(`GET http://127.0.0.1:${upstream.port}/slow HTTP/1.1\r\nHost: 127.0.0.1\r\nProxy-Authorization: Basic ${auth}\r\nConnection: close\r\n\r\n`);
-      process.nextTick(() => client.destroy());
+      void upstreamAccepted.then(() => {
+        const socket = upstreamSocket;
+        if (!socket) {
+          clearTimeout(timer);
+          reject(new Error('G4 upstream acceptance was not recorded'));
+          return;
+        }
+        socket.once('close', () => {
+          clearTimeout(timer);
+          resolve();
+        });
+        client.destroy();
+      });
     });
     client.on('error', () => {});
-    const started = Date.now();
-    const poll = () => {
-      if (upstreamSocket && upstreamSocket.destroyed) {
-        resolve();
-        return;
-      }
-      if (Date.now() - started > 3000) {
-        reject(new Error('G4 upstream not destroyed'));
-        return;
-      }
-      setTimeout(poll, 15);
-    };
-    poll();
   });
   await proxy.close();
   await upstream.close();

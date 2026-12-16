@@ -13,7 +13,7 @@ import { t } from '../../../i18n/index.js';
 import { crAlert } from '../../../lib/crDialogs.js';
 import { recoverChatAfterCompressionFailure } from '../chatContextCompressionRecovery.js';
 import { releaseViewContextRouteTarget } from '../../../app/appShell/viewContextBridge.js';
-import { performSelectChat, selectChat } from './chatSelection.js';
+import { openChatById, performSelectChat, selectChat } from './chatSelection.js';
 import { renderChatList } from './chatSidebarState.js';
 import { getWorkspaceContextForChat } from './chatWorkspaceContext.js';
 import { closeChat } from './chatLifecycle.js';
@@ -38,13 +38,15 @@ export function selectNewlyCreatedChat(chatId) {
 
 /**
  * Merge server fields onto an existing runtime chat without dropping the pane/WS.
- * @param {object} target
- * @param {object} source
+ * @param {Record<string, any>} target
+ * @param {Record<string, any>} source
  */
 export function mergeCreatedChatRecord(target, source) {
   target.agentTransport = normalizeNewChatHarness(source.agentTransport || target.agentTransport || 'sdk');
   target.sdkMode = normalizeSdkMode(source.sdkMode || target.sdkMode);
   target.sdkUiMode = normalizeSdkUiMode(source.sdkUiMode || target.sdkUiMode);
+  if (source.credentialProfileId) target.credentialProfileId = source.credentialProfileId;
+  if (source.credentialProfileGeneration) target.credentialProfileGeneration = source.credentialProfileGeneration;
   if (source.title) target.title = source.title;
   if (source.model) target.model = source.model;
   if (source.workspaceFile) target.workspaceFile = source.workspaceFile;
@@ -59,8 +61,8 @@ export function mergeCreatedChatRecord(target, source) {
 
 /**
  * Inserts a newly created chat (or reuses the existing row) and shows its pane.
- * @param {object} chat
- * @returns {object | null}
+ * @param {Record<string, any>} chat
+ * @returns {Record<string, any> | null}
  */
 export function adoptCreatedChat(chat) {
   if (!chat?.id) return null;
@@ -103,10 +105,10 @@ export function openCreatedChatWithPrompt(chat, initialPrompt, displayText) {
  * Open a conversation fork without sending. The continue/handoff prompt stays in
  * the send field and is delivered on the first user send.
  *
- * @param {object} chat
+ * @param {Record<string, any>} chat
  * @param {string} initialPrompt
  * @param {string} [displayText]
- * @returns {object|null}
+ * @returns {Record<string, any> | null}
  */
 export function openCreatedForkChat(chat, initialPrompt, displayText) {
   const prompt = typeof initialPrompt === 'string' ? initialPrompt.trim() : '';
@@ -143,7 +145,7 @@ export async function attachWidgetHostPinToCreatePayload(payload) {
 
 /**
  * Moves the current page pin onto a chat created by fork/analyze.
- * @param {object} chat
+ * @param {Record<string, any>} chat
  */
 export async function pinCreatedChatToHostIfWidget(chat) {
   if (!chat?.id) return;
@@ -173,16 +175,24 @@ export function getWorkspaceDefaultFolder(workspace) {
 
 /**
  * Open the chat linked to a Todo (new or existing) and optionally send a start prompt.
- * @param {object} chat
- * @param {{ initialPrompt?: string, initialDisplayText?: string, continuationPrompt?: string, reused?: boolean, background?: boolean, initialRun?: { started?: boolean, error?: string } }} [options]
+ * @param {Record<string, any>} chat
+ * @param {{ initialPrompt?: string, initialDisplayText?: string, continuationPrompt?: string, reused?: boolean, background?: boolean, initialRun?: { started?: boolean, error?: string }, resolved?: boolean }} [options]
  *   `background` only registers the chat in the sidebar (the server already started the run, see
  *   `initialRun`); it is neither opened nor selected.
  *   `initialDisplayText` is the short transcript line for the server-built start
  *   prompt; the agent still receives the full `initialPrompt`.
+ * @returns {void | boolean | Promise<boolean>} set for a bare link that had to be loaded;
+ *   false when that chat could not be opened.
  */
 export function openTodoAgentChat(chat, options = {}) {
-  if (!chat?.id) return;
-  const existing = chats.find((c) => c.id === chat.id);
+  const link = /** @type {{ id?: string, workspaceFolder?: string, workspaceFile?: string }} */ (chat);
+  if (!link?.id) return;
+  const existing = chats.find((c) => c.id === link.id);
+  // A link to an older chat carries only its id and may point at an archived one.
+  const isBareLink = options.reused && !options.background && !link.workspaceFolder && !link.workspaceFile;
+  if (!existing && isBareLink && !options.resolved) {
+    return openChatById(link.id, () => { openTodoAgentChat(chat, { ...options, resolved: true }); });
+  }
   if (options.background) {
     if (!existing) {
       const row = /** @type {Record<string, any>} */ (chat);
@@ -248,7 +258,7 @@ export function openTodoAgentChat(chat, options = {}) {
 
 /**
  * Register a temporary fork chat on the list, connect in the background, and send the start prompt.
- * @param {object} chat
+ * @param {Record<string, any>} chat
  * @param {{ initialPrompt?: string }} [options]
  */
 export function openTemporaryForkChat(chat, options = {}) {

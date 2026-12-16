@@ -48,7 +48,7 @@ const actualAllowed = resolveServerRestartGate({
   isRestartScheduled: false,
   env: inputDevEnv,
 });
-const expectedAllowed = { allowed: true, status: 202, activeDelegations: 0 };
+const expectedAllowed = { allowed: true, status: 202, activeDelegations: 0, awaitingHumanChats: 0 };
 assert.deepEqual(actualAllowed, expectedAllowed);
 
 // Active delegations block the restart by default, with an explicit force
@@ -64,6 +64,7 @@ assert.deepEqual(actualActiveBlocked, {
   status: 409,
   errorKey: 'dev.restartActiveDelegations',
   activeDelegations: 2,
+  awaitingHumanChats: 0,
   canForce: true,
 });
 
@@ -74,7 +75,7 @@ const actualActiveForced = resolveServerRestartGate({
   force: true,
   env: inputDevEnv,
 });
-assert.deepEqual(actualActiveForced, { allowed: true, status: 202, activeDelegations: 2 });
+assert.deepEqual(actualActiveForced, { allowed: true, status: 202, activeDelegations: 2, awaitingHumanChats: 0 });
 
 // A store read failure fails closed: unknown active count refuses the restart.
 const actualUnknown = resolveServerRestartGate({
@@ -97,6 +98,32 @@ const actualZero = resolveServerRestartGate({
   activeDelegations: 0,
   env: inputDevEnv,
 });
-assert.deepEqual(actualZero, { allowed: true, status: 202, activeDelegations: 0 });
+assert.deepEqual(actualZero, { allowed: true, status: 202, activeDelegations: 0, awaitingHumanChats: 0 });
+
+// A chat waiting for the human's answer (open question / permission prompt) blocks a
+// restart like a delegation: the restart would end its session and lose the answer.
+const actualAwaiting = resolveServerRestartGate({
+  action: SERVER_RESTART_ACTION,
+  isRestartScheduled: false,
+  activeDelegations: 0,
+  awaitingHumanChats: 1,
+  env: inputDevEnv,
+});
+assert.deepEqual(actualAwaiting, {
+  allowed: false,
+  status: 409,
+  errorKey: 'dev.restartAwaitingHuman',
+  activeDelegations: 0,
+  awaitingHumanChats: 1,
+  canForce: true,
+});
+const actualAwaitingForced = resolveServerRestartGate({
+  action: SERVER_RESTART_ACTION,
+  isRestartScheduled: false,
+  awaitingHumanChats: 1,
+  force: true,
+  env: inputDevEnv,
+});
+assert.deepEqual(actualAwaitingForced, { allowed: true, status: 202, activeDelegations: 0, awaitingHumanChats: 1 });
 
 console.log('server-restart-policy.test.js: ok');

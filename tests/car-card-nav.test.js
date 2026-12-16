@@ -152,7 +152,7 @@ test('card brief: a lesson card says what a lesson is and what each option does'
   assert.ok(brief.options.every((option) => option.effect && !/lesson|candidate/i.test(option.effect)));
   assert.equal(brief.recommendation, null);
   const speech = briefToSpeech(lesson, brief, tr);
-  assert.match(speech, /^Włączyć lekcję z review\? Workspace: my-app\. /);
+  assert.match(speech, /^Włączyć lekcję z review\? Projekt: my-app\. /);
   assert.match(speech, /Opcja 1: Włącz — /);
   assert.match(speech, /Opcja 2: Odrzuć — /);
 });

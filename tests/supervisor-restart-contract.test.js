@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { isSupervised, canRestartServer } from '../lib/server-restart-policy.js';
 import { scheduleServerRestart } from '../lib/routes/dev-actions-routes.js';
-import { createFatalProcessEventHandler } from '../lib/process-fatal.js';
+import { createFatalProcessEventHandler, isRecoverableProcessError } from '../lib/process-fatal.js';
 
 for (const marker of [undefined, '', '0', '42x', ' 42', '042', '43']) {
   assert.equal(isSupervised({ CRETLI_SUPERVISOR_PID: marker }, 42), false);
@@ -64,7 +64,7 @@ for (const production of [false, true]) {
     const kinds = [];
     const recorded = [];
     const handler = vm.runInNewContext(terminalFlag + '\ncreateFatalProcessEventHandler(' + fatalConfig, {
-      createFatalProcessEventHandler, IS_PROD: production, isSupervised: () => supervised,
+      createFatalProcessEventHandler, isRecoverableProcessError, IS_PROD: production, isSupervised: () => supervised,
       serverDiagnostics: { record: (kind, _details, options) => recorded.push([kind, options.fatal]) }, fatalProcessShutdown: (kind) => kinds.push(kind),
     });
     for (const kind of ['uncaught-exception', 'unhandled-rejection']) {

@@ -231,17 +231,18 @@ export function setGithubPanelRouter(showPanel) {
 export function updateGithubTabVisibility() {
   return api.getGithubInfo(getGitScope()).then((info) => {
     githubTabVisible = !!(info?.ok && info?.isGithub);
-    const tabBtn = document.querySelector('.tab[data-panel="github"]');
+    const tabBtn = document.querySelector('.git-view-tab[data-git-view="github"]');
     if (tabBtn) tabBtn.hidden = !githubTabVisible;
     renderRepoInfo(info);
-    const panel = document.getElementById('github-panel');
-    if (!githubTabVisible && panel?.classList.contains('active') && showPanelFallback) {
+    const gitPanel = document.getElementById('git-panel');
+    const githubView = document.getElementById('git-github-view');
+    if (!githubTabVisible && gitPanel?.classList.contains('active') && githubView && !githubView.hidden && showPanelFallback) {
       showPanelFallback('git');
     }
     return info;
   }).catch(() => {
     githubTabVisible = false;
-    const tabBtn = document.querySelector('.tab[data-panel="github"]');
+    const tabBtn = document.querySelector('.git-view-tab[data-git-view="github"]');
     if (tabBtn) tabBtn.hidden = true;
     renderRepoInfo(null);
     return null;

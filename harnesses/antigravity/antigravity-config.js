@@ -3,7 +3,8 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { loadSettings } from '../../lib/persist/settings.js';
-import { catalogEntriesFromModelIds, normalizeChatEnabledModels } from '../../lib/model-catalog.js';
+import { catalogEntriesFromModelIds, encodeModelValue, normalizeChatEnabledModels } from '../../lib/model-catalog.js';
+import { EFFORT_LEVEL_ALIASES, EFFORT_LEVELS } from '../../lib/model-effort.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -40,8 +41,87 @@ export function isAntigravityCliFound(bin = resolveAntigravityCli(), env = proce
   }));
 }
 
+/**
+ * Normalize a token to a canonical effort level (`low`, `medium`, `high`, `xhigh`, `max`) or ''.
+ *
+ * @param {unknown} token
+ * @returns {string}
+ */
+function canonicalAntigravityEffort(token) {
+  const raw = String(token || '').trim().toLowerCase().replace(/\s+/g, '-');
+  if (!raw) return '';
+  const mapped = EFFORT_LEVEL_ALIASES[raw] || raw;
+  return EFFORT_LEVELS.includes(mapped) && mapped !== 'none' ? mapped : '';
+}
+
+/**
+ * Migrate a legacy hyphenated Antigravity effort slug (`gemini-4-neon-medium`) to the
+ * shared parameterized value (`gemini-4-neon::effort=medium`). Non-effort slugs stay as-is.
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function normalizeAntigravityModelValue(value) {
+  const raw = String(value || '').trim();
+  if (!raw || raw.includes('::')) return raw;
+  const match = /^(.+)-([a-z0-9]+)$/i.exec(raw);
+  if (!match) return raw;
+  const effort = canonicalAntigravityEffort(match[2]);
+  if (!effort) return raw;
+  return encodeModelValue(match[1], [{ id: 'effort', value: match[2].toLowerCase() }]);
+}
+
+/**
+ * Normalize `antigravityChatEnabledModels`, migrating legacy hyphenated effort slugs
+ * without creating duplicates.
+ *
+ * @param {unknown} list
+ * @returns {string[]}
+ */
+export function normalizeAntigravityEnabledModels(list) {
+  const normalized = normalizeChatEnabledModels(list).map(normalizeAntigravityModelValue);
+  return Array.from(new Set(normalized.filter(Boolean)));
+}
+
+/**
+ * Convert a parsed `agy models` row into a catalog entry. Rows whose slug and label both
+ * carry the same effort level become `base::effort=<level>` variants so pickers collapse
+ * them into one model row with effort chips, signal bars and horizontal swipe navigation.
+ *
+ * @param {{ id: string, name: string }} row
+ */
+export function toAntigravityCatalogEntry(row) {
+  const slug = String(row?.id || '').trim();
+  const displayName = String(row?.name || '').trim();
+  const slugMatch = /^(.+)-([a-z0-9]+)$/i.exec(slug);
+  const labelMatch = /^(.+?)\s+\(([^()]+)\)$/.exec(displayName);
+  const slugEffort = slugMatch ? canonicalAntigravityEffort(slugMatch[2]) : '';
+  const labelEffort = labelMatch ? canonicalAntigravityEffort(labelMatch[2]) : '';
+  if (slugMatch && labelMatch && slugEffort && slugEffort === labelEffort) {
+    const baseId = slugMatch[1];
+    const baseName = labelMatch[1].trim();
+    const rawEffort = slugMatch[2].toLowerCase();
+    const effortTag = rawEffort.toUpperCase();
+    return {
+      value: encodeModelValue(baseId, [{ id: 'effort', value: rawEffort }]),
+      modelId: baseId,
+      params: [{ id: 'effort', value: rawEffort }],
+      variantLabel: effortTag,
+      label: `${baseName} — ${effortTag}`,
+      group: baseName,
+      isDefault: slugEffort === 'medium',
+    };
+  }
+  return {
+    value: slug,
+    modelId: slug,
+    label: displayName,
+    group: displayName.replace(/\s+\([^()]+\)$/, ''),
+  };
+}
+
 export function fallbackCatalog(settings = loadSettings()) {
-  return catalogEntriesFromModelIds(['default', ...normalizeChatEnabledModels(settings.antigravityChatEnabledModels)]);
+  return catalogEntriesFromModelIds(['default', ...normalizeAntigravityEnabledModels(settings.antigravityChatEnabledModels)]);
 }
 
 /** Parse the documented `agy models` slug/label table without inventing model ids. */
@@ -58,7 +138,7 @@ export function parseAntigravityModels(output) {
 export async function listAntigravityModels({ run = execFileAsync } = {}) {
   const { stdout } = await run(resolveAntigravityCli(), ['models'], { timeout: 20000, maxBuffer: 1024 * 1024, windowsHide: true });
   const models = parseAntigravityModels(stdout);
-  const catalog = [{ value: 'default', label: 'Antigravity default', modelId: 'default' }, ...models.map((row) => ({ value: row.id, modelId: row.id, label: row.name, group: row.name.replace(/\s+\([^()]+\)$/, '') }))];
+  const catalog = [{ value: 'default', label: 'Antigravity default', modelId: 'default' }, ...models.map(toAntigravityCatalogEntry)];
   const result = { models: catalog.map((row) => ({ id: row.value, name: row.label })), catalog, modelsSource: 'cli' };
   // Any successful CLI read (including an explicit refresh) feeds the cache the picker reads.
   if (run === execFileAsync) modelsCache = { value: result, at: Date.now(), cli: resolveAntigravityCli() };

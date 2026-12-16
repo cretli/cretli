@@ -1,11 +1,10 @@
 # Scheduled checks (`condition_check` wake-up kind)
 
-A scheduled check is a deterministic, LLM-free follow-up on the generic wake-up
-scheduler (`lib/wakeup-scheduler.js`, see `docs/usage-limit-resume.md`). The
-server evaluates a **named predicate** every tick (60 s). Only when it holds,
-the kind starts **one fresh chat** for a todo with a short brief. The chat that
-created the check is never resumed, and no model is called while the condition
-is unmet.
+A durable wake-up uses the generic scheduler (`lib/wakeup-scheduler.js`, see
+`docs/usage-limit-resume.md`). A time trigger, a named predicate, or both gate
+one action: start a fresh todo chat, resume an existing chat, or publish a
+notification. Waiting never calls a model. Due actions run on the next tick
+(60 s), including after a server restart within their expiry window.
 
 Code: `lib/wakeup-condition-check.js` (kind),
 `lib/wakeup-condition-predicates.js` (registry),
@@ -18,36 +17,59 @@ Code: `lib/wakeup-condition-check.js` (kind),
 ## Row shape
 
 Stored flat in `data/wakeups.json` with `kind: "condition_check"`: `title`,
-`predicate { id, params }`, `action { type: "start_todo_chat", todoId, brief
-(<= 1500 chars), workspaceFolder }`, `createdAt`, `expiresAt` (default 14 days,
-clamped to 1 minute..90 days), `startedChatId`, plus the common envelope
-(`state`, `reason`, `attempts`, ...).
+optional `trigger: { at: ISO }`, optional `predicate: { id, params }`,
+`action: { type, todoId?, chatId?, brief, workspaceFolder }`, `createdAt`,
+`createdByChatId`, `expiresAt`, `startedChatId`, and the common envelope
+(`state`, `reason`, `attempts`, ...). At least one trigger is required.
+`subjectType` is `todo`, `chat`, or `workspace` according to the action.
+Briefs are limited to 1500 characters and required for resume/notify.
 
 ## Behaviour
 
-- `prepare` evaluates the predicate read-only and keeps `{ at, met, current,
-  target, error }` in an **in-memory** map (exposed as `details.progress` by the
-  read API; empty after a restart until the next tick). `prepare` and `decide`
-  perform no store writes.
-- `decide`: setting disabled -> `skip`; past `expiresAt` -> `expire`; unknown
-  predicate -> `block` (`unknown_predicate`); predicate error -> `defer`
-  (`predicate_error: ...`, never stops the tick); not met -> `defer`; met but
-  the configured harness is under a usage-limit lockout -> `defer`; otherwise
-  `resume`.
-- `execute` reuses the todo-start primitive (`startTodoAgent` with
-  `forceNew: true`, the same path as `todo_start` / "Continue in a new chat"),
-  persists `startedChatId`, then sends `brief` + the standard todo preamble
-  with `startChatRun`. Exactly-once comes from the persisted `startedChatId`:
-  a retry after a refund reuses that chat, and crash resolution
-  (`resolveCrash`) only accepts proof (accepted request or busy run); an unknown
-  state becomes `blocked` / `start_uncertain` and never starts a second chat.
-- Request id: `condcheck:<id>:<attempt>`, with an `:r<n>` suffix after every
-  refund (a refund hands the attempt back, so the suffix keeps the retry from
-  deduping into the refused request).
-- Refusals: `recipient_busy`, `adapter_unavailable`, `update_in_progress`,
-  `runtime_not_ready`, `slot_*`, tree-blocked / worktree-busy -> refund;
-  `todo_not_found`, `chat_archived`, `chat_not_found`, `start_failed` and other
-  start errors -> `blocked`.
+- `at` must be ISO 8601 with an offset or `Z`, between now minus one minute
+  and 90 days ahead. Example: `2026-12-05T09:00:00+01:00`.
+- Before `at`, `prepare` returns `notYet` without evaluating a predicate;
+  `decide` defers with `not_due`. A defer consumes neither an attempt nor
+  `maxPerTick`. Without a predicate, reaching `at` is sufficient.
+- At-only expiry is `at + graceMs` (default 24 hours, clamped to 1 minute..7
+  days). With a predicate, expiry is `at + expiresInMs`, or creation time plus
+  `expiresInMs` when no `at` exists (default 14 days, 1 minute..90 days).
+- Expiry settles as `expired`. Unknown predicates block; predicate failures
+  defer. Predicate progress is read-only, cached in memory, and empty after
+  restart until the next evaluation. Disabled settings skip all actions.
+- `start_todo_chat` is the default and requires a todo. It creates a fresh
+  chat with `forceNew: true`, persists `startedChatId`, then sends the brief
+  plus the todo preamble. Refunded attempts reuse that chat.
+- `resume_chat` requires an existing, unarchived chat in the same workspace,
+  without a todo. Only known idle liveness proceeds; busy or unknown liveness
+  defers with `chat_busy`. The target chat's harness/model lockout defers with
+  `harness_locked`. Missing/archived chats block. The agent run receives
+  `[SCHEDULED] ` plus the brief, displays the brief, and has system/wakeup origin.
+- `notify` requires no todo or model. It publishes a durable notification;
+  only `created:true` sends a best-effort web push. Publication exceptions
+  refund the attempt. Crash recovery republishes with the same fingerprint,
+  deduplicating the notification and push. No extra resumed notification is sent.
+- Chat actions have **at-most-once** accepted execution. Crash recovery accepts
+  an accepted request or known busy run as proof. Otherwise it blocks with
+  `start_uncertain`; it never replays an uncertain start. For `resume_chat`, a
+  busy user turn after a crash can count as proof even if the scheduled brief
+  was lost. This deliberate trade-off prevents duplicates.
+- Request id: `condcheck:<id>:<attempt>`, with `:r<n>` after refunds so a
+  definitive refusal can be retried without deduping into that refused request.
+  Busy/adapter/runtime/slot refusals refund; missing or archived targets block.
+
+## Capacity and workspace scope
+
+Creation admits at most 25 active checks per workspace (`too_many_checks`,
+409), and 100 globally (`wakeups_full`, 409). Limits count armed and resuming
+rows synchronously after asynchronous validation. Store pruning removes old
+terminal rows, then terminal known-kind rows and oldest usage-limit pauses.
+It never removes armed/resuming condition checks or unknown kinds. Protected
+checks and unknown kinds may therefore take the file above the 200-row cap.
+
+MCP list/cancel are scoped to the calling workspace; cancelling a foreign
+check returns `not_found`. The human UI's generic REST cancel route is global
+and deliberately has no workspace filter.
 
 ## Predicate registry
 
@@ -76,7 +98,7 @@ Predicates read delegation records only (no usage-journal scans per tick).
 
 `conditionCheck` block in `data/config.json`, edited through
 `PATCH /api/wakeups/kinds/condition_check/settings`: `enabled` (default `true`;
-`false` suppresses evaluation, execution and notifications), `maxPerTick`
+`false` suppresses evaluation, all three actions and notifications), `maxPerTick`
 (1..5, default 2), optional `harness` / `model` for the started chat (empty =
 workspace default; a locked-out harness defers the check).
 
@@ -84,8 +106,9 @@ workspace default; a locked-out harness defers the check).
 
 All routes reject widget and MCP-integration callers with 403.
 
-- `POST /api/wakeups/condition-check` - create. Body: `{ todoId, predicate:
-  { id, params }, brief?, title?, expiresInMs?, workspaceFolder? }`. Returns
+- `POST /api/wakeups/condition-check` - create. Body: `{ todoId?, predicate?:
+  { id, params }, at?, graceMs?, action?: { type, chatId? }, brief?, title?,
+  expiresInMs?, workspaceFolder?, createdByChatId? }`. Returns
   201 with the item; 400 with a `code` (`unknown_predicate`, `invalid_params`,
   `brief_too_long`, `todo_not_found`, ...).
 - `GET /api/wakeups?kind=condition_check` - list (`details.progress`,
@@ -95,7 +118,8 @@ All routes reject widget and MCP-integration callers with 403.
   (same `prepare` + `decide` + persist-before-call as a tick). Predicate met ->
   the chat starts once and the item is returned. Not met -> 409
   `condition_not_met` with the current `progress`, no state change. Not armed
-  -> 409 `not_armed`. It never bypasses the predicate.
+  -> 409 `not_armed`. Before the time trigger -> 409 `not_due`, without a
+  state change. It never bypasses the time or predicate.
 
 Example (placeholder ids):
 
@@ -116,20 +140,38 @@ POST /api/wakeups/condition-check
 
 `check_schedule` (create), `check_list`, `check_cancel`. None of them calls a
 model. `check_schedule` and `check_cancel` are mutating (blocked in Plan/Ask);
-`check_list` is read-only.
+`check_list` is read-only. `check_schedule` accepts `at`, `grace_ms`,
+`action` (`start_todo_chat` | `resume_chat` | `notify`), `chat_id`, optional
+`todo_id` and `predicate`, `brief`, `title`, and `expires_in_ms`. For
+`resume_chat`, omitted `chat_id` defaults to the calling chat. Creator chat
+identity is recorded from the tool context.
+
+```json
+{
+  "at": "2026-12-05T09:00:00+01:00",
+  "action": "resume_chat",
+  "brief": "Check cron 93 logs from the morning runs."
+}
+```
+
+Validation codes include `invalid_at`, `at_out_of_range`, `missing_trigger`,
+`invalid_todo`, `chat_not_found`, `chat_foreign_workspace`, `chat_archived`,
+`invalid_brief`, and `brief_too_long`.
 
 ## Notifications
 
 Kind-owned `system` notifications, once per settled state (store dedupes by
-fingerprint, so a replay publishes nothing). No chat notice is written: a check
-has no subject chat, the started chat's first message is the brief.
+fingerprint, so a replay publishes nothing). No extra chat notice is written: started and resumed chats display the brief
+as their run message. A notify action has no subject chat.
 `armed` and `cancelled` publish nothing. `conditionCheck.enabled=false`
 publishes nothing; the notification-centre `system` preferences apply
 unchanged.
 
 | State | Severity | Title | Fingerprint |
 | --- | --- | --- | --- |
-| `resumed` | info | Scheduled check met: started a chat | `condition-check:<id>:resumed` |
+| `resumed` (start_todo_chat) | info | Scheduled check met: started a chat | `condition-check:<id>:resumed` |
+| `resumed` (resume_chat) | info | Scheduled wake-up: woke the chat | `condition-check:<id>:resumed` |
+| notify action | info | Row title and brief | `condition-check:<id>:notify` |
 | `blocked` | warning | Scheduled check blocked | `condition-check:<id>:blocked` |
 | `expired` | info | Scheduled check expired without firing | `condition-check:<id>:expired` |
 
@@ -139,7 +181,7 @@ Boot wiring composes the usage-limit and condition-check announcers with
 ## UI
 
 Settings -> Wake-ups shows a "Scheduled checks" strip above the generic rows
-(hidden when there are no checks): title, progress `current / target` ("Not
-evaluated yet" after a restart), expiry, `Run now` and `Cancel`; finished rows
-link to the started chat. A 409 `condition_not_met` shows the progress instead
-of an error.
+(hidden when there are no checks): title, local due time, action type, predicate progress when present, expiry,
+`Run now` and `Cancel`; rows link to the target/started chat or todo. A 409
+`condition_not_met` shows progress; `not_due` explains that the time has not
+arrived. Recurring schedules and their human approval are outside stage 1.

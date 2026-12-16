@@ -743,6 +743,8 @@ describe('static guarantees of the new modules', () => {
       'lib/persist/chats-backend-domain.js',
       // Writes a synthetic legacy dataset into its own temp data dir.
       'scripts/perf-bench.mjs',
+      // Seeds a chat list (fixture or explicit --chats export) into its own temp data dir; never reads data/chats.json.
+      'scripts/chat-find-e2e-bench.mjs',
     ]);
     const walk = (dir) => fs.readdirSync(path.join(rootDir, dir), { withFileTypes: true }).flatMap((entry) => {
       const rel = path.join(dir, entry.name);

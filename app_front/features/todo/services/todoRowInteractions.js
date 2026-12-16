@@ -1,6 +1,8 @@
 import * as api from '../../../core/api/index.js';
 import { t } from '../../../i18n/index.js';
 import { canAddTodoChild, resolveTodoDrop, todoDropZoneFromRatio } from '../todoTreeView.js';
+import { resolveTodoItemWorkspace, sameTodoItemWorkspace } from '../todoWorkspaceScope.js';
+import { findItem } from './todoDetail.js';
 import { toggleRowBatchSelection } from './todoBatchFlow.js';
 import { onStatusChange } from './todoFieldHandlers.js';
 import { refreshTodoList } from './todoListRefresh.js';
@@ -43,6 +45,9 @@ export function onGripPointerMove(event) {
   S.dragState.targetId = '';
   S.dragState.zone = '';
   if (!(row instanceof HTMLElement) || row.dataset.id === S.dragState.id) return;
+  const draggedItem = findItem(S.dragState.id);
+  const targetItem = findItem(String(row.dataset.id || ''));
+  if (!sameTodoItemWorkspace(draggedItem, targetItem)) return;
   const rect = row.getBoundingClientRect();
   const ratio = (event.clientY - rect.top) / Math.max(rect.height, 1);
   const zone = todoDropZoneFromRatio(ratio);
@@ -132,6 +137,9 @@ export function onAddChildClick(event) {
     return;
   }
   S.pendingParentId = id;
+  const parent = findItem(id);
+  const ws = resolveTodoItemWorkspace(parent);
+  S.pendingWorkspaceContext = ws.explicitWorkspace ? ws : null;
   S.openNewTodoModal();
 }
 
@@ -142,7 +150,16 @@ export function onAddChildClick(event) {
  */
 export async function patchMove(id, parentId, siblingIndex) {
   try {
-    const data = await api.patchTodo(id, { parentId, siblingIndex });
+    const ws = resolveTodoItemWorkspace(findItem(id));
+    const payload = {
+      parentId,
+      siblingIndex,
+      ...(ws.explicitWorkspace ? {
+        workspaceFolder: ws.workspaceFolder,
+        ...(ws.workspaceId ? { workspaceId: ws.workspaceId } : {}),
+      } : {}),
+    };
+    const data = await api.patchTodo(id, payload, ws.explicitWorkspace ? { explicitWorkspace: true } : undefined);
     if (!data?.ok) {
       setStatus(data?.error || t('todo.saveError'), true);
       refreshTodoList();

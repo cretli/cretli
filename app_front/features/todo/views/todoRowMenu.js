@@ -15,6 +15,7 @@ import { refreshWatcherPanel } from '../../watcher/watcherPanel.js';
 import {
   canRestoreToTree,
   deferTodoItem,
+  moveTodoToProject,
   onReviewStart,
   openTodoFullPicker,
   openTodoRefinePicker,
@@ -24,11 +25,13 @@ import {
   startTodoAgent,
 } from '../services/todoAgentStart.js';
 import { copyTodoText, disposeRowMenu } from '../services/todoCardActions.js';
+import { resolveTodoItemWorkspace } from '../todoWorkspaceScope.js';
 import { findItem } from '../services/todoDetail.js';
 import { refreshTodoList } from '../services/todoListRefresh.js';
 import { getWorkspaceContext, resolveTodoStartHarness, setStatus } from '../services/todoPanelContext.js';
 import { S, rowMenus } from '../state/todoPanelState.js';
 import { closeEditor, openEditor } from './todoEditor.js';
+import { findMainTodoChatId } from '../todoMainChat.js';
 import { renderList } from './todoListRender.js';
 import { confirmAction } from './todoToolbar.js';
 
@@ -96,8 +99,12 @@ export async function renderRowMenuItems(row, list) {
   const subtreeIntegrateIds = listSubtreeIntegrateIds(S.latestItems, item);
   let reuseCandidate = null;
   try {
-    const ctx = getWorkspaceContext();
-    const response = await api.getTodoReuseCandidates(id, ctx.workspaceFolder);
+    const ws = resolveTodoItemWorkspace(item);
+    const response = await api.getTodoReuseCandidates(
+      id,
+      ws.workspaceFolder || getWorkspaceContext().workspaceFolder,
+      ws.explicitWorkspace ? { explicitWorkspace: true, workspaceId: ws.workspaceId } : undefined,
+    );
     reuseCandidate = Array.isArray(response?.candidates) ? response.candidates[0] || null : null;
   } catch {
     reuseCandidate = null;
@@ -164,11 +171,17 @@ export async function renderRowMenuItems(row, list) {
       ]
       : []),
     {
+      id: 'openMainChat',
+      icon: 'mdi-forum-outline',
+      label: t('todo.openMainChat'),
+      disabled: !findMainTodoChatId(item, S.latestItems) && chats.length === 0 && !(item.chatCount > 0) && !item.chatId && !item.sourceChat?.id,
+      groupStart: true,
+    },
+    {
       id: 'openChat',
       icon: 'mdi-chat-outline',
       label: t('todo.openLastChat'),
       disabled: chats.length === 0 && !(item.chatCount > 0) && !item.chatId && !item.sourceChat?.id,
-      groupStart: true,
     },
     ...(itemStatus === 'deferred'
       ? [
@@ -182,6 +195,7 @@ export async function renderRowMenuItems(row, list) {
         : [{ id: 'defer', icon: 'mdi-calendar-clock-outline', label: t('todo.deferAction'), groupStart: true }]),
     { id: 'addChild', icon: 'mdi-plus', label: t('todo.addChild'), disabled: !canAdd },
     { id: 'move', icon: 'mdi-drag-vertical', label: t('todo.moveTask') },
+    { id: 'moveToProject', icon: 'mdi-folder-move-outline', label: t('todo.moveToProject') },
     { id: 'copyId', icon: 'mdi-identifier', label: t('todo.copyId') },
     { id: 'copyRef', icon: 'mdi-link-variant', label: t('todo.copyRef') },
     { id: 'delete', icon: 'mdi-delete-outline', label: t('todo.delete'), danger: true, groupStart: true },
@@ -200,6 +214,8 @@ export async function renderRowMenuItems(row, list) {
     button.type = 'button';
     button.className =
       'chat-list-item todo-row-menu-item' + (action.danger ? ' todo-row-menu-item--danger' : '');
+    // Marks pure navigation for the Chrome extension's restricted access to Cretli.
+    if (action.id === 'openChat' || action.id === 'openMainChat') button.dataset.agentNav = '';
     button.setAttribute('role', 'menuitem');
     button.dataset.action = action.id;
     if (action.chatId) button.dataset.chatId = action.chatId;
@@ -337,6 +353,10 @@ export async function runRowMenuAction(action, item, meta = {}) {
     openLatestTodoChat(item);
     return;
   }
+  if (action === 'openMainChat') {
+    openMainTodoChat(item);
+    return;
+  }
   if (action === 'newChat') {
     openTodoStartPicker(item);
     return;
@@ -351,6 +371,10 @@ export async function runRowMenuAction(action, item, meta = {}) {
   }
   if (action === 'defer') {
     await deferTodoItem(item);
+    return;
+  }
+  if (action === 'moveToProject') {
+    await moveTodoToProject(item);
     return;
   }
   if (action === 'restore') {
@@ -579,13 +603,42 @@ export function openLatestTodoChat(item) {
     void startTodoAgent(String(item?.id || ''), {});
     return;
   }
-  const agentTransport = String(latest?.harness || resolveTodoStartHarness(item)).trim();
-  openTodoAgentChat(
+  openLinkedTodoChat(item, chatId, latest?.harness);
+}
+
+/**
+ * Open the orchestrator chat that drives the todo, to check what stage it is at.
+ * Falls back to the newest chat when no orchestrator exists.
+ *
+ * @param {Record<string, any>} item
+ */
+function openMainTodoChat(item) {
+  const chatId = findMainTodoChatId(item, S.latestItems);
+  if (!chatId) {
+    openLatestTodoChat(item);
+    return;
+  }
+  const chat = (Array.isArray(item?.chats) ? item.chats : []).find((row) => row.id === chatId);
+  openLinkedTodoChat(item, chatId, chat?.harness);
+}
+
+/**
+ * @param {Record<string, any>} item
+ * @param {string} chatId
+ * @param {unknown} harness
+ */
+function openLinkedTodoChat(item, chatId, harness) {
+  const agentTransport = String(harness || resolveTodoStartHarness(item)).trim();
+  const opened = openTodoAgentChat(
     agentTransport ? { id: chatId, agentTransport } : { id: chatId },
     { reused: true }
   );
   S.showPanelFn('chat');
-  setStatus(t('todo.openedLinkedChat'));
+  if (opened instanceof Promise) setStatus(t('todo.openingLinkedChat'), false);
+  // A missing chat is reported by the chat module itself.
+  void Promise.resolve(opened).then((ok) => {
+    if (ok !== false) setStatus(t('todo.openedLinkedChat'), false);
+  });
 }
 
 /**
@@ -604,7 +657,12 @@ export function openWatcherChat(chatId) {
 export async function deleteTodoWithConfirm(id) {
   if (!(await confirmAction(t('todo.confirmDelete')))) return;
   try {
-    const data = await api.deleteTodo(id);
+    const ws = resolveTodoItemWorkspace(findItem(String(id)));
+    const data = await api.deleteTodo(
+      id,
+      ws.explicitWorkspace ? ws.workspaceFolder : undefined,
+      ws.explicitWorkspace ? { explicitWorkspace: true, workspaceId: ws.workspaceId } : undefined,
+    );
     if (!data?.ok) {
       setStatus(data?.error || t('todo.deleteError'), true);
       refreshTodoList();

@@ -65,6 +65,7 @@ const CHAT_STRING_FIELDS = Object.freeze([
   'todoId',
   'forkParentChatId',
   'forkKind',
+  'credentialProfileId',
   'archivedAt',
 ]);
 
@@ -132,10 +133,16 @@ export function sanitizeChatRowForBootCache(chat) {
     const value = readTrimmed(/** @type {Record<string, unknown>} */ (chat)[field]);
     if (value) row[field] = value;
   }
+  const profileGeneration = readOptionalFiniteNumber(/** @type {{ credentialProfileGeneration?: unknown }} */ (chat).credentialProfileGeneration);
+  if (typeof profileGeneration === 'number' && Number.isSafeInteger(profileGeneration) && profileGeneration > 0) row.credentialProfileGeneration = profileGeneration;
   const createdAt = readTimestamp(/** @type {{ createdAt?: unknown }} */ (chat).createdAt);
   if (createdAt !== undefined) row.createdAt = createdAt;
   const updatedAt = readTimestamp(/** @type {{ updatedAt?: unknown }} */ (chat).updatedAt);
   if (updatedAt !== undefined) row.updatedAt = updatedAt;
+  const lastPromptAt = readTimestamp(/** @type {{ lastPromptAt?: unknown }} */ (chat).lastPromptAt);
+  if (lastPromptAt !== undefined) row.lastPromptAt = lastPromptAt;
+  const lastFinishedAt = readTimestamp(/** @type {{ lastFinishedAt?: unknown }} */ (chat).lastFinishedAt);
+  if (lastFinishedAt !== undefined) row.lastFinishedAt = lastFinishedAt;
   const compressionEnabled = readOptionalBoolean(
     /** @type {{ autoContextCompressionEnabled?: unknown }} */ (chat).autoContextCompressionEnabled
   );

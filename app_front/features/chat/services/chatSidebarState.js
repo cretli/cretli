@@ -21,6 +21,7 @@ import { AGENT_STATE_IDLE_MS, TERMINAL_RECENT_OUTPUT_MS, applySidebarConnectionP
 import { syncArchivedChatSendUi } from './chatDeleteArchive.js';
 import { chatShell } from '../state/chatShellState.js';
 import { chatHost } from './chatHost.js';
+import { startPendingDecisionChatTracker } from '../../decisions/pendingDecisionChats.js';
 
 export function hasOngoingTerminalAction(chat) {
   const interaction = chat?._terminalInteraction;
@@ -136,6 +137,8 @@ export function applyChatListItemVisualState(li, chat, kind) {
 
 export function updateChatListModalStates() {
   const byId = buildChatByIdMap(chats);
+  // Taken before the row update, which starts a new dirty set.
+  const dirtyIds = chatShell.pendingSidebarDirtyIds;
   updateSidebarChatStates(byId);
   // Settled-group summaries + the active-row highlight live outside the sidebar
   // signature, so a status/refresh frame must repaint them here (the row chips
@@ -143,7 +146,9 @@ export function updateChatListModalStates() {
   // drawer). This must run even when the chat-list modal is closed: otherwise a
   // stale active row survives until the next structural render — the "reopen the
   // drawer and the previously active (settled) child is still highlighted" bug.
-  if (chatShell.sidebarTransientPatchHook) chatShell.sidebarTransientPatchHook();
+  if (chatShell.sidebarTransientPatchHook) {
+    chatShell.sidebarTransientPatchHook(dirtyIds.size ? { dirtyIds, chatById: byId } : null);
+  }
   const modal = document.getElementById('chat-list-modal');
   const listEl = document.getElementById('chat-list-items');
   if (!modal || modal.hidden || !listEl) return;
@@ -184,6 +189,9 @@ export function scheduleChatListStateRefreshAll() {
   chatShell.pendingSidebarDirtyIds.add('*');
   chatListStateRefresh.schedule();
 }
+
+// A chat with a pending decision card shows the same "needs action" mark as a pending question.
+startPendingDecisionChatTracker(scheduleChatListStateRefreshAll);
 
 /** In-place chat status update in the sidebar (no full re-render). */
 export function updateSidebarChatStates(chatById = null) {

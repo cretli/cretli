@@ -58,11 +58,13 @@ test('schema: workspace migrations apply once on a fresh database', () => {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
   const first = applyMigrations(db, { migrations: WORKSPACE_MIGRATIONS });
-  assert.deepEqual(first.applied, [1, 2]);
+  assert.deepEqual(first.applied, [1, 2, 3]);
   assert.deepEqual(applyMigrations(db, { migrations: WORKSPACE_MIGRATIONS }).applied, []);
   const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all().map((r) => r.name);
   const columns = db.prepare('PRAGMA table_info(workspaces)').all().map((r) => r.name);
   assert.ok(columns.includes('sidebar_color') && columns.includes('sidebar_icon'), 'appearance columns');
+  const folderColumns = db.prepare('PRAGMA table_info(workspace_folders)').all().map((r) => r.name);
+  assert.ok(folderColumns.includes('role'), 'folder role column');
   for (const name of ['workspaces', 'workspace_aliases', 'workspace_folders', 'workspace_overlays', 'workspace_route_keys']) {
     assert.ok(tables.includes(name), name);
   }
@@ -125,6 +127,31 @@ test('migration from config.json: folders rows copied, file rows snapshotted wit
   }
   assert.equal(onDisk.lanHost, 'my-pc');
   assert.equal(onDisk.workspaceFile, project.file, 'the active selection stays a plain setting');
+});
+
+test('file snapshot migration preserves explicit folder roles and leaves missing roles unset', () => {
+  reset();
+  const project = makeProject(['docs']);
+  const docs = posix(path.join(project.root, 'docs'));
+  writeConfig({
+    workspaces: [{ id: project.file, kind: 'file', workspaceFile: project.file }],
+    workspaceSidebarConfig: {
+      [project.file]: {
+        folders: {
+          [project.app]: { role: 'repo' },
+          [project.libs]: {},
+          [docs]: { role: 'context' },
+        },
+      },
+    },
+  });
+
+  saveSettings(loadSettings());
+  closeAllWorkspacesStores();
+  const folders = loadSettings().workspaceSidebarConfig[project.file].folders;
+  assert.equal(folders[project.app].role, 'repo');
+  assert.equal(folders[docs].role, 'context');
+  assert.equal(Object.hasOwn(folders[project.libs], 'role'), false);
 });
 
 test('reads come from SQL: deleting the .code-workspace file changes nothing', () => {
@@ -222,6 +249,7 @@ test('refresh from file is explicit, additive and never touches existing folder 
   const imported = applyWorkspaceAddPath(settings, project.file, { activate: false });
   settings.workspaceSidebarConfig[imported.id].folders[project.libs].enabled = false;
   settings.workspaceSidebarConfig[imported.id].folders[project.libs].name = 'Mine';
+  settings.workspaceSidebarConfig[imported.id].folders[project.libs].role = 'repo';
   saveSettings(settings);
 
   // The file gains a folder after the import; nothing happens until asked.
@@ -232,10 +260,14 @@ test('refresh from file is explicit, additive and never touches existing folder 
   const refreshed = applyWorkspaceRefreshFromFile(next, imported.id);
   assert.deepEqual([refreshed.ok, refreshed.added], [true, 1]);
   saveSettings(next);
+  closeAllWorkspacesStores();
   const folders = loadSettings().workspaceSidebarConfig[imported.id].folders;
   assert.deepEqual(Object.keys(folders), [project.app, project.libs, posix(path.join(project.root, 'docs'))]);
   assert.equal(folders[project.libs].enabled, false);
   assert.equal(folders[project.libs].name, 'Mine');
+  assert.equal(folders[project.libs].role, 'repo');
+  assert.equal(Object.hasOwn(folders[project.app], 'role'), false);
+  assert.equal(Object.hasOwn(folders[posix(path.join(project.root, 'docs'))], 'role'), false);
 
   fs.rmSync(project.file);
   assert.equal(applyWorkspaceRefreshFromFile(loadSettings(), imported.id).error, 'file_missing');

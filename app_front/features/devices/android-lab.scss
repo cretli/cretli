@@ -1,0 +1,248 @@
+// Android Lab: fleet grid, result matrix and history. Colours only from --cr-* tokens.
+.android-lab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-3);
+  min-width: 0;
+  padding: var(--cr-space-3);
+  border: 1px solid var(--cr-border-strong);
+  border-radius: var(--cr-radius-md);
+
+  .android-lab-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-space-2); min-width: 0; }
+  .android-lab-row .cr-section-title { margin: 0; }
+  // Tiles wrap: one column on a phone, several on a desktop.
+  .android-lab-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); gap: var(--cr-space-3); }
+  // Settings → Devices groups (Connected / Offline / To register).
+  .android-device-group { display: flex; flex-direction: column; gap: var(--cr-space-2); min-width: 0; }
+  .android-device-group .cr-section-title { margin: 0; }
+  .android-lab-tile { display: flex; flex-direction: column; gap: var(--cr-space-2); min-width: 0; padding: var(--cr-space-3); border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-lg); background: var(--cr-surface); }
+  .android-lab-tile .cr-hint { margin: 0; overflow-wrap: anywhere; }
+  .android-lab-name { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+  // Network ADB block of a Settings → Devices tile.
+  .android-device-network { display: flex; flex-direction: column; gap: var(--cr-space-2); min-width: 0; padding-top: var(--cr-space-2); border-top: 1px solid var(--cr-border-strong); }
+  .android-device-endpoints { display: flex; flex-direction: column; gap: var(--cr-space-1); margin: 0; padding: 0; list-style: none; }
+  .android-device-endpoint { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--cr-space-2); }
+  .android-device-address { display: flex; flex-direction: column; overflow-wrap: anywhere; }
+  .android-device-host { flex: 1 1 8rem; width: auto; min-width: 0; }
+  .android-device-port { flex: 0 0 5rem; width: 5rem; }
+  .android-lab-badges { display: flex; flex-wrap: wrap; gap: var(--cr-space-1); }
+  .android-lab-thumb { max-width: 100%; max-height: 16rem; object-fit: contain; align-self: flex-start; border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-sm); }
+
+  .android-lab-pill {
+    display: inline-block;
+    padding: 0 var(--cr-space-2);
+    border: 1px solid var(--cr-border-strong);
+    border-radius: var(--cr-radius-sm);
+    color: var(--cr-text-muted);
+    font-size: var(--cr-font-size-xs);
+    white-space: nowrap;
+    &[data-tone='success'] { color: var(--cr-success); border-color: var(--cr-success-border); background: var(--cr-success-bg); }
+    &[data-tone='error'] { color: var(--cr-error); border-color: var(--cr-error-border); background: var(--cr-error-bg); }
+    &[data-tone='warning'] { color: var(--cr-warn); border-color: var(--cr-warn-border); background: var(--cr-warn-bg); }
+    &[data-tone='info'] { color: var(--cr-info); border-color: var(--cr-info-border); background: var(--cr-info-bg); }
+    // Manual steps are their own state: never shown as passed or failed.
+    &[data-tone='manual'] { color: var(--cr-info); border-color: var(--cr-info); border-style: dashed; }
+    &[data-tone='skipped'] { color: var(--cr-text-muted); border-style: dashed; }
+    &[data-tone='running'] { color: var(--cr-accent); border-color: var(--cr-accent); }
+  }
+
+  .android-lab-run, .android-lab-start, .android-lab-history { display: flex; flex-direction: column; gap: var(--cr-space-2); min-width: 0; }
+  // The matrix keeps its columns and scrolls sideways on narrow screens.
+  .android-lab-matrix-scroll { max-width: 100%; overflow-x: auto; border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-md); }
+  .android-lab-matrix {
+    border-collapse: collapse;
+    min-width: 100%;
+    th, td { padding: var(--cr-space-1) var(--cr-space-2); border-bottom: 1px solid var(--cr-border-strong); text-align: left; vertical-align: top; white-space: nowrap; }
+    thead th { color: var(--cr-text-muted); font-weight: normal; }
+    tbody th { position: sticky; left: 0; background: var(--cr-bg); }
+    tr[data-changed='true'] td:last-child { color: var(--cr-warn); }
+  }
+  .android-lab-reason { color: var(--cr-text-muted); font-size: var(--cr-font-size-xs); white-space: normal; max-width: 14rem; }
+  .android-lab-empty { color: var(--cr-text-muted); }
+  .android-lab-shot { display: block; margin-top: var(--cr-space-1); padding: 0; border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-sm); background: none; cursor: zoom-in; }
+  .android-lab-shot img { display: block; width: 3rem; height: 5rem; object-fit: contain; }
+  .android-lab-logcat pre { max-height: 16rem; overflow: auto; margin: 0; padding: var(--cr-space-2); background: var(--cr-bg); font-family: var(--cr-font-mono); font-size: var(--cr-font-size-xs); white-space: pre-wrap; }
+  .android-lab-history-list { display: flex; flex-direction: column; gap: var(--cr-space-1); margin: 0; padding: 0; list-style: none; }
+  .android-lab-history-list li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-space-2); }
+  .android-lab-link { padding: 0; border: none; background: none; color: var(--cr-accent); cursor: pointer; font: inherit; text-align: left; }
+  .android-lab-link[aria-current='true'] { font-weight: bold; }
+  .android-lab-compare cr-bar-select { flex: 1 1 14rem; }
+}
+
+.android-lab-consent-body, .android-lab-preview-body { display: flex; flex-direction: column; gap: var(--cr-space-2); min-width: 0; }
+.android-lab-hash { overflow-wrap: anywhere; font-family: var(--cr-font-mono); }
+.android-lab-commands { margin: 0; padding-left: var(--cr-space-4); }
+.android-lab-commands code { overflow-wrap: anywhere; }
+.android-lab-preview-body img { max-width: 100%; max-height: 70vh; object-fit: contain; align-self: center; }
+
+// Subtle highlight for the device the user is currently browsing from.
+.android-lab .android-lab-tile[data-current-device='true'] {
+  border-color: var(--cr-info-border);
+}
+
+// Highlighted newly paired fleet tile.
+.android-lab .android-lab-tile[data-newly-paired='true'] {
+  border-color: var(--cr-accent);
+  box-shadow: 0 0 0 1px var(--cr-accent);
+}
+
+.android-lab-paired-banner {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-2);
+  padding: var(--cr-space-2);
+  border: 1px solid var(--cr-accent);
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-bg);
+  font-size: var(--cr-font-size-xs);
+}
+
+// Wireless Debugging pairing wizard dialog.
+.android-pairing-dialog {
+  --cr-dialog-max-width: 28rem;
+}
+
+.android-pairing-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-3);
+  min-width: 0;
+}
+
+.android-pairing-tabs {
+  display: flex;
+  gap: var(--cr-space-1);
+  border-bottom: 1px solid var(--cr-border-strong);
+}
+
+.android-pairing-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-2);
+  min-width: 0;
+}
+
+.android-pairing-inline {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: var(--cr-space-2);
+  min-width: 0;
+}
+
+.android-pairing-section .cr-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-1);
+  min-width: 0;
+}
+
+.android-pairing-section .cr-field input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: var(--cr-control-height, 1.75rem);
+  padding: 0 var(--cr-space-2);
+  border: 1px solid var(--cr-field-border, var(--cr-border-strong));
+  border-radius: var(--cr-radius-sm, 4px);
+  background: var(--cr-field-bg, var(--cr-bg));
+  color: var(--cr-text);
+  font-family: inherit;
+  font-size: var(--cr-font-size-sm, 0.8rem);
+}
+
+@media (max-width: 768px) {
+  .android-pairing-section .cr-field input {
+    font-size: 16px;
+  }
+}
+
+.android-pairing-section .cr-field input:focus {
+  outline: none;
+  border-color: var(--cr-field-focus-border, var(--cr-accent));
+}
+
+.android-pairing-qr {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: var(--cr-space-3);
+  border: 1px solid var(--cr-border-strong);
+  border-radius: var(--cr-radius-md);
+  background: var(--cr-surface);
+  overflow: hidden;
+}
+
+.android-pairing-qr svg {
+  display: block;
+  width: min(100%, 13rem);
+  height: auto;
+}
+
+.android-pairing-timer {
+  margin: 0;
+  text-align: center;
+  font-family: var(--cr-font-mono);
+}
+
+.android-pairing-security {
+  margin: 0;
+  padding-top: var(--cr-space-1);
+  border-top: 1px solid var(--cr-border-strong);
+}
+
+.android-pairing-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-1);
+  margin: 0;
+  padding: var(--cr-space-2);
+  list-style: none;
+  border: 1px solid var(--cr-border-strong);
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-bg);
+  font-size: var(--cr-font-size-xs);
+}
+
+.android-pairing-step {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  color: var(--cr-text-muted);
+}
+
+.android-pairing-step[data-step-status='active'] {
+  color: var(--cr-accent);
+  font-weight: 600;
+}
+
+.android-pairing-step[data-step-status='done'] {
+  color: var(--cr-success);
+}
+
+.android-pairing-step-dot {
+  flex: 0 0 auto;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+// Host pool limits card and live host diagnostics summary.
+.android-pool-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-2);
+  padding: var(--cr-space-3);
+}
+
+.android-pool-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+  gap: var(--cr-space-2);
+}
+
+.android-host-diagnostics {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-1);
+}

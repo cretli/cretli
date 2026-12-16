@@ -4,6 +4,7 @@
  * can be unit-tested directly under Node.
  */
 import { sortDecisions } from './decisionLogic.js';
+import { publishSidebarPref } from '../sidebar/sidebarPrefsSync.js';
 
 export const DECISION_VIEW_MODE_KEY = 'cretli-decisions-view-mode';
 
@@ -175,7 +176,7 @@ export function extractDeckMedia(evidence, origin = typeof location !== 'undefin
 export function classifyDeckOptions(card) {
   const options = Array.isArray(card?.options) ? card.options.filter(Boolean) : [];
   const recommendedOption = options.find((opt) => opt.id === card?.recommended) || null;
-  if (options.length === 2) {
+  if (options.length === 2 && card?.kind !== 'chat_send') {
     let rightOption = recommendedOption;
     if (!rightOption) {
       rightOption = options.find((opt) => !REJECT_ID_RE.test(String(opt.id || ''))) || options[0];
@@ -203,13 +204,30 @@ export function classifyDeckOptions(card) {
 
 /**
  * Orders pending cards for the deck: standard priority sort, with skipped card IDs moved
- * to the back in the order they were skipped.
+ * to the back in the order they were skipped. The card the human is reading (`pinnedId`) stays
+ * on top while it is still pending, so a newer or higher-priority card arriving in a refresh
+ * never replaces it mid-read; it is next in line instead.
  *
  * @param {Array<Record<string, any>>} cards
  * @param {Array<string>} [skippedIds]
  * @param {number} [now]
+ * @param {'priority' | 'newest' | 'oldest'} [sortMode]
+ * @param {string} [pinnedId]
  */
-export function orderDeckCards(cards, skippedIds = [], now = Date.now(), sortMode = 'priority') {
+export function orderDeckCards(cards, skippedIds = [], now = Date.now(), sortMode = 'priority', pinnedId = '') {
+  const ordered = orderUnpinned(cards, skippedIds, now, sortMode);
+  const index = pinnedId ? ordered.findIndex((card) => card.id === pinnedId) : -1;
+  if (index <= 0) return ordered;
+  return [ordered[index], ...ordered.slice(0, index), ...ordered.slice(index + 1)];
+}
+
+/**
+ * @param {Array<Record<string, any>>} cards
+ * @param {Array<string>} skippedIds
+ * @param {number} now
+ * @param {'priority' | 'newest' | 'oldest'} sortMode
+ */
+function orderUnpinned(cards, skippedIds, now, sortMode) {
   const pending = sortDecisions((Array.isArray(cards) ? cards : []).filter((card) => card?.status === 'pending'), now, sortMode);
   if (!skippedIds.length) return pending;
   const skipOrder = new Map();
@@ -283,4 +301,6 @@ export function saveDecisionViewMode(mode, storage = typeof localStorage !== 'un
   try {
     storage?.setItem?.(DECISION_VIEW_MODE_KEY, mode === 'deck' ? 'deck' : 'list');
   } catch { /* Private browsing may disable storage. */ }
+  // Only the real browser storage is synced; tests pass their own stub.
+  if (typeof localStorage !== 'undefined' && storage === localStorage) publishSidebarPref('decisionsViewMode');
 }

@@ -174,3 +174,32 @@ test('Docs proposals are excluded from autonomy promotion and forged auto-decisi
   await humanDecide(c);
   assert.deepEqual(await proposePolicyUpgrades(dataDir, scope), []);
 });
+
+test('after a failed auto effect only one retry can own the claim, including a manual race', async () => {
+  const workspaceFolder = makeTempDir('cretli-autonomy-race-');
+  const original = readAutonomyState(dataDir);
+  try {
+    writeAutonomyState(dataDir, { policy: lowPolicy, streakResetAt: {} });
+    // Current producers all require at least medium risk. Seed a synthetic
+    // low-risk row in the isolated store without relaxing producer policy.
+    const created = await card('question', { workspaceFolder });
+    await changeDecision(dataDir, created.id, created.revision, 'pending', lowCard());
+    let attempts = 0;
+    const run = () => runAutoDecisions(dataDir, workspaceFolder, async () => {
+      if (++attempts === 1) throw new Error('temporary failure');
+      return { ok: true };
+    });
+    assert.deepEqual(await run(), []);
+    const [pending] = await listDecisions(dataDir, workspaceFolder);
+    assert.equal(pending.status, 'pending');
+    const [first, second, manual] = await Promise.all([
+      run(), run(), changeDecision(dataDir, pending.id, pending.revision, 'deciding', {}),
+    ]);
+    if (manual) await changeDecision(dataDir, manual.id, manual.revision, 'decided', { optionId: 'yes' }, 'deciding');
+    assert.equal(first.length + second.length + Number(Boolean(manual)), 1);
+    assert.equal(attempts, manual ? 1 : 2);
+    assert.deepEqual(await run(), []);
+  } finally {
+    writeAutonomyState(dataDir, original);
+  }
+});

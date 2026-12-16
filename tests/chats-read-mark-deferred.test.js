@@ -112,3 +112,47 @@ test('a clean exit writes pending markers', () => {
   assert.equal(child.status, 0, child.stderr);
   assert.equal(onDisk('a').lastSeenAt, '2026-11-05T10:00:00.000Z');
 });
+
+test('same-size in-place rewrite inside the racy stat window still refreshes snapshot immediately', () => {
+  seed();
+  const snap1 = peekChatsSnapshot();
+  const raw = fs.readFileSync(dataFile, 'utf8');
+  const updated = raw.replace('"title": "A"', '"title": "Z"');
+  assert.equal(Buffer.byteLength(updated), Buffer.byteLength(raw));
+  fs.writeFileSync(dataFile, updated, 'utf8');
+  const snap2 = peekChatsSnapshot();
+  assert.notEqual(snap2.revision, snap1.revision);
+  assert.equal(snap2.chats.find((c) => c.id === 'a')?.title, 'Z');
+});
+
+test('unchanged file past the racy stat window hits stat-guarded cache and external rename invalidates it', () => {
+  seed();
+  // Age mtime by 2 seconds so the stat signature sits cleanly past the 50 ms racy window.
+  const past = new Date(Date.now() - 2000);
+  fs.utimesSync(dataFile, past, past);
+  const snap1 = peekChatsSnapshot();
+  const statsBefore = getChatsReadStats();
+  const snap2 = peekChatsSnapshot();
+  const statsAfter = getChatsReadStats();
+  assert.equal(snap2.revision, snap1.revision);
+  assert.equal(statsAfter.parses, statsBefore.parses);
+  assert.equal(statsAfter.hits, statsBefore.hits + 1);
+
+  const external = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+  external.chats.find((c) => c.id === 'b').title = 'Renamed';
+  fs.writeFileSync(`${dataFile}.swap`, JSON.stringify(external, null, 2));
+  fs.renameSync(`${dataFile}.swap`, dataFile);
+  const snap3 = peekChatsSnapshot();
+  assert.notEqual(snap3.revision, snap1.revision);
+  assert.equal(snap3.chats.find((c) => c.id === 'b')?.title, 'Renamed');
+});
+
+test('addChat keeps cache warm without re-parse and isolates returned object from cached rows', () => {
+  seed();
+  const parsesBefore = getChatsReadStats().parses;
+  const created = addChat('s-c', 'C', undefined, '/w', undefined, { id: 'c' });
+  created.title = 'MutatedByCaller';
+  const snap = peekChatsSnapshot();
+  assert.equal(getChatsReadStats().parses, parsesBefore);
+  assert.equal(snap.chats.find((c) => c.id === 'c')?.title, 'C');
+});

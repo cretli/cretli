@@ -107,3 +107,15 @@ chatBar.bar.destroy();
 dialog.bar.destroy();
 
 console.log('send-bar-clipboard-suggestion: ok');
+
+// Android app: the native layer hands the clipboard image over as base64.
+{
+  const { readNativeClipboardImage } = await import('../app_front/features/sendBar/sendBarClipboardSuggestion.js');
+  const bridge = { clipboardImages: async () => ({ images: [{ type: 'image/png', data: Buffer.from('abc').toString('base64') }] }) };
+  const blob = await readNativeClipboardImage(bridge);
+  assert.equal(blob.type, 'image/png');
+  assert.equal(blob.size, 3);
+  assert.equal(await readNativeClipboardImage({ clipboardImages: async () => ({ images: [] }) }), null);
+  assert.equal(await readNativeClipboardImage({ clipboardImages: async () => { throw new Error('x'); } }), null);
+  assert.equal(await readNativeClipboardImage(null), null);
+}

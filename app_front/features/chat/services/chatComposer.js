@@ -249,8 +249,9 @@ export function readTodoContinueBlock(currentChat, item) {
  *
  * @param {object} chat
  * @param {object} item
+ * @param {string} [prompt] note sent instead of the default "continue this todo"
  */
-export function continueTodoInActiveChat(chat, item) {
+export function continueTodoInActiveChat(chat, item, prompt) {
   if (readTodoContinueBlock(chat, item)) return;
   const todoId = String(item?.id || '').trim();
   if (!todoId || !chat?.id) return;
@@ -259,7 +260,7 @@ export function continueTodoInActiveChat(chat, item) {
   if (input) clearTodoMentionToken(chat, input, mention);
   else chat._todoMentionRange = null;
   const typed = String(input?.value || '').trim();
-  const note = buildTodoContinueNote(t('sendBar.todoContinuePrompt'));
+  const note = buildTodoContinueNote(prompt || t('sendBar.todoContinuePrompt'));
   const text = appendTodoRef(typed ? `${typed}\n${note}` : note, todoId);
   chat.todoId = todoId;
   if (!chat._todoRowMeta) chat._todoRowMeta = {};

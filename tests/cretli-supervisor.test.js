@@ -13,11 +13,12 @@ import { createSupervisor, supervisorConfig, SUPERVISOR_DEFAULTS, loadSupervisor
 
 function harness(config = {}, history = {}) {
   let now = 1_000_000, sequence = 0, ok = true;
-  const timers = new Map(), children = [], snapshots = [], exits = [];
+  const timers = new Map(), children = [], snapshots = [], exits = [], groupSignals = [];
   const clock = { now: () => now,
     setTimeout: (fn, ms) => { const id = ++sequence; timers.set(id, { at: now + ms, fn }); return id; },
     clearTimeout: (id) => timers.delete(id) };
   const engine = createSupervisor({ config, history, clock, pid: 123,
+    killGroup: (child, signal) => { groupSignals.push([child.pid, signal]); child.kill(signal); },
     spawn: () => { const child = new EventEmitter(); child.pid = children.length + 100;
       child.signals = []; child.kill = (signal) => child.signals.push(signal); children.push(child); return child; },
     fetch: async () => { if (ok instanceof Error) throw ok; return { ok }; },
@@ -31,7 +32,7 @@ function harness(config = {}, history = {}) {
     }
     now = end;
   };
-  return { engine, children, exits, snapshots, advance, sleep: (ms) => { now += ms; },
+  return { engine, children, groupSignals, exits, snapshots, advance, sleep: (ms) => { now += ms; },
     fail: () => { ok = false; }, healthy: () => { ok = true; }, reject: () => { ok = new Error('timeout'); },
     close: (code = 0, signal = null) => children.at(-1).emit('close', code, signal) };
 }
@@ -48,17 +49,25 @@ test('all unrequested exits, including zero and wrapper errors, count and back o
 
 test('stop/SIGINT, requested restart, duplicate request and escalation', () => {
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGUSR2']) {
-    const h = harness(); h.engine.start(); h.engine.signal(signal); h.engine.signal('SIGUSR2');
+    const h = harness({ stopTimeoutMs: 120_000 }); h.engine.start(); h.engine.signal(signal); h.engine.signal('SIGUSR2');
     assert.deepEqual(h.children[0].signals, ['SIGTERM']);
-    h.advance(39_999); assert.deepEqual(h.children[0].signals, ['SIGTERM']);
-    h.advance(1); assert.deepEqual(h.children[0].signals, ['SIGTERM', 'SIGKILL']);
+    h.advance(119_999); assert.deepEqual(h.children[0].signals, ['SIGTERM']);
+    h.advance(1); assert.deepEqual(h.children[0].signals.slice(0, 2), ['SIGTERM', 'SIGKILL']);
     h.close(null, 'SIGKILL');
+    assert.deepEqual(h.groupSignals.map((entry) => entry[1]), ['SIGKILL', 'SIGKILL']);
     assert.equal(h.engine.snapshot().crashCount, 0);
     assert.equal(h.children.length, signal === 'SIGUSR2' ? 2 : 1);
     assert.deepEqual(h.exits, signal === 'SIGUSR2' ? [] : [0]);
   }
   const h = harness(); h.engine.start(); h.engine.signal('SIGUSR2'); h.engine.signal('SIGTERM'); h.close();
+  assert.deepEqual(h.children[0].signals.slice(0, 2), ['SIGTERM', 'SIGKILL']);
   assert.deepEqual(h.exits, [0]); assert.equal(h.children.length, 1);
+});
+
+test('configured stop deadlines cannot undercut the external interrupt window', () => {
+  const config = supervisorConfig({ CRETLI_SUPERVISOR_STOP_TIMEOUT_MS: '1000', CRETLI_SUPERVISOR_HANG_STOP_TIMEOUT_MS: '1000' });
+  assert.equal(config.stopTimeoutMs, 39_000);
+  assert.equal(config.hangStopTimeoutMs, 120_000);
 });
 
 test('SIGTERM during backoff stops immediately and cancels retry', () => {
@@ -103,7 +112,7 @@ test('probe grace, consecutive failures, success reset, sleep reset, hang timeou
   h.sleep(31_000); await h.engine.tick();
   await tick(); await tick(); assert.deepEqual(h.children[0].signals, []);
   h.reject(); await tick(); assert.deepEqual(h.children[0].signals, ['SIGTERM']);
-  h.advance(9999); assert.equal(h.children[0].signals.length, 1); h.advance(1);
+  h.advance(119_999); assert.equal(h.children[0].signals.length, 1); h.advance(1);
   assert.deepEqual(h.children[0].signals, ['SIGTERM', 'SIGKILL']); h.close(null, 'SIGKILL');
   assert.equal(h.engine.snapshot().lastCrash.reason, 'health_probe_failed');
   assert.equal(h.engine.snapshot().crashCount, 1); h.advance(1000); assert.equal(h.children.length, 2);
@@ -132,7 +141,8 @@ test('configuration, restricted dotenv precedence, SDK env, state and redacted b
     assert.equal(loadSupervisorEnv(dir, { CURSOR_API_KEY: 'process' }).CURSOR_API_KEY, 'process');
     for (const [key, fallback] of Object.entries(SUPERVISOR_DEFAULTS)) {
       const name = `CRETLI_SUPERVISOR_${key.replace(/[A-Z]/g, (c) => `_${c}`).toUpperCase()}`;
-      assert.equal(supervisorConfig({ [name]: '7' })[key], 7);
+      assert.equal(supervisorConfig({ [name]: '7' })[key],
+        key === 'stopTimeoutMs' ? 39_000 : key === 'hangStopTimeoutMs' ? fallback : 7);
       assert.equal(supervisorConfig({ [name]: '-1' })[key], fallback);
     }
     const file = path.join(dir, 'state.json'); atomicSupervisorState(file, { state: 'running' });

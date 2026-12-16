@@ -8,6 +8,7 @@ import { classifyFile, formatFileDisplayName } from '../../../../lib/filePreview
 import { initImageLightboxZoom } from './imageLightboxZoom.js';
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|svg)(?:[?#].*)?$/i;
+const SAME_ORIGIN_IMAGE_ROUTE_RE = /^\/api\/(?:uploads\/[a-f0-9-]{36}(?:\.file\.(?:png|jpe?g|webp|gif|bmp|avif|ico)|\.jpg)(?:\?inline=1)?|chats\/[A-Za-z0-9_-]{1,64}\/(?:media\/[0-9]{10,16}-[a-f0-9-]{36}\.(?:jpg|png|webp|gif)|files\/media\?[^\s#]+)|files\/media\?[^\s#]+)$/i;
 const SCREENSHOT_MARKER_RE = /\[Screenshot:\s*([^\]\n]+)\]/gi;
 const VIDEO_MARKER_RE = /\[Video:\s*([^\]\n]+)\]/gi;
 const FILE_MARKER_RE = /\[File:\s*([^\]\n]+)\]/gi;
@@ -17,7 +18,9 @@ let sdkImageLightboxEl = null;
 let sdkImageLightboxImgEl = null;
 let sdkImageLightboxCaptionEl = null;
 let sdkImageLightboxCloseBtnEl = null;
-let sdkImageLightboxEscapeBound = false;
+let sdkImageLightboxKeysBound = false;
+let sdkImageLightboxItems = [];
+let sdkImageLightboxIndex = 0;
 let sdkImageLightboxZoom = null;
 
 /**
@@ -32,13 +35,28 @@ export function isImageLikeHref(href) {
 }
 
 /**
+ * True only for URLs a browser can actually fetch in an `<img>` on an HTTP(S)
+ * page (web URLs, inline data/blob URLs, and same-origin Cretli media routes).
+ * Rejects `file://`, bare local filesystem paths, and relative workspace paths.
+ *
+ * @param {string} href
+ * @returns {boolean}
+ */
+export function isLoadableInlineImageUrl(href) {
+  const value = String(href || '').trim();
+  if (!value) return false;
+  if (/^(?:https?:\/\/|data:image\/|blob:)/i.test(value)) return true;
+  return SAME_ORIGIN_IMAGE_ROUTE_RE.test(value);
+}
+
+/**
  * @param {string} rawPath
  * @returns {string}
  */
 export function screenshotPathToPreviewUrl(rawPath) {
   const value = String(rawPath || '').trim();
   if (!value) return '';
-  if (/^(https?:|data:image\/|blob:)/i.test(value)) return value;
+  if (isLoadableInlineImageUrl(value)) return value;
   const normalized = value.replace(/\\/g, '/');
   const match = normalized.match(/(?:^|\/)uploads\/([a-f0-9-]{36}\.jpg)$/i);
   if (!match) return '';
@@ -60,7 +78,7 @@ export function collectInlineImageRefs(text) {
   while ((markerMatch = SCREENSHOT_MARKER_RE.exec(raw)) !== null) {
     const source = String(markerMatch[1] || '').trim();
     if (!source) continue;
-    const href = screenshotPathToPreviewUrl(source) || (isImageLikeHref(source) ? source : '');
+    const href = screenshotPathToPreviewUrl(source);
     if (!href || seen.has(href)) continue;
     seen.add(href);
     refs.push({ source, href });
@@ -252,13 +270,16 @@ export function appendInlineVideos(container, refs) {
   refs.forEach((ref) => {
     const video = document.createElement('video');
     video.className = 'sdk-rich-inline-video';
-    video.src = `${ref.href}#t=0.1`;
     video.controls = true;
     video.preload = 'metadata';
     video.playsInline = true;
     video.title = ref.source;
     // Deleted by retention or a format the browser cannot play: drop the player quietly.
-    video.addEventListener('error', () => { video.hidden = true; });
+    video.addEventListener('error', () => {
+      video.remove();
+      if (strip.childElementCount === 0) strip.remove();
+    }, { once: true });
+    video.src = `${ref.href}#t=0.1`;
     strip.appendChild(video);
   });
   container.appendChild(strip);
@@ -277,7 +298,7 @@ export function appendInlineImageThumbs(container, refs, { large = false } = {})
   refs.forEach((ref) => {
     if (!ref || typeof ref !== 'object') return;
     const href = String(ref.href || '').trim();
-    if (!href) return;
+    if (!isLoadableInlineImageUrl(href)) return;
     const source = String(ref.source || href);
 
     const thumbBtn = document.createElement('button');
@@ -286,18 +307,23 @@ export function appendInlineImageThumbs(container, refs, { large = false } = {})
     thumbBtn.title = source;
     thumbBtn.setAttribute('aria-label', t('sdkView.imagePreviewOf', { source }));
     thumbBtn.addEventListener('click', () => {
-      openSdkImageLightbox(href, source);
+      openSdkImageLightbox(href, source, { gallery: imageGalleryOf(strip.querySelectorAll('img')) });
     });
 
     const img = document.createElement('img');
-    img.src = href;
     img.alt = source;
     // Eager: these are small, immutable-cached files, and a deferred lazy load
     // leaves empty grey tiles on a busy page.
     img.loading = 'eager';
     img.decoding = 'async';
     img.referrerPolicy = 'no-referrer';
-    img.addEventListener('error', () => { thumbBtn.hidden = true; });
+    // Attach before assigning `src` so a synchronous or cached error removes
+    // the tile (and an otherwise empty strip) instead of leaving a broken box.
+    img.addEventListener('error', () => {
+      thumbBtn.remove();
+      if (strip.childElementCount === 0) strip.remove();
+    }, { once: true });
+    img.src = href;
     thumbBtn.appendChild(img);
     strip.appendChild(thumbBtn);
   });
@@ -305,10 +331,21 @@ export function appendInlineImageThumbs(container, refs, { large = false } = {})
   container.appendChild(strip);
 }
 
+/**
+ * Lightbox gallery of rendered images; broken tiles are already gone from the DOM.
+ *
+ * @param {Iterable<HTMLImageElement>} images
+ * @returns {Array<{ href: string, caption: string }>}
+ */
+export function imageGalleryOf(images) {
+  return [...images].map((img) => ({ href: img.getAttribute('src') || '', caption: img.alt || '' }));
+}
+
 function closeSdkImageLightbox() {
   if (!(sdkImageLightboxEl instanceof HTMLElement)) return;
   sdkImageLightboxEl.hidden = true;
   sdkImageLightboxZoom?.reset();
+  sdkImageLightboxItems = [];
   document.body.classList.remove('sdk-image-lightbox-open');
   if (sdkImageLightboxImgEl instanceof HTMLImageElement) {
     sdkImageLightboxImgEl.removeAttribute('src');
@@ -337,6 +374,8 @@ function ensureSdkImageLightbox() {
     '<div class="sdk-image-lightbox-backdrop"></div>' +
     `<div class="sdk-image-lightbox-dialog" role="dialog" aria-modal="true" aria-label="${escapeHtml(t('sdkView.imagePreview'))}">` +
     `<button type="button" class="sdk-image-lightbox-close" aria-label="${escapeHtml(t('sdkView.closePreview'))}"><span class="mdi mdi-close" aria-hidden="true"></span></button>` +
+    `<button type="button" class="sdk-image-lightbox-nav sdk-image-lightbox-prev" aria-label="${escapeHtml(t('sdkView.previousImage'))}"><span class="mdi mdi-chevron-left" aria-hidden="true"></span></button>` +
+    `<button type="button" class="sdk-image-lightbox-nav sdk-image-lightbox-next" aria-label="${escapeHtml(t('sdkView.nextImage'))}"><span class="mdi mdi-chevron-right" aria-hidden="true"></span></button>` +
     '<div class="sdk-image-lightbox-viewport"><img class="sdk-image-lightbox-img" alt="" draggable="false" /></div>' +
     '<div class="sdk-image-lightbox-caption"></div>' +
     '</div>';
@@ -345,43 +384,90 @@ function ensureSdkImageLightbox() {
   sdkImageLightboxImgEl = host.querySelector('.sdk-image-lightbox-img');
   sdkImageLightboxCaptionEl = host.querySelector('.sdk-image-lightbox-caption');
   sdkImageLightboxCloseBtnEl = host.querySelector('.sdk-image-lightbox-close');
-  sdkImageLightboxZoom = initImageLightboxZoom(host.querySelector('.sdk-image-lightbox-viewport'), sdkImageLightboxImgEl);
+  sdkImageLightboxZoom = initImageLightboxZoom(host.querySelector('.sdk-image-lightbox-viewport'), sdkImageLightboxImgEl, {
+    onTap: closeSdkImageLightbox,
+    onSwipe: stepSdkImageLightbox,
+  });
+  host.querySelector('.sdk-image-lightbox-prev')?.addEventListener('click', () => stepSdkImageLightbox(-1));
+  host.querySelector('.sdk-image-lightbox-next')?.addEventListener('click', () => stepSdkImageLightbox(1));
 
+  // The image area handles its own taps; this covers the margins and the caption.
   host.addEventListener('click', (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
-    if (target.classList.contains('sdk-image-lightbox-backdrop')) {
-      closeSdkImageLightbox();
-    }
+    if (target.closest('button, .sdk-image-lightbox-viewport')) return;
+    closeSdkImageLightbox();
   });
   sdkImageLightboxCloseBtnEl?.addEventListener('click', () => {
     closeSdkImageLightbox();
   });
 
-  if (!sdkImageLightboxEscapeBound) {
-    document.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape') return;
-      closeSdkImageLightbox();
-    });
-    sdkImageLightboxEscapeBound = true;
+  if (!sdkImageLightboxKeysBound) {
+    // Capture phase: the keys belong to the lightbox, not to the view that opened it.
+    window.addEventListener('keydown', (event) => {
+      if (sdkImageLightboxEl?.hidden !== false) return;
+      if (event.key === 'Escape') closeSdkImageLightbox();
+      else if (event.key === 'ArrowLeft') stepSdkImageLightbox(-1);
+      else if (event.key === 'ArrowRight') stepSdkImageLightbox(1);
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    }, true);
+    sdkImageLightboxKeysBound = true;
   }
   return host;
 }
 
-export function openSdkImageLightbox(href, caption) {
+function showSdkImageLightboxItem() {
+  const item = sdkImageLightboxItems[sdkImageLightboxIndex];
+  const count = sdkImageLightboxItems.length;
+  if (!item) return;
+  sdkImageLightboxZoom?.reset();
+  if (sdkImageLightboxImgEl instanceof HTMLImageElement) {
+    sdkImageLightboxImgEl.src = item.href;
+    sdkImageLightboxImgEl.alt = item.caption || t('sdkView.imagePreview');
+  }
+  if (sdkImageLightboxCaptionEl instanceof HTMLElement) {
+    const position = count > 1 ? `${sdkImageLightboxIndex + 1} / ${count}` : '';
+    sdkImageLightboxCaptionEl.textContent = [position, item.caption].filter(Boolean).join(' · ');
+  }
+  const prev = sdkImageLightboxEl?.querySelector('.sdk-image-lightbox-prev');
+  const next = sdkImageLightboxEl?.querySelector('.sdk-image-lightbox-next');
+  if (prev instanceof HTMLButtonElement) {
+    prev.hidden = count < 2;
+    prev.disabled = sdkImageLightboxIndex <= 0;
+  }
+  if (next instanceof HTMLButtonElement) {
+    next.hidden = count < 2;
+    next.disabled = sdkImageLightboxIndex >= count - 1;
+  }
+}
+
+/** @param {1 | -1} step */
+function stepSdkImageLightbox(step) {
+  const index = sdkImageLightboxIndex + step;
+  if (index < 0 || index >= sdkImageLightboxItems.length) return;
+  sdkImageLightboxIndex = index;
+  showSdkImageLightboxItem();
+}
+
+/**
+ * @param {string} href
+ * @param {string} [caption]
+ * @param {{ gallery?: Array<{ href: string, caption?: string }>, index?: number }} [options]
+ *   `gallery` enables previous/next; without `index` it starts at the entry matching `href`.
+ */
+export function openSdkImageLightbox(href, caption, { gallery, index } = {}) {
   const host = ensureSdkImageLightbox();
   if (!(host instanceof HTMLElement)) return;
   const imageSrc = String(href || '').trim();
   if (!imageSrc) return;
-  if (sdkImageLightboxImgEl instanceof HTMLImageElement) {
-    sdkImageLightboxImgEl.src = imageSrc;
-    sdkImageLightboxImgEl.alt = caption || t('sdkView.imagePreview');
-  }
-  if (sdkImageLightboxCaptionEl instanceof HTMLElement) {
-    sdkImageLightboxCaptionEl.textContent = caption || '';
-  }
+  const items = gallery?.length ? gallery : [{ href: imageSrc, caption }];
+  const start = index ?? items.findIndex((item) => item.href === imageSrc);
+  sdkImageLightboxItems = items;
+  sdkImageLightboxIndex = Math.max(0, Math.min(items.length - 1, start));
   host.hidden = false;
-  sdkImageLightboxZoom?.reset();
+  showSdkImageLightboxItem();
   document.body.classList.add('sdk-image-lightbox-open');
   sdkImageLightboxCloseBtnEl?.focus();
 }

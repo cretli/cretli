@@ -58,7 +58,7 @@ const ctx = { formatTime: (/** @type {string} */ iso) => `T(${iso})` };
   assert.match(markup, /data-todo-plan="none"/);
   assert.ok(markup.includes(`Plan: ${en.chatWidgets.todo.planNone}`));
   assert.ok(markup.includes(en.todo.statusIdea));
-  assert.deepEqual(actions(markup), ['track', 'buildPlan', 'more', 'startHere', 'ready', 'defer', 'explain', 'open'], 'no plan: neither Show plan nor Approve plan');
+  assert.deepEqual(actions(markup), ['track', 'buildPlan', 'buildPlanHere', 'more', 'startHere', 'ready', 'defer', 'explain', 'open'], 'no plan: neither Show plan nor Approve plan');
   assert.equal(primary(markup), 'buildPlan', 'the next step without a plan is a draft');
 }
 
@@ -68,7 +68,7 @@ const ctx = { formatTime: (/** @type {string} */ iso) => `T(${iso})` };
   const markup = flatten(renderTodoCard(card, ctx));
   assert.match(markup, /data-todo-plan="draft"/);
   assert.ok(markup.includes(`Plan: ${en.chatWidgets.todo.planDraft}`));
-  assert.deepEqual(actions(markup), ['track', 'approve', 'plan', 'more', 'reviewPlan', 'approveAndRun', 'startHere', 'ready', 'defer', 'explain', 'open']);
+  assert.deepEqual(actions(markup), ['track', 'approve', 'reviewPlan', 'plan', 'more', 'approveAndRun', 'startHere', 'ready', 'defer', 'explain', 'open']);
   assert.equal(primary(markup), 'approve', 'standard track: approve first');
   assert.ok(markup.includes('T(2026-11-21T10:00:00.000Z)'), 'the full card shows the update time');
 }
@@ -171,7 +171,7 @@ const ctx = { formatTime: (/** @type {string} */ iso) => `T(${iso})` };
   assert.ok(!markup.includes(en.chatWidgets.todo.planInherited));
   assert.match(markup, /data-ancestor-approved/);
   assert.ok(markup.includes(en.chatWidgets.todo.ancestorApproved));
-  assert.deepEqual(actions(markup), ['approve', 'plan', 'more', 'reviewPlan', 'approveAndRun', 'startHere', 'ready', 'defer', 'explain', 'open']);
+  assert.deepEqual(actions(markup), ['approve', 'reviewPlan', 'plan', 'more', 'approveAndRun', 'startHere', 'ready', 'defer', 'explain', 'open']);
   // A leaf without its own plan under the same root is shown as approved via the parent, no hint.
   const inherited = flatten(renderTodoCard(buildTodoWidgetCard(items, 'cccccccc-0000-4000-8000-000000000003'), ctx));
   assert.doesNotMatch(inherited, /data-ancestor-approved/);
@@ -288,9 +288,9 @@ console.log('chat-widget-todo-renderer: ok');
 // Open work offers its next step plus "work on it here" in the menu; done, deferred and
 // other-workspace cards do not start anything (starting goes through the active workspace).
 {
-  const startActions = (/** @type {string} */ markup) => [...markup.matchAll(/data-action="(buildPlan|reviewPlan|startHere|run|approveAndRun|moreRound)"/g)].map((m) => m[1]);
+  const startActions = (/** @type {string} */ markup) => [...markup.matchAll(/data-action="(buildPlan|buildPlanHere|reviewPlan|startHere|run|approveAndRun|moreRound)"/g)].map((m) => m[1]);
   const idea = flatten(renderTodoCard(buildTodoWidgetCard(items, 'eeeeeeee-0000-4000-8000-000000000005'), ctx));
-  assert.deepEqual(startActions(idea), ['buildPlan', 'startHere']);
+  assert.deepEqual(startActions(idea), ['buildPlan', 'buildPlanHere', 'startHere']);
   assert.ok(idea.includes(en.chatWidgets.todo.startHere));
   const doing = flatten(renderTodoCard(buildTodoWidgetCard(items, ROOT), ctx));
   assert.deepEqual(startActions(doing), ['startHere'], 'a running container continues; it can still be worked on here');

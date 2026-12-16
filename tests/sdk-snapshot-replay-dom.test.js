@@ -78,3 +78,13 @@ test('replayed answer snapshots update one block when later cards exist', { time
     server.close();
   }
 });
+
+test('readServedModule serves existing stylesheet imports as empty JS modules and rejects missing ones', () => {
+  const existingScss = path.join(projectRoot, 'app_front/components/ui/cr-dropdown-menu.scss');
+  const served = readServedModule(existingScss);
+  assert.equal(served.type, 'text/javascript');
+  assert.equal(served.body, 'export {};\n');
+
+  const missingScss = path.join(projectRoot, 'app_front/components/ui/__nonexistent__.scss');
+  assert.throws(() => readServedModule(missingScss), { code: 'ENOENT' });
+});

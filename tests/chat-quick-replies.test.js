@@ -22,7 +22,7 @@ const DEFAULT_AI = {
   customInstructions: '',
   actions: {
     enabled: false,
-    types: ['run_skill', 'open_skill', 'update_docs', 'update_skill', 'create_todo', 'archive_chat'],
+    types: ['run_skill', 'open_skill', 'update_docs', 'update_skill', 'create_todo', 'archive_chat', 'restart_server', 'integrate_todo'],
     includeSkillCatalog: true,
   },
   workspaceAi: {},

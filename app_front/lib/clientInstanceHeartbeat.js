@@ -48,7 +48,9 @@ function readActivePanelFromDom() {
   if (typeof document === 'undefined') return null;
   const activeTab = document.querySelector('.tab.active');
   const panel = activeTab?.dataset?.panel;
-  return typeof panel === 'string' && panel ? panel : null;
+  if (typeof panel === 'string' && panel) return panel;
+  const activePanelId = String(document.querySelector('.panel.active')?.id || '');
+  return activePanelId.endsWith('-panel') ? activePanelId.slice(0, -'-panel'.length) : null;
 }
 
 /**

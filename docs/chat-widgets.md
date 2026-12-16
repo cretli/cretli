@@ -12,12 +12,24 @@ Per-type props:
 | `app` | `app_id`, optional `view`: `status` or `embed` |
 | `decision` | `decision_id` |
 | `usage` | optional `chat_id` |
+| `desktop` | `title` (1–200 znaków), opcjonalny `region: { x, y, w, h }` |
+| `android` | `serial` only; scoped through the card chat; screenshot, observe and explicit human control (see [Android devices](android-devices.md#pool-and-chat-live-cards)) |
 | `settings` | `section` (an embeddable Settings section, see [Settings](#settings)), optional `tab` of that section |
 | `archive` | optional `chat_id` (defaults to the calling chat), optional `reason` (max 300 chars), optional `auto_archive` (boolean) |
-| `mcp-app` | `resource_uri` |
-| `consent` | `kind`: `port_expose`, `browser_nav`, `device_run` or `widget_trust`; `consent_id`. Server-only: `widget_show` refuses it (`VALIDATION_ERROR`) and the store creates it only with `createdBy: 'server'` |
+| `mcp-app` | `server_id`, `resource_uri` (`ui://…`), `call_id`. Server-only: created when an MCP tool call yields a View, refused by `widget_show` ([mcp-apps.md](mcp-apps.md)) |
+| `consent` | `kind`: `port_expose`, `browser_nav`, `chrome_ext_domain`, `chrome_ext_policy`, `chrome_ext_upload`, `device_run`, `android_test_run`, `android_device_access`, `android_device_remove`, `android_device_adopt` or `widget_trust`; `consent_id`. Server-only: `widget_show` refuses it (`VALIDATION_ERROR`) and the store creates it only with `createdBy: 'server'` |
+| `secret_request` | `name` (`^[a-z0-9][a-z0-9._-]{0,63}$`), `label` (1-200 chars), optional `validate`: `single_line` (default), `any` or `url`. Server-only: created by the `secret_request` tool, refused by `widget_show` |
+| `external_action` | `server_id`, `server_name`, `source_tool`, `title`, `url`, `origin`; optional `action_id`, `summary`, `cta_label`, `status_tool`, `status_args`. Server-only: created from an external HTTP MCP tool result, refused by `widget_show` |
 
 Unknown keys and values outside these enums are rejected with `invalid_widget_props`.
+
+## External action handoff
+
+An external HTTP MCP tool may return `structuredContent.external_action` or `_meta.external_action` with `title` and `url`, plus optional `summary`, `cta_label`, `action_id`, `status_tool`, and `status_args`. The server creates a card only from these structured result fields; plain text or model output cannot create one. The URL must use HTTP(S), contain no userinfo, and match the configured MCP server's exact origin (scheme, host and port). The browser checks that origin again and opens the URL in a separate tab with `noopener,noreferrer`, without an iframe.
+
+The human can choose **Cancel**, which settles the card as `done/dismissed`. **Done — check** calls the optional `status_tool` on the same server and settles it as `done/completed` only after a structured status explicitly reports completion (`status: "ready"` or `ready: true`, for example). Text alone never confirms completion. If the server omitted `status_tool`, the **Done** button records the human's own completion without a server check. There is no `confirm` override for a card that declares `status_tool`.
+
+Before a status call, the server resolves MCP availability for the card's chat and applies Plan mode tool policy. The tool must also have `readOnlyHint: true` or appear in `toolPolicy.allowInPlan`; destructive or explicitly non-read-only annotations reject it. Calls cannot bypass server tool blocks, chat/workspace scope or the “For automatic agents” restriction. The check and cancel routes require a human owner session; global API authentication enforces CSRF on both POST routes. Widget bearer tokens, MCP integration tokens, agent sessions and Browser agent pages cannot settle the card.
 
 The initial instance store is `data/chat-widgets.json`. `lib/chat-widgets/store.js` replaces it atomically with a same-directory temporary file, file fsync, rename, and directory fsync. The file is private to the server data directory and rejects symlinks or oversized/corrupt content.
 
@@ -26,7 +38,7 @@ The initial instance store is `data/chat-widgets.json`. `lib/chat-widgets/store.
 There are two ways a widget gets into the chat history:
 
 - **`widget_show` keeps the marker.** `appendChatHistoryEvents` (`lib/persist/chat-history-service.js`) needs the harness cursor session and server producer identity of the run; an MCP tool handler is outside the harness room's append/retry lifecycle. So `widget_show` returns a `cretli-widget id=<id>` marker in its tool result, and the chat history tool block renders it into `<cr-chat-widget>`. Replay uses the persisted tool result, so the marker recreates the view after reload without a second write.
-- **Server-initiated widgets use a `meta/chatWidget` record.** A widget the server creates while a blocking tool call still waits for the human (`consent`; later `secret_request`) has no tool result yet. The server appends its own record `{ kind: 'meta', variant: 'chatWidget', payload: JSON.stringify({ widgetId }) }` through `appendChatHistoryEvents(chatId, '', items, callOptions)` with no producer override: the SQLite backend uses its default server producer, the current chat epoch and a reserved clientSeq, the same server write path as `voice_reply`, delegation mailbox and related-chat cards. The record is broadcast with `broadcastChatHistoryUpdate`, so the card shows up in the stream immediately (`app_front/features/chat/sdkEventReplayGuard.js` lists `chatWidget` as server-authored meta; `historyApply.js` renders it). The writer is `lib/chat-widgets/history.js`: an error carrying `details.retryToken` (`history_commit_unknown`, a resumable `history_batch_incomplete`, `history_committed_readback_failed`) is re-driven with the same `callOptions.retryToken` up to 2 times, never as a new append, so no duplicate record; a non-resumable error only logs a warning and the consent keeps working.
+- **Server-initiated widgets use a `meta/chatWidget` record.** A widget the server creates while a tool call still waits for the human (`consent`, `secret_request`) has no tool result yet. The server appends its own record `{ kind: 'meta', variant: 'chatWidget', payload: JSON.stringify({ widgetId }) }` through `appendChatHistoryEvents(chatId, '', items, callOptions)` with no producer override: the SQLite backend uses its default server producer, the current chat epoch and a reserved clientSeq, the same server write path as `voice_reply`, delegation mailbox and related-chat cards. The record is broadcast with `broadcastChatHistoryUpdate`, so the card shows up in the stream immediately (`app_front/features/chat/sdkEventReplayGuard.js` lists `chatWidget` as server-authored meta; `historyApply.js` renders it). The writer is `lib/chat-widgets/history.js`: an error carrying `details.retryToken` (`history_commit_unknown`, a resumable `history_batch_incomplete`, `history_committed_readback_failed`) is re-driven with the same `callOptions.retryToken` up to 2 times, never as a new append, so no duplicate record; a non-resumable error only logs a warning and the consent keeps working.
 
 The client renders at most one `<cr-chat-widget>` per widget id: a `meta/chatWidget` record whose widget already has a host in the view (an earlier replay or a marker) adds nothing.
 
@@ -43,11 +55,12 @@ The `todo` type is rendered by `app_front/features/chat/widgets/todo/` (`cr-todo
 - `tree`: each id as a root with its subtree in `siblingIndex` order; the root starts expanded, deeper nodes expand on demand.
 - A deleted, unknown or foreign todo renders a "not found" card instead of an error.
 
-Data comes from `GET /api/chat-widgets/todo-resolve` (authenticated human UI only; MCP and embedded widget callers are refused with 403). The server resolves referenced todos against the chat's own workspace (`chatId`) first — never the workspace open in the header — and returns each card with its ancestor chain and subtree slimmed for the widget (full plan text still loads on demand from `GET /api/todos/:id` with explicit workspace scope). When a todo lives in another registered workspace, the browser's **Settings → Chat → Chat widgets → Widgets from other projects** preference controls the behavior: `allow` (default, shows the card immediately with a project badge), `ask` (renders a locked card with a "Show from `<project>`" button), or `block` (chat workspace only). `widget_show` plain-text fallbacks remain strictly scoped to the calling chat's workspace so agents never read other projects. All widgets on the page share one refresh coordinator (`todoWidgetRefresh.js`): the `cretli:todo-changed` window event and settled same-tab writes under `/api/todos` are coalesced into one cache invalidation and one shared re-read per burst. There is no polling. A failed refresh keeps the last data and shows a small note.
+The initial instance read can include the same rows as `GET /api/chat-widgets/todo-resolve` (authenticated human UI only; MCP and embedded widget callers are refused with 403). The server resolves referenced todos against the chat's own workspace (`chatId`) first — never the workspace open in the header — and returns each card with its ancestor chain and subtree slimmed for the widget (full plan text still loads on demand from `GET /api/todos/:id` with explicit workspace scope). When a todo lives in another registered workspace, the browser's **Settings → Chat → Chat widgets → Widgets from other projects** preference controls the behavior: `allow` (default, shows the card immediately with a project badge), `ask` (renders a locked card with a "Show from `<project>`" button), or `block` (chat workspace only). `widget_show` plain-text fallbacks remain strictly scoped to the calling chat's workspace so agents never read other projects. All widgets on the page share one refresh coordinator (`todoWidgetRefresh.js`): the `cretli:todo-changed` window event and settled same-tab writes under `/api/todos` are coalesced into one cache invalidation and one shared re-read per burst. There is no polling. A failed refresh keeps the last data and shows a small note.
 
 Actions are human clicks on the same Todo REST endpoints the Todo panel uses. The widget is the flow's remote control, not only a status display:
 
 - **Stage bar** (full card and tree root): Todo → Plan → Plan review (only on the `sensitive` track) → Approval → Execution `x/y` → Integration. It is computed by the pure model (`resolveTodoWidgetFlow` / `buildTodoWidgetStages` in `todoWidgetModel.js`) from the plan, `review.plan.state`, children progress and the integration state.
+- **Integration confirm:** a card whose todo is `awaiting` integration reads the pending `integration` decision card (`GET /api/decisions`) and shows its confirm option as the primary button (*Confirm with commit `<sha>`* or *Confirm integration*), with the option's effect text below. The click is the same human `POST /api/decisions/:id` as in the Decisions panel, without the undo window. No button while the card recommends smart merge or reject.
 - **One primary button = the next step** for the effective track (`TODO_WIDGET_PRIMARY_TABLE`): Build plan, Review plan, Approve, Approve and run, Run, Continue, or One more round. Everything else (Show plan stays next to it) is in the **More** menu, so a card has a single row of buttons; on narrow screens the row scrolls instead of wrapping.
 - **Approve** is `PATCH /api/todos/:id` with `plan.approvedAt`, like the panel banner; when the plan text is open, `expectedUpdatedAt` is the revision that text was read at, and if the todo changed meanwhile the approval is blocked, the text is re-read and a "plan changed" notice is shown. **Approve and run** is enabled only while the plan text is open, loaded and current; it approves with that CAS revision and only after a successful approval starts the orchestrator once (the new-chat picker, `mode: 'full'`). A refused CAS starts nothing.
 - **Track switch** on a root (and on a child that sets its own track): Quick / Standard / Sensitive with a cost line. It sends `PATCH /api/todos/:id` with `track` from the human session (lowering is allowed for a human; agent callers get `track_downgrade_human_only`). It shows the effective track (maximum along the ancestor chain); options below the parent chain's track are disabled ("set by parent"), feedback-derived todos are always sensitive. A child that only inherits shows no switch.
@@ -72,10 +85,23 @@ Every built-in type has a props schema (`lib/chat-widgets/registry.js`), a plain
 | `usage` | `widgets/usage/` (`cr-usage-widget`) | `Usage 7d: …`, `Today: …`, one `Limit …` line per plan window, `Locked: …` | no frame exists for usage totals: read when shown and on the Refresh click, no polling |
 | `settings` | `widgets/settings/` (`cr-settings-widget-section`) | `Settings > Network (tab status); Windows helper: ready; findings: …; exposures: 4173 active` | per section; Network re-reads on `appsChanged` / `portExposuresChanged` (`cretli:apps-changed`) |
 | `archive` | `widgets/archive/` (`cr-archive-widget`) | `Archive chat "<title>" — active: <reason>` | `cretli:chats-changed` + own actions (Archive now, Check completion, Postpone, Restore) |
+| `desktop` | `widgets/desktop/` (`cr-desktop-widget`) | `Pulpit: "<title>" — cały ekran` lub `— wycinek x%,y% w%×h%` | tylko ręczne połączenie; JPEG przez `/ws-desktop` |
+
+### Desktop
+
+Props `{ title, region? }`: tytuł wyjaśnia co kliknąć i po co. `region` to propozycja
+wycinka głównego monitora: skończone liczby, `0 <= x,y < 1`, `0.02 <= w,h <= 1`,
+`x+w <= 1`, `y+h <= 1`. Nieznane klucze są odrzucane. Agent tworzy wyłącznie
+kartę; nie otrzymuje obrazu i nie wysyła wejścia. Fallback nie wywołuje usługi pulpitu.
+
+Człowiek wybiera **Połącz**, potwierdza przejęcie własnej istniejącej sesji,
+a następnie osobno **Włącz sterowanie**. Może zmienić wycinek lub otworzyć
+Urządzenia. Po utracie sesji karta wymaga ponownego kliknięcia **Połącz**.
+Szczegóły wymagań, bezpieczeństwa i rozłączania: [Pulpit](desktop-preview.md#klikalny-wycinek-w-czacie).
 
 ### App
 
-Props `{ app_id, view? }`. `view: 'status'` (default) shows one app of the chat workspace's `.cretli/apps.json`: state (the Apps panel labels), declared ports with listener, bind address and health probe, and the local link (`http://127.0.0.1:<port>`) of a listening port. The widget reads `GET /api/apps/status?chatId=<chat>`: the server resolves the chat's own workspace, never the one open in the header. Start, Stop and Restart are human clicks on `POST /api/apps/:id/start|stop|restart?chatId=<chat>`, the same routes (and `lib/apps/service.js` methods) as the Apps panel, so there is no consent card. An app started outside Cretli (`start.external`) is observed only: no buttons. `widget_show` only calls the apps status read; it never starts, stops or restarts an app (`tests/chat-widget-app.test.js`). `view: 'embed'` (app content in an iframe) is a later stage: the registry accepts it, but `widget_show` refuses it and a stored embed instance renders the status view with a note.
+Props `{ app_id, view? }`. `view: 'status'` (default) shows one app of the chat workspace's `.cretli/apps.json`: state (the Apps panel labels), declared ports with listener, bind address and health probe, and the local link (`http://127.0.0.1:<port>`) of a listening port. The widget reads `GET /api/apps/status?chatId=<chat>`: the server resolves the chat's own workspace, never the one open in the header. Start, Stop and Restart are human clicks on `POST /api/apps/:id/start|stop|restart?chatId=<chat>`, the same routes (and `lib/apps/service.js` methods) as the Apps panel, so there is no consent card. An app started outside Cretli (`start.external`) is observed only: no buttons. `widget_show` only calls the apps status read; it never starts, stops or restarts an app (`tests/chat-widget-app.test.js`). `view: 'embed'` (a registry app's content in an iframe) is accepted by `widget_show`: the instance is a `cr-app-embed` widget that loads the app through the sandboxed `/widget-proxy` ([apps-and-ports.md](apps-and-ports.md)).
 
 ### Decision
 
@@ -112,9 +138,196 @@ Props `{ section, tab? }`. The card embeds one Settings section, so the human fi
 - **Showing never changes a setting.** For `watcher`, `widget_show` reads the calling chat workspace's Watcher view (mode, pause, stop reason, live cycles, ready count) for its fallback line. For `connection-network` it reads the cached network report (`stale: true`, no forced collection) and the exposure list for its fallback line; a failed read only degrades that line.
 - **Adding a section**: add it to `SETTINGS_WIDGET_SECTIONS` (tabs, label key), give its module a `mount(root, { tab, chatId }) => unmount` that does not collide with the Settings page root, and register the loader in `SECTION_MOUNTS` (`app_front/features/chat/widgets/settings/cr-settings-widget-section.js`); `tests/chat-widget-settings.test.js` checks that both lists agree.
 
+## Custom widgets
+
+A custom widget is a package of static files that renders in the chat as type `custom:<id>`,
+without changing Cretli. An agent creates one by writing files (there is no separate tool) and
+shows it with `widget_show { type: "custom:<id>", props }`.
+
+- **Where**: `.cretli/widgets/<id>/` of the chat's workspace, or `widgets/<id>/` in the Cretli
+  data directory (global, per user). A workspace package wins over a global one with the same id.
+- **Manifest** `widget.json`: `{ id, title, description?, version?, entry?: "index.html",
+  propsSchema?, permissions?: { tools?: [...], csp?: { connectDomains?, resourceDomains?,
+  frameDomains?, baseUriDomains? } }, height? }`. `id` equals the directory name
+  (`^[a-z0-9][a-z0-9-]{0,62}$`); `entry` is an `.html` file inside the package; `tools` names
+  builtin Cretli tools only (`secret_request`, `server_restart`, `chat_delete`, `widget_show` and
+  operator-only tools are never available); CSP sources are plain `https`/`wss` origins and never
+  Cretli itself, `localhost` or private addresses. Without `csp` the widget has no network access.
+  Unknown fields are errors. The format is meant to be listed later as `contributes.widgets` of a
+  plugin without changes.
+- **Limits**: 64 files, 1 MiB per file, 2 MiB per package, 5 directory levels; file names use
+  letters, digits, `.`, `_` and `-` and do not start with `.` or `-`.
+- **Tools**: `widget_list` (built-in types, packages with validity/tools/hash, apps with a
+  `widget`) and `widget_validate { id }` (manifest errors, missing entry, tools outside the
+  catalog, invalid CSP, symlinks, limits) are read-only MCP tools.
+- **Settings → Chat → Custom widgets** lists the packages of the active workspace and the global
+  ones: validity and errors, enable/disable, the recorded trust decision with revoke (also of the
+  tools consent) and a preview of the manifest, tools, network domains, files and hash. The
+  preview never runs package code. (The separate "Widgets" settings are the website embed.)
+
+### Trust and snapshots
+
+A package is untrusted content (a repository can ship one), so:
+
+1. **Strict read.** Every entry is checked with `lstat`; a symlink anywhere, a hard-linked file,
+   a special or hidden file, or a `.cretli/widgets` / package directory that resolves elsewhere
+   fails validation. Nothing is followed or skipped silently.
+2. **Hash of all files.** The package hash is SHA-256 over every file: sorted relative path, byte
+   length and content. Any change of any file (also a script only loaded by `index.html`) is a
+   new hash.
+3. **Consent per (workspace, id, hash).** Every version needs the human's answer in a
+   `widget_trust` card that names the package, its tools and warns that it is code from the
+   package files. `kind: "custom"`, subject `workspace <dir> <id>`; a **global** package reads and
+   changes the data of the workspace it is shown in, so its consent subject names that workspace
+   too (`global <id> workspace <dir>`): a grant in workspace A never applies in workspace B for
+   the same hash. The Settings on/off toggle stays one per package (`global <id>`). The widget
+   itself can never create or answer a decision.
+4. **Snapshot.** After consent the server copies exactly the bytes that produced the approved
+   hash to `data/chat-widgets/approved/<hash>/files/` and the frame is served **only** from that
+   snapshot (re-hashed on read; a tampered snapshot is never served). Editing the workspace copy
+   changes nothing that runs: a new instance asks again before it renders. The `custom` consent
+   kind keeps one decision **per approved version** (up to 8 per subject): approving v2 does not
+   invalidate v1, an instance bound to v1 keeps being served from v1's snapshot while v1's
+   consent exists, and revoking v1 in Settings ends only v1's sessions. `mcp-app` and `app`
+   consents keep one record per subject.
+5. **Serving.** `POST /api/chat-widgets/:id/custom-frame` (session token) opens a static instance
+   of the widget proxy (`/widget-proxy/<instance>/<entry>`, one-time launch token, CSP from the
+   approved manifest plus a `sandbox` directive). A request path selects a file of the snapshot by
+   exact name: no filesystem access, no directory listing, dot segments, encoded separators and
+   NUL are refused, only GET/HEAD. The frame is `sandbox="allow-scripts allow-forms"`, never
+   `allow-same-origin`.
+
+Turning a package off in Settings kills its sessions and the widget shows a short note.
+
+### Tools from widgets
+
+Custom packages and app embeds (`app`, view `embed`, see
+[apps-and-ports.md](apps-and-ports.md)) call builtin Cretli tools with the MCP Apps bridge
+(`tools/call` over `postMessage`). The server's shared gate
+(`lib/chat-widgets/custom/tool-gate.js`) decides every call again, without caching:
+
+| | custom package | app embed |
+| --- | --- | --- |
+| tool list | `permissions.tools` of the **approved snapshot**'s manifest | `widget.permissions.tools` of the current `.cretli/apps.json` |
+| consent | the package consent of the session's hash must still be granted | `{ kind: "app", subject: "widget <workspace> <appId>", hash of { port, path, permissions } }`; the first call opens the card (`consent_required`) |
+| `readOnly` tools | run | run after consent |
+| mutating tools | only after a separate per-widget card (`<subject> tools`, same hash) | always refused (`tool_mutating_forbidden`) |
+
+Tools of external MCP servers are not reachable. Only an explicit **allowlist** of builtin tools
+can be named in a manifest or called (deny by default, `lib/chat-widgets/custom/tool-scope.js`):
+`todo_list`, `todo_show`, `todo_next_ready`, `todo_create`, `todo_update`, `doc_list`, `doc_search`,
+`doc_read`, `doc_backlinks`, `app_list`, `model_list`,
+`harness_list`, `wmem_list`, `wmem_add`, `wmem_delete`, `chat_list`. Every other tool is not
+available to widgets because it cannot be scoped to the widget's workspace: it takes host, device,
+port, process or browser ids, global ids of other workspaces, arbitrary paths, `scope: "all"`
+selectors or acts on other chats (for example `todo_move`, `chat_show`/`chat_history`/`chat_find`,
+`usage_*`, `wsreg_*`, `app_status` (its result carries the host-wide orphan scan: listening ports with pid, command and kill hint; `refresh` rescans), `watcher_status` (server-wide start-gate and agent state), `lesson_*`, `browser_*`, `chrome_*`, `device_*`, `delegation_*`, `port_*`,
+`server_*`, `apk_*`, `android_*`, `billing_*`).
+
+**Workspace pinning.** The widget's workspace is read from the chat record on the server, never
+from the arguments. `wmem_*` pin `workspace_folder` to it (an explicit folder is accepted only when
+it is that same folder, otherwise `tool_scope_violation`), `chat_list` pins `scope` to `workspace`
+and refuses `workspace`, `todo_create` / `todo_update` refuse `orchestrator_chat_id` and
+attachments anywhere in the arguments. A test scans the input schema of every allowed tool and
+fails when a scope-like parameter (workspace, folder, path, chat, scope, ...) is not classified. Results are checked too: a test runs every allowed read tool in workspace A while workspace B holds todos, memory, chats, notes and an app with a listening port, and asserts none of B's data, ports or the process id appear. `model_list` and `harness_list` return the user's global catalogs, not workspace data. Arguments nested deeper than 12 levels are refused (`tool_scope_violation`) rather than scanned partially.
+
+**Argument validation.** Before the handler runs, the arguments are validated against the tool's
+`inputSchema` (`schema-validate.js`: types, `required`, `enum`, ranges, lengths, `items`, nested
+properties, `additionalProperties`; unknown top-level keys are rejected). A failure answers 400
+`tool_arguments_invalid`; the audit row keeps key names only, never values.
+
+**Chat mode.** Consent and the chat's mode are independent: a mutating tool is refused with
+`plan_mode_denied` (403, no trust card) unless the chat's CURRENT mode, read from the chat record
+on every call, is Agent. Plan and Ask chats can still call read-only tools.
+
+**Host paths in results.** Tool results are written for agents and carry absolute paths (for example `todo_show` returns `execution_protocol_path` into the Cretli install). On the widget path only (`lib/chat-widgets/custom/result-sanitize.js`) that key and the text lines that print it are dropped, and the Cretli install root, the data directory, the widget's own workspace folder and the home directory are replaced by `<cretli>`, `<data>`, `<workspace>` and `~` in every string of the result. Object keys are sanitized too (keys that collapse to one name keep both, the later one gets a `~2` suffix), replacement only happens on path-component boundaries (`<dir>/x` is replaced, `<dir>lication` is not), and the sanitizer fails closed: subtrees deeper than 24 levels, values past 20000 nodes and cycles are replaced by a `[redacted: too deep|too large|cycle]` marker. Agents calling the same tools see no change.
+
+**Result size.** A tool result over 512 KiB (serialized) is refused with 413
+`tool_result_too_large`, for every tool.
+
+The tool runs in the chat's registered workspace, taken from the chat record on the server;
+read-only calls run in the catalog's read-only mode, so a mutating handler is refused there too. Refusals answer `-32001`
+(`-32004` while a consent card waits); every call and refusal is written to the widget audit log
+with the same rules as MCP Apps: argument values only after the tool's schema is known (redacted),
+key names only otherwise. The `tools/call` rate limit is shared with MCP Apps.
+
+**Threat model.** For a package the consent covers code: what runs is exactly the approved
+snapshot. For an app the consent covers permissions, not code: the app's live process serves the
+frame, and the data its tools read can leave Cretli through the app's own backend.
+
+### Example: ready todos with an Open button
+
+`.cretli/widgets/todo-ready/widget.json`:
+
+```json
+{
+  "id": "todo-ready",
+  "title": "Ready todos",
+  "description": "Todos in status ready with an Open button.",
+  "entry": "index.html",
+  "height": 260,
+  "permissions": { "tools": ["todo_list"] }
+}
+```
+
+`index.html`:
+
+```html
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="style.css"></head>
+<body><h1>Ready todos</h1><ul id="list"><li>Loading...</li></ul><script src="main.js"></script></body></html>
+```
+
+`main.js` (`style.css` is any stylesheet):
+
+```js
+let nextId = 1;
+const pending = new Map();
+window.addEventListener('message', (event) => {
+  const msg = event.data;
+  if (event.source !== window.parent || !msg || msg.jsonrpc !== '2.0' || !pending.has(msg.id)) return;
+  const { resolve, reject } = pending.get(msg.id);
+  pending.delete(msg.id);
+  if (msg.error) reject(msg.error); else resolve(msg.result);
+});
+function request(method, params) {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    pending.set(id, { resolve, reject });
+    window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+  });
+}
+async function load() {
+  const list = document.getElementById('list');
+  try {
+    const result = await request('tools/call', { name: 'todo_list', arguments: { status: 'ready', fields: ['id', 'title', 'status'] } });
+    const items = (result.structuredContent && result.structuredContent.items) || [];
+    list.replaceChildren(...items.map((todo) => {
+      const li = document.createElement('li');
+      const title = document.createElement('span');
+      title.textContent = todo.title;
+      const open = document.createElement('button');
+      open.textContent = 'Open';
+      // Inserted into the chat composer (never sent automatically): the agent loads the todo.
+      open.addEventListener('click', () => request('ui/message', { role: 'user', content: [{ type: 'text', text: 'cretli-ref todo=' + todo.id }] }));
+      li.append(title, open);
+      return li;
+    }));
+    if (!items.length) list.textContent = 'No ready todos';
+  } catch (error) {
+    list.textContent = 'Error ' + (error && error.code);
+  }
+}
+load();
+```
+
+Then `widget_validate { id: "todo-ready" }` and `widget_show { type: "custom:todo-ready", props: {} }`.
+The same package runs in `tests/e2e/chat-widgets.spec.js`. Tests:
+`tests/chat-widget-custom-*.test.js`.
+
 ## Consent widget
 
-One `consent` type replaces the three cards that used to be docked above the send bar (`cr-expose-consent`, `cr-browser-consent`, `cr-device-run-consent`). The consent registries stay the source of truth (`lib/port-exposure/expose-consent.js`, `lib/browser/navigation-consent.js`, `lib/devices/run-consent.js`); each exposes `get(id)` and `observe(fn)`, and `lib/chat-widgets/types/consent.js` (the consent widget bridge, attached in `lib/port-exposure/runtime.js`, `lib/browser/routes.js` and `lib/devices/runs.js`) reacts to them:
+One `consent` type replaces the three cards that used to be docked above the send bar (`cr-expose-consent`, `cr-browser-consent`, `cr-device-run-consent`) and also backs Android consents (`android_test_run`, `android_device_access`, `android_device_remove`) and `widget_trust`. The consent registries stay the source of truth (`lib/port-exposure/expose-consent.js`, `lib/browser/navigation-consent.js`, `lib/devices/run-consent.js`, `lib/android/test-consent.js`, `lib/android/device-access-consent.js`, `lib/android/device-remove-consent.js` (answers `approve`/`deny` only, runs `fleet.remove` on approve), `lib/android/play/requests.js` (`play_release`, answers `approve`/`deny`, route `POST /api/devices/android/play/consents/:id`, see [docs/android-google-play.md](android-google-play.md#releasing-from-chat)), `lib/chat-widgets/security/consent.js`); each exposes `get(id)` and `observe(fn)`, and `lib/chat-widgets/types/consent.js` (the consent widget bridge) reacts to them:
 
 - **create**: a server-only instance with props `{ kind, consent_id }` (references only, no port, origin or reason in props) and one `meta/chatWidget` record, so the card is in the stream while the tool waits;
 - **settle** (answer, timeout, archived chat): `done` (or `expired` on a timeout) with `resolution { decision: once | allow | deny | timeout, summary, decidedAt }`, where `summary` is `port <n>`, the origin, or `<script> — <device>`; one `chatWidgetChanged` frame follows.
@@ -123,17 +336,36 @@ Operator prompts (`operator:<clientId>`) and device runs started without a chat 
 
 `GET /api/chat-widgets/:id` (and the list) adds `consent` to a live instance: the prompt's presentation data read by `consent_id` from its registry (`port`, `reason`, `ttlMs`, `origin`, `deviceLabel`, `scriptPath`, `hash`, `expiresAt`), only after checking that the prompt belongs to the same `chatId` as the instance; another chat's prompt returns `consent: null` with `consentError: 'forbidden_chat'` and never settles the instance. A live instance whose prompt is gone (the registries are in memory, so after a server restart) is settled as `expired` with decision `unavailable`.
 
-The renderer is `app_front/features/chat/widgets/consent/` (`cr-consent-widget`). Its buttons come from the shared decision options component (see [Decision](#decision)) and are human clicks on the existing routes with the UI session and CSRF: `POST /api/port-exposures/consent/:id` (`once | deny`), `POST /api/browser/consent/:id` (`once | allow | deny`) and `POST /api/devices/chat-run-consents/:consentId` (`once | deny`), each with `{ chatId, decision }`. A settled instance keeps its place in the history and `cr-chat-widget` shows the recorded `resolution`, compact (one result line) or expanded (the inert card with the result line) per the Settings option.
+The renderer is `app_front/features/chat/widgets/consent/` (`cr-consent-widget`). Its buttons come from the shared decision options component (see [Decision](#decision)) and are human clicks on the existing routes with the UI session and CSRF: `POST /api/port-exposures/consent/:id` (`once | session | allow | deny`), `POST /api/browser/consent/:id` (`once | allow | deny`), `POST /api/devices/chat-run-consents/:consentId` (`once | deny`), `POST /api/devices/android/test-consents/:consentId` (`once | deny`), `POST /api/devices/android/access-consents/:consentId` (`once | session | deny`), `POST /api/devices/android/adopt-consents/:consentId` (`approve | deny`), and `POST /api/chat-widget-security/consent/:id` (`once | allow | deny`), each with `{ chatId, decision }`. A settled instance keeps its place in the history and `cr-chat-widget` shows the recorded `resolution`, compact (one result line) or expanded (the inert card with the result line) per the Settings option.
 
 Above the send bar there is only a light shortcut (`cr-pending-actions-bar`): "Pending actions: N" with a button that scrolls to the card, shown while the chat has a live action widget out of view. It reads `GET /api/chat-widgets?chatId=` and tracks the card hosts with an IntersectionObserver; it hides after the answer.
 
 Settings → Chat → **Chat widgets** (browser-local, `localStorage`, `app_front/features/chat/chatSettingsPrefs.js`): `cretli-chat-widget-resolved-style` (`compact` default, or `expanded`) and `cretli-chat-widget-pending-bar` (`'0'` hides the shortcut).
 
+## Secret request
+
+`secret_request { name, label, validate?, wait_ms? }` (builtin MCP tool, `lib/mcp/builtin/widget-tools.js`) asks the human for a secret (API token, password, OAuth return URL) without it passing through the transcript. Never ask the human to paste a secret into the chat; use this tool.
+
+- **Target.** Always `data/secrets/<name>` in the server data directory. `name` must match `^[a-z0-9][a-z0-9._-]{0,63}$`: a file name, not a path, so `/`, `\`, `..` and leading dots are refused with `VALIDATION_ERROR`, and so is any `target` / `path` / `file` argument. The agent cannot point the write at a Cretli state file or a repository file. `data/secrets/` is created with mode 0700 and must not be a symlink.
+- **Card.** The tool creates a server-only `secret_request` instance (`createdBy: 'server'`, props `{ name, label, validate? }`) and appends a `meta/chatWidget` record (see [History](#history-markers-and-metachatwidget)). The renderer (`app_front/features/chat/widgets/secret/`, `cr-secret-request-widget`, no iframe) shows the label, the target, a masked field (`type=password`, `autocomplete=off`), a "Replace the existing file" checkbox when the file exists, Save and Cancel. The value is read from the field only on Save, sent once and cleared; it is never kept in component state.
+- **Side channel.** `POST /api/chat-widgets/:instanceId/secret` with `{ token, chatId?, action: 'store' | 'cancel', value?, replace? }` (`lib/chat-widgets/secret-route.js`). It needs a human UI caller (`isSecretHumanCaller` in `lib/chat-widgets/secret-route.js`): an owner-capable cookie session (`isBrowserOwnerSessionActive`) plus CSRF from the global `requireAuth`. Widget bearer tokens, MCP integration tokens, agent login sessions (`x-cretli-agent: 1`), Browser preview (self-login) sessions and any request from a page an agent Browser drives (`x-cretli-browser-agent-page`) get 401. The token is a random one-time token per instance, held in server memory only and handed out only in `GET /api/chat-widgets` / `GET /api/chat-widgets/:id` (as `secret: { token, expiresAt, exists }`) to that same human UI caller; any other reader gets `secret: { expiresAt, exists }` without a token, so the agent cannot fill in, replace or cancel its own request through the built-in Browser; it is never stored in `data/chat-widgets.json`, props, the history or the tool result. An unknown instance, a foreign token, another chat, or a token already used answers 401 (`invalid_secret_token`). A rejected value (empty, multi-line for `single_line`, not an http(s) URL for `url`, over 16 KiB) answers 422 and keeps the token so the human can correct it.
+- **Write.** `writeTextAtomic(file, value, 'utf8', { mode: 0o600 })` (`lib/persist/atomic-write.js`): an exclusive temporary file created with mode 0600, fsync, rename. An existing file is not overwritten unless `replace: true` (the human ticked Replace); otherwise 409 `secret_exists` and nothing is written; the card then re-reads the instance, so the Replace checkbox appears even when the file was created after the card opened. A target that is a symlink or not a regular file is refused (409 `secret_target_unsafe`) even with Replace.
+- **Outcome.** The response, the instance `resolution` and the tool result carry only `{ stored, name, length, fingerprint }`: `fingerprint` is the SHA-256 of the value truncated to 8 hex characters, `length` the stored string length (UTF-16 code units, after trimming for `single_line` and `url`). The resolution is `{ decision: 'stored', summary: '<name> · <length> chars · sha256:<fingerprint>' }`, so the chat shows only this confirmation.
+- **Cancel and timeout.** Cancel (`action: 'cancel'`) and the timeout (10 minutes) both settle the instance `expired` (`decision: 'cancelled'` or `'timeout'`) and consume the token; no file is written. A live instance the server does not know after a restart (tokens live in memory) is settled `expired` / `unavailable` on the next read.
+- **Waiting.** The tool waits up to `wait_ms` (default 25 s, max 55 s) for the human. While the card is open it returns `{ stored: false, state: 'pending', expiresAt }`; calling it again with the same name keeps waiting on the same card. The first call after the outcome returns it; the next call opens a new card.
+- **Redaction net.** `lib/secret-scan.js` exports `redactSecretText(text, literals?)` and `redactSecretValue(value, literals?)`: they mask live-looking token patterns and given literal values (also JSON-escaped) as `[REDACTED:<id>]`. The secret bridge passes every warning detail through it, and the side-channel route masks the submitted value in anything it logs. The WS frames of this widget carry only ids: `chatWidgetChanged { chatId, widgetId }` and the `meta/chatWidget` history record `{ widgetId }`.
+- **E2E hook.** With `CRETLI_TEST_SECRET_REQUEST_HOOK=1` (set only by the e2e server in `playwright.config.js`, never on a user process) the server also registers `POST /api/test/chat-widgets/secret-request { chatId, workspaceFolder, name, label, validate?, wait_ms? }`, which runs the real `secret_request` tool handler for that chat and returns its result, behind the same human-caller check as the side channel. `tests/e2e/chat-widgets.spec.js` uses it to drive tool → card → typed value → `data/secrets/<name>` (mode 0600) → fingerprint-only confirmation with nothing stubbed.
+
+**Threat-model boundary.** The widget keeps the secret out of the model context, the chat transcript (history database and its sidecar files), the instance store, server logs, WS frames and the tool result; `tests/chat-widget-secret-leak.test.js` searches all of them for a marker value after a real write. It does **not** protect the secret from the file system: the value lives on disk in `data/secrets/<name>` (mode 0600, owned by the server user). An agent or a process that can read files under the Cretli data directory as that user (a harness with shell or file access, for example) can read it. Use the file from a tool or app that needs it, and treat `data/secrets/` like any other credential store on that machine.
+
 ## API and live updates
 
 - `GET /api/chat-widgets?chatId=<id>` lists instances for the chat.
 - `GET /api/chat-widgets/:id?chatId=<id>` loads one instance, enforcing chat ownership.
-- Both reads pass each instance through the optional `syncItem` hook of `registerChatWidgetRoutes` (wired in `lib/register-app-routes.js`; it settles `decision` instances whose card is settled) and then through the consent bridge (`consent` option, the process-wide bridge by default), which enriches or settles `consent` instances.
+- On a cold mount the human UI adds `includeData=1` and the workspace scope. For Todo and decision cards the server can return `{ item, resolved }` using the stored references and the same workspace policy as the standalone resolvers. Explicit reveals still require a separate request. MCP and embedded widget callers receive no inline resolution. If resolution fails or the server only returns `item`, the renderer uses its standalone endpoint.
+- The page caches resolver results separately from instance metadata, keyed by chat, references, workspace, policy and reveal state. Remounts can show lean Todo rows while sharing the pending detail read. Manual refresh bypasses both caches. A single resolution request shares one sibling snapshot per workspace for subtask start checks.
+- Both reads pass each instance through the optional `syncItem` hook of `registerChatWidgetRoutes` (wired in `lib/register-app-routes.js`; it settles `decision` instances whose card is settled and adds the one-time token to a live `secret_request` instance for a human UI caller only; `syncItem` gets the request as its second argument) and then through the consent bridge (`consent` option, the process-wide bridge by default), which enriches or settles `consent` instances.
+- `POST /api/chat-widgets/:instanceId/secret` is the side channel of the `secret_request` widget (see [Secret request](#secret-request)).
 - `chatWidgetChanged` carries only chat and instance identifiers; the browser reloads the instance over the authenticated API.
 
 Unknown front-end widget types show an unavailable card with the persisted type and instance id as fallback text.
@@ -172,3 +404,123 @@ references and descendant trees are not fetched. Plan approvals append a stable
 `chatWidgets.todo.planApprovalExpired` ("Plan changed after approval — approve
 again") instead of an unexplained draft. Old plans without an approval note
 remain ordinary drafts; there is no history migration.
+
+## Cross-harness verification matrix
+
+The matrix belongs to leaf `71b0cc26-ec99-4c79-928d-166610253215` of the
+approved widget plan v10. A backend PASS is not a browser or adapter PASS.
+`PENDING` is an outstanding mandatory check, never an exception or an implied PASS.
+
+### Which harnesses get cells
+
+`tests/e2e/chat-widgets-matrix.spec.js` holds no harness list. It reads the
+registry the server would build at boot (built-ins plus the selected repo
+plugins, `CRETLI_OPTIONAL_HARNESSES`) and generates:
+
+- for every harness with a managed tool loop (adapter `callControl: 'managed'`):
+  a backend pipeline cell and a browser replay cell, both with a scripted model;
+- for every other harness: a model-driven `@live` cell.
+
+A guard test fails when the test server offers a chat harness that has no cell.
+In a `@live` run a core harness (`claude`, `sdk`, `codex`) that is disabled or
+lacks credentials fails; a plugin harness is skipped only when the test server
+does not have it enabled.
+
+`widget_show` plus `cretli-ref todo=` is mandatory for every enabled harness with
+the Cretli MCP bridge. External `ui://` is mandatory for core and managed
+harnesses.
+
+### What a cell asserts
+
+- Todo widgets: exactly one `todo` instance with `createdBy: 'tool'`, its visible
+  card inside the tool block, and a visible card from the `cretli-ref todo=` line.
+  Two printed markers cannot pass without `widget_show`, and a model that echoes
+  the `cretli-widget id=` line does not break the count.
+- `ui://` Views: the nested View documents hold the fixture content for both
+  `ui://fx/def.html` and `ui://fx/result.html` (a visible but empty iframe fails),
+  with no host alert or trust fallback.
+- No page error, console error or failed widget/View request.
+- All of the above again after a page reload.
+
+The browser cells set the chat to the full activity display and open the tool
+blocks that hold a widget. In the default compact display those widgets are only
+shown after a click on the tool tile, which the matrix does not cover.
+
+The managed pipeline cells run the production `runLlmToolLoop`, builtin
+`widget_show`, external MCP stdio tools (definition-only and result-only
+`_meta.ui`), resource reads, sidecar storage and durable widget creation. They do
+not exercise provider adapters or their WebSocket rooms. The replay cells feed
+those events through the real history API on an OpenCode carrier chat; they do
+not claim live WebSocket coverage.
+
+### Results
+
+Revision: `b915c3f29` plus the uncommitted changes of this leaf. The browser
+column cells of the managed harnesses are replay results (see above), not live
+WebSocket runs.
+
+| Harness | Cell type | Backend pipeline (2026-12-10) | `widget_show` + `cretli-ref todo=` in browser | External `ui://` in browser |
+| --- | --- | --- | --- | --- |
+| `openrouter` (managed) | scripted | PASS | PASS (1) | PASS (1) |
+| `mistral` (managed) | scripted | PASS | PASS (1) | PASS (1) |
+| `zai` (managed) | scripted | PASS | PASS (1) | PASS (1) |
+| `mimo` (managed) | scripted | PASS | PASS (1) | PASS (1) |
+| `claude` (core) | `@live` | n/a | PENDING (2) | PENDING (2, 3) |
+| `sdk` (core) | `@live` | n/a | PENDING (2) | PENDING (2, 3) |
+| `codex` (core) | `@live` | n/a | PENDING (2) | PENDING (2, 3) |
+| `opencode` (plugin) | `@live` | n/a | PENDING (2) | exception (4) |
+| `codebuddy` (plugin) | `@live` | n/a | PENDING (2) | exception (4) |
+| `deepseek` (plugin) | `@live` | n/a | PENDING (2) | exception (4) |
+| `qwen` (plugin) | `@live` | n/a | PENDING (2) | exception (4) |
+| `antigravity` (plugin) | `@live` | n/a | PENDING (2) | exception (4) |
+
+1. Run on 2026-12-10, replay after reload included. `openrouter` passed in a run
+   of all four replay cells; the other three hit Chromium crashes there (the test
+   machine was out of swap) and passed when run one at a time (`--grep
+   "replay in browser: <harness>"`).
+2. Needs real credentials; not run. POST_INTEGRATION, run by the maintainer.
+3. Needs the bridge `ui://` capture of leaf 11
+   (`lib/agent-harness/bridge-ui-resolver.ts`), which is not part of the revision
+   above. Run after integration.
+4. Plugin event pipelines do not claim the bridge capture, so their tool calls
+   carry no `tool_call.ui`. Follow-up:
+   `cretli-ref todo=d281f1c8-188c-469b-a3c3-738eb2c5fffd`.
+
+Recorded artifact of the backend run (the `managed-matrix` lines it prints; the
+full events are attached to the local Playwright report):
+
+```text
+managed-matrix {"harness":"openrouter","widget_show":"PASS","ui_definition":"PASS","ui_result":"PASS","marker_emitted":"PASS","boundary":"production loop -> MCP stdio -> durable widget store; no browser rendering"}
+managed-matrix {"harness":"mistral","widget_show":"PASS","ui_definition":"PASS","ui_result":"PASS","marker_emitted":"PASS","boundary":"production loop -> MCP stdio -> durable widget store; no browser rendering"}
+managed-matrix {"harness":"zai","widget_show":"PASS","ui_definition":"PASS","ui_result":"PASS","marker_emitted":"PASS","boundary":"production loop -> MCP stdio -> durable widget store; no browser rendering"}
+managed-matrix {"harness":"mimo","widget_show":"PASS","ui_definition":"PASS","ui_result":"PASS","marker_emitted":"PASS","boundary":"production loop -> MCP stdio -> durable widget store; no browser rendering"}
+```
+
+CI command (no private credentials; all managed cells must pass):
+
+```sh
+PLAYWRIGHT_BROWSERS_PATH=0 npx --yes node@22 ./node_modules/playwright/cli.js test \
+  --config=playwright.config.js tests/e2e/chat-widgets-matrix.spec.js --grep-invert @live
+```
+
+After integration, the maintainer configures the harnesses and their Cretli MCP
+bridge in the isolated e2e environment, then runs the whole matrix (inventory
+guard, managed cells and `@live` cells):
+
+```sh
+npm run test:e2e:harness
+```
+
+Optional explicit models: `CHAT_E2E_<HARNESS>_MODEL` (for example
+`CHAT_E2E_CLAUDE_MODEL`). Use an existing supported credential configuration
+without copying secrets into this document, command history or test artifacts.
+The default e2e server uses isolated `.tmp` home, auth and data directories; it
+does not inherit saved Cretli settings. An existing dedicated test server can be
+selected with `CHAT_E2E_BASE_URL` together with `CHAT_E2E_DATA_DIR` (its data
+directory). Never point these mutating tests at a personal chat server. Live
+tests create and delete their own chat, todo and fixture MCP server.
+
+Record each actual outcome, date, revision and CI artifact or sanitized local
+report in the table. The leaf remains open until all mandatory cells and the
+required repository checks are green. `ui://` exceptions are allowed only for
+plugin harnesses, each with a reason and a follow-up todo.

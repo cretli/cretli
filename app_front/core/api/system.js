@@ -17,7 +17,7 @@ export async function postDevAction(action = 'restart-server', { force = false, 
   return apiFetchJson('/api/dev-actions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, force: force === true, ...(mode === 'fast' ? { mode } : {}) }),
+    body: JSON.stringify({ action, force: force === true, source: 'ui', ...(mode === 'fast' ? { mode } : {}) }),
   }, 'postDevAction');
 }
 

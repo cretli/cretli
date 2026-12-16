@@ -23,12 +23,13 @@ const PANEL_SUFFIX = '-panel';
  *   setTheme: (value: string) => void,
  *   getLang: () => string,
  *   setLang: (value: string) => Promise<void> | void,
- *   getNotificationState: () => Promise<object | null> | object | null,
+ *   getNotificationState: () => Promise<{ initialized?: boolean, items?: Array<{ readAt?: string, title?: string, body?: string }>, unreadCount?: number } | null> | { initialized?: boolean, items?: Array<{ readAt?: string, title?: string, body?: string }>, unreadCount?: number } | null,
  *   fetchScout: () => Promise<{ status: number, json: any }>,
  *   fetchHealth: () => Promise<any>,
  *   getConnection: () => { terminalStatus?: string, chatStatus?: string, displayStatus?: string },
- *   getActiveChat: () => Promise<object | null> | object | null,
+ *   getActiveChat: () => Promise<{ title?: string, model?: string, _contextUsageSnapshot?: { fillPercent?: number, pressureLevel?: string }, _contextUsageTotalTokens?: number } | null> | { title?: string, model?: string, _contextUsageSnapshot?: { fillPercent?: number, pressureLevel?: string }, _contextUsageTotalTokens?: number } | null,
  *   requestMicMute: (muted: boolean) => boolean,
+ *   navigatePanel?: (panel: string) => Promise<boolean> | boolean,
  * }} AppToolDeps
  */
 
@@ -59,10 +60,27 @@ export function createAppToolHandlers(deps) {
     const panel = resolveVoicePanel(spoken);
     if (!panel) return { ok: false, error: 'Unknown panel. Try chat, todo, files, git, github, browser, tasks, terminal, logs, tests, instances, agents.' };
     const doc = deps.getDocument();
-    const tab = doc?.querySelector?.(`.tab[data-panel="${panel}"]`);
-    if (!tab || tab.hidden) return { ok: false, error: `The ${panel} panel is not available here.`, panel };
-    tab.click();
-    return { ok: true, panel };
+    if (panel === 'github') {
+      const githubSubtab = /** @type {HTMLElement | null | undefined} */ (doc?.querySelector?.('.git-view-tab[data-git-view="github"]'));
+      if (githubSubtab) {
+        if (githubSubtab.hidden) return { ok: false, error: `The ${panel} panel is not available here.`, panel };
+        if (typeof deps.navigatePanel === 'function' && await deps.navigatePanel(panel)) {
+          return { ok: true, panel };
+        }
+        githubSubtab.click?.();
+        return { ok: true, panel };
+      }
+    }
+    const tab = /** @type {HTMLElement | null | undefined} */ (doc?.querySelector?.(`.tab[data-panel="${panel}"]`));
+    if (tab) {
+      if (tab.hidden) return { ok: false, error: `The ${panel} panel is not available here.`, panel };
+      tab.click();
+      return { ok: true, panel };
+    }
+    if (typeof deps.navigatePanel === 'function' && doc?.getElementById?.(`${panel}${PANEL_SUFFIX}`) && await deps.navigatePanel(panel)) {
+      return { ok: true, panel };
+    }
+    return { ok: false, error: `The ${panel} panel is not available here.`, panel };
   }
 
   async function panelStatus(spoken) {

@@ -7,7 +7,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { createFatalProcessEventHandler } from '../lib/process-fatal.js';
+import { createFatalProcessEventHandler, isRecoverableProcessError } from '../lib/process-fatal.js';
 import {
   assertCanAcceptNewRun,
   beginServerShutdown,
@@ -44,6 +44,20 @@ import {
   assert.deepEqual(outcome, { terminate: true, shutdownCalled: true });
   assert.deepEqual(kinds, ['uncaught-exception']);
   assert.deepEqual(recorded, ['uncaught-exception']);
+}
+
+// --- production: the known playwright-core TLS throw does not terminate -----
+{
+  let shutdownCalls = 0;
+  const handle = createFatalProcessEventHandler({ isProd: true, shutdown: () => { shutdownCalls += 1; } });
+  const message = "Cannot read properties of null (reading 'valid_from')";
+  const error = Object.assign(new TypeError(message), {
+    stack: `TypeError: ${message}\n    at captureSecurityDetails (/app/node_modules/playwright-core/lib/coreBundle.js:1:1)`,
+  });
+  assert.deepEqual(handle({ kind: 'uncaught-exception', error }), { terminate: false, shutdownCalled: false });
+  assert.equal(shutdownCalls, 0);
+  assert.equal(isRecoverableProcessError(new TypeError(message)), false, 'the frame is required, not only the message');
+  assert.equal(isRecoverableProcessError(null), false);
 }
 
 // --- production without a hook, and a throwing hook, still terminate --------

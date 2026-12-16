@@ -121,7 +121,10 @@ function refreshPendingHarnessModelCatalog(harness) {
     return chatRuntime.pendingOpenCodeCatalogFetch;
   }
   if (harnessMeta?.modelsApiMethod) {
-    return api[harnessMeta.modelsApiMethod]().then((data) => {
+    const chat = chats.find(row => row.id === chatRuntime.activeChatId);
+    const profile = chat?.agentTransport === nextHarness && chat?.credentialProfileId
+      ? { credentialProfileId: chat.credentialProfileId, credentialProfileGeneration: chat.credentialProfileGeneration || 1 } : null;
+    return api[harnessMeta.modelsApiMethod](nextHarness === 'codex' ? { profile } : profile).then((data) => {
       if (data?.ok) chatRuntime.chatModelSelectApi.applyAvailableModels(nextHarness, data);
       chatRuntime.chatModelSelectApi.refreshModelSelectLabels();
       return syncLoadedModelsToModeBar();

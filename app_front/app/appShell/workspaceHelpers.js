@@ -49,6 +49,8 @@ export function createCloneSidebarKey(workspaceFile) {
  *   folder: string,
  *   workspaceFile: string,
  *   label: string,
+ *   color: string,
+ *   icon: string,
  *   folders: Record<string, { enabled: boolean, name: string, source: string }>
  * }>}
  */
@@ -80,6 +82,8 @@ export function normalizeWorkspaceSidebarConfig(raw) {
       folder: typeof entry.folder === 'string' ? entry.folder.trim() : '',
       workspaceFile,
       label: typeof entry.label === 'string' ? entry.label.trim() : '',
+      color: typeof entry.color === 'string' ? entry.color.trim() : '',
+      icon: typeof entry.icon === 'string' ? entry.icon.trim() : '',
       folders,
     };
   });
@@ -183,4 +187,141 @@ export function overlayDiffersFromFile(overlayFolders, workspaceItem) {
     .filter(Boolean)
     .sort();
   return JSON.stringify(fromFile) !== JSON.stringify(toWrite);
+}
+
+/**
+ * A clone has its own colour and icon; empty values must not fall back to the source workspace.
+ *
+ * @param {{ color?: string, icon?: string } | null | undefined} entry
+ * @returns {{ color: string, icon: string }}
+ */
+export function cloneAppearance(entry) {
+  return { color: entry?.color || '', icon: entry?.icon || '' };
+}
+
+/**
+ * @param {Array<Record<string, any>>} workspacesList
+ * @param {string} workspaceFile
+ * @returns {Record<string, any> | undefined}
+ */
+export function findWorkspaceItemInList(workspacesList, workspaceFile) {
+  const key = normalizePath(workspaceFile);
+  return workspacesList.find(
+    (item) => normalizePath(item.id) === key || normalizePath(item.workspaceFile) === key
+  );
+}
+
+/**
+ * @param {Array<Record<string, any>>} workspacesList
+ * @param {string} workspaceFile
+ * @returns {string}
+ */
+export function resolveWorkspaceNameInList(workspacesList, workspaceFile) {
+  const workspaceItem = findWorkspaceItemInList(workspacesList, workspaceFile);
+  if (workspaceItem?.name) return workspaceItem.name;
+  if (!workspaceFile) return '—';
+  return workspaceFile.replace(/.*\//, '').replace(/\.code-workspace$/, '');
+}
+
+/**
+ * @param {Array<Record<string, any>>} workspacesList
+ * @param {string} workspaceFile
+ * @param {string} workspaceFolder
+ * @returns {string}
+ */
+export function resolveFolderNameInList(workspacesList, workspaceFile, workspaceFolder) {
+  const workspaceItem = findWorkspaceItemInList(workspacesList, workspaceFile);
+  if (!workspaceFolder || !workspaceItem) return '';
+  if (normalizePath(workspaceItem.workspaceDir) === normalizePath(workspaceFolder)) {
+    return t('workspace.workspace');
+  }
+  const folderItem = (workspaceItem.folders || []).find(
+    (item) => normalizePath(item.resolvedPath) === normalizePath(workspaceFolder)
+  );
+  return folderItem ? folderItem.name : workspaceFolder.replace(/.*[/\\]/, '') || '—';
+}
+
+/**
+ * @param {Record<string, any>} workspaceSidebarConfig
+ * @param {string} workspaceFile
+ * @returns {string[]}
+ */
+export function getCloneSidebarKeys(workspaceSidebarConfig, workspaceFile) {
+  const sourceFile = normalizePath(workspaceFile);
+  if (!sourceFile) return [];
+  return Object.keys(workspaceSidebarConfig).filter((sidebarKey) => {
+    if (!isSidebarCloneKey(sidebarKey)) return false;
+    const entry = workspaceSidebarConfig[sidebarKey];
+    const cloneSource = normalizePath(entry?.workspaceFile || getWorkspaceFileFromSidebarKey(sidebarKey));
+    return cloneSource === sourceFile;
+  });
+}
+
+/**
+ * @param {Array<Record<string, any>>} workspacesList
+ * @param {Record<string, any> | null | undefined} workspaceItem
+ * @param {Record<string, any> | null | undefined} entry
+ * @param {boolean} isClone
+ * @returns {string}
+ */
+export function getWorkspaceDefaultDisplayNameInList(workspacesList, workspaceItem, entry, isClone) {
+  const workspaceFile = workspaceItem?.workspaceFile || entry?.workspaceFile || '';
+  if (isClone) {
+    const folderName = resolveFolderNameInList(workspacesList, workspaceFile, entry?.folder || '');
+    const baseName = resolveWorkspaceNameInList(workspacesList, workspaceFile);
+    return folderName ? `${baseName} • ${folderName}` : t('workspace.cloneSuffix', { name: baseName });
+  }
+  return resolveWorkspaceNameInList(workspacesList, workspaceFile);
+}
+
+/**
+ * @param {Array<Record<string, any>>} workspacesList
+ * @param {Record<string, any>} workspaceSidebarConfig
+ * @param {string} sidebarKey
+ * @param {Record<string, any> | null | undefined} workspaceItem
+ * @param {Record<string, any> | null} [entryOverride]
+ * @returns {string}
+ */
+export function resolveSidebarDisplayNameInList(workspacesList, workspaceSidebarConfig, sidebarKey, workspaceItem, entryOverride = null) {
+  const entry = entryOverride || workspaceSidebarConfig[normalizePath(sidebarKey)] || null;
+  const label = typeof entry?.label === 'string' ? entry.label.trim() : '';
+  if (label) return label;
+  return getWorkspaceDefaultDisplayNameInList(workspacesList, workspaceItem, entry, isSidebarCloneKey(sidebarKey));
+}
+
+/**
+ * @param {Array<Record<string, any>>} workspacesList
+ * @param {Record<string, any>} workspaceSidebarConfig
+ * @returns {Array<Record<string, any>>}
+ */
+export function buildExpandedSidebarWorkspaces(workspacesList, workspaceSidebarConfig) {
+  const isEnabled = (sidebarKey) => {
+    const entry = workspaceSidebarConfig[normalizePath(sidebarKey)] || null;
+    return !entry || entry.enabled !== false;
+  };
+  const items = [];
+  workspacesList.forEach((workspaceItem) => {
+    const sidebarKey = resolveWorkspaceItemKey(workspaceItem);
+    if (!sidebarKey || !isEnabled(sidebarKey)) return;
+
+    items.push({
+      ...workspaceItem,
+      sidebarKey,
+      isClone: false,
+      name: resolveSidebarDisplayNameInList(workspacesList, workspaceSidebarConfig, sidebarKey, workspaceItem),
+    });
+
+    getCloneSidebarKeys(workspaceSidebarConfig, sidebarKey).forEach((cloneKey) => {
+      if (!isEnabled(cloneKey)) return;
+      const entry = workspaceSidebarConfig[normalizePath(cloneKey)] || null;
+      items.push({
+        ...workspaceItem,
+        ...cloneAppearance(entry),
+        sidebarKey: cloneKey,
+        isClone: true,
+        name: resolveSidebarDisplayNameInList(workspacesList, workspaceSidebarConfig, cloneKey, workspaceItem, entry),
+      });
+    });
+  });
+  return items;
 }

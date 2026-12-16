@@ -124,6 +124,7 @@ export function createRecoveryScheduler(deps: { store?: Record<string, any>, now
     if (isRunCancelled(id, deps.store) || run.state === 'cancelled') return skip('cancelled');
     if (getRunWaiting(id, deps.store)) return skip('waiting');
     if (run.runStoppingAt) return skip('stopping');
+    if (run.bootEvidence?.restartIntent?.source === 'external_stop') return skip('external_stop_fast_resume_only');
     const age = now() - interruptedAtMs(run);
     if (!Number.isFinite(age) || age > cfg.maxAgeMs) return skip('too_old');
     if (typeof deps.isLocked === 'function' && deps.isLocked({ run })) return skip('workflow_locked');

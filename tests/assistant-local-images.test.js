@@ -37,6 +37,22 @@ test('extracts paths from backticks, links and prose, newest mention first', () 
   assert.deepEqual(found, ['/a/b.png', 'out/c.jpg']);
 });
 
+test('extracts local file:// image URIs, decodes percent-encoding, and rejects remote hosts', () => {
+  const found = extractImagePathCandidates(
+    'icon [icon.png](file:///workspace/my-app/icon.png#L1), [shot](file://localhost/workspace/my%20app/shot.webp?v=2) and /workspace/my-app/icon.png; skip file://remote-host/share/secret.png',
+  );
+  assert.deepEqual(found, ['/workspace/my-app/icon.png', '/workspace/my app/shot.webp']);
+});
+
+test('copies an image referenced via a local file:// markdown link into chat media', () => {
+  const icon = write(path.join(sibling, 'icon.png'));
+  const event = run(`Uploaded from [icon.png](file://${icon}) and saved.`);
+  assert.equal(event.type, 'local_images');
+  assert.equal(event.images.length, 1);
+  assert.equal(event.images[0].source, icon);
+  assert.match(event.images[0].href, /^\/api\/chats\/chat-local\/media\/\d{13}-[a-f0-9-]{36}\.png$/);
+});
+
 test('copies an absolute image outside the cwd and a relative one inside it', () => {
   const outside = write(path.join(sibling, 'sheet.png'));
   write(path.join(cwd, 'out', 'a.png'));

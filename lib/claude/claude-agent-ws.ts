@@ -29,6 +29,7 @@ import { browserScopeKey, resolveBrowserPolicy } from '../browser/policy-store.j
 import { resolveDataPath } from '../runtime-paths.js';
 import { createClaudeNativeSubagentSink } from './claude-native-subagents.ts';
 import { getNativeSubagentService } from '../native-subagents/index.js';
+import { runNativeHistoryImport } from '../native-subagents/import-retry.js';
 import { randomUUID } from 'crypto';
 import { rejectArchivedRoomPromptAsync } from '../chat-message-guard.js';
 import {
@@ -50,6 +51,7 @@ import {
 import { buildAgentHelloPayload } from '../sdk/sdk-ws-handshake.ts';
 import { sendSdkChatNotFoundAndClose } from '../sdk/sdk-ws-chat-gone.ts';
 import { buildUserEvent } from '../agent-harness/event-normalizer.ts';
+import { getRoomBridgeUiResolver } from '../agent-harness/bridge-ui-resolver.ts';
 import {
   readClientDisplayText,
   resolvePromptUiText,
@@ -63,7 +65,7 @@ import {
 } from '../skills/skill-selection.js';
 import { recordSteerManifest } from '../context/context-send-manifest.ts';
 import { createClaudeEventNormalizer, readClaudePeerMessage } from '../agent-harness/claude-event-normalizer.ts';
-import { handleQueueControlMessage } from '../agent-harness/queue-controls.ts';
+import { handleQueueControlMessage, listHeldPromptTexts } from '../agent-harness/queue-controls.ts';
 import { createAgentRoomKernel } from '../agent-harness/room-kernel.ts';
 import { isClaudeChat } from '../agent-transport.js';
 import {
@@ -99,6 +101,13 @@ import {
 import { getClaudeAuthMode } from './claude-auth-mode.ts';
 import { clearClaudePromptSuggestions, shouldAcceptClaudePromptSuggestion } from './prompt-suggestion-state.ts';
 import { buildClaudeProcessEnv, isClaudeHarnessConfigured } from './claude-api-key.ts';
+import {
+  acquireClaudeProfileRunLock,
+  assertClaudeSessionProfile,
+  claudeProfileRefOf,
+  claudeProfileSignature,
+  resolveClaudeProfileContext,
+} from './claude-profile.ts';
 import { applyClaudeChatCompactionEnv, buildClaudeCompactionSignature } from './claude-cache-settings.ts';
 import { ensureClaudeWorkspaceTrust, withClaudeTrustHint } from './claude-workspace-trust.ts';
 import { loadClaudeSdk, type ClaudeSdkModule } from './claude-sdk.ts';
@@ -263,7 +272,7 @@ interface ClaudePromptRunner {
     alreadyPersisted?: boolean,
     selection?: unknown,
   ) => Promise<void>;
-  cancelCurrentRun: () => Promise<void>;
+  cancelCurrentRun: () => Promise<'clean' | 'forced'>;
   drainQueue: () => void;
   enqueuePrompt: (text: string, modeOverride?: string, displayText?: string, selection?: unknown) => void;
   steerPrompt: (text: string, modeOverride?: string, displayText?: string, selection?: unknown) => 'delivered' | 'queued' | 'started';
@@ -986,7 +995,7 @@ export async function interruptActiveQuery(
   room: ClaudeRoom,
   timeoutMs: number = CLAUDE_INTERRUPT_TIMEOUT_MS,
   abortFallbackMs: number = CLAUDE_INTERRUPT_ABORT_FALLBACK_MS,
-): Promise<void> {
+): Promise<'clean' | 'forced'> {
   rejectPendingClaudeQuestions(room, 'cancelled');
   const query = room?._activeQuery;
   const abort = room?._abortController;
@@ -1023,17 +1032,17 @@ export async function interruptActiveQuery(
   if (!interrupted) {
     // The interrupted turn may have ended while `interrupt()` timed out and the
     // queue may already run the next turn on this session; do not kill it.
-    if (room && runId && room._activeTurnRunId && room._activeTurnRunId !== runId) return;
+    if (room && runId && room._activeTurnRunId && room._activeTurnRunId !== runId) return 'forced';
     abortAndCloseClaudeQuery(room, query, abort);
-    return;
+    return 'forced';
   }
-  if (!room) return;
+  if (!room) return 'clean';
   // The turn may have ended while the interrupt was in flight; do not arm a
   // fallback that would kill an idle session.
   if (runId) {
-    if (room._activeTurnRunId !== runId) return;
+    if (room._activeTurnRunId !== runId) return 'clean';
   } else if (room._activeQuery !== query) {
-    return;
+    return 'clean';
   }
   // Keep `_activeQuery`/`_abortController` so a second cancel still works.
   // The fallback no-ops as soon as the turn ended (run id cleared) or, when no
@@ -1051,6 +1060,7 @@ export async function interruptActiveQuery(
   clearInterruptFallback(room);
   room._interruptFallbackTimer = fallbackTimer;
   room._interruptFallbackRunId = runId;
+  return 'clean';
 }
 
 /**
@@ -1278,7 +1288,9 @@ export function createClaudePromptRunner({
   const contextNoticeHook = typeof hooks.appendContextNotice === 'function' ? hooks.appendContextNotice : appendChatNotice;
   const enforceOneShotMcpGate = typeof hooks.enforceOneShotMcpGate === 'function' ? hooks.enforceOneShotMcpGate : enforceWatcherOrchestratorMcpGate;
   const loadSdk = typeof hooks.loadSdk === 'function' ? hooks.loadSdk : () => loadClaudeSdk();
-  const buildEnv = typeof hooks.buildEnv === 'function' ? hooks.buildEnv : () => buildClaudeProcessEnv();
+  // The pinned credential profile of the chat selects the environment; legacy chats keep the host sources.
+  const buildEnv = typeof hooks.buildEnv === 'function' ? hooks.buildEnv : () => buildClaudeProcessEnv({ credentialProfile: claudeProfileRefOf(room._lastChatRow as Record<string, unknown> | undefined) });
+  const profileContextOfRoom = () => resolveClaudeProfileContext(claudeProfileRefOf(room._lastChatRow as Record<string, unknown> | undefined));
   const allowsChrome = typeof hooks.allowsChrome === 'function'
     ? hooks.allowsChrome
     : (workspaceKey: string) => resolveBrowserPolicy(resolveDataPath(), workspaceKey, loadSettings()).allowClaudeChrome === true;
@@ -1294,7 +1306,7 @@ export function createClaudePromptRunner({
       flushHook();
       void recordClaudePeerMessage(room.chatId, peerMessage);
     };
-  const getAuthMode = typeof hooks.getAuthMode === 'function' ? hooks.getAuthMode : () => getClaudeAuthMode();
+  const getAuthMode = typeof hooks.getAuthMode === 'function' ? hooks.getAuthMode : () => (profileContextOfRoom().legacy ? getClaudeAuthMode() : 'subscription');
   const prepareMcp = typeof hooks.prepareMcp === 'function' ? hooks.prepareMcp : async () => {
     const mcpContext = buildMcpRuntimeContext({
       chat: await getChatByCursorSessionIdAsync(room.sessionKey) || { id: room.chatId, workspaceFolder: room.cwd, agentTransport: 'claude' },
@@ -1492,7 +1504,7 @@ export function createClaudePromptRunner({
       room._claudeNormalizer = createClaudeEventNormalizer();
     }
     const steerEchoId = noteSteerEcho(message);
-    const items = room._claudeNormalizer.normalize(externalizeToolResultImages(message, chatMediaSaver(room.chatId)));
+    const items = room._claudeNormalizer.normalize(externalizeToolResultImages(message, chatMediaSaver(room.chatId)), { resolveUi: getRoomBridgeUiResolver(room) });
     for (const item of items) {
       if (!item || typeof item !== 'object') continue;
       if (steerEchoId) (item as any).contextMessageId = steerEchoId;
@@ -1594,8 +1606,10 @@ export function createClaudePromptRunner({
         const timer = setTimeout(() => {
           room._nativeImportTimer = null;
           const sink = room._nativeSubagentSink;
+          const chatId = room.chatId;
+          // Transient storage faults are retried; a permanent refusal is logged once per chat.
           void Promise.resolve(sink?.flush())
-            .then(() => getNativeSubagentService({ dataDir: resolveDataPath() }).importHistory(room.chatId, 'claude'))
+            .then(() => runNativeHistoryImport({ chatId, harness: 'claude', run: () => getNativeSubagentService({ dataDir: resolveDataPath() }).importHistory(chatId, 'claude') }))
             .catch((error: unknown) => console.warn('[claude] native subagent import failed', (error as { code?: string })?.code || 'error'));
         }, 2000);
         timer.unref?.();
@@ -1705,11 +1719,19 @@ export function createClaudePromptRunner({
    * live-updatable pieces (model, permission mode, MCP revision).
    */
   async function ensureSession(input: ClaudeTurnInput): Promise<ClaudeSession> {
+    const ownedSessions = room._profileRunSessions as Set<ClaudeSession> | undefined;
+    for (const previous of ownedSessions || []) {
+      if (!previous.alive) await previous.consumer;
+    }
+    const closeForRestart = async (session: ClaudeSession) => {
+      closeClaudeRoomSession(room, session);
+      if (ownedSessions) await session.consumer;
+    };
     const readOnly = isClaudeReadOnlyRunMode(input.mode, room.delegationAssignment);
     const permissionMode = resolveClaudePermissionMode(input.mode, room.delegationAssignment);
     // The chat's auto-compression opt-in drives Claude's native compaction.
     const env = applyClaudeChatCompactionEnv(buildEnv(), room._lastChatRow);
-    const authSignature = buildClaudeAuthSignature(getAuthMode(), env);
+    const authSignature = `${buildClaudeAuthSignature(getAuthMode(), env)}|${claudeProfileSignature(profileContextOfRoom())}`;
     // The bridge token pins the delegation attempt, so a new round must not reuse the session.
     const mcpSignature = `${buildClaudeMcpSignature(input.prepared.claudeMcp)}|attempt:${String(room.delegationAttemptId || '')}`;
     const tuning = resolveClaudeRunTuning(env, {
@@ -1755,7 +1777,7 @@ export function createClaudePromptRunner({
             ? CONTEXT_RESTART_REASON.MODE_CHANGE
             : CONTEXT_RESTART_REASON.PROCESS_RECREATED,
         );
-        closeClaudeRoomSession(room, session);
+        await closeForRestart(session);
         session = null;
       } else {
         if (input.model && session.model !== input.model) {
@@ -1768,12 +1790,12 @@ export function createClaudePromptRunner({
               noteRestart(CONTEXT_RESTART_REASON.MODEL_CHANGE);
             } catch {
               noteRestart(CONTEXT_RESTART_REASON.MODEL_CHANGE);
-              closeClaudeRoomSession(room, session);
+              await closeForRestart(session);
               session = null;
             }
           } else {
             noteRestart(CONTEXT_RESTART_REASON.MODEL_CHANGE);
-            closeClaudeRoomSession(room, session);
+            await closeForRestart(session);
             session = null;
           }
         }
@@ -1784,12 +1806,12 @@ export function createClaudePromptRunner({
               session.permissionMode = permissionMode;
             } catch {
               noteRestart(CONTEXT_RESTART_REASON.MODE_CHANGE);
-              closeClaudeRoomSession(room, session);
+              await closeForRestart(session);
               session = null;
             }
           } else {
             noteRestart(CONTEXT_RESTART_REASON.MODE_CHANGE);
-            closeClaudeRoomSession(room, session);
+            await closeForRestart(session);
             session = null;
           }
         }
@@ -1804,12 +1826,12 @@ export function createClaudePromptRunner({
               };
             } catch {
               noteRestart(CONTEXT_RESTART_REASON.MCP_REVISION);
-              closeClaudeRoomSession(room, session);
+              await closeForRestart(session);
               session = null;
             }
           } else {
             noteRestart(CONTEXT_RESTART_REASON.MCP_REVISION);
-            closeClaudeRoomSession(room, session);
+            await closeForRestart(session);
             session = null;
           }
         }
@@ -1825,7 +1847,7 @@ export function createClaudePromptRunner({
           if (health.failed.length > 0) {
             console.warn('[claude] MCP server(s) still failed, restarting session:', health.failed.join(', '));
             noteRestart(CONTEXT_RESTART_REASON.PROCESS_RECREATED);
-            closeClaudeRoomSession(room, session);
+            await closeForRestart(session);
             session = null;
           }
         }
@@ -1865,6 +1887,7 @@ export function createClaudePromptRunner({
         onMessage: (active: ClaudeSession, message: unknown) => handleSessionMessage(active, message),
         onEnd: (ended: ClaudeSession, error: unknown) => handleSessionEnd(ended, error),
       });
+      (room._profileRunSessions as Set<ClaudeSession> | undefined)?.add(session);
     }
 
     room._activeQuery = session.query;
@@ -2365,6 +2388,13 @@ export function createClaudePromptRunner({
     };
     if (useResume) recordUserMessage();
     clearClaudeSessionIdleTimer(room._claudeSession);
+    // Runs of one credential profile are serialized (parallel refresh of one directory is unconfirmed);
+    // other profiles never wait. Cancelling while queued leaves the queue.
+    let releaseProfileLock: () => void = () => {};
+    let isolatedProfile = false;
+    const profileRunSessions = new Set<ClaudeSession>();
+    const profileLockAbort = new AbortController();
+    room._profileLockAbort = profileLockAbort;
     try {
       // No pre-flight token refresh: the Claude Code CLI refreshes the plan
       // token in CLAUDE_CONFIG_DIR itself, and a parallel write to
@@ -2380,6 +2410,14 @@ export function createClaudePromptRunner({
       const prepared = await prepareMcp();
       const chatRow = (hooks.getChatRow ? await hooks.getChatRow() : await getChatByCursorSessionIdAsync(room.sessionKey)) || { id: room.chatId, workspaceFolder: room.cwd, agentTransport: 'claude' };
       room._lastChatRow = chatRow;
+      {
+        const profileCtx = resolveClaudeProfileContext(claudeProfileRefOf(chatRow));
+        // A native session never moves between profiles or identity generations.
+        assertClaudeSessionProfile(chatRow, profileCtx);
+        isolatedProfile = !profileCtx.legacy;
+        releaseProfileLock = await acquireClaudeProfileRunLock(profileCtx, profileLockAbort.signal);
+        if (isolatedProfile) room._profileRunSessions = profileRunSessions;
+      }
       const orchestrator = isWatcherOrchestratorChat(chatRow, room);
       // Streaming mode starts the Query process in `ensureSession`, so its gate
       // runs there (after the process exists, before the first prompt). The
@@ -2550,6 +2588,17 @@ export function createClaudePromptRunner({
           : (err ? String(err) : readLastClaudeStderrLine(room));
       }
     } finally {
+      if (isolatedProfile) {
+        // Keep references even when cancel/error already detached the session from the room.
+        if (room._claudeSession) profileRunSessions.add(room._claudeSession);
+        for (const session of profileRunSessions) {
+          closeClaudeRoomSession(room, session);
+          await session.consumer;
+        }
+        if (room._profileRunSessions === profileRunSessions) room._profileRunSessions = null;
+      }
+      releaseProfileLock();
+      if (room._profileLockAbort === profileLockAbort) room._profileLockAbort = null;
       finalizeRun({ runId, status, errorMessage, errorMessages, errorCode: mcpGateErrorCode, streaming });
     }
   }
@@ -2579,9 +2628,10 @@ export function createClaudePromptRunner({
     }, { log: false });
   }
 
-  async function cancelCurrentRun(): Promise<void> {
+  async function cancelCurrentRun(): Promise<'clean' | 'forced'> {
     room.cancelled = true;
-    await interruptActiveQuery(room);
+    room._profileLockAbort?.abort();
+    return interruptActiveQuery(room);
   }
 
   if (!(room._steerOutstanding instanceof Map)) room._steerOutstanding = new Map();
@@ -2620,7 +2670,17 @@ export async function ensureClaudeRoom(
     attemptId?: string;
   } = {},
 ) {
-  if (!isClaudeHarnessConfigured()) {
+  // A chat pinned to a non-legacy profile is checked against that profile's own store only.
+  const pinnedChat = await getChatByCursorSessionIdAsync(sessionKey) as ClaudeChatRow | null;
+  let pinnedProfile: ReturnType<typeof resolveClaudeProfileContext>;
+  try { pinnedProfile = resolveClaudeProfileContext(claudeProfileRefOf(pinnedChat as Record<string, unknown> | null)); } catch (error) {
+    return { error: 'Claude credential profile is not usable.', code: String((error as ErrorLike)?.code || 'profile_unavailable') };
+  }
+  if (!pinnedProfile.legacy) {
+    if (!isClaudeHarnessConfigured({ profileContext: pinnedProfile })) {
+      return { error: 'Claude profile is not signed in or its method is not verified on this platform.', code: 'missing_profile_login' };
+    }
+  } else if (!isClaudeHarnessConfigured()) {
     const subscription = getClaudeAuthMode() === 'subscription';
     return {
       error: subscription
@@ -2629,7 +2689,7 @@ export async function ensureClaudeRoom(
       code: subscription ? 'missing_subscription' : 'missing_api_key',
     };
   }
-  const chat = await getChatByCursorSessionIdAsync(sessionKey) as ClaudeChatRow | null;
+  const chat = pinnedChat;
   if (!chat) {
     return { error: 'Claude chat not found for this session.', code: 'chat_not_found' };
   }
@@ -2716,6 +2776,7 @@ export async function handleClaudeAgentWebSocket(
     eventStreamId: room.eventStreamId,
     busy: !!room.busy,
     queuedPrompts: room.pendingPrompts.map((item: ClaudePromptItem) => resolveQueuedPromptUiText(item)),
+    heldPrompts: listHeldPromptTexts(room),
   });
   if (ws.readyState === 1) ws.send(JSON.stringify(hello));
   sendRoomState(room);

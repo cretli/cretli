@@ -422,11 +422,6 @@ body:has(#chat-panel.active:not(.hide-send-field)) #chat-context-meter {
     font-size: var(--cr-font-size-legacy-085);
   }
 
-  .tabs button {
-    padding: 0.5rem 0.75rem;
-    font-size: var(--cr-font-size-legacy-085);
-  }
-
   /* Inactive panels keep a fallback height; the active one fills the flex shell. */
   .panel.active {
     height: auto;
@@ -517,6 +512,7 @@ body:has(#chat-panel.active:not(.hide-send-field)) #chat-context-meter {
   }
 
   .chat-tab-pane {
+    --chat-stream-inset-x: 0.14rem;
     padding: 0 0.35rem 0;
   }
 
@@ -627,7 +623,7 @@ body:has(#chat-panel.active:not(.hide-send-field)) #chat-context-meter {
   }
 
   #chat-panel .sdk-rich-chat-mount {
-    padding: 0 0.14rem calc(0.08rem + 3px);
+    padding: 0 var(--chat-stream-inset-x, 0.14rem) calc(0.08rem + 3px);
   }
 
   #terminal-panel .terminal-main {

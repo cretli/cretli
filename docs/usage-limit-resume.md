@@ -50,7 +50,10 @@ name to `WAKEUP_KINDS` in the store so pruning knows it.
 
 `armed` -> `resuming` -> `resumed`; `armed` -> `cancelled | expired | blocked`;
 `resuming` -> `armed` (refund) or `blocked`. `resumed`, `cancelled`, `expired`
-and `blocked` are terminal and pruned after 7 days.
+and `blocked` are terminal and pruned after 7 days. Over the 200-row cap,
+pruning drops terminal known-kind rows first, then oldest usage-limit pauses.
+Armed/resuming condition checks and unknown kinds are protected and may make
+the file exceed the cap.
 
 Tick order (60 s interval, `unref`, generation guard, no overlapping tick):
 

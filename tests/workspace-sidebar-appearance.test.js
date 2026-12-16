@@ -9,7 +9,7 @@ import { buildWorkspacesList } from '../lib/workspace-list.js';
 const clean = sanitizeWorkspaceSidebarConfig({
   a: { color: 'Blue', icon: ' 🚀 ' },
   b: { color: 'neon', icon: '<b>x</b>' },
-  c: { color: 'red', icon: 'waytoolongicon' },
+  c: { color: 'red', icon: 'a'.repeat(17) },
 });
 assert.deepEqual(clean, { a: { color: 'blue', icon: '🚀' }, c: { color: 'red' } });
 

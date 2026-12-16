@@ -5,7 +5,7 @@
   overflow: auto;
   overflow-anchor: none;
   background: var(--cr-bg);
-  padding: 0 0.55rem calc(0.45rem + 3px);
+  padding: 0 var(--chat-stream-inset-x, 0.55rem) calc(0.45rem + 3px);
 }
 
 .terminal-viewport-wrap > .sdk-rich-scroll-bottom {
@@ -88,10 +88,18 @@
   gap: var(--cr-space-2);
 }
 
+/* A long press must start multi-select, not the browser's text selection or callout. */
+#chat-panel .chat-mobile-overscroll-actions [data-quick-reply] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
 #chat-panel .chat-mobile-quick-replies {
   display: flex;
   gap: var(--cr-space-2);
   overflow-x: auto;
+  scrollbar-width: none;
   padding-bottom: var(--cr-space-1);
 }
 
@@ -158,6 +166,43 @@
   min-width: 0;
   min-height: var(--chat-ai-row-height);
   overflow-x: auto;
+  scrollbar-width: none;
+}
+
+/* The chip rows still scroll by swipe; the scrollbar itself is hidden. */
+#chat-panel .chat-mobile-quick-replies::-webkit-scrollbar,
+#chat-panel .chat-mobile-ai-replies-list::-webkit-scrollbar {
+  display: none;
+}
+
+/* Multi-select (long press on a chip): selected chips and the bar that sends them. */
+#chat-panel .chat-mobile-quick-multi {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+#chat-panel .chat-mobile-quick-multi[hidden] {
+  display: none;
+}
+
+#chat-panel .chat-mobile-quick-multi-count {
+  flex: 1 1 auto;
+  color: var(--cr-text-subtle);
+  font-size: var(--cr-font-size-sm);
+  white-space: nowrap;
+}
+
+#chat-panel .chat-mobile-quick-multi cr-bar-button {
+  flex: 0 0 auto;
+}
+
+#chat-panel .chat-mobile-overscroll-actions [data-quick-reply].is-selected::part(control) {
+  border-color: var(--cr-accent);
+  background: color-mix(in srgb, var(--cr-accent) 18%, var(--cr-surface-raised));
+  color: var(--cr-text);
 }
 
 #chat-panel .chat-mobile-ai-replies-list cr-bar-button {
@@ -177,25 +222,56 @@
   border-color: var(--cr-info-border);
 }
 
-/* "Why this suggestion?" on touch screens: floats above the AI row, so the drawer keeps its height. */
-#chat-panel .chat-mobile-ai-reply-why {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + var(--cr-space-1));
+/* "Why this suggestion?" popover: appended to <body> and placed by floating-ui next to the chip. */
+.chat-ai-reply-why {
+  position: fixed;
+  top: 0;
   left: 0;
-  z-index: 1;
-  padding: var(--cr-space-2);
+  z-index: 2147482000;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-1);
+  width: max-content;
+  max-width: min(22rem, calc(100vw - 16px));
+  padding: var(--cr-space-2) var(--cr-space-3);
   border: 1px solid var(--cr-info-border);
-  border-radius: var(--cr-radius-sm);
+  border-radius: var(--cr-radius-md, var(--cr-radius-sm));
   background: var(--cr-surface-raised);
   color: var(--cr-text);
   font-size: var(--cr-font-size-sm);
-  white-space: pre-line;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
   box-shadow: var(--cr-overlay-panel-shadow);
+  pointer-events: none;
 }
 
-#chat-panel .chat-mobile-ai-reply-why[hidden] {
-  display: none;
+.chat-ai-reply-why-title {
+  color: var(--cr-text-subtle);
+  font-size: var(--cr-font-size-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.chat-ai-reply-why-arrow {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--cr-info-border);
+  background: var(--cr-surface-raised);
+  transform: rotate(45deg);
+}
+
+.chat-ai-reply-why[data-placement^='top'] .chat-ai-reply-why-arrow {
+  bottom: -6px;
+  border-top-color: transparent;
+  border-left-color: transparent;
+}
+
+.chat-ai-reply-why[data-placement^='bottom'] .chat-ai-reply-why-arrow {
+  top: -6px;
+  border-right-color: transparent;
+  border-bottom-color: transparent;
 }
 
 #chat-panel .chat-mobile-ai-replies-refresh {
@@ -340,6 +416,25 @@
   border: 2px solid var(--composer-status-color);
 }
 
+.chat-composer-status-arrow {
+  display: none;
+  color: var(--composer-status-color);
+  font-size: var(--cr-font-size-legacy-11);
+  line-height: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chat-composer-status:hover .chat-composer-status-indicator,
+  .chat-composer-status:focus-visible .chat-composer-status-indicator {
+    display: none;
+  }
+
+  .chat-composer-status:hover .chat-composer-status-arrow,
+  .chat-composer-status:focus-visible .chat-composer-status-arrow {
+    display: inline-block;
+  }
+}
+
 .chat-composer-status-label {
   position: absolute;
   width: 1px;
@@ -361,6 +456,14 @@
 }
 
 /* Scroll-up sentinel: keeps a box even when idle so IntersectionObserver can see it. */
+// A content-search hit the conversation was scrolled to (revealHistorySeq.js).
+.sdk-rich-seq-target {
+  outline: 2px solid var(--cr-accent);
+  outline-offset: 2px;
+  border-radius: var(--cr-radius-sm);
+  transition: outline-color var(--cr-transition);
+}
+
 .sdk-rich-history-top {
   display: flex;
   align-items: center;
@@ -462,6 +565,69 @@ cr-sdk-block.sdk-rich-block--origin-operator {
   background: color-mix(in srgb, var(--cr-warning) 7%, var(--cr-surface));
 }
 
+.sdk-rich-decision {
+  --decision-tone: var(--cr-info);
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-2);
+  min-width: 0;
+  font-family: var(--cr-font-ui);
+  font-size: var(--cr-font-size-md);
+
+  &.sdk-rich-decision--ok { --decision-tone: var(--cr-success); }
+  &.sdk-rich-decision--err { --decision-tone: var(--cr-error); }
+  &.sdk-rich-decision--muted { --decision-tone: var(--cr-text-muted); }
+
+  .sdk-rich-decision__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cr-space-2);
+  }
+
+  .sdk-rich-decision__icon {
+    color: var(--decision-tone);
+    font-size: var(--cr-font-size-xl);
+    line-height: 1;
+  }
+
+  .sdk-rich-decision__title {
+    flex: 1 1 10rem;
+    min-width: 0;
+    font-weight: 600;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .sdk-rich-decision__badge {
+    padding: 0.1rem 0.5rem;
+    border: 1px solid color-mix(in srgb, var(--decision-tone) 55%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--decision-tone) 14%, transparent);
+    color: var(--decision-tone);
+    font-size: var(--cr-font-size-xs);
+    font-weight: 600;
+  }
+
+  .sdk-rich-decision__details {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    padding: var(--cr-space-2);
+    border: 1px solid var(--cr-border-strong);
+    border-radius: var(--cr-radius-sm);
+    background: var(--cr-bg);
+    font-family: var(--cr-font-mono);
+    font-size: var(--cr-font-size-sm);
+    overflow-wrap: anywhere;
+  }
+
+  .sdk-rich-decision__note {
+    color: var(--cr-text-muted);
+    font-size: var(--cr-font-size-sm);
+  }
+}
+
 cr-sdk-block.sdk-rich-block--context-seed {
   opacity: 0.92;
 
@@ -490,66 +656,98 @@ cr-sdk-block.sdk-rich-block--queued {
   }
 }
 
+// Question card: same look as the decision card (type scale, option tiles, primary selection).
 .sdk-rich-opencode-question-body {
   display: flex;
   flex-direction: column;
   gap: var(--cr-space-3);
-  padding: var(--cr-space-2) 0;
+  padding: var(--cr-space-3);
+  font-size: var(--cr-font-size-md);
+  line-height: 1.45;
+  color: var(--cr-text);
 }
 
 .sdk-rich-opencode-question-item {
   display: flex;
   flex-direction: column;
-  gap: 0.4rem;
+  gap: var(--cr-space-2);
+  min-width: 0;
 }
 
 .sdk-rich-opencode-question-header {
   margin: 0;
-  font-size: var(--cr-font-size-legacy-09);
-  color: var(--cr-text);
+  font-size: var(--cr-font-size-lg);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--cr-text-strong, var(--cr-text));
+  overflow-wrap: anywhere;
 }
 
 .sdk-rich-opencode-question-text {
   margin: 0;
   color: var(--cr-text-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .sdk-rich-opencode-question-options {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
   gap: var(--cr-space-2);
+  min-width: 0;
 }
 
 .sdk-rich-opencode-question-option,
 .sdk-rich-opencode-question-submit,
 .sdk-rich-opencode-question-reject {
+  min-width: 0;
+  min-height: var(--cr-control-height);
+  padding: var(--cr-space-2) var(--cr-space-3);
   border: 1px solid var(--cr-border-strong);
-  background: var(--cr-surface);
-  color: var(--cr-text);
   border-radius: var(--cr-radius-sm);
-  padding: 0.35rem 0.65rem;
+  background: var(--cr-bg);
+  color: var(--cr-text);
+  font: inherit;
+  font-size: var(--cr-font-size-sm);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
   cursor: pointer;
+  transition: background var(--cr-transition), border-color var(--cr-transition);
+
+  &:hover:not(:disabled) { border-color: var(--cr-accent); }
+  &:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: 2px; }
+  &:disabled { opacity: 0.6; cursor: default; }
 }
 
 .sdk-rich-opencode-question-option.is-selected,
-.sdk-rich-opencode-question-submit:hover,
-.sdk-rich-opencode-question-reject:hover {
+.sdk-rich-opencode-question-submit {
+  background: var(--cr-primary);
   border-color: var(--cr-accent);
-  color: var(--cr-accent);
+  color: var(--cr-text);
+
+  &:hover:not(:disabled) { background: var(--cr-primary-hover); }
 }
 
 .sdk-rich-opencode-question-custom {
   width: 100%;
   box-sizing: border-box;
-  border: 1px solid var(--cr-border-strong);
-  background: var(--cr-bg);
-  color: var(--cr-text);
+  min-height: var(--cr-control-height);
+  padding: var(--cr-space-1) var(--cr-space-2);
+  border: 1px solid var(--cr-field-border);
   border-radius: var(--cr-radius-sm);
-  padding: 0.4rem 0.55rem;
+  background: var(--cr-field-bg);
+  color: var(--cr-text);
+  font: inherit;
+  font-size: var(--cr-font-size-sm);
+
+  &:hover { border-color: var(--cr-field-border-hover); }
+  &:focus { outline: none; border-color: var(--cr-field-focus-border); }
 }
 
 .sdk-rich-opencode-question-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--cr-space-2);
 }
 
@@ -568,14 +766,14 @@ cr-sdk-block.sdk-rich-opencode-question--expired .sdk-rich-opencode-question-opt
 
 .sdk-rich-opencode-question-answer {
   margin: var(--cr-space-1) 0 0;
-  font-size: var(--cr-font-size-legacy-09);
+  font-size: var(--cr-font-size-md);
   font-weight: 600;
   color: var(--cr-success);
 }
 
 .sdk-rich-opencode-question-expired {
   margin: var(--cr-space-2) 0 0;
-  font-size: var(--cr-font-size-legacy-085);
+  font-size: var(--cr-font-size-sm);
   color: var(--cr-text-muted);
 }
 
@@ -1179,7 +1377,7 @@ cr-sdk-block.sdk-rich-opencode-permission--resolved {
 }
 
 .chat-delegation-parent-link {
-  margin: var(--cr-space-1) var(--cr-space-2);
+  margin: var(--cr-space-1) var(--chat-stream-inset-x, 0.55rem);
   align-self: flex-start;
 }
 
@@ -1669,6 +1867,50 @@ cr-sdk-block.sdk-rich-opencode-permission--resolved {
   background: var(--cr-surface-inset);
 }
 
+.sdk-rich-inline-thumbs[hidden],
+.sdk-rich-inline-thumbs:empty,
+.sdk-rich-inline-thumb[hidden],
+.sdk-rich-inline-videos[hidden],
+.sdk-rich-inline-videos:empty,
+.sdk-rich-inline-video[hidden] {
+  display: none;
+}
+
+.sdk-rich-image-fallback {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cr-space-1);
+  max-width: 100%;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid var(--cr-border);
+  border-radius: var(--cr-radius-md);
+  background: var(--cr-surface-raised);
+  color: var(--cr-text);
+  font-size: var(--cr-font-size-sm);
+  text-decoration: none;
+  vertical-align: middle;
+
+  .mdi {
+    color: var(--cr-text-muted);
+    flex: 0 0 auto;
+  }
+}
+
+a.sdk-rich-image-fallback {
+  color: var(--cr-link);
+
+  &:hover {
+    border-color: var(--cr-accent);
+    background: var(--cr-surface-hover);
+  }
+}
+
+.sdk-rich-image-fallback-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .sdk-rich-inline-files {
   display: flex;
   flex-wrap: wrap;
@@ -1846,8 +2088,57 @@ cr-sdk-block.sdk-rich-opencode-permission--resolved {
   background: var(--cr-color-rgba-0-0-0-0-66);
 }
 
+.sdk-image-lightbox-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 1px solid var(--cr-color-rgba-255-255-255-0-35);
+  border-radius: 999px;
+  background: var(--cr-color-rgba-0-0-0-0-45);
+  color: var(--cr-color-fff);
+  font-size: var(--cr-font-size-legacy-125);
+  cursor: pointer;
+
+  &:hover:not(:disabled) {
+    background: var(--cr-color-rgba-0-0-0-0-66);
+  }
+
+  &:disabled {
+    opacity: 0.3;
+    cursor: default;
+  }
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.sdk-image-lightbox-prev {
+  left: 0.5rem;
+}
+
+.sdk-image-lightbox-next {
+  right: 0.5rem;
+}
+
 body.sdk-image-lightbox-open {
   overflow: hidden;
+}
+
+/* Stretch the slotted Markdown body over the block's horizontal padding (which
+   lives in the cr-sdk-block shadow tree). A selection handle dropped in that
+   gutter then hits light-DOM text instead of the shadow body, which Android
+   Chrome resolves to the start of the document. */
+cr-sdk-block > .sdk-rich-md {
+  margin-inline: calc(-1 * var(--cr-sdk-body-pad-x, 0.55rem));
+  padding-inline: var(--cr-sdk-body-pad-x, 0.55rem);
 }
 
 .sdk-rich-md {
@@ -1895,6 +2186,17 @@ body.sdk-image-lightbox-open {
 
   a {
     color: var(--cr-link);
+  }
+
+  img[data-workspace-path] {
+    display: block;
+    max-width: min(100%, 28rem);
+    max-height: 28rem;
+    height: auto;
+    object-fit: contain;
+    border-radius: var(--cr-radius-md, 6px);
+    background: var(--cr-code-bg);
+    cursor: zoom-in;
   }
 
   blockquote {

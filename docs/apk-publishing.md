@@ -8,6 +8,10 @@ Install Android SDK build-tools so `aapt2` and `apksigner` are available under `
 
 Use `apk_list` to inspect releases, `apk_unpublish` to remove one, and `apk_feed_rotate` to invalidate old links. Open the returned feed URL from a device on a private LAN or VPN. The endpoint is not available from public IP addresses.
 
+## Which address the link uses
+
+`apk_publish` prefers an address that a signed-in device on a private network (LAN or VPN) already used to open Cretli in the last seven days, with Android devices first; further ones are returned as `other_feed_urls`. This list is kept in memory, so it is empty right after a restart until a device connects again. Without it the link is built from the LAN host, and only when the server port looks reachable there.
+
 ## Security and errors
 
 Feed tokens contain 256 random bits and are compared in constant time. URLs are bearer credentials: share them only with trusted devices and rotate them if exposed. Requests outside loopback, RFC1918, CGNAT, IPv6 ULA, and link-local ranges receive 404. Bad tokens also receive 404, with per-IP throttling. Downloads send `no-store` and support byte ranges.

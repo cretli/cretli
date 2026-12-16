@@ -52,10 +52,8 @@ nohup bash -lc '
     if [ -n "${OLD_PID}" ]; then
       echo "[launcher] kill OLD_PID: ${OLD_PID}"
       kill ${OLD_PID} 2>/dev/null || true
-      # Give the synchronous OpenCode phase (SIGTERM + bounded escalation to
-      # SIGKILL, at most ~2.8 s worst case with a booting child) time to finish
-      # before the hard kill. Keep this >= the OpenCode escalation budget.
-      sleep 5
+      # Allow the 20-second interrupt phase and bounded shutdown to finish.
+      sleep 42
     fi
 
     P2="$(restart_server_listener_pids 3011 | tr "\n" " " | sed "s/[[:space:]]*$//")"

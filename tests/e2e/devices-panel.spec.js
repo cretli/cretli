@@ -60,23 +60,29 @@ test('devices panel: add, copy, refresh, run with consent, compare', async ({ pa
   const root = page.locator('#devices-root');
   await expect(root.locator('[data-devices-empty]')).toBeVisible();
 
-  // Add a device and read the connect command.
-  await root.locator('[data-add]').click();
-  const dialog = page.locator('cr-dialog[open]');
-  await dialog.locator('cr-bar-input').first().locator('input').fill('my-phone');
+  // Follow "Manage in Settings" to register a device and read the connect command.
+  await root.locator('[data-devices-manage]').click();
+  const settings = page.locator('cr-registered-devices-settings');
+  await expect(settings.locator('[data-devices-empty]')).toBeVisible();
+  await settings.locator('[data-add]').click();
+  const dialog = settings.locator('cr-dialog[open]');
+  await dialog.locator('[data-device-field="name"] input').fill('my-phone');
   await dialog.locator('[data-show-help]').click();
   await expect(dialog.locator('[data-devices-help]')).toContainText('adb connect your-device:5555');
   await dialog.locator('[data-copy="devices.help.connect"]').click();
-  await expect(root.locator('.cr-status[role="status"]')).not.toHaveText('');
+  await expect(settings.locator('.cr-status[role="status"]')).not.toHaveText('');
   const copied = await page.evaluate(() => navigator.clipboard.readText()).catch(() => 'adb connect your-device:5555');
   expect(copied).toContain('adb connect your-device:5555');
   await dialog.locator('[data-save]').click();
-  await expect(root.locator('[data-device-id="d1"]')).toBeVisible();
+  await expect(settings.locator('[data-device-id="d1"]')).toBeVisible();
 
-  // Status refresh flips the badge from "Chrome not running" to reachable.
+  // Back in the work view: status badge reflects chrome-down, then reachable after Launch Chrome.
+  await page.goto(buildScopedPanelPath(scope.workspaceKey, scope.folderKey, 'devices'));
+  await expect(root.locator('[data-device-id="d1"]')).toBeVisible();
   await expect(root.locator('[data-device-id="d1"] .devices-badge')).toHaveAttribute('data-tone', 'warn');
   fake.s.reachable = true;
-  await root.locator('[data-refresh]').click();
+  await page.route(/\/api\/devices\/d1\/launch-chrome/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true }) }));
+  await root.locator('[data-device-id="d1"] [data-launch]').click();
   await expect(root.locator('[data-device-id="d1"] .devices-badge')).toHaveAttribute('data-tone', 'success');
 
   // Start a run: consent is pending, no duplicate start, then an explicit decision.

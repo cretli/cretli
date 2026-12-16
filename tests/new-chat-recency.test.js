@@ -19,13 +19,39 @@ test('workspaces newest first, unused keep their order', () => {
   assert.deepEqual(sortWorkspacesByRecency(list, recency).map((w) => w.workspaceFile), ['w2', 'w1', 'w3']);
 });
 
-test('workspaces rise only on a user prompt, not on open or create', () => {
-  const list = [{ workspaceFile: 'w1' }, { workspaceFile: 'w2' }];
-  const opened = buildNewChatRecency([
-    { id: 'x', workspaceFile: 'w1', lastPromptAt: '2026-11-01T10:00:00Z' },
-    { id: 'y', workspaceFile: 'w2', lastSeenAt: '2026-11-30T10:00:00Z', createdAt: '2026-11-30T10:00:00Z' },
+test('workspaces rise on a user prompt, not on opening an old chat or on agent-created chats', () => {
+  const list = [{ workspaceFile: 'w1' }, { workspaceFile: 'w2' }, { workspaceFile: 'w3' }, { workspaceFile: 'w4' }];
+  const recent = buildNewChatRecency([
+    { id: 'x', workspaceFile: 'w1', lastPromptAt: '2026-11-01T10:00:00Z', createdAt: '2026-10-01T10:00:00Z' },
+    { id: 'y', workspaceFile: 'w2', lastSeenAt: '2026-11-30T10:00:00Z', createdAt: '2026-09-01T10:00:00Z' },
+    { id: 'd', workspaceFile: 'w3', delegationId: 'del-1', forkKind: 'delegation', createdAt: '2026-11-30T10:00:00Z', lastPromptAt: '2026-11-30T10:00:00Z' },
+    { id: 'w', workspaceFile: 'w4', pickPurpose: 'watcher-orchestrator', createdAt: '2026-11-30T10:00:00Z' },
   ]);
-  assert.deepEqual(sortWorkspacesByRecency(list.slice().reverse(), opened).map((w) => w.workspaceFile), ['w1', 'w2']);
+  assert.deepEqual(sortWorkspacesByRecency(list.slice().reverse(), recent).map((w) => w.workspaceFile), ['w1', 'w2', 'w4', 'w3']);
+});
+
+test('a chat without a recorded prompt counts from when the user created it', () => {
+  const list = [{ workspaceFile: 'w1' }, { workspaceFile: 'w2' }];
+  const recent = buildNewChatRecency([
+    { id: 'x', workspaceFile: 'w1', lastPromptAt: '2026-11-01T10:00:00Z' },
+    { id: 'y', workspaceFile: 'w2', createdAt: '2026-11-20T10:00:00Z' },
+  ]);
+  assert.deepEqual(sortWorkspacesByRecency(list, recent).map((w) => w.workspaceFile), ['w2', 'w1']);
+});
+
+test('chats that only store a folder count for the registry workspace owning it', () => {
+  const list = [
+    { workspaceFile: '/p/erp.code-workspace', workspaceDir: '/p', folders: [{ resolvedPath: '/www/erp' }] },
+    { workspaceFile: 'cretli:ws:shot', workspaceDir: '/www/shot', defaultFolder: '/www/shot', folders: [{ resolvedPath: '/www/shot' }] },
+    { workspaceFile: 'cretli:ws:hub', workspaceDir: '/www/hub', folders: [{ resolvedPath: '/www/hub' }] },
+  ];
+  const recent = buildNewChatRecency([
+    { id: 'e', workspaceFile: '/p/erp.code-workspace', workspaceFolder: '/www/erp', lastPromptAt: '2026-12-01T10:00:00Z' },
+    { id: 's', workspaceFolder: '/www/shot', lastPromptAt: '2026-12-04T10:00:00Z' },
+    { id: 'h', workspaceFolder: '/www/hub', createdAt: '2026-12-03T10:00:00Z' },
+  ], list);
+  assert.deepEqual(sortWorkspacesByRecency(list, recent).map((w) => w.workspaceFile),
+    ['cretli:ws:shot', 'cretli:ws:hub', '/p/erp.code-workspace']);
 });
 
 test('model rows: harnesses by newest model, models by recency, variants stay together', () => {

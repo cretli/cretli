@@ -7,6 +7,7 @@ import * as lifecycle from '../extensions/cretli-chrome/lifecycle.js';
 import * as messaging from '../extensions/cretli-chrome/messaging.js';
 import * as updates from '../extensions/cretli-chrome/updates.js';
 import { fetchDocument } from '../extensions/cretli-chrome/fetch-document.js';
+import { AGENT_TABS_STORAGE_KEY, createAgentTabRegistry } from '../extensions/cretli-chrome/agent-tabs.js';
 
 const source = fs.readFileSync(new URL('../extensions/cretli-chrome/service-worker.js', import.meta.url), 'utf8')
   .replace(/^import .*;\n/gm, '');
@@ -34,11 +35,17 @@ async function worker(gate) {
     return pending.then(() => value);
   };
   const chrome = {
-    storage: { local: {
-      get: (key) => key === 'cretliTabId' ? pause('storage', { cretliTabId: 1 })
-        : Promise.resolve({ installId: 'install', token: 'token' }),
-      set: async () => {}, remove: async () => {},
-    } },
+    storage: {
+      local: {
+        get: (key) => key === 'cretliTabId' ? pause('storage', { cretliTabId: 1 })
+          : Promise.resolve({ installId: 'install', token: 'token' }),
+        set: async () => {}, remove: async () => {},
+      },
+      session: {
+        get: async () => ({ [AGENT_TABS_STORAGE_KEY]: { version: 1, entries: [{ tabId: 1, openerTabId: null, createdAt: 1 }] } }),
+        set: async () => {}, remove: async () => {},
+      },
+    },
     permissions: { contains: () => pause('permission', true) },
     tabs: {
       get: async () => ({ id: 1, url: 'https://shop.example.com/', status: 'complete' }),
@@ -47,8 +54,10 @@ async function worker(gate) {
       onUpdated: { addListener() {}, removeListener() {} },
     },
     scripting: { executeScript: (args) => {
+      if (args.func?.name === 'readDocumentUrl') return Promise.resolve([{ result: 'https://shop.example.com/', documentId: 'doc-1' }]);
+      assert.deepEqual([...args.target.documentIds], ['doc-1']);
       calls.push(args.files ? 'inject' : 'read');
-      return pause('injection', [{ result: { items: [] } }]);
+      return pause('injection', [{ result: { items: [] }, documentId: 'doc-1' }]);
     } },
     runtime: {
       getManifest: () => ({ version: '0.2.0' }),
@@ -58,7 +67,9 @@ async function worker(gate) {
     alarms: { create() {}, onAlarm: { addListener() {} } },
   };
   vm.runInNewContext(source, {
-    ...domains, ...lifecycle, ...updates, ...messaging, fetchDocument, chrome, WebSocket: Socket,
+    ...domains, ...lifecycle, ...updates, ...messaging, fetchDocument, createAgentTabRegistry, chrome, WebSocket: Socket,
+    // The glow is visual only (tests/chrome-ext-glow.test.js); keep it out of the gated browser calls.
+    createGlowController: () => ({ touch: async () => {}, clear: async () => {} }), GLOW_COLOR: '', paintGlow() {},
     AbortController, DOMException, URL, setTimeout: () => 0, clearTimeout() {},
   });
   await tick();

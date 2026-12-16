@@ -5,6 +5,7 @@ import { isUiFreezeTraceActive } from '../../../lib/uiFreezeTrace.js';
 import { appLogger } from '../../../core/logging/logger.js';
 import { sharedState } from '../../../state/index.js';
 import { initPushInboxResumeConsumer } from '../../pwa/pushInbox.js';
+import { readSidebarSortMode } from '../../sidebar/sidebarListSort.js';
 import { getUiFreezeMetrics } from '../../sidebar/sidebarRenderMetrics.js';
 import { isSidebarArchiveSectionOpen } from '../../sidebar/sidebarVisibleChats.js';
 import { initChatHistorySyncPoll } from '../chatHistorySyncPoll.js';
@@ -21,7 +22,7 @@ import {
   syncSdkHistoryOnResume,
 } from './chatHistorySync.js';
 import { loadChatsFromServer, markChatSeenIfUnread } from './chatSelection.js';
-import { scheduleChatListStateRefresh } from './chatSidebarState.js';
+import { renderChatList, scheduleChatListStateRefresh } from './chatSidebarState.js';
 
 /**
  * Start the history poll, resume sync, push-inbox consumer and live list sync.
@@ -70,10 +71,18 @@ export function initChatSyncServices({ chatView, getChatController }) {
     onTitlePatched: (chatId, title, titleSource) => (
       chatController.patchChatTitle(chatId, title, titleSource) === true
     ),
-    // Read markers: one row is patched, then only its sidebar chip is repainted.
+    // Read markers: one row is patched, then only its sidebar chip is repainted — except
+    // in "updated" sort mode when a prompt or finished reply changed the chat's sort time.
     onReadPatched: (chatId, lastFinishedAt, lastSeenAt, autoArchivePostponedAt, lastPromptAt) => {
+      const existing = chats.find((entry) => entry?.id === chatId);
+      const prevChangedKey = existing ? `${existing.lastPromptAt || ''}\0${existing.lastFinishedAt || ''}` : '';
       if (chatController.patchChatReadState(chatId, lastFinishedAt, lastSeenAt, autoArchivePostponedAt, lastPromptAt) !== true) return false;
-      scheduleChatListStateRefresh([chatId]);
+      const nextChangedKey = existing ? `${existing.lastPromptAt || ''}\0${existing.lastFinishedAt || ''}` : '';
+      if (readSidebarSortMode() === 'updated' && prevChangedKey !== nextChangedKey) {
+        renderChatList();
+      } else {
+        scheduleChatListStateRefresh([chatId]);
+      }
       if (chatId === chatRuntime.activeChatId) markChatSeenIfUnread(chatId);
       return true;
     },

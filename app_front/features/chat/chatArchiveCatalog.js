@@ -163,12 +163,13 @@ export function createChatArchiveCatalog(deps) {
    * Load archived rows for search without adding them to the runtime list, which drives
    * sockets, polling and sidebar rendering and must stay at the size of the live list.
    *
+   * @param {{ force?: boolean }} [options] `force` skips the TTL (opening a chat by id)
    * @returns {Promise<void>}
    */
-  async function refreshSearchCatalog() {
+  async function refreshSearchCatalog(options = {}) {
     if (typeof deps.fetchArchivedRows !== 'function') return;
     const now = typeof deps.now === 'function' ? deps.now : Date.now;
-    if (now() - searchCatalogLoadedAt < ARCHIVE_SEARCH_CATALOG_TTL_MS) return;
+    if (!options.force && now() - searchCatalogLoadedAt < ARCHIVE_SEARCH_CATALOG_TTL_MS) return;
     if (searchCatalogPromise) return searchCatalogPromise;
     searchCatalogPromise = deps.fetchArchivedRows()
       .then((rows) => {

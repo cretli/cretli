@@ -776,8 +776,8 @@ test('index.html places the bell before the settings button with a badge and a p
   assert.match(indexHtml, /id="header-notifications-panel"[^>]*role="region"/);
 });
 
-test('index.html exposes the notification-centre settings fieldset inside interface-notifications', () => {
-  const sectionMatch = indexHtml.match(/<section[^>]*data-settings-tab="interface-notifications"[^>]*>/);
+test('index.html exposes the notification-centre settings fieldset inside interface-notifications-rules', () => {
+  const sectionMatch = indexHtml.match(/<section[^>]*data-settings-tab="interface-notifications-rules"[^>]*>/);
   assert.ok(sectionMatch, 'the notifications section exists');
   const sectionStart = sectionMatch.index;
   const sectionEnd = indexHtml.indexOf('</section>', sectionStart);

@@ -13,9 +13,16 @@ import { t, getCurrentLang } from '../../i18n/index.js';
 import { readBarInputLiveValue } from '../../components/ui/read-bar-input-live-value.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 import { getWatcherWorkspaceFolder, scopeWatcherRequestToWorkspace } from '../watcher/watcherWorkspaceScope.js';
+import { registerSettingsUnsavedForm } from './settingsUnsavedChanges.js';
 
 const API_PATH = '/api/delegation-settings';
 const PAIR_SEPARATOR = '\u0001';
+
+/** Link targets of the Model selection overview: the editors of reviewers and their sessions. */
+export const DELEGATION_MODEL_EDITOR_TABS = Object.freeze({
+  review: 'delegations-review',
+  sessions: 'delegations-sessions',
+});
 
 /** Fields per editable subtab, in render order. `kind` selects the control. */
 export const DELEGATION_SUBTAB_FIELDS = Object.freeze({
@@ -810,10 +817,40 @@ async function savePatch(root, patch, tab) {
   return undefined;
 }
 
+/**
+ * Whether an edited subtab really differs from the loaded values (toggling a
+ * control back is not an unsaved change).
+ *
+ * @param {string} subtab
+ */
+function hasDelegationEdits(subtab) {
+  const root = getRoot(subtab);
+  if (!state.dirty.has(subtab) || !root) return false;
+  const { values, error } = readDelegationSubtab(root, subtab);
+  if (error) return true;
+  const { reviewer_policy: policy, ...fields } = values;
+  const data = /** @type {any} */ (state.data);
+  const baseline = reviewerPolicyBaseline(data?.reviewerPolicy);
+  return Object.keys(buildDelegationPatch(data?.effective, fields)).length > 0
+    || Object.keys(buildDelegationPatch(baseline, /** @type {Record<string, unknown>} */ (policy || {}))).length > 0;
+}
+
+/** @param {string} subtab */
+function discardDelegationEdits(subtab) {
+  state.dirty.delete(subtab);
+  renderAll(subtab);
+  const status = document.getElementById('settings-delegation-status');
+  if (status) status.textContent = '';
+}
+
 /** Wire subtab switching, Save/reset and cross-panel links once. */
 export function initDelegationSettings() {
   if (state.bound) return;
   state.bound = true;
+  registerSettingsUnsavedForm(Object.keys(DELEGATION_SUBTAB_FIELDS).map((tab) => `delegations-${tab}`), {
+    isDirty: (tab) => hasDelegationEdits(tab.replace('delegations-', '')),
+    discard: (tab) => discardDelegationEdits(tab.replace('delegations-', '')),
+  });
   for (const tab of Object.keys(DELEGATION_SUBTAB_FIELDS)) {
     const root = getRoot(tab);
     if (!root) continue;
@@ -868,9 +905,14 @@ export function initDelegationSettings() {
  */
 export function openDelegationSubtabLink(tab) {
   if (tab === 'stats') {
-    // Pick the Usage sub-view first so opening the tab loads only that view.
-    /** @type {HTMLElement | null} */ (document.querySelector('[data-usage-view-tab="delegations"]'))?.click();
-    document.querySelector('#settings-tabs .settings-tab[data-settings-tab="usage"]')?.click();
+    const treeBtn = /** @type {HTMLElement | null} */ (document.querySelector('#sidebar-settings-tree [data-settings-tab="usage-delegations"]'));
+    if (treeBtn) {
+      treeBtn.click();
+    } else {
+      // Pick the Usage sub-view first so opening the tab loads only that view.
+      /** @type {HTMLElement | null} */ (document.querySelector('[data-usage-view-tab="delegations"]'))?.click();
+      document.querySelector('#settings-tabs .settings-tab[data-settings-tab="usage"]')?.click();
+    }
     document.getElementById('delegation-stats-title')?.scrollIntoView?.({ block: 'start' });
     return;
   }

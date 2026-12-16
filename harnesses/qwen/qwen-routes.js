@@ -38,9 +38,9 @@ export function registerQwenRoutes(app) {
     }
   });
 
-  app.get('/api/qwen/models', async (_req, res) => {
+  app.get('/api/qwen/models', async (req, res) => {
     try {
-      const listed = await listQwenModels();
+      const listed = await listQwenModels({ refresh: req.query?.refresh === '1' });
       const chatEnabledModels = normalizeChatEnabledModels(loadSettings().qwenChatEnabledModels);
       return res.json({
         ok: true,
@@ -48,6 +48,7 @@ export function registerQwenRoutes(app) {
         catalog: listed.catalog,
         chatEnabledModels,
         defaultModel: listed.defaultModel,
+        ...(req.query?.refresh === '1' ? { refreshRequested: true } : {}),
         modelsSource: listed.modelsSource,
       });
     } catch (err) {

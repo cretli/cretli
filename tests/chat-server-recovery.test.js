@@ -71,4 +71,29 @@ assert.equal(forceReconnectCalls, 0);
 assert.equal(ensureCalls, 1, 'active chat falls back to ensureChatConnection without forceReconnect');
 assert.equal(backgroundSyncCalls, 0);
 
+// The reconnect notice uses the durable interrupt outcome after a planned restart.
+{
+  const originalFetch = globalThis.fetch;
+  const notices = [];
+  const busyChat = { ...createChat('forced'), _sdkServerBusy: true };
+  globalThis.fetch = async (url) => {
+    assert.equal(url, '/api/dev-actions/restart-outcomes');
+    return new Response(JSON.stringify({ participants: [{ chatId: 'forced', interruptStatus: 'unconfirmed' }] }), {
+      status: 200, headers: { 'content-type': 'application/json' },
+    });
+  };
+  try {
+    applyChatConnectionRecovery({
+      getChats: () => [busyChat], getActiveChatId: () => busyChat.id,
+      ensureChatConnection: () => {}, syncSdkHistoryOnResume: async () => {},
+      appendRecoveryNotice: (_chat, text) => notices.push(text), appLogger: { log: () => {} },
+    }, { serverRestarted: true });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(notices.length, 2);
+    assert.match(notices[1], /force-stopped|wymusić zatrzymanie/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
 console.log('All chat-server-recovery tests passed.');

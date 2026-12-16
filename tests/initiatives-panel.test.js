@@ -95,8 +95,11 @@ test('the plans panel is a registered SPA route and is wired into the shell', ()
   assert.ok(SPA_PANELS.includes('plans'));
   assert.deepEqual(SPA_ROUTE_QUERY_KEYS.plans, []);
   assert.match(read('public/sw-routes.js'), /'plans'/);
-  assert.match(read('public/index.html'), /data-panel="plans"/);
-  assert.match(read('public/index.html'), /<div id="plans-panel" class="panel"><cr-initiatives-panel>/);
+  const indexHtml = read('public/index.html');
+  const tabsBar = indexHtml.split('<div class="tabs">')[1].split('</div>')[0];
+  assert.doesNotMatch(tabsBar, /data-panel="plans"/);
+  assert.match(indexHtml, /id="todo-subview-switch"[\s\S]*data-todo-subview="plans"/);
+  assert.match(indexHtml, /<div id="plans-panel" class="panel"><cr-initiatives-panel>/);
   assert.match(read('app_front/app/appShell/panelRegistry.js'), /'plans'/);
   assert.match(read('app_front/app/appShell/panelRouter.js'), /initiativesPanel\.js/);
   assert.match(read('app_front/features/chat/transport/socketMessages.js'), /initiativeChanged[\s\S]*cr-initiatives-changed/);

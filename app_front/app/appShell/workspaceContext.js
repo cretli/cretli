@@ -1,14 +1,23 @@
 import { getEmbedWorkspaceOverride } from './embedMode.js';
+import { guardSettingsContextSwitch } from '../../features/settings/settingsUnsavedChanges.js';
 import { initDropdown } from '../../lib/dropdown.js';
 import { t } from '../../i18n/index.js';
 import { createWorkspaceSettings } from './workspaceSettings.js';
 import {
+  buildExpandedSidebarWorkspaces,
+  cloneAppearance,
+  findWorkspaceItemInList,
+  getCloneSidebarKeys,
+  getWorkspaceDefaultDisplayNameInList,
   getWorkspaceDirFromFile,
   getWorkspaceFileFromSidebarKey,
   isSidebarCloneKey,
   normalizePath,
   normalizeWorkspaceSidebarConfig,
+  resolveFolderNameInList,
+  resolveSidebarDisplayNameInList,
   resolveWorkspaceItemKey,
+  resolveWorkspaceNameInList,
 } from './workspaceHelpers.js';
 import { attachSidebarWorkspaceMenu, paintSidebarWorkspaceMarker, renderWorkspacePopoverList } from './workspacePopoverMenu.js';
 import { readChatLocalBootCacheForColdStart } from '../../features/chat/chatLocalBootSync.js';
@@ -18,6 +27,7 @@ import {
   hasExplicitWorkspace,
 } from './viewContext.js';
 import { setSharedViewContextStore } from './viewContextBridge.js';
+import { isSidebarSelectableWorkspace } from '../../features/sidebar/sidebarSelectableWorkspace.js';
 import { buildSpaRoute, parseSpaRoute } from '../../../lib/spa-routes.js';
 import { replaceSpaCanonical } from './spaNavigationBridge.js';
 import { probeSync, probeStart, probeEnd } from '../../lib/perfProbe.js';
@@ -479,34 +489,11 @@ export function createWorkspaceContext(deps = {}) {
     return entry.folder;
   }
 
-  function getCloneSidebarKeysForWorkspace(workspaceFile) {
-    const sourceFile = normalizePath(workspaceFile);
-    if (!sourceFile) return [];
-    return Object.keys(workspaceSidebarConfig).filter((sidebarKey) => {
-      if (!isSidebarCloneKey(sidebarKey)) return false;
-      const entry = workspaceSidebarConfig[sidebarKey];
-      const cloneSource = normalizePath(entry?.workspaceFile || getWorkspaceFileFromSidebarKey(sidebarKey));
-      return cloneSource === sourceFile;
-    });
-  }
-
-  function getWorkspaceDefaultDisplayName(workspaceItem, entry, isClone) {
-    const workspaceFile = workspaceItem?.workspaceFile || entry?.workspaceFile || '';
-    if (isClone) {
-      const folderName = resolveFolderName(workspaceFile, entry?.folder || '');
-      const baseName = resolveWorkspaceName(workspaceFile);
-      return folderName ? `${baseName} • ${folderName}` : t('workspace.cloneSuffix', { name: baseName });
-    }
-    return resolveWorkspaceName(workspaceFile);
-  }
-
-  function resolveSidebarDisplayName(sidebarKey, workspaceItem, entryOverride = null) {
-    const entry = entryOverride || getWorkspaceSidebarEntry(sidebarKey);
-    const label = typeof entry?.label === 'string' ? entry.label.trim() : '';
-    if (label) return label;
-    const isClone = isSidebarCloneKey(sidebarKey);
-    return getWorkspaceDefaultDisplayName(workspaceItem, entry, isClone);
-  }
+  const getCloneSidebarKeysForWorkspace = (workspaceFile) => getCloneSidebarKeys(workspaceSidebarConfig, workspaceFile);
+  const getWorkspaceDefaultDisplayName = (workspaceItem, entry, isClone) =>
+    getWorkspaceDefaultDisplayNameInList(workspacesList, workspaceItem, entry, isClone);
+  const resolveSidebarDisplayName = (sidebarKey, workspaceItem, entryOverride = null) =>
+    resolveSidebarDisplayNameInList(workspacesList, workspaceSidebarConfig, sidebarKey, workspaceItem, entryOverride);
 
   function findSidebarKeyByWorkspaceContext(workspaceFile, workspaceFolder) {
     const fileNorm = normalizePath(workspaceFile);
@@ -526,59 +513,11 @@ export function createWorkspaceContext(deps = {}) {
     return fileNorm;
   }
 
-  function buildExpandedWorkspacesList() {
-    const items = [];
-    workspacesList.forEach((workspaceItem) => {
-      const sidebarKey = resolveWorkspaceItemKey(workspaceItem);
-      if (!sidebarKey) return;
-      if (!isWorkspaceEnabledInSidebar(sidebarKey)) return;
-
-      items.push({
-        ...workspaceItem,
-        sidebarKey,
-        isClone: false,
-        name: resolveSidebarDisplayName(sidebarKey, workspaceItem),
-      });
-
-      getCloneSidebarKeysForWorkspace(sidebarKey).forEach((cloneKey) => {
-        if (!isWorkspaceEnabledInSidebar(cloneKey)) return;
-        const entry = getWorkspaceSidebarEntry(cloneKey);
-        items.push({
-          ...workspaceItem,
-          sidebarKey: cloneKey,
-          isClone: true,
-          name: resolveSidebarDisplayName(cloneKey, workspaceItem, entry),
-        });
-      });
-    });
-    return items;
-  }
-
-  function findWorkspaceItem(workspaceFile) {
-    const key = normalizePath(workspaceFile);
-    return workspacesList.find(
-      (item) => normalizePath(item.id) === key || normalizePath(item.workspaceFile) === key
-    );
-  }
-
-  function resolveWorkspaceName(workspaceFile) {
-    const workspaceItem = findWorkspaceItem(workspaceFile);
-    if (workspaceItem?.name) return workspaceItem.name;
-    if (!workspaceFile) return '—';
-    return workspaceFile.replace(/.*\//, '').replace(/\.code-workspace$/, '');
-  }
-
-  function resolveFolderName(workspaceFile, workspaceFolder) {
-    const workspaceItem = findWorkspaceItem(workspaceFile);
-    if (!workspaceFolder || !workspaceItem) return '';
-    if (normalizePath(workspaceItem.workspaceDir) === normalizePath(workspaceFolder)) {
-      return t('workspace.workspace');
-    }
-    const folderItem = (workspaceItem.folders || []).find(
-      (item) => normalizePath(item.resolvedPath) === normalizePath(workspaceFolder)
-    );
-    return folderItem ? folderItem.name : workspaceFolder.replace(/.*[/\\]/, '') || '—';
-  }
+  const buildExpandedWorkspacesList = () => buildExpandedSidebarWorkspaces(workspacesList, workspaceSidebarConfig);
+  const findWorkspaceItem = (workspaceFile) => findWorkspaceItemInList(workspacesList, workspaceFile);
+  const resolveWorkspaceName = (workspaceFile) => resolveWorkspaceNameInList(workspacesList, workspaceFile);
+  const resolveFolderName = (workspaceFile, workspaceFolder) =>
+    resolveFolderNameInList(workspacesList, workspaceFile, workspaceFolder);
 
   function updateWorkspaceTriggerLabel(workspaceFile, workspaceFolder) {
     const trigger = document.getElementById('header-workspace-trigger');
@@ -605,7 +544,7 @@ export function createWorkspaceContext(deps = {}) {
       workspaceFile,
       sidebarKey,
       name: labelEl.textContent || '',
-      appearance: workspaceItem || {},
+      appearance: isSidebarCloneKey(sidebarKey) ? cloneAppearance(entry) : workspaceItem || {},
     };
     paintSidebarScopeMarker();
     onWorkspaceLabelChanged();
@@ -658,8 +597,8 @@ export function createWorkspaceContext(deps = {}) {
     }
 
     updateGithubTabVisibility().then(() => {
-      const githubPanel = document.getElementById('github-panel');
-      if (githubPanel?.classList.contains('active')) {
+      const githubView = document.getElementById('git-github-view');
+      if (gitPanel?.classList.contains('active') && githubView && !githubView.hidden) {
         refreshGithubPanel();
       }
     });
@@ -694,15 +633,14 @@ export function createWorkspaceContext(deps = {}) {
   /**
    * @param {string} workspaceFile
    * @param {string} workspaceFolder
-   * @param {{ persistGlobal?: boolean }} [options] persistGlobal is reserved
-   *   for the explicit "global default workspace" control; ordinary view
-   *   switches never write settings.
+   * @param {{ persistGlobal?: boolean }} [options] only the "global default
+   *   workspace" control sets persistGlobal; view switches never write settings.
    */
-  function switchWorkspace(workspaceFile, workspaceFolder, options = {}) {
+  const switchWorkspace = guardSettingsContextSwitch(switchWorkspaceNow, resolveFolderForWorkspaceSelection);
+  function switchWorkspaceNow(workspaceFile, workspaceFolder, options = {}) {
     const normalizedWorkspaceFile = (workspaceFile || '').trim();
     if (!normalizedWorkspaceFile) return Promise.resolve(false);
-    // An operator-driven switch retires the deep-link target: the old URL
-    // must not keep reporting ownership conflicts afterwards.
+    // An operator switch retires the deep-link target (no stale conflicts).
     viewContextStore.clearRouteTarget();
 
     const preferredFolder = (workspaceFolder || '').trim();
@@ -840,8 +778,7 @@ export function createWorkspaceContext(deps = {}) {
     const popover = document.getElementById('header-workspace-popover');
     if (!trigger || !popover) return Promise.resolve();
 
-    const selectableWorkspaces = () => buildExpandedWorkspacesList().filter((item) => item.fileExists !== false
-      && item.folders?.some((folder) => folder.enabled !== false && folder.exists !== false));
+    const selectableWorkspaces = () => buildExpandedWorkspacesList().filter(isSidebarSelectableWorkspace);
     const sidebarMarker = document.getElementById('sidebar-active-workspace');
     if (sidebarMarker) {
       sidebarWorkspaceMenu = attachSidebarWorkspaceMenu({
@@ -852,10 +789,14 @@ export function createWorkspaceContext(deps = {}) {
         resolveFolderForWorkspaceSelection: (sidebarKey) => resolveFolderForWorkspaceSelection(sidebarKey),
         findSidebarKeyByWorkspaceContext,
         switchWorkspace: (workspaceFile, workspaceFolder) => switchWorkspace(workspaceFile, workspaceFolder),
-        onSidebarVisibilityChanged,
+        onSidebarVisibilityChanged: () => {
+          onSidebarVisibilityChanged();
+          window.dispatchEvent(new CustomEvent('cretli:sidebar-scope-changed'));
+        },
         onScopeChanged: () => {
           paintSidebarScopeMarker();
           onSidebarVisibilityChanged();
+          window.dispatchEvent(new CustomEvent('cretli:sidebar-scope-changed'));
         },
       });
     }

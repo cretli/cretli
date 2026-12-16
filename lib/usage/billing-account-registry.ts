@@ -349,6 +349,109 @@ export function resolveBillingRegistryPaths(ctx: Partial<{ dataDir?: string, acc
   };
 }
 
+
+/**
+ * A usage partial is profile-scoped when it carries a non-legacy credential
+ * profile id (stamped from the run's frozen snapshot). Legacy ids keep the
+ * host-credential resolution unchanged.
+ *
+ * @param {Record<string, any>} partial
+ * @returns {boolean}
+ */
+export function isProfileScopedUsage(partial: Record<string, any> = {}) {
+  const id = String(partial.credentialProfileId || '').trim();
+  return Boolean(id) && !id.startsWith('legacy:');
+}
+
+/**
+ * Account resolution for a run pinned to a credential profile.
+ *
+ * - The profile id is the stable binding key (`billingProfileKey`); host
+ *   credentials, the process environment and the current defaults are never read.
+ * - A billing account id is trusted only when the run snapshot carried one AND
+ *   the registry still has it active. Anything else is `pending_identity`:
+ *   no account is attached, no wallet is auto-registered, and an expired or
+ *   rotated token cannot create a new account (no fingerprint is observed here).
+ * - Two profiles share a wallet only when both snapshots confirm the same
+ *   account id (see {@link linkProfileToBillingAccount}); never by label/e-mail.
+ *
+ * @param {Record<string, any>} partial
+ * @param {string} harness
+ * @param {Record<string, any>} ctx
+ */
+function resolveProfileBillingAccountForUsage(partial: Record<string, any>, harness: string, ctx: Record<string, any>) {
+  const profileId = String(partial.credentialProfileId || '').trim().toLowerCase();
+  const cred = resolveHarnessBillingCredential(harness, {
+    profileKey: profileId,
+    endpoint: partial.billingEndpoint || partial.endpoint,
+    credentialMaterial: '',
+    provider: partial.billingProvider || partial.provider,
+  });
+  const provider = cred?.provider || String(partial.billingProvider || partial.provider || harness).trim().toLowerCase();
+  const registryPaths = resolveBillingRegistryPaths(ctx);
+  const doc = loadBillingAccountsDocument({ filePath: registryPaths.accountsFilePath });
+  const billingClassFor = (row) => resolveTelemetryBillingClass({
+    billingClass: partial.billingClass ?? row?.billingClass,
+    billingMode: partial.billingMode,
+    harness,
+    provider,
+    reportedUsd: partial.reportedUsd,
+  });
+  const confirmedId = String(partial.accountId || '').trim();
+  let account = null;
+  if (confirmedId) {
+    account = doc.accounts.find((row) => row.accountId === confirmedId) || null;
+  }
+  if (account && account.identityStatus !== 'pending_identity') {
+    return {
+      accountId: account.accountId,
+      billingClass: billingClassFor(account),
+      identityStatus: account.identityStatus,
+      rateTableKey: account.rateTableKey,
+    };
+  }
+  return { billingClass: billingClassFor(account), identityStatus: 'pending_identity', rateTableKey: account?.rateTableKey };
+}
+
+/**
+ * Attach a profile to an existing billing account. Allowed only with a stable
+ * proof of identity: an HMAC credential fingerprint observed under the current
+ * secret that the account already knows. Without it the profile stays
+ * `pending_identity`; e-mail, labels and display names are never evidence.
+ *
+ * @param {string} accountId
+ * @param {{ harness: string, profileKey: string, endpoint?: string }} binding
+ * @param {{ observedFingerprint?: string }} proof
+ * @param {{ dataDir?: string, filePath?: string, hmac?: Record<string, any> }} [ctx]
+ * @returns {{ linked: boolean, reason: string, account?: Record<string, any> }}
+ */
+export function linkProfileToBillingAccount(accountId, binding, proof: Partial<{ observedFingerprint: string }> = {}, ctx: Partial<{ dataDir?: string, filePath?: string, hmac?: Record<string, any> }> = {}) {
+  const fp = String(proof?.observedFingerprint || '').trim();
+  if (!fp) return { linked: false, reason: 'pending_identity' };
+  const registryPaths = resolveBillingRegistryPaths(ctx);
+  const persistCtx = { filePath: registryPaths.accountsFilePath };
+  const secretState = loadBillingAccountHmacSecret(
+    ctx.hmac ? { ...ctx.hmac, filePath: registryPaths.secretFilePath } : { filePath: registryPaths.secretFilePath },
+  );
+  const doc = loadBillingAccountsDocument(persistCtx);
+  const index = doc.accounts.findIndex((row) => row.accountId === String(accountId || '').trim());
+  if (index < 0) return { linked: false, reason: 'account_not_found' };
+  const account = doc.accounts[index];
+  const known = new Set([String(account.keyFingerprint || '').trim(), ...(Array.isArray(account.knownFingerprints) ? account.knownFingerprints : [])].filter(Boolean));
+  if (account.identityStatus !== 'active' || account.fingerprintSecretId !== secretState.secretId || !known.has(fp)) {
+    return { linked: false, reason: 'pending_identity' };
+  }
+  if (accountHasBinding(account, binding)) return { linked: true, reason: 'already_bound', account };
+  const next = normalizeBillingAccount({
+    ...account,
+    bindings: [...(account.bindings || []), binding],
+    updatedAt: new Date().toISOString(),
+  });
+  doc.accounts[index] = next;
+  persistBillingAccounts(doc, secretState.secretId, persistCtx);
+  return { linked: true, reason: 'linked', account: next };
+}
+
 /**
  * Resolve or register the billing account for a harness usage event.
  *
@@ -356,9 +459,10 @@ export function resolveBillingRegistryPaths(ctx: Partial<{ dataDir?: string, acc
  * @param {{ dataDir?: string, filePath?: string, accountsFilePath?: string, secretFilePath?: string, hmac?: Record<string, any>, autoRegister?: boolean }} [ctx]
  * @returns {{ accountId?: string, billingClass?: string, identityStatus?: string }}
  */
-export function resolveBillingAccountForUsage(partial: Record<string, any> = {}, ctx: Partial<{ dataDir?: string, filePath?: string, accountsFilePath?: string, secretFilePath?: string, hmac?: Record<string, any>, autoRegister?: boolean }> = {}) {
+export function resolveBillingAccountForUsage(partial: Record<string, any> = {}, ctx: Partial<{ dataDir?: string, filePath?: string, accountsFilePath?: string, secretFilePath?: string, hmac?: Record<string, any>, autoRegister?: boolean }> = {}): { accountId?: string, billingClass?: string, identityStatus?: string, rateTableKey?: any } {
   const harness = String(partial.harness || '').trim().toLowerCase();
   if (!harness) return {};
+  if (isProfileScopedUsage(partial)) return resolveProfileBillingAccountForUsage(partial, harness, ctx);
   const cred = resolveHarnessBillingCredential(harness, {
     profileKey: partial.billingProfileKey,
     endpoint: partial.billingEndpoint || partial.endpoint,
@@ -523,10 +627,21 @@ export function resolveBillingAccountForUsage(partial: Record<string, any> = {},
  * @returns {Record<string, any>}
  */
 export function applyBillingAccountToUsagePartial(partial: Record<string, any> = {}, ctx: Partial<{ dataDir?: string, filePath?: string, accountsFilePath?: string, secretFilePath?: string, hmac?: Record<string, any>, autoRegister?: boolean }> = {}) {
+  // An event of a run the profiled room cannot identify: never resolve it
+  // through host credentials or the current binding.
+  if (partial.billingIdentityUnresolved === true) {
+    const { accountId: _dropped, billingIdentityUnresolved: _flag, ...rest } = partial;
+    return { ...rest, billingAccountIdentityStatus: 'pending_identity', credentialProfileUnresolved: true };
+  }
   const resolved = resolveBillingAccountForUsage(partial, ctx);
   if (!resolved.accountId && !resolved.billingClass) return partial;
+  // A profile-scoped run whose account is not confirmed in the registry must
+  // not keep the snapshot's unverified account id on the event.
+  const base = isProfileScopedUsage(partial) && !resolved.accountId
+    ? Object.fromEntries(Object.entries(partial).filter(([k]) => k !== 'accountId'))
+    : partial;
   return {
-    ...partial,
+    ...base,
     ...(resolved.accountId ? { accountId: resolved.accountId } : {}),
     ...(resolved.billingClass ? { billingClass: resolved.billingClass } : {}),
     ...(resolved.identityStatus ? { billingAccountIdentityStatus: resolved.identityStatus } : {}),

@@ -42,6 +42,8 @@ import {
 } from '../approval/voiceApprovalTools.js';
 import { createWorkToolHandlers } from './voiceWorkTools.js';
 import { buildWorkToolDeps } from './realtimeWorkDeps.js';
+import { createManageToolHandlers } from './voiceManageTools.js';
+import { buildManageToolDeps } from './realtimeManageDeps.js';
 import { installToolFamilies } from './realtimeToolFamilies.js';
 import { getTodoWorkspaceFolder } from '../todo/todoWorkspaceScope.js';
 import { getVoiceSessionUsd } from './voiceSessionState.js';
@@ -94,6 +96,7 @@ export function resetRealtimeToolGuards() {
   confirmGuard.reset();
   stepBinding.cancel();
   commandHandlers.resetSession?.();
+  manageTools.resetSession();
 }
 
 /** @type {Promise<object>|null} */
@@ -178,7 +181,7 @@ async function readLastAnswerText(maxChars) {
   let speakable = getChatSpeaker().getLastAnswerText();
   if (!speakable) {
     // Nothing tracked yet (voice mode opened mid-run): fall back to the raw pane.
-    const chatModule = await loadChatModule();
+    const chatModule = /** @type {any} */ (await loadChatModule());
     speakable = toSpeakableText(chatModule.getActiveChatBufferTail(6000));
   }
   if (!speakable) return '';
@@ -206,7 +209,8 @@ const appTools = createAppToolHandlers({
     return watcherApi('/api/workspace-watcher/scout?status=pending&max=8');
   },
   async fetchHealth() {
-    return (await import('../../core/api/index.js')).getHarnessHealth();
+    const chat = /** @type {any} */ (findActiveChat(await loadChatModule()));
+    return (await import('../../core/api/index.js')).getHarnessHealth(chat?.id ? { chatId: chat.id } : {});
   },
   getConnection: () => connectionSnapshotRef(),
   async getActiveChat() {
@@ -217,6 +221,17 @@ const appTools = createAppToolHandlers({
     const detail = { muted, handled: false };
     window.dispatchEvent(new CustomEvent('cr-voice-mic-mute-request', { detail }));
     return detail.handled === true;
+  },
+  async navigatePanel(panel) {
+    const { getSharedSpaNavigation } = await import('../../app/appShell/spaNavigationBridge.js');
+    const nav = /** @type {any} */ (getSharedSpaNavigation());
+    if (!nav?.navigate) return false;
+    if (panel === 'github') {
+      await nav.navigate({ panel: 'git', subview: 'github' }, { explicit: true });
+      return true;
+    }
+    await nav.navigate({ panel }, { explicit: true });
+    return true;
   },
 });
 
@@ -289,6 +304,8 @@ const approvalTools = createApprovalToolHandlers({
 });
 
 const workTools = createWorkToolHandlers(buildWorkToolDeps({ findActiveChat, loadChatModule }));
+/** Operator questions, management summaries and spoken card decisions (ADR operator-internal §10). */
+const manageTools = createManageToolHandlers(buildManageToolDeps({ getActiveChatId: activeChatIdOrEmpty }));
 
 /** @type {Record<string, (args: object) => Promise<object>>} */
 const handlers = {
@@ -298,6 +315,8 @@ const handlers = {
   // Permission answers and todo start / delegation cancel need the driver to answer after the question.
   approval: (args) => approvalTools.approval(args, { driverConfirm }),
   work: (args) => workTools.work(args, { driverConfirm }),
+  // A card decision needs the driver to speak after the read-out (the card name), not only the model.
+  manage: (args) => manageTools.manage(args, { driverConfirm }),
 
   async ops(args) {
     // Commit / task stop / quick run need the driver to answer after the question, not only the model.
@@ -764,6 +783,8 @@ export async function executeRealtimeTool(name, args) {
   if (!handler) return { ok: false, error: `Unknown tool: ${name}` };
   // Any other tool between the two work steps closes the pending confirmation.
   if (name !== 'work') workTools.cancelPending();
+  // Any other tool closes the card read-out -> confirmation window.
+  if (name !== 'manage') manageTools.clearWindow();
   if (name !== 'ops') commandHandlers.cancelOps?.();
   if (name !== 'inbox') commandHandlers.cancelInbox?.();
   // A task_run / delete_chat confirmation survives only until the next other voice tool.

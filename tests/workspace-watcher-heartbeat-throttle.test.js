@@ -14,6 +14,9 @@ import { flushCoalescedWrites, getWriteStats } from '../lib/persist/atomic-write
 import { tickWorkspaceWatcher } from '../lib/workspace-watcher.js';
 import { flushWorkspaceWatcherNotices } from '../lib/workspace-watcher-pinned-chat.js';
 
+// Exercise legacy behavior independently of the host's profile registry.
+process.env.CRETLI_INTEGRATION_PROFILES_ENABLED = '0';
+
 const TTL = 30_000;
 const dataDir = ISOLATED_DATA_DIR;
 const cwd = ISOLATED_DATA_DIR;

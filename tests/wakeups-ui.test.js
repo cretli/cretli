@@ -184,3 +184,14 @@ test('periodic jobs render read-only with the owning-setting hint; both locales 
   assert.equal(renderJobsHtml([], t), '');
   for (const key of ['jobsTitle', 'jobEvery', 'jobLastRun', 'jobError', 'jobArchiveHint']) assert.ok(en.wakeups[key] && pl.wakeups[key]);
 });
+
+test('timed wake-up strip shows local due time, action and target without an absent predicate', () => {
+  const item = check({ dueAt: '2026-03-01T12:00:00Z', details: { title: 'Reminder', predicate: '', actionType: 'resume_chat', chatId: 'target' } });
+  const html = renderChecksHtml([item], t, 'en');
+  assert.match(html, /wakeups.check_action_resume_chat/);
+  assert.match(html, /wakeups.check_due/);
+  assert.match(html, /chat=target/);
+  assert.ok(!html.includes('data-check-progress'));
+  assert.equal(describeRunNowResult({ code: 'not_due' }, t), 'wakeups.check_notDue');
+  for (const key of ['check_due', 'check_notDue', 'check_action_resume_chat', 'check_action_notify', 'check_action_start_todo_chat', 'check_openTodo']) assert.ok(en.wakeups[key] && pl.wakeups[key]);
+});

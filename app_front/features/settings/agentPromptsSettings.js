@@ -102,7 +102,7 @@ function renderBlock(block) {
  */
 function renderPreview(prompt) {
   const size = t('settings.agentPrompts.size', { chars: String(prompt.chars), budget: String(prompt.budget) });
-  const details = el('details', { class: 'cr-card cr-prompts-preview' }, [
+  const details = el('details', { class: 'cr-card cr-disclosure cr-prompts-preview' }, [
     el('summary', null, [`${t(`settings.agentPrompts.prompt_${prompt.id}`)} — ${size}`]),
     prompt.overBudget ? el('p', { class: 'cr-status', 'data-tone': 'error', role: 'alert' }, [t('settings.agentPrompts.overBudget')]) : null,
     el('pre', { class: 'cr-prompts-pre' }, [prompt.text]),

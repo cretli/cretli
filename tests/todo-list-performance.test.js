@@ -1,3 +1,4 @@
+import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -228,4 +229,17 @@ test('todo list cache: invalidateTodoListCache and cretli:todo-changed force a r
     globalThis.fetch = realFetch;
     delete globalThis.window;
   }
+});
+
+test('root status filtering visits a large forest linearly and preserves input order', () => {
+  let reads = 0;
+  const items = Array.from({ length: 500 }, (_, i) => ({
+    get id() { reads++; return String(i); },
+    status: i % 2 ? 'idea' : 'doing',
+  }));
+  items.unshift({ id: 'child', parentId: '4', status: 'done' });
+  const result = filterTodoItemsByRootStatus(items, new Set(['doing']));
+  assert.equal(result.length, 251);
+  assert.deepEqual(result.slice(0, 3).map((row) => row.id), ['child', '0', '2']);
+  assert.ok(reads < items.length * 20);
 });

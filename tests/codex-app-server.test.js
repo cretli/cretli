@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
-import { CodexAppServer, isCodexAppServerCompaction, isCodexAppServerEnabled, isMissingCodexRolloutError, runCodexAppServerTurn } from '../lib/codex/codex-app-server.ts';
+import { CodexAppServer, isCodexAppServerCompaction, isCodexAppServerEnabled, isCodexAppServerStartupFailure, isMissingCodexRolloutError, runCodexAppServerTurn } from '../lib/codex/codex-app-server.ts';
 import { handleThreadEvent, isNewCodexCompaction } from '../lib/codex/codex-agent-ws.ts';
 import { createCodexSteering, resolveCodexPromptKind } from '../lib/codex/codex-steer.ts';
 import { buildCodexCompactionEvent, parseCodexContextUsage } from '../lib/codex/codex-context-usage.ts';
@@ -79,6 +79,26 @@ test('cancel preserves seen steer and queues unseen exactly once', async () => {
   await rejected;
   assert.ok(fake.requests.some((item) => item.method === 'turn/interrupt'));
   fake.client.close();
+});
+
+test('late interrupt reply cannot reject a newer turn', async () => {
+  const fake = fakeClient();
+  const client = fake.client;
+  let release;
+  const pending = new Promise((resolve) => { release = resolve; });
+  const requests = [];
+  client.turnId = 'old-turn';
+  client.threadId = 'thread';
+  client.rejectTurn = () => { throw new Error('old turn should not be rejected after replacement'); };
+  client.request = async (method, params) => { requests.push([method, params]); await pending; };
+  const late = client.interrupt();
+  client.turnId = 'new-turn';
+  let newRejected = false;
+  client.rejectTurn = () => { newRejected = true; };
+  release();
+  await late;
+  assert.equal(newRejected, false);
+  assert.deepEqual(requests[0], ['turn/interrupt', { threadId: 'thread', turnId: 'old-turn' }]);
 });
 
 test('app-server defaults on with an explicit SDK rollback and items normalize', () => {
@@ -429,4 +449,33 @@ test('a rollout compaction already announced by the native signal is not counted
   assert.equal(isNewCodexCompaction(room, { compactedAt: '2026-11-21T10:05:00.000Z' }), false);
   // Compactions from before this run never count.
   assert.equal(isNewCodexCompaction({ _runStartedAt: nativeAt }, { compactedAt: '2026-11-21T09:00:00.000Z' }), false);
+});
+
+test('a stalled initialize times out with a startup-failure code and keeps the stderr tail', async () => {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.kill = () => child.emit('close', null, 'SIGTERM');
+  child.stdin = new Writable({ write(_chunk, _encoding, callback) { callback(); } });
+  const client = new CodexAppServer({ spawnFn: () => child, requestTimeoutMs: 20 });
+  child.stderr.write('\u001b[31mERROR\u001b[0m codex_core: database is locked\n');
+  await new Promise(setImmediate);
+  const error = await client.initialize({}, '').catch((err) => err);
+  assert.equal(error.message, 'Codex RPC timeout: initialize');
+  assert.equal(isCodexAppServerStartupFailure(error), true);
+  assert.equal(client.initialized, false);
+  assert.equal(client.stderrTail(), 'ERROR codex_core: database is locked');
+  client.close();
+  await client.closed;
+  assert.equal(client.exitInfo, 'signal SIGTERM');
+});
+
+test('only an unanswered initialize counts as an app-server startup failure', async () => {
+  const fake = fakeClient();
+  await fake.client.initialize({}, '');
+  assert.equal(fake.client.initialized, true);
+  assert.equal(isCodexAppServerStartupFailure(new Error('Codex RPC timeout: thread/resume')), false);
+  assert.equal(isCodexAppServerStartupFailure(Object.assign(new Error('x'), { code: 'codex_rpc_timeout', method: 'turn/start' })), false);
+  assert.equal(isCodexAppServerStartupFailure(new Error('Codex RPC timeout: initialize')), true);
+  fake.client.close();
 });

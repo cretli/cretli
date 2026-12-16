@@ -1,13 +1,16 @@
 {
   "manifest_version": 3,
   "name": "Cretli",
-  "version": "0.2.2",
-  "description": "Lets your Cretli agent list and download PDF/CSV documents from sites you are signed in to, only on domains you approve.",
-  "minimum_chrome_version": "110",
+  "version": "0.2.24",
+  "description": "Lets Cretli control approved agent tabs, emulate mobile devices, record WebM video and collect opt-in diagnostics.",
+  "minimum_chrome_version": "118",
   "permissions": [
     "storage",
     "scripting",
-    "alarms"
+    "alarms",
+    "activeTab",
+    "offscreen",
+    "debugger"
   ],
   "optional_host_permissions": [
     "https://*/*",
@@ -22,9 +25,20 @@
     "default_title": "Cretli",
     "default_popup": "popup.html"
   },
+  "commands": {
+    "capture-allow": {
+      "suggested_key": {
+        "default": "Alt+Shift+C"
+      },
+      "description": "Allow Cretli to capture the active agent tab"
+    }
+  },
   "options_ui": {
     "page": "options.html",
     "open_in_tab": true
   },
-  "web_accessible_resources": []
+  "web_accessible_resources": [],
+  "optional_permissions": [
+    "webRequest"
+  ]
 }

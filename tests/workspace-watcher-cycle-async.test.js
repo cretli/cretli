@@ -10,6 +10,9 @@ import { getWorkspaceWatcher, upsertWorkspaceWatcher } from '../lib/persist/work
 import { startWorkspaceWatcherCycle, stampCycleOrchestratorOnTodoTree } from '../lib/workspace-watcher-cycle.js';
 import { acceptScoutFindings, recordScoutFindings } from '../lib/workspace-watcher-scout.js';
 
+// Exercise legacy behavior independently of the host's profile registry.
+process.env.CRETLI_INTEGRATION_PROFILES_ENABLED = '0';
+
 after(removeIsolatedDataDir);
 let sequence = 0;
 function fixture(policy = {}) {

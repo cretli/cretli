@@ -1,5 +1,5 @@
 /**
- * Builtin MCP workspace registry tools: wsreg_list / wsreg_add / wsreg_remove.
+ * Builtin MCP workspace registry tools: wsreg_list / wsreg_add / wsreg_update / wsreg_remove.
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -137,11 +137,97 @@ test('wsreg_remove needs confirm, guards the active workspace and deletes no fil
   assert.ok(fs.existsSync(path.join(scratch, 'active-app')));
 });
 
+test('wsreg_update sets an image or emoji icon and colour, and clears them', async () => {
+  resetSettings();
+  const dir = makeDir('iconed');
+  const id = (await agent.wsreg_add({ path: dir })).structuredContent.workspace.id;
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const file = path.join(dir, 'icon.png');
+  fs.writeFileSync(file, png);
+
+  const image = await agent.wsreg_update({ id, icon_path: file, color: 'Teal' });
+  assert.equal(image.isError, false, image.content[0].text);
+  const token = image.structuredContent.icon;
+  assert.match(token, /^img:[a-f0-9]{24}\.png$/);
+  assert.ok(fs.existsSync(path.join(dataDir, 'workspace-icons', token.slice(4))));
+  assert.equal(loadSettings().workspaceSidebarConfig[id].color, 'teal');
+
+  const emoji = await agent.wsreg_update({ id, icon: '🍼' });
+  assert.equal(emoji.structuredContent.icon, '🍼');
+  assert.equal(emoji.structuredContent.color, 'teal');
+  assert.ok(Object.keys(loadSettings().workspaceSidebarConfig[id].folders).length > 0);
+
+  const cleared = await agent.wsreg_update({ id, icon: '', color: '' });
+  assert.equal(cleared.isError, false, cleared.content[0].text);
+  const entry = loadSettings().workspaceSidebarConfig[id];
+  assert.equal(entry.icon, undefined);
+  assert.equal(entry.color, undefined);
+});
+
+test('wsreg_update adds and removes folders as context folders and keeps one folder', async () => {
+  resetSettings();
+  const dir = makeDir('hub');
+  const extra = makeDir('shared-lib');
+  const id = (await agent.wsreg_add({ path: dir })).structuredContent.workspace.id;
+
+  const added = await agent.wsreg_update({ id, folders_add: [extra, `${extra}/`] });
+  assert.equal(added.isError, false, added.content[0].text);
+  assert.deepEqual(added.structuredContent.folders_added, [extra]);
+  assert.deepEqual(added.structuredContent.workspace.folders, [dir, extra]);
+  const stored = loadSettings().workspaceSidebarConfig[id].folders[extra];
+  assert.equal(stored.enabled, true);
+  // An agent never grants the repo role.
+  assert.notEqual(stored.role, 'repo');
+
+  const again = await agent.wsreg_update({ id, folders_add: [extra] });
+  assert.deepEqual(again.structuredContent.folders_added, []);
+
+  for (const [args, code] of [
+    [{ id, folders_add: ['relative/dir'] }, 'VALIDATION_ERROR'],
+    [{ id, folders_add: [path.join(scratch, 'missing-dir')] }, 'NOT_FOUND'],
+    [{ id, folders_add: 'not-an-array' }, 'VALIDATION_ERROR'],
+    [{ id, folders_remove: [path.join(scratch, 'not-in-row')] }, 'NOT_FOUND'],
+    [{ id, folders_remove: [dir, extra] }, 'VALIDATION_ERROR'],
+  ]) {
+    const result = await agent.wsreg_update(args);
+    assert.equal(result.structuredContent.code, code, JSON.stringify(args));
+  }
+
+  const removed = await agent.wsreg_update({ id, folders_remove: [extra] });
+  assert.equal(removed.isError, false, removed.content[0].text);
+  assert.deepEqual(removed.structuredContent.workspace.folders, [dir]);
+  assert.ok(fs.existsSync(extra));
+});
+
+test('wsreg_update refuses foreign paths, unknown tokens and ambiguous input', async () => {
+  resetSettings();
+  const id = loadSettings().workspaceFile;
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-wsreg-outside-'));
+  const file = path.join(outside, 'icon.png');
+  fs.writeFileSync(file, 'x');
+  const inside = path.join(makeDir('active-app'), 'link.png');
+  fs.symlinkSync(file, inside);
+  for (const args of [
+    { id, icon_path: file },
+    { id, icon_path: inside },
+    { id, icon: `img:${'a'.repeat(24)}.png` },
+    { id, icon: '<b>' },
+    { id, icon: 'a', icon_path: file },
+    { id, color: 'mauve' },
+    { id },
+  ]) {
+    const result = await agent.wsreg_update(args);
+    assert.equal(result.structuredContent.code, 'VALIDATION_ERROR', JSON.stringify(args));
+  }
+  fs.rmSync(outside, { recursive: true, force: true });
+});
+
 test('read/write classification and Ask / Scout gating', async () => {
   resetSettings();
   assert.ok(listBuiltinMcpReadToolNames().includes('wsreg_list'));
   assert.ok(listBuiltinMcpMutatingToolNames().includes('wsreg_add'));
   assert.ok(listBuiltinMcpMutatingToolNames().includes('wsreg_remove'));
+  assert.ok(listBuiltinMcpMutatingToolNames().includes('wsreg_update'));
   const ask = createCretliMcpToolHandlers({}, { chatId: 'c1', workspaceFolder: scratch, mode: 'ask' });
   const scout = createCretliMcpToolHandlers(
     { isWorkspaceScoutChat: () => true },
@@ -162,4 +248,29 @@ test('read/write classification and Ask / Scout gating', async () => {
 test.after(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
   fs.rmSync(scratch, { recursive: true, force: true });
+});
+
+test('project_ws_* aliases mirror wsreg_* (same schema, read-only flag and results)', async () => {
+  resetSettings();
+  const { WORKSPACE_REGISTRY_MCP_TOOLS } = await import('../lib/mcp/builtin/workspace-registry-tools.js');
+  for (const base of ['list', 'add', 'update', 'remove']) {
+    const old = WORKSPACE_REGISTRY_MCP_TOOLS.find((t) => t.name === `wsreg_${base}`);
+    const alias = WORKSPACE_REGISTRY_MCP_TOOLS.find((t) => t.name === `project_ws_${base}`);
+    assert.ok(old && alias, base);
+    assert.deepEqual(alias.inputSchema, old.inputSchema);
+    assert.equal(alias.readOnly, old.readOnly);
+    assert.equal(alias.handler, old.handler);
+    assert.match(alias.description, new RegExp(`^Alias of wsreg_${base}`));
+  }
+  assert.ok(listBuiltinMcpReadToolNames().includes('project_ws_list'));
+  assert.ok(listBuiltinMcpMutatingToolNames().includes('project_ws_add'));
+  const viaOld = await agent.wsreg_list({});
+  const viaAlias = await agent.project_ws_list({});
+  assert.deepEqual(viaAlias.structuredContent, viaOld.structuredContent);
+  const dir = makeDir('alias-app');
+  const created = await agent.project_ws_add({ path: dir });
+  assert.equal(created.structuredContent.created, true);
+  const again = await agent.wsreg_add({ path: dir });
+  assert.equal(again.structuredContent.created, false);
+  assert.equal(again.structuredContent.workspace.id, created.structuredContent.workspace.id);
 });

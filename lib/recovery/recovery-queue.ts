@@ -40,6 +40,7 @@ import {
   ownerOfRunFamily,
 } from './recovery-contract.ts';
 import { isRecoveryId } from './recovery-ids.ts';
+import { profileSnapshotFields } from '../integration-profiles/contract.js';
 import type { ThrownLike } from './recovery-types.ts';
 
 /** Persisted shape version of one queue/waiting JSON record. */
@@ -449,6 +450,7 @@ function buildQueueEntry(input: Record<string, any>): Record<string, any> {
     harness: text(src.harness),
     model: text(src.model),
     mode: text(src.mode),
+    ...profileSnapshotFields(src.credentialProfile),
     prompt: src.prompt === undefined || src.prompt === null ? '' : String(src.prompt),
     promptRef: text(src.promptRef),
     createdAt: at,

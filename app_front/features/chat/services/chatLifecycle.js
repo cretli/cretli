@@ -1,4 +1,5 @@
 /** Chat pane mounting, teardown, close and active-chat accessors. */
+import { shouldSkipChatTitlesSync } from '../chatHistoryPollScheduler.js';
 import { chatRuntime, chats, removedChatIds } from '../state/chatRuntimeState.js';
 import { resetViewAppliedState } from '../chatHistoryConvergence.js';
 import { resolveBlockingPersistedLocalChatStateCode, resolvePersistedLocalChatUnavailableMessage } from '../persistedLocalChatState.js';
@@ -389,6 +390,9 @@ export function syncChatTitlesFromServer() {
     if (!chatPanel?.classList.contains('active')) return;
   }
   if (chats.length === 0) return;
+  // Titles and removals arrive as `chatsChanged` frames while a socket is open; the
+  // periodic full list read is only a fallback for a dead push channel.
+  if (shouldSkipChatTitlesSync(chats)) return;
   chatShell.chatTitlesSyncInFlight = true;
   api.getChats().then((data) => {
     if (!data?.ok || !Array.isArray(data.chats)) return;

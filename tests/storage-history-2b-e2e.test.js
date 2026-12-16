@@ -101,6 +101,12 @@ describe('production service over the real runtime (marker -> coordinator -> wor
     assert.equal(exact.event, null, 'a gap never returns a neighbour');
     const http = await service.readChatHistoryFromHttpQuery(GAPS, { since: '9', limit: '10' });
     assert.deepEqual(http.events.map((event) => event.seq), [10, 31, 40]);
+    const mixed = await service.readChatHistoryBatch([
+      { id: EXTRAS, since: 3, limit: 1 }, { id: EXTRAS, since: 9 }, { id: GAPS, since: 9, limit: 2 },
+    ], [EXTRAS, GAPS]);
+    assert.deepEqual(mixed[EXTRAS], await service.getChatHistorySince(EXTRAS, 3, 1));
+    assert.deepEqual(mixed[GAPS], await service.getChatHistorySince(GAPS, 9, 2));
+    assert.equal(mixed[GAPS].hasMore, true);
     const batch = await service.readChatHistoryBatch([{ id: EXTRAS, since: 0 }, { id: GAPS, since: 31 }, { id: 'not-allowed', since: 0 }], new Set([EXTRAS, GAPS]));
     assert.deepEqual(Object.keys(batch).sort(), [EXTRAS, GAPS].sort());
     assert.deepEqual(batch[GAPS].events.map((event) => event.seq), [40]);

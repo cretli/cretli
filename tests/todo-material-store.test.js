@@ -233,6 +233,38 @@ describe('todos persist with external material', () => {
     }
   });
 
+  test('flag on: a fresh parse after a write reuses resolved material and hands out private copies', () => {
+    const id = makeDoneTodo();
+    process.env.CRETLI_TODO_MATERIAL_EXTERNAL = '1';
+    updateTodo(dataDir, cwd, id, { title: 'externalize' });
+    const touch = () => { const t = fs.readFileSync(docFile(), 'utf8'); fs.writeFileSync(docFile(), `${t}\n`); };
+    const store = getTodoMaterialStore(dataDir);
+    /** @type {string[]} */
+    const reads = [];
+    const read = store.read.bind(store);
+    store.read = (ref) => { reads.push(refHash(ref)); return read(ref); };
+    const material = () => loadTodosData(dataDir, cwd).items.find((i) => i.id === id).leafMaterial;
+    try {
+      touch();
+      const first = material();
+      assert.deepEqual(first, MATERIAL);
+      assert.equal(reads.length, 1);
+      first.baseManifest['a.js'] = 'mutated';
+      for (let i = 0; i < 3; i += 1) {
+        touch();
+        assert.deepEqual(material(), MATERIAL, 'a caller mutation never leaks into the cache');
+      }
+      assert.equal(reads.length, 1, 'new parses of the document do not re-read unchanged content');
+      // Content replaced behind our back: the identity changes and the verified read runs again.
+      const file = store.contentPath(reads[0]);
+      fs.writeFileSync(file, '{}');
+      touch();
+      assert.throws(material, { code: 'TODO_MATERIAL_CORRUPT' });
+    } finally {
+      store.read = read;
+    }
+  });
+
   test('flag on: only done items are externalized', () => {
     process.env.CRETLI_TODO_MATERIAL_EXTERNAL = '1';
     const created = addTodo(dataDir, cwd, { title: 'open', idempotencyKey: 'open-1' });

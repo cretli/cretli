@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   applyWorkspaceWatcherPatch,
+  getWorkspaceWatcherSharedView,
   getWorkspaceWatcherView,
   invalidateWorkspaceWatcherViewCache,
 } from '../lib/workspace-watcher-control.js';
@@ -19,6 +20,13 @@ try {
 
   // Mutating a returned view must not poison the cache.
   a.watcher.mode = 'tampered';
+  assert.notEqual((await getWorkspaceWatcherView({ dataDir, workspaceFolder })).watcher.mode, 'tampered');
+
+  // HTTP reads share one frozen copy per cache window: no per-hit clone, no poisoning.
+  const shared = await getWorkspaceWatcherSharedView({ dataDir, workspaceFolder });
+  assert.equal(await getWorkspaceWatcherSharedView({ dataDir, workspaceFolder }), shared);
+  assert.ok(Object.isFrozen(shared) && Object.isFrozen(shared.watcher));
+  assert.throws(() => { shared.watcher.mode = 'tampered'; }, TypeError);
   assert.notEqual((await getWorkspaceWatcherView({ dataDir, workspaceFolder })).watcher.mode, 'tampered');
 
   // A watcher row change invalidates immediately (no TTL wait).

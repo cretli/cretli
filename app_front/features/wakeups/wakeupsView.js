@@ -279,18 +279,21 @@ export function formatCheckProgress(progress, t) {
 /**
  * Display model of one `condition_check` row; values stay raw (escaped in the render).
  *
- * @param {object} item `GET /api/wakeups` row
+ * @param {Record<string, any>} item `GET /api/wakeups` row
  * @param {(key: string, vars?: object) => string} t
  * @param {string} [locale]
  */
 export function buildCheckRowModel(item, t, locale) {
   const state = String(item?.state || '');
   const details = item?.details && typeof item.details === 'object' ? item.details : {};
-  const chatId = String(details.startedChatId || '');
+  const chatId = String(details.startedChatId || details.chatId || '');
   return {
     id: String(item?.id || ''),
     title: String(details.title || item?.subjectId || '—'),
-    progress: formatCheckProgress(details.progress, t),
+    progress: details.predicate === '' ? '' : formatCheckProgress(details.progress, t),
+    dueAt: item?.dueAt ? formatWakeupTime(item.dueAt, locale) : '',
+    actionLabel: t(`wakeups.check_action_${details.actionType || 'start_todo_chat'}`),
+    todoHref: details.todoId ? `/?panel=todo&todo=${encodeURIComponent(details.todoId)}` : '',
     expiresAt: formatWakeupTime(details.expiresAt, locale),
     state: WAKEUP_STATES.includes(state) ? t(`wakeups.state_${state}`) : state || '—',
     canAct: state === 'armed',
@@ -316,10 +319,12 @@ export function renderChecksHtml(items, t, locale) {
       : '';
     const link = row.chatHref
       ? `<a class="cr-hint" href="${escapeHtml(row.chatHref)}">${escapeHtml(t('wakeups.check_openChat'))}</a>`
-      : '';
+      : row.todoHref ? `<a class="cr-hint" href="${escapeHtml(row.todoHref)}">${escapeHtml(t('wakeups.check_openTodo'))}</a>` : '';
     return `<div class="cr-card cr-row" data-check-row="${id}">`
       + `<strong>${escapeHtml(row.title)}</strong>`
-      + `<span class="cr-hint" data-check-progress>${escapeHtml(row.progress)}</span>`
+      + `<span class="cr-hint">${escapeHtml(row.actionLabel)}</span>`
+      + (row.dueAt ? `<span class="cr-hint">${escapeHtml(t('wakeups.check_due', { when: row.dueAt }))}</span>` : '')
+      + (row.progress ? `<span class="cr-hint" data-check-progress>${escapeHtml(row.progress)}</span>` : '')
       + `<span class="cr-hint">${escapeHtml(t('wakeups.check_expires', { when: row.expiresAt }))}</span>`
       + `<span class="cr-hint">${escapeHtml(row.state)}</span>${link}${actions}</div>`;
   }).join('');
@@ -334,6 +339,7 @@ export function renderChecksHtml(items, t, locale) {
  * @returns {string}
  */
 export function describeRunNowResult(result, t) {
+  if (result?.code === 'not_due') return t('wakeups.check_notDue');
   if (result?.code === 'condition_not_met') {
     return t('wakeups.check_notMet', { progress: formatCheckProgress(result.progress, t) });
   }

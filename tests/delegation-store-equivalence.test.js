@@ -18,11 +18,13 @@ import {
   listDelegationsForChat,
   listDelegationsForChatIds,
   listDelegationsForController,
+  listDelegationsForLeavesAndControllers,
   listDelegationsForRootChat,
   listDelegationsForTreeRoot,
   listDelegationsForWorkspace,
   loadDelegations,
 } from '../lib/persist/delegations-persist.js';
+import { DELEGATION_SQLITE_SCHEMA_VERSION } from '../lib/persist/delegation-schema.js';
 import {
   findMailboxByIdempotencyKey,
   findMailboxFinalReplyForAttempt,
@@ -62,18 +64,21 @@ function row(fields) {
   };
 }
 
+const LEAF_A = '11111111-1111-4111-8111-111111111111';
+const LEAF_B = '22222222-2222-4222-8222-222222222222';
+
 // Legacy rows (no controller, no tree fields), moved controllers, nested
 // trees, trailing-slash workspaces, every tick-relevance trigger, and a
 // duplicated child chat whose latest row must win.
 const corpus = [
-  row({ id: 'd1', parentChatId: 'p1', childChatId: 'c1', workspaceFolder: wsA, status: 'running', idempotencyKey: 'k1' }),
-  row({ id: 'd2', parentChatId: 'p1', controllerChatId: 'ctl', childChatId: 'c2', workspaceFolder: `${wsA}/` }),
+  row({ id: 'd1', parentChatId: 'p1', childChatId: 'c1', workspaceFolder: wsA, leafId: LEAF_A, status: 'running', idempotencyKey: 'k1' }),
+  row({ id: 'd2', parentChatId: 'p1', controllerChatId: 'ctl', childChatId: 'c2', workspaceFolder: `${wsA}/`, leafId: LEAF_B }),
   row({ id: 'd3', parentChatId: 'c1', childChatId: 'c3', rootChatId: 'p1', rootDelegationId: 'd1', depth: 2, workspaceFolder: wsB }),
   row({ id: 'd4', parentChatId: 'p2', childChatId: 'c4', runStoppingAt: '2026-01-01T00:00:00.000Z' }),
   row({ id: 'd5', parentChatId: 'p2', childChatId: 'c5', outbox: [{ id: 'o1', deliveredAt: '' }] }),
   row({ id: 'd6', parentChatId: 'p2', childChatId: 'c6', slotHeldBy: 'cancel_unconfirmed' }),
   row({ id: 'd7', parentChatId: 'p3', childChatId: 'c7', idempotencyKey: 'k7', outbox: [{ id: 'o2', deliveredAt: '2026-01-01T00:00:00.000Z' }] }),
-  row({ id: 'd8', parentChatId: 'p3', childChatId: 'c7', status: 'failed' }),
+  row({ id: 'd8', parentChatId: 'p3', childChatId: 'c7', status: 'failed', todoId: LEAF_A }),
 ];
 
 /** @returns {Record<string, unknown>} */
@@ -88,6 +93,10 @@ function snapshotAccessors() {
     workspaceB: ids(listDelegationsForWorkspace(`${wsB}/`)),
     controllerP1: ids(listDelegationsForController('p1')),
     controllerCtl: ids(listDelegationsForController('ctl')),
+    leafOnly: ids(listDelegationsForLeavesAndControllers({ leafIds: [LEAF_A.toUpperCase()] })),
+    ctrlOnly: ids(listDelegationsForLeavesAndControllers({ controllerChatIds: ['ctl', 'p1'] })),
+    leavesAndCtrls: ids(listDelegationsForLeavesAndControllers({ leafIds: [LEAF_A, LEAF_B], controllerChatIds: ['ctl', 'c1'] })),
+    leavesAndCtrlsEmpty: ids(listDelegationsForLeavesAndControllers({})),
     chatP1: ids(listDelegationsForChat('p1')),
     chatC1: ids(listDelegationsForChat('c1')),
     rootP1: ids(listDelegationsForRootChat('p1')),
@@ -169,7 +178,7 @@ test('indexed json accessors hand out copies', () => {
   assert.equal(findDelegationByIdempotencyKey('k1').status, 'running');
 });
 
-test('a v3 sqlite file gains backfilled lookup columns; a newer one is refused', () => {
+test('v3 and v4 sqlite files gain backfilled lookup columns; a newer one is refused', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-eq-upgrade-'));
   try {
     const file = path.join(dir, 'delegations.sqlite');
@@ -184,16 +193,47 @@ test('a v3 sqlite file gains backfilled lookup columns; a newer one is refused',
       PRAGMA user_version = 3;
     `);
     const insert = legacy.prepare('INSERT INTO delegations(id, revision, status, parent_chat_id, created_at, json) VALUES(?, 1, ?, ?, ?, ?)');
-    for (const r of [corpus[0], corpus[2], corpus[3]]) insert.run(r.id, r.status, r.parentChatId, r.createdAt, JSON.stringify(r));
+    for (const r of [corpus[0], corpus[2], corpus[3], corpus[7]]) insert.run(r.id, r.status, r.parentChatId, r.createdAt, JSON.stringify(r));
     legacy.close();
     closeDelegationSqlite();
     const database = openDelegationSqlite({ dataDir: dir });
-    assert.equal(Number(database.prepare('PRAGMA user_version').get().user_version), 4);
+    assert.equal(Number(database.prepare('PRAGMA user_version').get().user_version), DELEGATION_SQLITE_SCHEMA_VERSION);
     const ids = (where, params) => queryDelegationsSqlite(database, where, params).map((r) => r.id);
     assert.deepEqual(ids('root_chat_id = ?', ['p1']), ['d1', 'd3']);
     assert.deepEqual(ids('root_delegation_id = ?', ['d1']), ['d1', 'd3']);
     assert.deepEqual(ids('tick_relevant = 1', []), ['d1', 'd4']);
+    assert.deepEqual(ids('leaf_id = ?', [LEAF_A]), ['d1', 'd8']);
     closeDelegationSqlite();
+
+    // v4 database (has root/tick columns, lacks leaf_id) upgrades cleanly and backfills leaf_id.
+    const v4Dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-eq-upgrade-v4-'));
+    try {
+      const v4File = path.join(v4Dir, 'delegations.sqlite');
+      const v4 = new DatabaseSync(v4File);
+      v4.exec(`
+        CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE delegations (id TEXT PRIMARY KEY, revision INTEGER NOT NULL, status TEXT NOT NULL,
+          parent_chat_id TEXT NOT NULL, controller_chat_id TEXT NOT NULL DEFAULT '', child_chat_id TEXT NOT NULL DEFAULT '',
+          workspace_folder TEXT NOT NULL DEFAULT '', idempotency_key TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+          archived_at TEXT NOT NULL DEFAULT '', root_chat_id TEXT NOT NULL DEFAULT '', root_delegation_id TEXT NOT NULL DEFAULT '',
+          tick_relevant INTEGER NOT NULL DEFAULT 0, json TEXT NOT NULL);
+        INSERT INTO meta(key, value) VALUES('schemaVersion', '4');
+        PRAGMA user_version = 4;
+      `);
+      const ins4 = v4.prepare('INSERT INTO delegations(id, revision, status, parent_chat_id, controller_chat_id, created_at, json) VALUES(?, 1, ?, ?, ?, ?, ?)');
+      for (const r of [corpus[0], corpus[1], corpus[7]]) {
+        ins4.run(r.id, r.status, r.parentChatId, r.controllerChatId || r.parentChatId, r.createdAt, JSON.stringify(r));
+      }
+      v4.close();
+      const upgraded4 = openDelegationSqlite({ dataDir: v4Dir });
+      assert.equal(Number(upgraded4.prepare('PRAGMA user_version').get().user_version), DELEGATION_SQLITE_SCHEMA_VERSION);
+      assert.deepEqual(queryDelegationsSqlite(upgraded4, 'leaf_id = ?', [LEAF_A]).map((r) => r.id), ['d1', 'd8']);
+      assert.deepEqual(queryDelegationsSqlite(upgraded4, 'leaf_id = ?', [LEAF_B]).map((r) => r.id), ['d2']);
+      closeDelegationSqlite();
+    } finally {
+      fs.rmSync(v4Dir, { recursive: true, force: true });
+    }
+
     const newer = new DatabaseSync(file);
     newer.exec("UPDATE meta SET value = '99' WHERE key = 'schemaVersion'; PRAGMA user_version = 99;");
     newer.close();
@@ -209,8 +249,10 @@ test('sqlite parsed-row cache follows writes and revision changes', async () => 
   setDelegationStoreBackend('sqlite');
   try {
     assert.equal(listDelegationsForChat('p3').find((r) => r.id === 'd8').status, 'failed');
-    updateDelegationRecord('d8', { status: 'interrupted' });
+    updateDelegationRecord('d8', { status: 'interrupted', leafId: LEAF_B });
     assert.equal(listDelegationsForChat('p3').find((r) => r.id === 'd8').status, 'interrupted');
+    assert.deepEqual(listDelegationsForLeavesAndControllers({ leafIds: [LEAF_B] }).map((r) => r.id), ['d2', 'd8']);
+    assert.deepEqual(listDelegationsForLeavesAndControllers({ leafIds: [LEAF_A] }).map((r) => r.id), ['d1']);
     // Another connection bumps the revision: the next read re-parses the row.
     const other = new DatabaseSync(path.join(ISOLATED_DATA_DIR, 'delegations.sqlite'));
     const stored = JSON.parse(other.prepare('SELECT json FROM delegations WHERE id = ?').get('d8').json);

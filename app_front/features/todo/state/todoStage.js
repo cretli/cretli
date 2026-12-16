@@ -6,6 +6,7 @@
  * `integrationSummary` / `review` aggregates — nothing is re-aggregated here.
  */
 
+import { passMemo } from '../todoPassCache.js';
 import { PAIR_PENDING_REASONS } from '../todoReviewBadge.js';
 
 /** Step ids in lifecycle order. */
@@ -158,7 +159,7 @@ export function isTodoFullyIntegrated(item) {
  */
 export function hasApprovedAncestorPlan(items, item) {
   const list = Array.isArray(items) ? items : [];
-  const byId = new Map(list.map((row) => [str(row?.id), row]));
+  const byId = passMemo(list, 'byTrimmedId', () => new Map(list.map((row) => [str(row?.id), row])));
   const seen = new Set([str(item?.id)]);
   let parentId = str(item?.parentId);
   while (parentId && !seen.has(parentId)) {

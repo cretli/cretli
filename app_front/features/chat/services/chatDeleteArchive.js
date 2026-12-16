@@ -24,6 +24,7 @@ import { chatHost } from './chatHost.js';
 import { getChatsForCurrentWorkspace } from './chatWorkspaceContext.js';
 import { chatArchiveBatch } from '../chatArchiveBatch.js';
 import { crAlert } from '../../../lib/crDialogs.js';
+import { pickSidebarArchiveNeighbor, readSidebarVisibleRowIds } from '../../sidebar/sidebarArchiveNeighbor.js';
 
 const archiveReloadIds = new Set();
 
@@ -213,7 +214,7 @@ export function settleArchiveConfirm(confirmed) {
  * using `requestArchiveChat` directly so they never open a modal.
  *
  * @param {string} chatId
- * @param {{ switchToChatId?: string, preserveListOpen?: boolean }} [options]
+ * @param {{ switchToChatId?: string, preserveListOpen?: boolean, forceConfirm?: boolean }} [options]
  * @returns {Promise<boolean>}
  */
 export function requestArchiveChatConfirmed(chatId, options = {}) {
@@ -271,6 +272,14 @@ export async function requestArchiveChatInner(chatId, options) {
       .map((entry) => [entry.id, entry.archivedAt])
   );
   const optimisticIds = markForkSubtreeArchived(chats, chatId, optimisticStamp);
+  // Read the sidebar before the row disappears: the next chat to open is the
+  // one the operator sees below it, with the current filters applied.
+  let sidebarNeighborId = '';
+  try {
+    sidebarNeighborId = pickSidebarArchiveNeighbor(readSidebarVisibleRowIds(chatId), chatId, new Set(optimisticIds));
+  } catch {
+    sidebarNeighborId = '';
+  }
   renderChatList();
   const rollbackOptimistic = () => {
     for (const id of optimisticIds) {
@@ -299,7 +308,7 @@ export async function requestArchiveChatInner(chatId, options) {
   }
   const stamp = typeof data?.chat?.archivedAt === 'string' && data.chat.archivedAt.trim()
     ? data.chat.archivedAt.trim() : optimisticStamp;
-  const finished = finishArchivedChat(chatId, stamp, { ...options, optimistic: true }, relatedParentIds);
+  const finished = finishArchivedChat(chatId, stamp, { ...options, optimistic: true, sidebarNeighborId }, relatedParentIds);
   // Offer a quick undo: an accidental archive (e.g. a swipe) must be reversible.
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('cretli:toast', {
@@ -324,8 +333,10 @@ export function finishArchivedChat(chatId, stamp = new Date().toISOString(), opt
   const archivedIds = new Set(markForkSubtreeArchived(chats, chatId, stamp));
   archivedIds.add(String(chatId).trim());
   const activeWasArchived = archivedIds.has(chatRuntime.activeChatId);
+  const explicitTarget = String(options.switchToChatId || '').trim();
   const switchToChatId = resolveArchiveFallbackId({
-    requestedId: options.switchToChatId,
+    // Without an explicit target the sidebar neighbor of the archived active chat wins.
+    requestedId: explicitTarget || (activeWasArchived ? String(options.sidebarNeighborId || '').trim() : ''),
     archivedIds,
     activeChatId: chatRuntime.activeChatId,
   });

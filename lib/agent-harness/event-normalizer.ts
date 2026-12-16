@@ -43,6 +43,24 @@ export interface ToolCallEventInput {
   status: string;
   args?: Record<string, unknown>;
   result?: unknown;
+  /** MCP Apps View of this call; only the public keys reach the event. */
+  ui?: Record<string, unknown> | null;
+}
+
+/** Public `tool_call.ui` keys (docs/mcp-apps.md). Server-side fields such as the hash stay out. */
+const TOOL_CALL_UI_KEYS = ['uri', 'mediaUrl', 'widgetId', 'csp', 'permissions', 'prefersBorder', 'visibility'] as const;
+
+/** Copies the public `ui` keys; returns null without a `ui://` uri and a sidecar reference. */
+export function buildToolCallUi(ui: unknown): Record<string, unknown> | null {
+  if (!ui || typeof ui !== 'object' || Array.isArray(ui)) return null;
+  const source = ui as Record<string, unknown>;
+  if (typeof source.uri !== 'string' || !source.uri.startsWith('ui://')) return null;
+  if (typeof source.mediaUrl !== 'string' || !source.mediaUrl) return null;
+  const out: Record<string, unknown> = {};
+  for (const key of TOOL_CALL_UI_KEYS) {
+    if (source[key] !== undefined) out[key] = source[key];
+  }
+  return out;
 }
 
 export function buildToolCallEvent(input: ToolCallEventInput): Record<string, unknown> {
@@ -58,6 +76,9 @@ export function buildToolCallEvent(input: ToolCallEventInput): Record<string, un
   if (input.result !== undefined) {
     event.result = input.result;
   }
+  // Without a View the event keeps exactly its previous shape (no `ui` key at all).
+  const ui = buildToolCallUi(input.ui);
+  if (ui) event.ui = ui;
   return event;
 }
 

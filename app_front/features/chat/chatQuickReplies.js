@@ -10,7 +10,7 @@ import {
 let config = getChatQuickRepliesSettings();
 
 /**
- * @typedef {{ type: string, skill?: string, skillId?: string, path?: string, mode?: 'verify' | 'archivist' }} AiQuickReplyAction
+ * @typedef {{ type: string, skill?: string, skillId?: string, path?: string, mode?: 'archive' | 'verify' | 'archivist' | 'smart_merge' }} AiQuickReplyAction
  * @typedef {{ mode: string, label: string, text: string, basis: string, model: string, action?: AiQuickReplyAction }} AiQuickReplySuggestion
  */
 
@@ -34,6 +34,8 @@ export const AI_QUICK_REPLY_ACTION_ICONS = Object.freeze({
   update_skill: 'mdi-file-document-edit-outline',
   create_todo: 'mdi-clipboard-plus-outline',
   archive_chat: 'mdi-archive-check-outline',
+  restart_server: 'mdi-restart',
+  integrate_todo: 'mdi-source-merge',
 });
 
 /**
@@ -56,8 +58,9 @@ function normalizeAiAction(raw) {
   if (str(src.path)) action.path = str(src.path);
   if (type === 'archive_chat') {
     const rawMode = str(src.mode).toLowerCase();
-    action.mode = rawMode === 'archivist' ? 'archivist' : 'verify';
+    action.mode = rawMode === 'archivist' || rawMode === 'verify' ? rawMode : 'archive';
   }
+  if (type === 'integrate_todo') action.mode = str(src.mode).toLowerCase() === 'verify' ? 'verify' : 'smart_merge';
   if (type === 'run_skill' && (!action.skill || !action.skillId)) return null;
   if (type === 'open_skill' && !action.path) return null;
   return action;
@@ -269,7 +272,48 @@ export function insertChatQuickReply(sendBar, reply, options = {}) {
 }
 
 /**
- * Carry out the click on an `action` suggestion. Nothing runs by itself:
+ * Send several quick replies at once, regardless of the "send immediately" setting.
+ * - `joined`: one message, the replies separated by new lines;
+ * - `series`: one message per reply, in order. A busy chat queues them (the send path queues by
+ *   default), an idle one sends the first and queues the rest behind the running turn.
+ * The user's own draft is kept and restored afterwards.
+ *
+ * @param {any} sendBar
+ * @param {string[]} replies
+ * @param {{ mode?: 'joined' | 'series' }} [options]
+ * @returns {number} how many messages the send bar accepted
+ */
+export function sendChatQuickReplies(sendBar, replies, options = {}) {
+  const input = sendBar?.input;
+  const texts = (Array.isArray(replies) ? replies : []).map((text) => String(text || '').trim()).filter(Boolean);
+  if (!input || input.disabled || input.readOnly || !texts.length || typeof sendBar.submit !== 'function') return 0;
+  const messages = options.mode === 'series' ? texts : [texts.join('\n')];
+  const draft = input.value;
+  let accepted = 0;
+  for (const message of messages) {
+    input.value = message;
+    input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    sendBar.submit();
+    // The send bar clears the input only when it took the message; a refusal ends the series.
+    if (input.value === message) break;
+    accepted += 1;
+  }
+  if (draft) {
+    input.value = draft;
+    input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+  }
+  return accepted;
+}
+
+/**
+ * Carry out the click on an `action` suggestion. An action that names a real operation runs it
+ * (behind the usual confirmation); the rest only prepare a draft:
+ * - `archive_chat` in `archive` mode archives the chat through `deps.archiveChat` (confirmation
+ *   dialog included), in `archivist` mode opens the completion check;
+ * - `integrate_todo` opens the agent picker that integrates the chat's linked todo through
+ *   `deps.integrateTodo`;
+ * - `restart_server` restarts the server through `deps.restartServer` (its dialog lists the
+ *   affected chats and asks for the mode);
  * - `open_skill` opens the skill's `SKILL.md` in the Files panel (no message is inserted);
  * - `run_skill` registers the skill like the context picker (so the next send carries its
  *   `selectedSkillIds`) and inserts the `@<skill> …` text;
@@ -282,6 +326,9 @@ export function insertChatQuickReply(sendBar, reply, options = {}) {
  *   registerSkill: (name: string, id: string) => unknown,
  *   navigate: (intent: object, options?: object) => unknown,
  *   checkCompletion?: () => unknown,
+ *   archiveChat?: () => unknown,
+ *   restartServer?: () => unknown,
+ *   integrateTodo?: (mode: 'smart_merge' | 'verify') => unknown,
  * }} deps
  * @returns {boolean} whether the click did something (the caller then closes the drawer)
  */
@@ -291,6 +338,21 @@ export function applyAiQuickReplyAction(sendBar, item, deps) {
   if (action.type === 'open_skill') {
     if (!action.path) return false;
     void deps.navigate({ panel: 'files', query: { path: action.path } }, { explicit: true });
+    return true;
+  }
+  if (action.type === 'integrate_todo') {
+    if (typeof deps.integrateTodo !== 'function') return false;
+    void deps.integrateTodo(action.mode === 'verify' ? 'verify' : 'smart_merge');
+    return true;
+  }
+  if (action.type === 'restart_server') {
+    if (typeof deps.restartServer !== 'function') return false;
+    void deps.restartServer();
+    return true;
+  }
+  if (action.type === 'archive_chat' && action.mode === 'archive') {
+    if (typeof deps.archiveChat !== 'function') return false;
+    void deps.archiveChat();
     return true;
   }
   if (action.type === 'archive_chat' && action.mode === 'archivist') {

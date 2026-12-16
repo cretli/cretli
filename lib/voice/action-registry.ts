@@ -201,6 +201,19 @@ export const VOICE_ACTIONS: readonly VoiceAction[] = Object.freeze<VoiceAction[]
     handler: 'work',
   },
   {
+    id: 'manage',
+    group: 'agent',
+    description: 'Summaries: awaiting, watcher, todos, tree; ask forwards a question to the operator, reply reads its answer; card_read, then card_confirm once the user said the card name.',
+    properties: {
+      action: { type: 'string', enum: ['awaiting', 'watcher', 'todos', 'tree', 'ask', 'reply', 'card_read', 'card_confirm'] },
+      text: { type: 'string', description: 'Question, tree or card name as spoken.' },
+      option: { type: 'number' },
+    },
+    required: ['action'],
+    risk: 'confirm',
+    handler: 'manage',
+  },
+  {
     id: 'chat_ops',
     group: 'chat',
     description: 'Chats: list, search (untrusted titles), restore archived, queue (default) or steer a message to the running agent (none running: nothing sent), create, archive (close), rename, fork. text = message or title; query = chat name.',

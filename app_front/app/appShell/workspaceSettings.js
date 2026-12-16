@@ -3,6 +3,7 @@ import { t } from '../../i18n/index.js';
 import '../../components/ui/index.js';
 import { openFsPicker } from '../../components/ui/cr-fs-picker.js';
 import { moveFolderOverlayEntry } from '../../../lib/workspace-folder-order.js';
+import { registerSettingsUnsavedForm } from '../../features/settings/settingsUnsavedChanges.js';
 import { listDirtyDraftKeys, mergeFreshSidebarPayload, snapshotDraftEntry } from './workspaceSidebarFreshPayload.js';
 import {
   createIconButton,
@@ -713,6 +714,17 @@ export function createWorkspaceSettings(deps = {}) {
       }
     }
     settingsWorkspaceCardsRenderer = renderCardsFromSettings;
+    registerSettingsUnsavedForm(['workspace'], {
+      isDirty: () => {
+        syncWorkspaceDraftFromCards(cardsWrap);
+        return listDirtyDraftKeys(settingsWorkspaceDraftConfig, settingsWorkspaceBaseline).length > 0;
+      },
+      discard: () => {
+        // Clean at once, so the prompt does not repeat while the cards reload.
+        resetWorkspaceBaseline();
+        void reloadAndRender();
+      },
+    });
 
     persistDraft.save = () => {
       const cards = document.getElementById('settings-workspace-cards');

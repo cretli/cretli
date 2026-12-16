@@ -10,6 +10,7 @@ import { createApkService, MAX_APK_BYTES, resolveBuildTools } from '../lib/apk/s
 import { registerApkRoutes } from '../lib/apk/routes.js';
 import { createCretliMcpToolHandlers } from '../lib/mcp/mcp-builtin-tools.js';
 import { setApkToolsDeps } from '../lib/mcp/builtin/apk-tools.js';
+import { createRemoteOrigins } from '../lib/apk/remote-origins.js';
 
 function zip(payload = Buffer.from('apk')) {
   let crc = 0xffffffff;
@@ -116,4 +117,33 @@ test('apk_publish reports lan-not-exposed when the configured port is not reacha
   const result = await handlers.apk_publish({ path: 'build.apk' });
   assert.equal(result.structuredContent?.error, 'lan-not-exposed');
   assert.equal(result.structuredContent?.feed_url, undefined);
+});
+
+test('remote origins keep only private non-loopback clients, Android first', () => {
+  let clock = 0;
+  const origins = createRemoteOrigins({ now: () => clock });
+  const seen = (remoteAddress, host, userAgent = 'Desktop') => origins.record({ socket: { remoteAddress }, headers: { host, 'user-agent': userAgent } });
+  seen('127.0.0.1', 'proxy.example.com:3011');
+  seen('203.0.113.5', 'public.example.com:3011');
+  seen('::ffff:10.8.0.2', 'phone-view:3011', 'Mozilla/5.0 (Linux; Android 15)');
+  seen('192.168.1.20', 'your-pc:3011');
+  seen('192.168.1.20', 'other-port:8080');
+  seen('192.168.1.20', 'bad host/path:3011');
+  assert.deepEqual(origins.list({ port: 3011, useHttps: true }), ['https://phone-view:3011', 'https://your-pc:3011']);
+  clock = 8 * 24 * 60 * 60 * 1000;
+  assert.deepEqual(origins.list({ port: 3011, useHttps: true }), []);
+});
+
+test('apk_publish links to an address a device already used, even on WSL2 without an exposure', async (t) => {
+  const f = await fixture(t); const original = { service: (await import('../lib/apk/service.js')).apkService };
+  setApkToolsDeps({
+    service: { publish: async () => ({ release: { releaseId: 'r1', packageName: 'com.example.app', versionName: '1' }, token: 'token' }) },
+    netReport: async () => { throw new Error('must not be needed'); },
+    origins: { list: () => ['http://your-pc:3011'] },
+  });
+  t.after(() => setApkToolsDeps(original));
+  const handlers = createCretliMcpToolHandlers({}, { workspaceFolder: f.workspace, mode: 'agent' });
+  const result = await handlers.apk_publish({ path: 'build.apk' });
+  assert.equal(result.structuredContent?.feed_url, 'http://your-pc:3011/apk/token/');
+  assert.equal(result.structuredContent?.download_url, 'http://your-pc:3011/apk/token/r1.apk');
 });

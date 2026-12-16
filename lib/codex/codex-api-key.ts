@@ -1,3 +1,4 @@
+import { resolveCodexProfileContext, buildCodexProfileEnv, type CodexProfileRef, type CodexProfileDeps } from './codex-profile.ts';
 /**
  * Codex API key: env first, then data/config.json (codexApiKey).
  */
@@ -40,7 +41,9 @@ export function getCodexApiKeyMetaForClient(): { codexApiKeyEffective: boolean, 
  * Env overlay for the Codex CLI child process.
  * ChatGPT plan mode must not inherit CODEX_API_KEY / OPENAI_API_KEY or Codex bills Platform.
  */
-export function buildCodexProcessEnv(options: { forceChatGpt?: boolean } = {}): Record<string, string> {
+export function buildCodexProcessEnv(options: { forceChatGpt?: boolean; credentialProfile?: CodexProfileRef; profileDeps?: CodexProfileDeps; env?: NodeJS.ProcessEnv } = {}): Record<string, string> {
+  const profile = resolveCodexProfileContext(options.credentialProfile, options.profileDeps);
+  if (!profile.legacy) return buildCodexProfileEnv(options.env || process.env, profile, options.profileDeps);
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(buildAgentChildEnv('codex'))) {
     if (typeof value === 'string') env[key] = value;

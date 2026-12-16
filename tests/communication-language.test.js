@@ -41,6 +41,20 @@ test('resolveCommunicationLanguage reads config.json and falls back to English',
   assert.equal(resolveCommunicationLanguage(), 'en');
 });
 
+test('auto resolves stored uiLanguage without an HTTP request', () => {
+  writeConfig({ uiLanguage: 'pl', communicationLanguage: 'auto' });
+  assert.equal(resolveCommunicationLanguage(), 'pl');
+});
+
+test('harness prompt decorations stay English-byte-compatible when language is en', () => {
+  const cwd = fs.mkdtempSync(path.join(dataDir, 'ws-en-'));
+  const pinned = { cwd, skillOptions: { additionalDirs: [], homeDir: cwd, appRoot: cwd }, sharedDirs: [], profile: null };
+  writeConfig({ uiLanguage: 'pl', communicationLanguage: 'en' });
+  for (const build of [buildHarnessDecorationParts, buildSdkDecorationParts]) {
+    assert.doesNotMatch(build('hello', pinned).blocks.staticBlock, /\[COMMUNICATION LANGUAGE\]/);
+  }
+});
+
 test('the prompt block is empty for English and names Polish otherwise', () => {
   assert.equal(buildCommunicationLanguageBlock('en'), '');
   const block = buildCommunicationLanguageBlock('pl');

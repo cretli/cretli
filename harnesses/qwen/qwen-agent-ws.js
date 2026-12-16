@@ -33,7 +33,7 @@ import {
   readClientSkillSelection,
   withSkillSelection,
 } from '../../lib/skills/skill-selection.js';
-import { handleQueueControlMessage } from '../../lib/agent-harness/queue-controls.ts';
+import { handleQueueControlMessage, listHeldPromptTexts } from '../../lib/agent-harness/queue-controls.ts';
 import { createQwenEventNormalizer } from './qwen-event-normalizer.js';
 import { createAgentRoomKernel } from '../../lib/agent-harness/room-kernel.ts';
 import { isQwenChat } from '../../lib/agent-transport.js';
@@ -1004,6 +1004,7 @@ export async function handleQwenAgentWebSocket(ws, sessionKey, deps) {
     eventStreamId: room.eventStreamId,
     busy: !!room.busy,
     queuedPrompts: room.pendingPrompts.map((item) => resolveQueuedPromptUiText(item)),
+    heldPrompts: listHeldPromptTexts(room),
   });
   if (ws.readyState === 1) ws.send(JSON.stringify(hello));
   sendRoomState(room);

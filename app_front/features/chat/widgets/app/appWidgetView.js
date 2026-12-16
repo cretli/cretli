@@ -13,6 +13,9 @@ import { buildAppWidgetModel } from '../../../../../lib/chat-widgets/types/app.j
  *   busyAction?: string,
  *   error?: string,
  *   onAction?: (action: AppWidgetAction) => void,
+ *   widgetId?: string,
+ *   chatId?: string,
+ *   live?: boolean,
  * }} AppWidgetViewContext
  */
 
@@ -29,7 +32,7 @@ function statusLabel(model) {
  * @param {{ report: Record<string, any> | null, appId: string, view?: string, loadError?: boolean, ctx?: AppWidgetViewContext }} input
  */
 export function renderAppWidgetBody({ report, appId, view = 'status', loadError = false, ctx = {} }) {
-  const embedNote = view !== 'status' ? html`<div class="note muted" data-app-note="view">${t('chatWidgets.app.viewUnsupported', { view })}</div>` : nothing;
+  const embedNote = view !== 'status' && view !== 'embed' ? html`<div class="note muted" data-app-note="view">${t('chatWidgets.app.viewUnsupported', { view })}</div>` : nothing;
   if (!report) {
     return html`${embedNote}<div class=${loadError ? 'error' : 'muted'} role=${loadError ? 'alert' : nothing}>${t(loadError ? 'chatWidgets.app.loadError' : 'chatWidgets.loading')}</div>`;
   }
@@ -46,7 +49,9 @@ export function renderAppWidgetBody({ report, appId, view = 'status', loadError 
   const button = (/** @type {AppWidgetAction} */ action, /** @type {boolean} */ allowed, variant = '') => (allowed
     ? html`<cr-bar-button data-action=${action} variant=${variant || nothing} ?disabled=${busy} @click=${act(action)}>${t(`apps.${action}`)}</cr-bar-button>`
     : nothing);
-  return html`${embedNote}<section class="app-card" data-app-id=${model.appId} data-app-status=${model.status}>
+  if (view === 'embed' && model.widget) return renderEmbed(model, label, button, { ...ctx, loadError });
+  const noWidget = view === 'embed' ? html`<div class="note muted" data-app-note="no-widget">${t('chatWidgets.app.embedNoWidget')}</div>` : nothing;
+  return html`${noWidget}${embedNote}<section class="app-card" data-app-id=${model.appId} data-app-status=${model.status}>
     <div class="head">
       <strong class="title">${model.name}</strong>
       <span class="chip status" data-tone=${label.tone}>${t(label.key)}</span>
@@ -65,5 +70,55 @@ export function renderAppWidgetBody({ report, appId, view = 'status', loadError 
     </div>
     ${ctx.error ? html`<div class="error" role="alert">${ctx.error}</div>` : nothing}
     ${loadError ? html`<div class="muted">${t('chatWidgets.app.refreshError')}</div>` : nothing}
+  </section>`;
+}
+
+/**
+ * View `embed` of an app that declares a `widget`: the sandboxed frame while the app runs,
+ * otherwise its state and the Start button the human clicks (showing the widget never starts it).
+ *
+ * @param {Record<string, any>} model
+ * @param {{ key: string, tone: string }} label
+ * @param {(action: AppWidgetAction, allowed: boolean, variant?: string) => unknown} button
+ * @param {AppWidgetViewContext & { loadError?: boolean }} ctx
+ */
+function renderEmbed(model, label, button, ctx) {
+  const widget = /** @type {NonNullable<typeof model.widget>} */ (model.widget);
+  const title = widget.title || model.name;
+  const head = html`<div class="head">
+      <strong class="title">${title}</strong>
+      <span class="chip status" data-tone=${label.tone}>${t(label.key)}</span>
+    </div>`;
+  const footer = html`${ctx.error ? html`<div class="error" role="alert">${ctx.error}</div>` : nothing}
+    ${ctx.loadError ? html`<div class="muted">${t('chatWidgets.app.refreshError')}</div>` : nothing}`;
+  if (!model.running) {
+    return html`<section class="app-card" data-app-id=${model.appId} data-app-status=${model.status} data-app-embed="stopped">
+      ${head}
+      <div class="muted">${t(model.canStart ? 'chatWidgets.app.embedStopped' : 'chatWidgets.app.embedStoppedExternal')}</div>
+      <div class="actions">${button('start', model.canStart, 'primary')}</div>
+      ${footer}
+    </section>`;
+  }
+  const listening = model.ports.some((port) => port.port === widget.port && port.listening);
+  if (!listening) {
+    // Running but the widget port is not open yet: no frame until the app listens.
+    return html`<section class="app-card" data-app-id=${model.appId} data-app-status=${model.status} data-app-embed="starting">
+      ${head}
+      <div class="muted" role="status">${t('chatWidgets.app.embedWaitingPort', { port: widget.port })}</div>
+      <div class="actions">${button('stop', model.canStop)}</div>
+      ${footer}
+    </section>`;
+  }
+  return html`<section class="app-card" data-app-id=${model.appId} data-app-status=${model.status} data-app-embed="running">
+    ${head}
+    <cr-app-embed
+      widget-id=${ctx.widgetId || ''}
+      chat-id=${ctx.chatId || ''}
+      frame-title=${title}
+      frame-height=${widget.height ? String(widget.height) : nothing}
+      ?live=${ctx.live === true}
+    ></cr-app-embed>
+    <div class="actions">${button('restart', model.canRestart)}${button('stop', model.canStop)}</div>
+    ${footer}
   </section>`;
 }

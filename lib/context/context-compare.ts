@@ -58,6 +58,7 @@ export function buildLegacyBaseline(adapterId: 'sdk' | 'harness', context: Recor
     projectRoot: context.projectRoot,
     contextSettings: context.contextSettings,
     ...(typeof context.communicationLanguageBlock === 'string' ? { communicationLanguageBlock: context.communicationLanguageBlock } : {}),
+    ...(typeof context.voiceDictationBlock === 'string' ? { voiceDictationBlock: context.voiceDictationBlock } : {}),
     ...(Object.prototype.hasOwnProperty.call(context, 'reportContext') ? { reportContext: context.reportContext } : {}),
   };
   const parts = adapterId === 'sdk'
@@ -92,6 +93,7 @@ export function buildLegacyBaseline(adapterId: 'sdk' | 'harness', context: Recor
     ['workspace_rules', workspaceText],
     ['shared_rules', sharedText],
     ['communication_language', blocks.communicationLanguageBlock || ''],
+    ['voice_dictation', blocks.voiceDictationBlock || ''],
   ]);
   for (const key of PROMPT_DECORATION_VOLATILE_ORDER) map.set(key, volatile[key] || '');
   return {

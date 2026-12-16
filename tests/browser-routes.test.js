@@ -450,3 +450,20 @@ test('Browser session reads use the tab workspace and keep folder-only scope sep
     await ctx.close();
   }
 });
+
+test('editing one browser site preserves other grants and normalizes paths', async (t) => {
+  const ctx = await startServer();
+  t.after(ctx.close);
+  const change = async (action, origin) => {
+    const response = await fetch(`${ctx.base}/api/browser/policy?mode=agent`, {
+      method: 'PUT', headers: { 'x-test-owner': 'owner', 'content-type': 'application/json' },
+      body: JSON.stringify({ policy: { siteChange: { action, origin } } }),
+    });
+    return response.json();
+  };
+  await change('add', 'https://other.example.com');
+  const added = await change('add', 'http://localhost:3000/path');
+  assert.deepEqual(added.policy.allowedOrigins, ['https://other.example.com', 'http://localhost:3000']);
+  assert.equal((await change('add', 'ftp://example.com')).code, 'invalid-site');
+  assert.deepEqual((await change('remove', 'http://localhost:3000')).policy.allowedOrigins, ['https://other.example.com']);
+});

@@ -1,9 +1,10 @@
-import { SETTINGS_CATEGORIES, SETTINGS_SUBCATEGORIES } from './settingsCategories.js';
-import { buildSettingsTree, foldHarnessProviders, harnessIdForSettingsTab, resolveSettingsTreeActive, settingsTreeExpansion } from './settingsTreeModel.js';
+import { SETTINGS_CATEGORIES, SETTINGS_GROUPS, SETTINGS_SUBCATEGORIES } from './settingsCategories.js';
+import { buildSettingsTree, filterSettingsTree, findSettingsTreeNode, foldHarnessProviders, groupSettingsTree, harnessIdForSettingsTab, layoutBAiSettingsTree, resolveSettingsTreeActive, settingsTreeExpansion } from './settingsTreeModel.js';
 import { readChosenHarness } from './settingsHarnessPicker.js';
 import { resolveSettingsNodeIcon } from './settingsTreeIcons.js';
 import { initSettingsSearch } from './settingsSearchView.js';
 import { getSharedSpaNavigation } from '../../app/appShell/spaNavigationBridge.js';
+import { isStatusParserPanelEnabled } from '../../app/appShell/panelRouter.js';
 import { t } from '../../i18n/index.js';
 
 export function initSettingsSidebarTree() {
@@ -22,8 +23,11 @@ export function initSettingsSidebarTree() {
   sidebar.querySelector('.sidebar-head')?.after(input);
   const fullTree = buildSettingsTree(SETTINGS_CATEGORIES, SETTINGS_SUBCATEGORIES);
   // Provider pages are listed once and follow the harness open in the content
-  // picker (or the last one chosen there).
-  const currentTree = () => foldHarnessProviders(fullTree, harnessIdForSettingsTab(fullTree, activeTab) || readChosenHarness());
+  // picker (or the last one chosen there). Dev-only leaves follow the dev flag.
+  const currentTree = () => filterSettingsTree(
+    layoutBAiSettingsTree(foldHarnessProviders(fullTree, harnessIdForSettingsTab(fullTree, activeTab) || readChosenHarness())),
+    { showDevOnly: isStatusParserPanelEnabled() },
+  );
   // The tree starts collapsed every time settings open; only the path to a
   // deep-linked tab is revealed. Toggles last while the user stays in settings.
   let expanded = [];
@@ -60,6 +64,9 @@ export function initSettingsSidebarTree() {
   function render() {
     const tree = currentTree();
     const active = resolveSettingsTreeActive(tree, activeTab);
+    const heading = document.getElementById('header-settings-title');
+    // The active leaf may be inside a collapsed branch with no rendered row.
+    const headingKey = (active && findSettingsTreeNode(tree, active.id)?.labelKey) || 'header.settingsTitle';
     const scrollTop = container.scrollTop;
     nav.replaceChildren();
     /**
@@ -139,15 +146,17 @@ export function initSettingsSidebarTree() {
       }
       return li;
     }
-    const nodeList = nodes => {
-      const slot = nodes.some(node => node.children.length > 0);
-      return nodes.map(node => nodeEl(node, slot));
-    };
-    for (const group of ['general', 'agents', 'system', 'advanced']) {
-      const nodes = tree.filter(node => (node.advanced ? 'advanced' : node.group) === group);
+    // Top-level rows share one slot decision across all groups, so icons stay
+    // aligned even in groups that have no expandable rows of their own.
+    const topSlot = tree.some(node => node.children.length > 0);
+    // Nested rows always keep the slot: a child's icon starts one level right of its parent's icon.
+    const nodeList = (nodes, slot = true) =>
+      nodes.map(node => nodeEl(node, slot));
+    for (const { group, nodes } of groupSettingsTree(tree, SETTINGS_GROUPS)) {
       if (!nodes.length) continue;
       const section = document.createElement('section');
-      section.className = `sidebar-workspace is-all-chats sidebar-settings-group${group === 'advanced' ? ' is-advanced' : ''}`;
+      section.className = 'sidebar-workspace is-all-chats sidebar-settings-group';
+      section.dataset.settingsGroup = group;
       const header = document.createElement('div');
       header.className = 'sidebar-workspace-header sidebar-settings-group-header';
       const title = document.createElement('h3');
@@ -159,9 +168,14 @@ export function initSettingsSidebarTree() {
       header.append(title, count);
       const list = document.createElement('ul');
       list.className = 'sidebar-settings-list';
-      list.append(...nodeList(nodes));
+      list.append(...nodeList(nodes, topSlot));
       section.append(header, list);
       nav.append(section);
+    }
+    if (heading) {
+      heading.dataset.i18n = headingKey;
+      heading.textContent = t(headingKey);
+      heading.title = heading.textContent;
     }
     container.scrollTop = scrollTop;
   }

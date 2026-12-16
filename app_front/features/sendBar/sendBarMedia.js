@@ -9,7 +9,7 @@ import { createMicRecorder, isMediaRecorderAvailable } from '../voice/recorder.j
 import { attachCrejtVoiceMic } from '../voice/crejtVoiceTrigger.js';
 import { applyPagePickMenuVisibility } from './sendBarPagePickMenu.js';
 import { crAlert } from '../../lib/crDialogs.js';
-import { createSendBarClipboardSuggestion, rememberClipboardImage } from './sendBarClipboardSuggestion.js';
+import { createSendBarClipboardSuggestion, readNativeClipboardImage, rememberClipboardImage } from './sendBarClipboardSuggestion.js';
 import { showScreenshotError } from './sendBarScreenshotError.js';
 
 const DICTATION_RESUME_AFTER_SEND_STORAGE_KEY = 'cretli-dictation-resume-after-send';
@@ -471,6 +471,10 @@ function initScreenshotControls(options) {
   };
 
   const refreshClipboardMenuState = async () => {
+    if (getMobileBridge()?.clipboardImages) {
+      setClipboardMenuState(true);
+      return;
+    }
     if (!navigator?.clipboard?.read) {
       setClipboardMenuState(false, t('sendBar.unavailable'));
       return;
@@ -725,6 +729,13 @@ async function captureClipboardScreenshot(uploadScreenshot) {
       error: t('sendBar.windowMissing'),
       debug: buildCaptureDebugInfo({ reason: 'window-missing' }),
     };
+  }
+  if (getMobileBridge()?.clipboardImages) {
+    const blob = await readNativeClipboardImage();
+    if (!blob) return { ok: false, error: t('sendBar.clipboardNoImage'), debug: buildCaptureDebugInfo({ reason: 'clipboard-no-image' }) };
+    void rememberClipboardImage(blob);
+    const file = new File([blob], `clipboard-${Date.now()}.png`, { type: blob.type || 'image/png' });
+    return { ...(await uploadScreenshot(file)), file };
   }
   if (!navigator?.clipboard?.read) {
     return {

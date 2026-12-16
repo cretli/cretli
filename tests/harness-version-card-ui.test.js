@@ -9,9 +9,13 @@ import { pl } from '../app_front/i18n/pl.js';
 import {
   buildHarnessVersionCardModel,
   buildOverviewVersionModel,
+  buildUpdateJobSummary,
+  collectUpdatablePackages,
   countUpdatableHarnesses,
   dockerEnvironmentNote,
+  harnessNeedsInstall,
   packageCanBeUpdated,
+  packageHasNewerVersion,
   packageUpdateHint,
   renderHarnessVersionCardHtml,
   verifyHarnessVersionCardDomContract,
@@ -200,4 +204,149 @@ test('update-packages action shows only for installable updates outside managed 
   assert.doesNotMatch(dockerHtml, /update-packages/);
   const overviewHtml = renderHarnessVersionCardHtml(buildOverviewVersionModel(local, { lang: 'en' }), { t: stubT });
   assert.doesNotMatch(overviewHtml, /update-packages/);
+  assert.match(overviewHtml, /data-action="update-all"/);
+  assert.match(overviewHtml, /Update all/);
+  assert.deepEqual(verifyHarnessVersionCardDomContract(overviewHtml).errors, []);
+});
+
+test('overview and single cards render every update-job step state, progress bar, and restart banner', () => {
+  const localPayload = {
+    harnesses: [
+      {
+        harness: 'sdk',
+        label: 'Cursor SDK',
+        canUpdate: true,
+        status: 'managed',
+        packages: [{ name: '@cursor/sdk', installed: '1.0.0', latest: '1.1.0', behind: true, canUpdate: true }],
+      },
+      {
+        harness: 'codex',
+        label: 'Codex',
+        canUpdate: true,
+        status: 'managed',
+        packages: [{ name: '@openai/codex-sdk', installed: '2.0.0', latest: '2.1.0', behind: true, canUpdate: true }],
+      },
+      {
+        harness: 'claude',
+        label: 'Claude',
+        canUpdate: true,
+        status: 'managed',
+        packages: [{ name: '@anthropic-ai/sdk', installed: '0.1.0', latest: '0.2.0', behind: true, canUpdate: true }],
+      },
+      {
+        harness: 'deepseek',
+        label: 'DeepSeek',
+        canUpdate: true,
+        status: 'managed',
+        packages: [{ name: '@deepseek-ai/dsh', installed: '0.1.0', latest: '0.2.0', behind: true, canUpdate: true }],
+      },
+    ],
+  };
+
+  assert.equal(collectUpdatablePackages(localPayload).length, 4);
+
+  const runningJob = {
+    jobId: 'job-ui-1',
+    startedAt: '2026-10-08T10:00:00.000Z',
+    finishedAt: null,
+    steps: [
+      { harness: 'sdk', status: 'done', targets: [{ name: '@cursor/sdk', from: '1.0.0', to: '1.1.0' }], error: null },
+      { harness: 'codex', status: 'failed', targets: [{ name: '@openai/codex-sdk', from: '2.0.0', to: '2.1.0' }], error: 'line 1\nnpm ERR! ERESOLVE' },
+      { harness: 'claude', status: 'running', targets: [{ name: '@anthropic-ai/sdk', from: '0.1.0', to: '0.2.0' }], error: null },
+      { harness: 'deepseek', status: 'queued', targets: [{ name: '@deepseek-ai/dsh', from: '0.1.0', to: '0.2.0' }], error: null },
+    ],
+  };
+
+  const summary = buildUpdateJobSummary(runningJob);
+  assert.equal(summary.doneCount, 2);
+  assert.equal(summary.total, 4);
+  assert.equal(summary.running, true);
+  assert.equal(summary.restartRequired, false);
+
+  const overviewHtml = renderHarnessVersionCardHtml(
+    buildOverviewVersionModel(localPayload, { lang: 'en', updateJob: runningJob }),
+    { t: stubT, updateJob: runningJob },
+  );
+  assert.match(overviewHtml, /Updating packages: 2 \/ 4/);
+  assert.match(overviewHtml, /data-step-status="done".*✓ 1\.1\.0/);
+  assert.match(overviewHtml, /data-step-status="failed"[\s\S]*✗ npm ERR! ERESOLVE/);
+  assert.match(overviewHtml, /data-step-status="running".*harness-version-indeterminate/);
+  assert.match(overviewHtml, /data-step-status="queued".*Queued/);
+  assert.match(overviewHtml, /data-action="update-all" disabled/);
+  assert.doesNotMatch(overviewHtml, /data-action="restart-server"/);
+
+  // Individual cards reflect queued and running and disable single update button.
+  const claudeHtml = renderHarnessVersionCardHtml(
+    buildHarnessVersionCardModel(localPayload, 'claude', { lang: 'en', updateJob: runningJob }),
+    { t: stubT, harnessLabel: 'Claude', updateJob: runningJob },
+  );
+  assert.match(claudeHtml, /data-step-status="running"/);
+  assert.match(claudeHtml, /harness-version-indeterminate/);
+  assert.match(claudeHtml, /data-action="update-packages" disabled/);
+
+  const deepseekHtml = renderHarnessVersionCardHtml(
+    buildHarnessVersionCardModel(localPayload, 'deepseek', { lang: 'en', updateJob: runningJob }),
+    { t: stubT, harnessLabel: 'DeepSeek', updateJob: runningJob },
+  );
+  assert.match(deepseekHtml, /data-step-status="queued"/);
+  assert.match(deepseekHtml, /data-action="update-packages" disabled/);
+
+  // Finished job with >=1 success shows restart banner + button.
+  const finishedJob = {
+    ...runningJob,
+    finishedAt: '2026-10-08T10:02:00.000Z',
+    steps: runningJob.steps.map((s) => (s.status === 'running' || s.status === 'queued' ? { ...s, status: 'done' } : s)),
+  };
+  const finishedHtml = renderHarnessVersionCardHtml(
+    buildOverviewVersionModel(localPayload, { lang: 'en', updateJob: finishedJob }),
+    { t: stubT, updateJob: finishedJob },
+  );
+  assert.match(finishedHtml, /Update finished: 4 \/ 4/);
+  assert.match(finishedHtml, /data-action="restart-server"/);
+  assert.match(finishedHtml, /Restart server/);
+
+  // Finished job where all steps failed does NOT show restart banner.
+  const allFailedJob = {
+    ...finishedJob,
+    steps: [{ harness: 'codex', status: 'failed', targets: [{ name: '@openai/codex-sdk', from: '2.0.0', to: '2.1.0' }], error: 'boom' }],
+  };
+  const allFailedHtml = renderHarnessVersionCardHtml(
+    buildOverviewVersionModel(localPayload, { lang: 'en', updateJob: allFailedJob }),
+    { t: stubT, updateJob: allFailedJob },
+  );
+  assert.doesNotMatch(allFailedHtml, /data-action="restart-server"/);
+});
+
+test('uninstalled Mistral SDK does not report updates available and renders Install in overview', () => {
+  const mistralMissingPayload = {
+    harnesses: [{
+      harness: 'mistral',
+      label: 'Mistral AI',
+      status: 'missing',
+      canUpdate: false,
+      packages: [{
+        name: '@mistralai/mistralai',
+        installed: null,
+        latest: '2.8.0',
+        status: 'missing',
+        behind: true,
+        mode: 'npm-update',
+        canUpdate: false,
+      }],
+    }],
+  };
+
+  assert.equal(packageHasNewerVersion(mistralMissingPayload.harnesses[0].packages[0]), false);
+  assert.equal(harnessNeedsInstall(mistralMissingPayload.harnesses[0]), true);
+  assert.equal(countUpdatableHarnesses(mistralMissingPayload), 0);
+
+  const overview = buildOverviewVersionModel(mistralMissingPayload, { lang: 'en' });
+  assert.equal(overview.updatableCount, 0);
+  assert.equal(overview.harnesses[0].needsInstall, true);
+  assert.equal(overview.harnesses[0].hasUpdates, false);
+
+  const html = renderHarnessVersionCardHtml(overview, { t: stubT });
+  assert.doesNotMatch(html, /Updates available/);
+  assert.match(html, /data-action="install-mistral"/);
+  assert.match(html, />Install</);
 });

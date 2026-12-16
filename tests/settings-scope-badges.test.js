@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const repoPath = (file) => fileURLToPath(new URL(`../${file}`, import.meta.url));
 import path from 'node:path';
 
-const html = fs.readFileSync('public/index.html', 'utf8');
-const inventory = fs.readFileSync('docs/settings-scope.md', 'utf8');
+const html = fs.readFileSync(repoPath('public/index.html'), 'utf8');
+const inventory = fs.readFileSync(repoPath('docs/settings-scope.md'), 'utf8');
 const sections = [...html.matchAll(/<section class="settings-section\b[^>]*>[\s\S]*?<\/section>/g)].map(([section]) => section);
 const valid = ['global', 'server', 'workspace', 'folder', 'per-item'];
 
-const label = { global: 'Global', server: 'Server', workspace: 'Workspace', folder: 'Folder', 'per-item': 'Per item' };
+const label = { global: 'Global', server: 'Server', workspace: 'Project', folder: 'Folder', 'per-item': 'Per item' };
 const scopeOf = (opening) => opening.match(/data-settings-scope="([^"]+)"/)?.[1];
 const tabOf = (opening) => opening.match(/data-settings-tab="([^"]+)"/)?.[1];
 
@@ -22,13 +25,21 @@ function inventoryRow(prefix) {
 
 /** Every tab of public/index.html -> the Inventory row that documents it. */
 const rules = [
-  [/^workspace$/, 'per-item', 'Workspace tab: registry list'],
+  [/^workspace$/, 'per-item', 'Registry list and cards'],
+  [/^workspace-docs$/, 'workspace', 'Documentation'],
+  [/^workspace-rules$/, 'global', 'Rules, commands and skills'],
+  [/^workspace-browser$/, 'workspace', 'Browser policy'],
+  [/^workspace-browser$/, 'global', 'External Chrome endpoint'],
+  [/^android-play$/, 'global', 'Google Play'],
+  [/^esp32$/, 'folder', 'ESP32'],
+  [/^device-registry$/, 'folder', 'Registered devices'],
+  [/^connection-devices$/, 'workspace', 'Android devices'],
   [/^connection/, 'global', 'Connection:'],
+  [/^harness-overview-roles$/, 'per-item', 'Model selection → usage overview'],
   [/^harness.*-approvals$/, 'global', 'Harness → Permissions'],
   [/^harness/, 'global', 'Harness → models, keys, status'],
-  [/^interface-browser$/, 'workspace', 'Browser policy'],
-  [/^interface-browser$/, 'global', 'External Chrome endpoint'],
-  [/^interface-storage$/, 'global', 'Browser storage report'],
+  [/^diagnostics-storage$/, 'global', 'Browser storage report'],
+  [/^diagnostics-performance$/, 'global', 'Performance diagnostics'],
   [/^interface/, 'global', 'Interface, voice'],
   [/^chat/, 'global', 'Chat defaults'],
   [/^delegations-prompts$/, 'global', 'Delegations → Prompts'],
@@ -39,10 +50,13 @@ const rules = [
   [/^mcp-operator/, 'folder', 'MCP Operator'],
   [/^mcp$/, 'workspace', 'MCP Servers'],
   [/^execution$/, 'folder', 'Execution'],
-  [/^watcher/, 'folder', 'Workspace Watcher policy'],
+  [/^watcher/, 'folder', 'Project Watcher policy'],
   [/^usage$/, 'global', 'Usage'],
+  [/^accounts$/, 'global', 'Integration accounts'],
   [/^wakeups$/, 'global', 'Wake-ups'],
+  [/^jobs$/, 'global', 'Background jobs'],
   [/^backups$/, 'global', 'Data and backups'],
+  [/^maintenance-updates$/, 'global', 'Cretli updates'],
   [/^account$/, 'global', 'Account'],
 ];
 
@@ -75,7 +89,7 @@ test('Delegations subtabs are all covered and nested cards carry a documented sc
     assert.ok(inventory.includes(label[scope]), card);
   }
   // Server-flagged delegation fields render in their own Server card (documented in the Delegation row).
-  assert.match(fs.readFileSync('app_front/features/settings/delegationSettings.js', 'utf8'), /data-settings-scope="server"/);
+  assert.match(fs.readFileSync(repoPath('app_front/features/settings/delegationSettings.js'), 'utf8'), /data-settings-scope="server"/);
   assert.match(inventoryRow('Delegation center, limits').scope, /Server/);
 });
 
@@ -87,5 +101,5 @@ test('Settings consumers use the shared runtime scope rather than header DOM', (
       else if (entry.name.endsWith('.js')) assert.ok(!fs.readFileSync(filename, 'utf8').includes('header-workspace-trigger'), filename);
     }
   }
-  for (const feature of ['settings', 'watcher', 'delegations', 'usage', 'harness-health']) check(`app_front/features/${feature}`);
+  for (const feature of ['settings', 'watcher', 'delegations', 'usage', 'harness-health']) check(repoPath(`app_front/features/${feature}`));
 });

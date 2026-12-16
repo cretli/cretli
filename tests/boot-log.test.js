@@ -1,3 +1,4 @@
+import './helpers/isolated-data-dir.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bootPhase, bootListenTotal } from '../lib/boot-log.js';
@@ -43,4 +44,11 @@ test('server deferred boot catch marks the lifecycle degraded', async () => {
   const { readFile } = await import('node:fs/promises');
   const src = await readFile(new URL('../server.js', import.meta.url), 'utf8');
   assert.match(src, /markDeferredBootFailed\(err\)/);
+});
+
+test('search still starts when either history snapshot fails during boot', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const src = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+  const boot = src.slice(src.indexOf('async function runDeferredBoot()'), src.indexOf('await installDelegationTestAdapters()'));
+  assert.match(boot, /try \{\s+seededRevisionCount = [\s\S]*?readBootSnapshot\('history-heads'[\s\S]*?readBootSnapshot\('chat-rows'[\s\S]*?\} finally \{[\s\S]*?if \(!delegationShutdownStarted\) await startBootChatSearch\(\)/);
 });

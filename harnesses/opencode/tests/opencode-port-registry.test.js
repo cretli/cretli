@@ -367,6 +367,10 @@ assert.equal(isCretliServerCmdline('nginx: worker process'), false);
   const busyPort = typeof address === 'object' && address ? address.port : 0;
   assert.equal(await isOpenCodePortOccupied(busyPort), true);
   await new Promise((resolve) => probe.close(resolve));
+  // A forwarded loopback listener may outlive close() briefly on WSL.
+  for (let retry = 0; retry < 20 && await isOpenCodePortOccupied(busyPort); retry++) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
   assert.equal(await isOpenCodePortOccupied(busyPort), false);
 }
 

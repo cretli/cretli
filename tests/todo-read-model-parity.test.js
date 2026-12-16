@@ -1,9 +1,13 @@
 import './helpers/isolated-data-dir.js';
+import './fixtures/fake-transport.js';
 import { describe, it, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import express from 'express';
+import { registerAppRoutes } from '../lib/register-app-routes.js';
+import { createSession, AUTH_COOKIE_NAME } from '../lib/auth.js';
 import { setBuiltinMcpRuntimeDeps } from '../lib/mcp/builtin/runtime-deps.js';
 import { createInProcessMcpClient } from '../lib/mcp/mcp-inprocess-client.js';
 import {
@@ -18,7 +22,17 @@ import { fingerprintTodoMaterial } from '../lib/todo-integration-proof.js';
 import { FEEDBACK_ROOT_MARKER } from '../lib/feedback-marker.js';
 import { upsertWorkspaceWatcher } from '../lib/persist/workspace-watchers-persist.js';
 import { getTodoRepository } from '../lib/persist/todo-repository.js';
+import { createStorageWorkerHost } from '../lib/storage/worker-host.js';
+import { createTodosStore } from '../lib/storage/todos-store.js';
+import { createSqliteTodosBackend } from '../lib/persist/todos-backend-sqlite.js';
+import { deleteTodo, listTodos, setTodosBackend, updateTodo } from '../lib/persist/todos-store.js';
+import { attachTodoReviewReadModels } from '../lib/todo-review-read.js';
+import { collectTodoWidgetRows } from '../lib/chat-widgets/cross-workspace.js';
+import { TODO_WIDGET_PLAN_PREVIEW_CHARS } from '../lib/todo-widget-source-row.js';
+import { WRITE_GATE_TEST_EXEMPTION } from '../lib/storage/maintenance-coordinator.js';
+import { fileURLToPath } from 'node:url';
 import { buildItems, writeFixtureDocument } from './helpers/todo-repository-fixture.js';
+import { workspaceKeyFromCwd } from '../lib/persist/todos-persist.js';
 
 /**
  * Contract parity of the bounded MCP todo reads (todo_list, todo_show,
@@ -352,5 +366,389 @@ describe('todo_next_ready evaluates execution state for the returned page only',
     } finally {
       todoToolsTestHooks.onExecutionState = null;
     }
+  });
+});
+
+/**
+ * Contract parity of the repository itself: the same fixture is served by the JSON repository and by the
+ * SQLite contract adapter (lib/persist/todo-repository-sqlite-contract.js) and every bounded read must
+ * return the same rows, cursors that round-trip through a query string, and the same widget payload.
+ */
+function buildParityFixture() {
+  /** @type {Record<string, any>[]} */
+  const items = [];
+  let n = 0;
+  const id = (k) => `pa${String(k).padStart(6, '0')}-0000-4000-8000-${String(k).padStart(12, '0')}`;
+  const make = (parentId, siblingIndex, extra = {}) => {
+    const i = n++;
+    const item = {
+      id: id(i), title: `Parity ${i} ${i % 5 === 0 ? 'needle' : 'hay'}`, body: `  Body ${i} ${'b'.repeat(i % 3 ? 30 : 700)}`,
+      status: 'idea', createdAt: stamp(i), updatedAt: stamp(i % 50 === 7 ? 7 : i), siblingIndex,
+      changelog: [{ kind: 'note', text: `log ${i}`, at: stamp(i) }], ...extra,
+    };
+    if (parentId) item.parentId = parentId;
+    items.push(item);
+    return item;
+  };
+  const review = (state) => ({ code: { state, reviewers: [] } });
+  const approvedRoot = make('', 0, { title: 'Approved root', plan: { markdown: `# Plan\n${'p'.repeat(900)}`, approvedAt: stamp(1) } });
+  const passedLeaf = make(approvedRoot.id, 0, { status: 'done', review: review('passed'), leafMaterial: { baseCommit: 'abc' } });
+  make(approvedRoot.id, 1, { status: 'ready', title: 'Approved ready needle leaf' });
+  make(approvedRoot.id, 2, { status: 'ready', review: review('failed'), priority: 'high' });
+  approvedRoot.status = 'ready';
+  make('', 1, { status: 'ready', sourceTodoId: passedLeaf.id, title: 'Follow-up one' });
+  make('', 2, { status: 'idea', sourceTodoId: passedLeaf.id, title: 'Follow-up two' });
+  const gated = make('', 3, { title: 'Gated root', plan: { markdown: '# Draft only' } });
+  make(gated.id, 0, { status: 'ready', title: 'Gated leaf' });
+  gated.status = 'ready';
+  const wide = make('', 4, { title: 'Wide parent', runMode: 'parallel' });
+  for (let c = 0; c < 230; c++) make(wide.id, c, { status: c % 10 ? 'ready' : 'idea', ...(c % 7 === 0 ? { review: review('passed') } : {}) });
+  wide.status = 'ready';
+  items.push({ id: 'abcdef12-aaaa-4000-8000-000000000001', title: 'Prefix twin A', status: 'idea', createdAt: stamp(900), updatedAt: stamp(900), siblingIndex: 5 });
+  items.push({ id: 'abcdef12-bbbb-4000-8000-000000000002', title: 'Prefix twin B', status: 'idea', createdAt: stamp(901), updatedAt: stamp(901), siblingIndex: 6 });
+  return { items, approvedRoot, passedLeaf, gated, wide };
+}
+
+const PAGE_FILTERS = [
+  {}, { status: 'ready' }, { status: 'ready,done' }, { review: 'passed' }, { review: 'none' }, { review: 'code:failed' },
+  { review: 'other:none' }, { parentId: 'root' }, { q: 'NEEDLE' }, { status: 'ready', review: 'none', q: 'hay' },
+];
+
+/** Every bounded read of the contract, normalised to comparable values. */
+async function collectContract(repo, ws, fx) {
+  const out = {};
+  for (const filter of PAGE_FILTERS) {
+    for (const sort of ['updated', 'tree']) {
+      const rows = [];
+      let cursor = null;
+      let pages = 0;
+      do {
+        const page = await repo.listPage(ws, { ...filter, sort, cursor, limit: '7' });
+        rows.push(...page.rows);
+        assert.ok(page.nextCursor === null || typeof page.nextCursor === 'string', 'cursor is an opaque string');
+        // HTTP round-trip: the cursor survives a query string unchanged.
+        cursor = page.nextCursor ? new URLSearchParams({ cursor: page.nextCursor }).get('cursor') : null;
+        pages += 1;
+      } while (cursor && pages < 100);
+      out[`page ${sort} ${JSON.stringify(filter)}`] = rows;
+    }
+    const { revision: _r, ...counts } = await repo.counts(ws, { filter });
+    out[`counts ${JSON.stringify(filter)}`] = counts;
+  }
+  const first = await repo.listPage(ws, { status: 'ready', limit: 2 });
+  out.foreignCursor = await repo.listPage(ws, { status: 'idea', cursor: first.nextCursor }).then(() => 'ok', (e) => e.code);
+  const children = [];
+  let cursor = null;
+  do {
+    const page = await repo.listChildren(ws, fx.wide.id, { cursor, limit: 50 });
+    children.push(...page.rows.map((r) => r.id));
+    cursor = page.nextCursor;
+  } while (cursor);
+  out.children = children;
+  out.missingChildren = await repo.listChildren(ws, 'missing-parent').then(() => 'ok', (e) => e.code);
+  const ready = [];
+  let readyCursor = null;
+  do {
+    const page = await repo.readyLeaves(ws, { cursor: readyCursor, limit: 7.9 });
+    ready.push(...page.items);
+    readyCursor = page.nextCursor;
+  } while (readyCursor);
+  out.readyLeaves = ready;
+  out.readyLeavesRoot = (await repo.readyLeaves(ws, { rootId: fx.approvedRoot.id, limit: 200 })).items.map((r) => r.id);
+  // F5: a limit above the page cap is clamped to the same 200-row page on both backends.
+  const bigReady = await repo.readyLeaves(ws, { limit: 500 });
+  const bigRest = await repo.readyLeaves(ws, { limit: 500, cursor: bigReady.nextCursor });
+  out.readyLeavesClamp = { first: bigReady.items.length, cursor: bigReady.nextCursor, rest: bigRest.items.length, restCursor: bigRest.nextCursor };
+  // F2: `sort=tree` with a parent filter returns exactly that parent's children in sibling order.
+  for (const parentId of ['root', fx.approvedRoot.id, fx.wide.id]) {
+    const rows = [];
+    let treeCursor = null;
+    do {
+      const page = await repo.listPage(ws, { parentId, sort: 'tree', cursor: treeCursor, limit: 60 });
+      rows.push(...page.rows.map((r) => [r.id, r.parentId || '', r.siblingIndex]));
+      treeCursor = page.nextCursor;
+    } while (treeCursor);
+    out[`tree parent ${parentId}`] = rows;
+  }
+  // F3: the window text needle is used as given (the haystack is lower-cased) and an empty or
+  // case-differing review state behaves the same on both backends.
+  for (const filter of [
+    { review: { state: 'passed' } }, { review: { state: 'none' } }, { status: 'ready' }, { text: 'needle' }, { integration: 'unconfirmed' },
+    { text: 'NEEDLE' }, { review: {} }, { review: { state: '' } }, { review: { state: 'PASSED' } }, { review: { subject: 'plan', state: 'none' } },
+    { review: { subject: 'other', state: 'none' } }, { text: 'needle', review: {} },
+  ]) {
+    const win = await repo.listWindow(ws, filter, { offset: 0, limit: 1000 });
+    out[`window ${JSON.stringify(filter)}`] = { total: win.total, ids: win.entries.map((e) => e.raw.id).sort(), containers: win.entries.filter((e) => e.isContainer).length };
+  }
+  const offsetWindow = await repo.listWindow(ws, {}, { offset: 5, limit: 3 });
+  out.windowPaging = { total: offsetWindow.total, size: offsetWindow.entries.length };
+  const twins = await repo.resolveItem(ws, 'abcdef12');
+  out.ambiguous = { item: twins.item, matches: twins.matches.map((m) => m.id).sort() };
+  out.ignoreCase = (await repo.resolveItem(ws, fx.passedLeaf.id.slice(0, 12).toUpperCase(), { ignoreCase: true })).item?.id;
+  out.ambiguousDetail = await repo.getDetail(ws, 'abcdef12').then(() => 'ok', (e) => e.code);
+  const neighbours = await repo.readNeighbours(ws, fx.wide.id);
+  out.neighbourChildren = neighbours.children.map((c) => [c.raw.id, c.isContainer]);
+  const leafNeighbours = await repo.readNeighbours(ws, fx.passedLeaf.id);
+  out.followUps = leafNeighbours.followUps.map((f) => f.raw.id);
+  out.gateClosure = (await repo.gateClosure(ws, [items0(fx.gated.id, ws)])).map((r) => r.id).sort();
+  const detail = await repo.getDetail(ws, fx.approvedRoot.id);
+  out.detail = { id: detail.id, title: detail.title, plan: detail.plan, changelog: detail.changelog, siblingIndex: detail.siblingIndex };
+  let closure = [];
+  await repo.getDetail(ws, fx.approvedRoot.id, { enrich: (rows) => { closure = rows.map((r) => r.id).sort(); return rows; } });
+  out.closure = closure;
+  // F4: the container review aggregate survives the detail read (the detail route enriches the closure).
+  for (const target of [fx.approvedRoot, fx.wide]) {
+    const enriched = await repo.getDetail(ws, target.id, { enrich: (rows) => attachTodoReviewReadModels(rows) });
+    const { computedAt: _clock, ...aggregate } = enriched.review?.aggregate ?? {};
+    out[`detail aggregate ${target.id}`] = enriched.review?.aggregate ? aggregate : null;
+  }
+  // F1: the widget projection is applied where rows are read, before `enrich` sees them.
+  let projected = [];
+  let full = [];
+  await repo.getDetail(ws, fx.approvedRoot.id, { project: 'widget', enrich: (rows) => { projected = rows; return rows; } });
+  await repo.getDetail(ws, fx.approvedRoot.id, { enrich: (rows) => { full = rows; return rows; } });
+  const byId = (rows) => [...rows].sort((a, b) => (a.id < b.id ? -1 : 1));
+  out.widgetProjection = byId(projected);
+  const stripClock = (rows) => JSON.parse(JSON.stringify(byId(rows)).replace(/"computedAt":"[^"]*"/g, '"computedAt":"-"'));
+  out.widgetProjectionEquivalent = JSON.stringify(stripClock(collectTodoWidgetRows(projected, fx.approvedRoot.id)))
+    === JSON.stringify(stripClock(collectTodoWidgetRows(full, fx.approvedRoot.id)));
+  out.unknownProjection = await repo.getDetail(ws, fx.approvedRoot.id, { project: 'everything' }).then(() => 'ok', (e) => e.code);
+  out.row = await repo.getRow(ws, fx.passedLeaf.id);
+  return out;
+}
+
+/**
+ * F6: tree pagination across writes. A non-structural edit between pages flags `stale` and neither skips
+ * nor repeats a row; a deleted, not yet visited row is simply absent. Same on both backends.
+ * @param {Record<string, any>} repo @param {string} ws
+ */
+async function treeCursorAcrossWrites(repo, ws) {
+  const all = [];
+  let cursor = null;
+  do {
+    const page = await repo.listPage(ws, { sort: 'tree', cursor, limit: 4 });
+    all.push(...page.rows.map((r) => r.id));
+    cursor = page.nextCursor;
+  } while (cursor);
+  const first = await repo.listPage(ws, { sort: 'tree', limit: 4 });
+  await updateTodo(dataDir, ws, all[all.length - 1], { title: 'Edited between pages' });
+  const seen = first.rows.map((r) => r.id);
+  const stale = [];
+  cursor = first.nextCursor;
+  while (cursor) {
+    const page = await repo.listPage(ws, { sort: 'tree', cursor, limit: 4 });
+    stale.push(Boolean(page.stale));
+    seen.push(...page.rows.map((r) => r.id));
+    cursor = page.nextCursor;
+  }
+  const again = await repo.listPage(ws, { sort: 'tree', limit: 4 });
+  const removed = all[6];
+  await deleteTodo(dataDir, ws, removed);
+  const afterDelete = again.rows.map((r) => r.id);
+  cursor = again.nextCursor;
+  while (cursor) {
+    const page = await repo.listPage(ws, { sort: 'tree', cursor, limit: 4 });
+    afterDelete.push(...page.rows.map((r) => r.id));
+    cursor = page.nextCursor;
+  }
+  return { all, seen, stale, removed, afterDelete };
+}
+
+/** Small tree for the cursor-across-writes check: 3 roots with 4 children each, in sibling order. */
+function cursorFixtureItems() {
+  const items = [];
+  const id = (k) => `cw${String(k).padStart(6, '0')}-0000-4000-8000-${String(k).padStart(12, '0')}`;
+  let n = 0;
+  for (let r = 0; r < 3; r++) {
+    const rootId = id(n++);
+    items.push({ id: rootId, title: `Root ${r}`, status: 'idea', createdAt: stamp(n), updatedAt: stamp(n), siblingIndex: r });
+    for (let c = 0; c < 4; c++) {
+      const childId = id(n++);
+      items.push({ id: childId, parentId: rootId, title: `Child ${r}.${c}`, status: 'idea', createdAt: stamp(n), updatedAt: stamp(n), siblingIndex: c });
+    }
+  }
+  return items;
+}
+
+/** Gate closure input: the gated leaf (first child of the gated root). */
+function items0(gatedRootId) {
+  return gatedRootId.replace(/^pa(\d{6})/, (_, k) => `pa${String(Number(k) + 1).padStart(6, '0')}`).replace(/-(\d{12})$/, (_, k) => `-${String(Number(k) + 1).padStart(12, '0')}`);
+}
+
+/** The widget payload through the real application route and repository wiring. */
+async function widgetPayload(ws, refs) {
+  const app = express();
+  registerAppRoutes(app, /** @type {any} */ ({
+    dataDir, projectRoot: path.resolve('.'), uploadsDir: path.join(dataDir, 'uploads'),
+    getCurrentCwd: () => ws, getCurrentWorkspaceFile: () => '',
+    workspaceDirForAgent: () => ws, taskRuns: new Map(),
+  }));
+  const server = await new Promise((resolve) => {
+    const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+  });
+  let result;
+  try {
+    const query = new URLSearchParams({ ids: refs.join(','), workspaceFolder: ws, crossWorkspace: 'block' });
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/chat-widgets/todo-resolve?${query}`, {
+      headers: { Cookie: `${AUTH_COOKIE_NAME}=${createSession()}` },
+    });
+    assert.equal(response.status, 200);
+    result = await response.json();
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+  // Row order follows each backend's closure walk and `computedAt` is the read model's wall clock.
+  return JSON.parse(JSON.stringify(result.entries.map((entry) => ({
+    ...entry, workspaceFolder: '-', workspaceName: '-',
+    ...(entry.items ? { items: [...entry.items].sort((a, b) => (a.id < b.id ? -1 : 1)) } : {}),
+  }))).replace(/"computedAt":"[^"]*"/g, '"computedAt":"-"'));
+}
+
+/** MCP callers consume the adapter's review, neighbours and gate closure together. */
+async function mcpContract(ws, fx) {
+  const client = createInProcessMcpClient({ harness: 'testfake', chatId: '', workspaceFolder: ws });
+  const results = [];
+  for (const args of [{ limit: 15 }, { review: 'passed' }, { review: 'none' }, { review: 'plan:none' }, { query: 'needle' }]) {
+    const result = await run(tool('todo_list'), client, ws, args);
+    assert.ok(!result.startsWith('ERROR'), result);
+    results.push(JSON.parse(result));
+  }
+  for (const args of [
+    { todo_id: fx.wide.id }, { todo_id: fx.wide.id, children_cursor: '200' },
+    { todo_id: fx.approvedRoot.id }, { todo_id: fx.passedLeaf.id }, { todo_id: 'abcdef12' },
+  ]) {
+    const result = await run(tool('todo_show'), client, ws, args);
+    if (args.todo_id === 'abcdef12') {
+      assert.match(result, /^ERROR VALIDATION_ERROR .*matches more than one item:/);
+      results.push(result);
+    } else {
+      assert.ok(!result.startsWith('ERROR'), result);
+      results.push(JSON.parse(result));
+    }
+  }
+  return results;
+}
+
+describe('TodoRepository contract: JSON and SQLite backends return the same results', () => {
+  const fx = buildParityFixture();
+  const root = mkdtempSync(path.join(os.tmpdir(), 'cretli-todo-parity-backends-'));
+  const wsJson = path.join(root, 'workspace');
+  const wsCursor = path.join(root, 'cursor-json');
+  const wsCursorSqlite = path.join(root, 'cursor-sqlite');
+  const results = {};
+
+  it('collects the JSON contract', async () => {
+    writeFixtureDocument(dataDir, wsJson, fx.items);
+    upsertWorkspaceWatcher(wsJson, { mode: 'observe' }, { dataDir });
+    const repo = getTodoRepository(dataDir);
+    results.json = await collectContract(repo, wsJson, fx);
+    // The migration imports the document as the JSON loader serves it (container statuses rolled up).
+    results.loaded = (await listTodos(dataDir, wsJson)).items;
+    results.jsonWidget = await widgetPayload(wsJson, [fx.approvedRoot.id, fx.passedLeaf.id.slice(0, 10), fx.wide.id, 'missing-ref', 'abcdef12']);
+    results.jsonMcp = await mcpContract(wsJson, fx);
+    writeFixtureDocument(dataDir, wsCursor, cursorFixtureItems());
+    results.cursorLoaded = (await listTodos(dataDir, wsCursor)).items;
+    results.jsonCursor = await treeCursorAcrossWrites(repo, wsCursor);
+  });
+
+  it('collects the SQLite contract and matches JSON', async (t) => {
+    const host = createStorageWorkerHost({
+      dbDir: root,
+      handlersPath: fileURLToPath(new URL('./fixtures/storage-todos-handlers.js', import.meta.url)),
+      writeGate: WRITE_GATE_TEST_EXEMPTION,
+      restartBackoffMs: { initial: 5, max: 20 },
+    });
+    await host.start();
+    t.after(() => host.close());
+    const store = createTodosStore({ host, datasetGeneration: 'gen-1' });
+    const previous = setTodosBackend(createSqliteTodosBackend({ store, dataDir }));
+    t.after(() => setTodosBackend(previous));
+    await store.rows.import({ ws: workspaceKeyFromCwd(wsJson), items: results.loaded, now: stamp(1000), commandId: 'parity-import' });
+    const repo = getTodoRepository(dataDir);
+    const sqlite = await collectContract(repo, wsJson, fx);
+    for (const key of Object.keys(results.json)) assert.deepEqual(sqlite[key], results.json[key], key);
+    const sqliteWidget = await widgetPayload(wsJson, [fx.approvedRoot.id, fx.passedLeaf.id.slice(0, 10), fx.wide.id, 'missing-ref', 'abcdef12']);
+    assert.deepEqual(sqliteWidget, results.jsonWidget);
+    assert.deepEqual(await mcpContract(wsJson, fx), results.jsonMcp);
+    await store.rows.import({ ws: workspaceKeyFromCwd(wsCursorSqlite), items: results.cursorLoaded, now: stamp(1000), commandId: 'parity-cursor-import' });
+    assert.deepEqual(await treeCursorAcrossWrites(repo, wsCursorSqlite), results.jsonCursor);
+  });
+
+  it('pins the contract shapes the parity relies on', () => {
+    const json = results.json;
+    assert.equal(json.foreignCursor, 'VALIDATION');
+    assert.equal(json.missingChildren, 'NOT_FOUND');
+    assert.equal(json.ambiguousDetail, 'AMBIGUOUS');
+    assert.deepEqual(json.ambiguous, { item: null, matches: ['abcdef12-aaaa-4000-8000-000000000001', 'abcdef12-bbbb-4000-8000-000000000002'] });
+    assert.equal(json.children.length, 230, 'listChildren pages past 200');
+    assert.equal(json.neighbourChildren.length, 230, 'readNeighbours returns every child');
+    assert.equal(json.followUps.length, 2);
+    assert.ok(json['window {"review":{"state":"passed"}}'].total > 1);
+    assert.equal(json['window {"review":{"state":"passed"}}'].containers, 0, 'a container never matches a review filter');
+    assert.ok(json['window {"review":{"state":"none"}}'].ids.every((id) => id !== fx.wide.id && id !== fx.approvedRoot.id));
+    assert.ok(json.readyLeaves.length > 7, 'readyLeaves pages with a float limit');
+    assert.ok(!json.readyLeaves.some((r) => r.title === 'Gated leaf'), 'a leaf under an unapproved plan is gated');
+    assert.ok(json.readyLeaves.every((r) => Object.values(r).every((v) => v !== undefined)), 'no undefined keys');
+    assert.ok(json.gateClosure.includes(fx.gated.id));
+    assert.ok(json.closure.includes(fx.passedLeaf.id) && json.closure.length === 4);
+    assert.equal(json['counts {}'].total, fx.items.length);
+  });
+
+  it('pins the F1-F6 contract cases', () => {
+    const json = results.json;
+    // F5: limit 500 is clamped to the 200 page cap, the cursor reaches the rest.
+    assert.equal(json.readyLeavesClamp.first, 200);
+    assert.ok(json.readyLeavesClamp.cursor && json.readyLeavesClamp.rest > 0);
+    assert.equal(json.readyLeavesClamp.restCursor, null);
+    // F2: parent filter with sort=tree.
+    assert.equal(json[`tree parent ${fx.wide.id}`].length, 230);
+    assert.ok(json[`tree parent ${fx.wide.id}`].every(([, parentId], i) => parentId === fx.wide.id && json[`tree parent ${fx.wide.id}`][i][2] === i));
+    assert.deepEqual(json[`tree parent ${fx.approvedRoot.id}`].map(([, p, si]) => [p, si]), [[fx.approvedRoot.id, 0], [fx.approvedRoot.id, 1], [fx.approvedRoot.id, 2]]);
+    assert.ok(json['tree parent root'].length > 0 && json['tree parent root'].every(([, p]) => p === ''));
+    // F3: an empty review filter does not filter; the state is case-insensitive; the text needle is used as given.
+    assert.equal(json['window {"review":{}}'].total, fx.items.length);
+    assert.equal(json['window {"review":{"state":""}}'].total, fx.items.length);
+    assert.deepEqual(json['window {"review":{"state":"PASSED"}}'], json['window {"review":{"state":"passed"}}']);
+    assert.ok(json['window {"text":"needle"}'].total > 0);
+    assert.equal(json['window {"text":"NEEDLE"}'].total, 0);
+    // F4: container aggregates are present after the detail enrich.
+    assert.ok(json[`detail aggregate ${fx.approvedRoot.id}`], 'approved root keeps review.aggregate');
+    assert.ok(json[`detail aggregate ${fx.wide.id}`], 'wide parent keeps review.aggregate');
+    // F1: projected rows carry no heavy field and slim to the same widget rows.
+    assert.equal(json.widgetProjection.length, 4);
+    for (const row of json.widgetProjection) {
+      for (const key of ['changelog', 'leafMaterial', 'activity', 'execution', 'body', 'createdAt']) assert.equal(row[key], undefined, key);
+      assert.ok(!row.plan?.markdown || row.plan.markdown.length <= TODO_WIDGET_PLAN_PREVIEW_CHARS);
+    }
+    assert.ok(JSON.stringify(json.widgetProjection).length < 4000);
+    assert.equal(json.widgetProjectionEquivalent, true);
+    assert.equal(json.unknownProjection, 'VALIDATION');
+    // F6: a non-structural edit between pages neither skips nor repeats rows and flags stale.
+    const cur = results.jsonCursor;
+    assert.equal(cur.all.length, 15);
+    assert.deepEqual(cur.seen, cur.all);
+    // The first page read after the write is stale; its cursor carries the new revision onwards.
+    assert.deepEqual(cur.stale, [true, ...cur.stale.slice(1).map(() => false)]);
+    assert.ok(cur.stale.length > 1);
+    assert.deepEqual(cur.afterDelete, cur.all.filter((id) => id !== cur.removed));
+  });
+
+  it('widget payload is bounded: no body, changelog or leaf material; containers keep the review aggregate', () => {
+    const [root0, leaf, wide, missing, ambiguous] = results.jsonWidget;
+    assert.equal(missing.state, 'missing');
+    assert.equal(ambiguous.state, 'missing', 'an ambiguous prefix is not found, as in findTodoForWidget');
+    assert.equal(leaf.state, 'found');
+    for (const entry of [root0, leaf, wide]) {
+      for (const row of entry.items) {
+        assert.equal(row.body, undefined);
+        assert.equal(row.changelog, undefined);
+        assert.equal(row.leafMaterial, undefined);
+        assert.ok(!row.plan?.markdown || row.plan.markdown.length < 900);
+      }
+    }
+    const container = root0.items.find((row) => row.id === fx.approvedRoot.id);
+    assert.ok(container.review?.aggregate, 'container row keeps review.aggregate');
+    assert.equal(wide.items.length, 231, 'target plus its whole subtree, nothing else');
+    assert.ok(JSON.stringify(results.jsonWidget).length < 200000);
   });
 });

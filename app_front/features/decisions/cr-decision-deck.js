@@ -7,6 +7,7 @@ import { getCurrentLang, t } from '../../i18n/index.js';
 import { OTHER_OPTION_ID, formatDecisionTimestamp } from './decisionLogic.js';
 import { decisionEvidenceStyles, renderEvidence } from './decisionEvidence.js';
 import { decisionDeckStyles } from './decisionDeckStyles.js';
+import { decisionProjectStyles, renderDecisionProject } from './decisionProject.js';
 import { decisionOptionStyles, renderDecisionOptions, renderDecisionOther } from './decisionOptions.js';
 import { decisionExplainStyles, renderDecisionExplanation, requestDecisionExplanation } from './decisionExplain.js';
 import {
@@ -38,6 +39,7 @@ class CrDecisionDeck extends LitElement {
     cards: { attribute: false },
     host: { attribute: false },
     pending: { attribute: false },
+    sending: { attribute: false },
     explanations: { attribute: false },
     sortMode: { type: String },
     fullscreen: { type: Boolean, reflect: true },
@@ -46,11 +48,10 @@ class CrDecisionDeck extends LitElement {
     flyDirection: { state: true },
     skippedIds: { state: true },
     mediaIndex: { state: true },
-    lightboxIndex: { state: true },
     showEvidence: { state: true },
   };
 
-  static styles = [decisionOptionStyles, decisionEvidenceStyles, ...decisionExplainStyles, decisionDeckStyles];
+  static styles = [decisionOptionStyles, decisionEvidenceStyles, ...decisionExplainStyles, decisionProjectStyles, decisionDeckStyles];
 
   constructor() {
     super();
@@ -64,7 +65,6 @@ class CrDecisionDeck extends LitElement {
     /** @type {Array<string>} */
     this.skippedIds = [];
     this.mediaIndex = 0;
-    this.lightboxIndex = -1;
     this.showEvidence = false;
     this.activeCardId = '';
     this.dragState = null;
@@ -83,24 +83,32 @@ class CrDecisionDeck extends LitElement {
     super.disconnectedCallback();
   }
 
-  /** Ordered pending cards that are not currently sitting in the 5-second undo queue. */
+  /**
+   * Ordered pending cards without the ones whose answer is queued (undo window) or in flight.
+   * The card on screen stays on top until it is answered or skipped.
+   */
   get deckCards() {
-    const queued = this.host?.pending;
-    const available = (Array.isArray(this.cards) ? this.cards : []).filter((card) => !queued?.has(card.id));
-    return orderDeckCards(available, this.skippedIds, Date.now(), this.sortMode || 'priority');
+    const available = (Array.isArray(this.cards) ? this.cards : [])
+      .filter((card) => !this.host?.isAnswerInProgress?.(card.id));
+    return orderDeckCards(available, this.skippedIds, Date.now(), this.sortMode || 'priority', this.activeCardId);
   }
 
-  /** @param {Map<string, unknown>} _changed */
-  willUpdate(_changed) {
+  resetCardView() {
+    this.mediaIndex = 0;
+    this.showEvidence = false;
+    this.dragX = 0;
+    this.dragging = false;
+  }
+
+  /** @param {Map<string, unknown>} changed */
+  willUpdate(changed) {
+    // An explicit sort change re-orders the deck from scratch instead of keeping the current card.
+    if (changed.has('sortMode') && changed.get('sortMode') !== undefined) this.activeCardId = '';
     const top = this.deckCards[0];
     const nextId = top?.id || '';
     if (nextId !== this.activeCardId) {
       this.activeCardId = nextId;
-      this.mediaIndex = 0;
-      this.lightboxIndex = -1;
-      this.showEvidence = false;
-      this.dragX = 0;
-      this.dragging = false;
+      this.resetCardView();
       if (top && this.host) {
         // Record when the human started viewing the full deck card so `detailsOpened` / `openedMs` are accurate.
         this.host.opened = this.host.opened || new Map();
@@ -111,11 +119,6 @@ class CrDecisionDeck extends LitElement {
 
   /** @param {KeyboardEvent} event */
   handleKeyDown(event) {
-    if (event.key === 'Escape' && this.lightboxIndex >= 0) {
-      event.preventDefault();
-      this.lightboxIndex = -1;
-      return;
-    }
     if (event.key === 'Escape' && this.fullscreen) {
       event.preventDefault();
       this.fullscreen = false;
@@ -249,6 +252,8 @@ class CrDecisionDeck extends LitElement {
       this.flyTimer = null;
       this.flyDirection = '';
       this.dragX = 0;
+      // Unpin first, otherwise the skipped card would stay on top.
+      this.activeCardId = '';
       this.skippedIds = [...this.skippedIds.filter((id) => id !== card.id), card.id];
     }, FLY_OUT_MS);
   }
@@ -276,6 +281,9 @@ class CrDecisionDeck extends LitElement {
         @cr-action=${() => {
           this.host?.undo(latest.card.id);
           this.skippedIds = this.skippedIds.filter((id) => id !== latest.card.id);
+          // The undone card comes back on top, where the human just left it.
+          this.activeCardId = latest.card.id;
+          this.resetCardView();
           this.requestUpdate();
         }}
       ></cr-countdown-bar>
@@ -302,7 +310,7 @@ class CrDecisionDeck extends LitElement {
       <div class="deck-media-frame">
         <img src=${current.url} alt=${current.label || t('decisions.screenshot')}
           title=${t('decisions.deck.zoomScreenshot')}
-          @click=${() => { this.lightboxIndex = index; }}>
+          @click=${() => this.openLightbox(images, index, card)}>
         ${optLabel ? html`<span class="deck-media-option-badge" data-deck-media-option=${current.optionId}>${t('decisions.deck.optionPreview', { label: optLabel })}</span>` : nothing}
       </div>
       <div class="deck-media-caption">
@@ -324,29 +332,24 @@ class CrDecisionDeck extends LitElement {
     </div>`;
   }
 
-  /** @param {Array<{ url: string, label: string, caption: string, optionId?: string }>} images @param {Record<string, any>} card */
-  renderLightbox(images, card) {
-    if (this.lightboxIndex < 0 || !images.length) return nothing;
-    const index = Math.min(this.lightboxIndex, images.length - 1);
-    const current = images[index];
-    const optLabel = this.optionLabelFor(card, current.optionId || '');
-    return html`<div class="deck-lightbox" role="dialog" aria-modal="true" data-deck-lightbox
-      @click=${(e) => { if (e.target === e.currentTarget) this.lightboxIndex = -1; }}>
-      <div class="deck-lightbox-head">
-        <span>${optLabel ? t('decisions.deck.optionPreview', { label: optLabel }) : (current.label || t('decisions.screenshot'))}${images.length > 1 ? ` (${index + 1} / ${images.length})` : ''}</span>
-        <cr-bar-button @click=${() => { this.lightboxIndex = -1; }}>${t('decisions.deck.closeLightbox')}</cr-bar-button>
-      </div>
-      <img src=${current.url} alt=${current.label || t('decisions.screenshot')}>
-      <div class="deck-lightbox-foot">
-        ${images.length > 1 ? html`<cr-bar-button ?disabled=${index <= 0} @click=${() => { this.lightboxIndex = Math.max(0, index - 1); }}>‹</cr-bar-button>` : nothing}
-        ${current.caption ? html`<span>${current.caption}</span>` : nothing}
-        ${images.length > 1 ? html`<cr-bar-button ?disabled=${index >= images.length - 1} @click=${() => { this.lightboxIndex = Math.min(images.length - 1, index + 1); }}>›</cr-bar-button>` : nothing}
-      </div>
-    </div>`;
+  /** @param {Array<{ url: string, label: string, caption: string, optionId?: string }>} images @param {number} index @param {Record<string, any>} card */
+  openLightbox(images, index, card) {
+    const gallery = images.map((img) => {
+      const optLabel = this.optionLabelFor(card, img.optionId || '');
+      const label = optLabel ? t('decisions.deck.optionPreview', { label: optLabel }) : (img.label || t('decisions.screenshot'));
+      return { href: img.url, caption: [label, img.caption].filter((part, i, all) => part && all.indexOf(part) === i).join(' — ') };
+    });
+    void import('../chat/history/services/inlineImages.js')
+      .then((mod) => mod.openSdkImageLightbox(images[index].url, gallery[index].caption, { gallery, index }))
+      .catch(() => { window.open(images[index].url, '_blank', 'noopener'); });
   }
 
   /** @param {Record<string, any>} card */
   renderContext(card) {
+    if (card.kind === 'chat_send') return html`<section class="deck-section" data-deck-section="context">
+      <h4 class="deck-section-label">${t('decisions.deck.context')}</h4>
+      <p>${card.summary}</p>
+    </section>`;
     const parsed = parseDeckSummary(card.summary);
     if (parsed.structured) {
       return html`<section class="deck-section" data-deck-section="context">
@@ -474,8 +477,6 @@ class CrDecisionDeck extends LitElement {
         </span>
       </div>
 
-      ${this.renderUndoBar()}
-
       <div class="deck-stage">
         ${third ? html`<div class="deck-peek second" aria-hidden="true"></div>` : nothing}
         ${second ? html`<div class="deck-peek first" style=${peekStyle} aria-hidden="true">
@@ -500,11 +501,11 @@ class CrDecisionDeck extends LitElement {
 
           <div class="deck-body">
             <div class="deck-badges">
+              ${renderDecisionProject(card, 'deck-badge project')}
               ${card.kind ? html`<span class="deck-badge kind">${this.kindLabel(card.kind)}</span>` : nothing}
               ${(() => { const created = formatDecisionTimestamp(card.createdAt, { locale: getCurrentLang() }); return created.label ? html`<time class="deck-badge" datetime=${card.createdAt || ''} title=${created.title} data-decision-created-at>${created.label}</time>` : nothing; })()}
               ${card.risk === 'high' ? html`<span class="deck-badge risk-high">${t('decisions.deck.riskHigh')}</span>` : nothing}
               ${card.risk === 'medium' ? html`<span class="deck-badge risk-medium">${t('decisions.deck.riskMedium')}</span>` : nothing}
-              ${card.projectName ? html`<span class="deck-badge">${card.projectName}</span>` : nothing}
             </div>
 
             <h3 class="deck-title">${card.title}</h3>
@@ -579,7 +580,7 @@ class CrDecisionDeck extends LitElement {
       </div>
 
       ${isBinary ? html`<p class="deck-hint">${t('decisions.deck.swipeHint')}</p>` : nothing}
-      ${this.renderLightbox(media.images, card)}
+      ${this.renderUndoBar()}
     </div>`;
   }
 }

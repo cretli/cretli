@@ -1,3 +1,4 @@
+import './helpers/isolated-data-dir.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { filterChatsExcludingDelegationSubchats, isDelegationSubchat } from '../app_front/features/sidebar/sidebarHideSubagents.js';

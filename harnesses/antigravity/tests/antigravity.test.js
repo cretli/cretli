@@ -7,7 +7,7 @@ import { AntigravityConnection, runAntigravityPrompt, createAntigravityEventNorm
 import { resolveHarnessUsageTokens } from '../../../lib/usage/harness-usage.ts';
 import { resolveUsageContract, resolveWindowSemantics } from '../../../lib/usage/usage-contract.js';
 import { applyCodexMeasuredContextUsage, buildChatContextSnapshot } from '../../../app_front/features/chat/chatContextMeter.js';
-import { listAntigravityModels, parseAntigravityModels, resolveAntigravityCli, isAntigravityCliFound } from '../antigravity-config.js';
+import { listAntigravityModels, parseAntigravityModels, resolveAntigravityCli, isAntigravityCliFound, normalizeAntigravityEnabledModels } from '../antigravity-config.js';
 import { loadOptionalHarnessPlugins } from '../../../lib/agent-harness/optional-harness-plugins.ts';
 import { getBuiltinHarnessProvider } from '../../../lib/agent-harness/builtin-harness-providers.ts';
 import { getBuiltinHarnessBackend } from '../../../lib/agent-harness/builtin-harness-backends.ts';
@@ -55,9 +55,12 @@ test('configuration, model table and non-secret settings', () => {
   assert.deepEqual(readClientSettings(settings), { antigravityBin: 'agy', antigravityChatEnabledModels: ['default'] });
 });
 
-test('model discovery accepts CLI tab-separated rows and ignores progress messages', async () => {
+test('model discovery accepts CLI tab-separated rows, normalizes effort variants and ignores progress messages', async () => {
   const models = [
     { id: 'gemini-3.8-flash-high', name: 'Gemini 3.8 Flash (High)' },
+    { id: 'gemini-3.8-flash-xhigh', name: 'Gemini 3.8 Flash (XHigh)' },
+    { id: 'gemini-3.8-flash-medium', name: 'Gemini 3.8 Flash (Medium)' },
+    { id: 'gemini-pro-orchestrator-neon', name: 'Orchestrator (Neon)' },
     { id: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6 (Thinking)' },
     { id: 'gpt-oss-120b-medium', name: 'GPT-OSS 120B (Medium)' },
   ];
@@ -66,8 +69,19 @@ test('model discovery accepts CLI tab-separated rows and ignores progress messag
     assert.deepEqual(args, ['models']);
     return { stdout };
   } });
-  assert.deepEqual(result.models, [{ id: 'default', name: 'Antigravity default' }, ...models]);
-  assert.deepEqual(result.catalog.slice(1), models.map(({ id, name }) => ({ value: id, modelId: id, label: name, group: name.replace(/\s+\([^()]+\)$/, '') })));
+  assert.deepEqual(result.catalog.slice(1), [
+    { value: 'gemini-3.8-flash::effort=high', modelId: 'gemini-3.8-flash', params: [{ id: 'effort', value: 'high' }], variantLabel: 'HIGH', label: 'Gemini 3.8 Flash — HIGH', group: 'Gemini 3.8 Flash', isDefault: false },
+    { value: 'gemini-3.8-flash::effort=xhigh', modelId: 'gemini-3.8-flash', params: [{ id: 'effort', value: 'xhigh' }], variantLabel: 'XHIGH', label: 'Gemini 3.8 Flash — XHIGH', group: 'Gemini 3.8 Flash', isDefault: false },
+    { value: 'gemini-3.8-flash::effort=medium', modelId: 'gemini-3.8-flash', params: [{ id: 'effort', value: 'medium' }], variantLabel: 'MEDIUM', label: 'Gemini 3.8 Flash — MEDIUM', group: 'Gemini 3.8 Flash', isDefault: true },
+    { value: 'gemini-pro-orchestrator-neon', modelId: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)', group: 'Orchestrator' },
+    { value: 'claude-sonnet-4-6', modelId: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6 (Thinking)', group: 'Claude Sonnet 4.6' },
+    { value: 'gpt-oss-120b::effort=medium', modelId: 'gpt-oss-120b', params: [{ id: 'effort', value: 'medium' }], variantLabel: 'MEDIUM', label: 'GPT-OSS 120B — MEDIUM', group: 'GPT-OSS 120B', isDefault: true },
+  ]);
+  assert.deepEqual(result.models, result.catalog.map((row) => ({ id: row.value, name: row.label })));
+  assert.deepEqual(
+    normalizeAntigravityEnabledModels(['gemini-4-neon-medium', 'gemini-4-neon::effort=medium', 'gemini-pro-orchestrator-neon']),
+    ['gemini-4-neon::effort=medium', 'gemini-pro-orchestrator-neon'],
+  );
   assert.equal(result.modelsSource, 'cli');
 });
 

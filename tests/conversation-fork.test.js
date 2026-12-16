@@ -8,6 +8,7 @@ import {
   buildConversationForkPrompt,
   buildForkInitialPrompt,
   buildHarnessHandoffPrompt,
+  buildSourceChatReferencePrompt,
   parseInheritedPrompt,
   resolveInheritedPromptEcho,
   withInheritedFollowUp,
@@ -298,6 +299,34 @@ const analyzeWithPointer = buildForkInitialPrompt({
 });
 assert.match(analyzeWithPointer, /AGENT ANALYSIS CONTEXT/);
 assert.equal(analyzeWithPointer.includes('MCP HISTORY POINTER'), false);
+
+const sourceRefPrompt = buildSourceChatReferencePrompt('Check the same bug here.', {
+  sourceChatId: 'aaaaaaaa-1111-2222-3333-444444444444',
+  sourceChatTitle: 'Debug login',
+});
+assert.match(sourceRefPrompt, /SOURCE CHAT REFERENCE/);
+assert.match(sourceRefPrompt, /Source chat: "Debug login" aaaaaaaa-1111-2222-3333-444444444444/);
+assert.match(sourceRefPrompt, /chat_show\(\{ chat: "aaaaaaaa-1111-2222-3333-444444444444" \}\)/);
+assert.match(sourceRefPrompt, /Check the same bug here\.$/);
+assert.equal(
+  buildSourceChatReferencePrompt('Check the same bug here.', {}),
+  'Check the same bug here.'
+);
+const inheritedSourceRef = parseInheritedPrompt(sourceRefPrompt);
+assert.equal(inheritedSourceRef.wrapped, true);
+assert.equal(inheritedSourceRef.kind, 'source-ref');
+assert.equal(inheritedSourceRef.followUp, 'Check the same bug here.');
+assert.equal(
+  resolveInheritedPromptEcho(sourceRefPrompt, { fork: 'Continue from fork.' }),
+  'Check the same bug here.'
+);
+assert.equal(
+  resolveInheritedPromptEcho(
+    buildSourceChatReferencePrompt('', { sourceChatId: 'aaaaaaaa-1111-2222-3333-444444444444' }),
+    { fork: 'Continue from fork.' }
+  ),
+  ''
+);
 assert.equal(analyzeWithPointer.includes('HARNESS HANDOFF CONTEXT'), false);
 assert.equal(analyzeWithPointer.includes('User: start'), false);
 assert.equal(analyzeWithPointer.includes('Agent: should not appear'), false);

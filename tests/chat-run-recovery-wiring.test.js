@@ -11,7 +11,9 @@ import {
   cancelChatRun,
 } from '../lib/chat-run-service.js';
 import { registerRecoveryResumeRoutes } from '../lib/routes/recovery-resume-routes.js';
-import { openRecoveryStore, closeRecoveryStore } from '../lib/recovery/recovery-store.ts';
+import { openRecoveryStore, closeRecoveryStore, getRecoveryStoreDatabase } from '../lib/recovery/recovery-store.ts';
+import { planFastRestartContinuations } from '../lib/restart-fast-runtime.js';
+import { writeFastRestartParticipants } from '../lib/restart-fast.js';
 import {
   getChatRunRecordByCallerRequest,
   noteChatRunFinished,
@@ -181,6 +183,18 @@ await interactiveRoom.cancelCurrentRun();
 interactiveRows = listRuns({ family: 'chat', chatIds: [interactiveChat.id], order: 'desc' }, store);
 assert.equal(interactiveRows[0].state, 'cancelled');
 assert.equal(interactiveRows[0].cancelReason, 'user_stop');
+writeFastRestartParticipants(getRecoveryStoreDatabase(store), { participants: [{
+  chatId: interactiveChat.id, harness: 'codex', sessionId: interactiveChat.cursorSessionId,
+  runId: 'interactive-run', interrupted: true,
+}] });
+const stoppedPlan = await planFastRestartContinuations({ deps: {
+  getDb: () => getRecoveryStoreDatabase(store),
+  loadSettings: () => ({ chatRestartRecoveryMode: 'automatic' }),
+  getChat: async () => interactiveChat,
+  getCapabilities: () => ({ canResumeSession: true }),
+  listRunsForChat: () => listRuns({ family: 'chat', chatIds: [interactiveChat.id], order: 'desc', limit: 1 }, store),
+} });
+assert.deepEqual(stoppedPlan.skipped, [{ chatId: interactiveChat.id, reason: 'stopped' }], 'the real room Stop overrides a saved interrupt');
 interactiveRunId = 'internal-run';
 const internalRoom = {
   chatId: interactiveChat.id,

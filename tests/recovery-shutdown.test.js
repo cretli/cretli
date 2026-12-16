@@ -102,6 +102,17 @@ test('a plain SIGTERM without a scheduled restart records user_stop, never plann
   });
 });
 
+test('external stop origin remains durable evidence after a delayed boot', () => {
+  withStore((store) => {
+    const now = 1_700_000_000_000;
+    writeRestartIntent({ signal: 'SIGTERM', reason: 'planned_restart', source: 'external_stop',
+      now, instance: OTHER_INSTANCE, store });
+    const result = consumeRestartIntent({ now: now + 24 * 60 * 60_000, store });
+    assert.equal(result.status, 'consumed');
+    assert.equal(result.intent.source, 'external_stop');
+  });
+});
+
 test('stale, same-instance and malformed intents are ignored (and still deleted)', () => {
   withStore((store) => {
     const now = 1_700_000_000_000;
@@ -136,12 +147,13 @@ test('SIGKILL path: no intent means boot evidence has no planned-restart marker 
 test('a consumed intent is attached as evidence without changing classification or state', () => {
   withStore((store) => {
     const run = seedRun(store);
-    writeRestartIntent({ reason: 'planned_restart', now: 1_700_000_000_000, instance: OTHER_INSTANCE, store });
+    writeRestartIntent({ reason: 'planned_restart', source: 'external_stop', now: 1_700_000_000_000, instance: OTHER_INSTANCE, store });
     const intentResult = consumeRestartIntent({ now: 1_700_000_001_000, store });
     const out = classifyAndRecordOpenRuns({ restartIntent: intentResult.intent, now: 1_700_000_001_000, store });
     assert.equal(out.classifications[0].classification.state, 'unknown');
     const row = getRun(run.logicalRunId, store);
     assert.equal(row.bootEvidence.restartIntent.reason, 'planned_restart');
+    assert.equal(row.bootEvidence.restartIntent.source, 'external_stop');
     assert.equal(row.state, run.state);
   });
 });

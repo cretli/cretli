@@ -636,6 +636,12 @@
   }
 }
 
+.auto-title-value {
+  color: var(--cr-text);
+  font-size: var(--cr-font-size-sm);
+  overflow-wrap: anywhere;
+}
+
 .auto-title-test-row {
   margin-top: var(--cr-space-3);
 }
@@ -987,6 +993,7 @@
 // Delegations, Settings).
 
 .usage-view-head {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1055,7 +1062,8 @@
   border-radius: 999px;
   font-size: var(--cr-font-size-xs);
   color: var(--cr-text-muted);
-  white-space: nowrap;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 
   &[data-tone='ok'] {
     color: var(--cr-success);

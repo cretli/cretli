@@ -95,27 +95,31 @@ function paint() {
     if (!(root instanceof HTMLElement)) return;
     const active = companionState.devices.filter((device) => !device.revoked);
     render(html`
-    <div class="cr-card">
-      <h3 class="cr-section-title">${t('settings.companionTitle')}</h3>
+    <div class="cr-card cr-settings-card cr-form">
+      <div class="cr-card-head">
+        <h3 class="cr-section-title">${t('settings.companionTitle')}</h3>
+        <cr-bar-button data-role="companion-refresh" ?disabled=${companionState.busy} @click=${refreshCompanionSettings}>${t('settings.companionRefresh')}</cr-bar-button>
+      </div>
       <p class="cr-hint">${t('settings.companionHint')}</p>
       <div class="cr-row">
         <cr-bar-button data-role="companion-pair" variant="primary" ?disabled=${companionState.busy} @click=${createPairingCode}>${t('settings.companionPair')}</cr-bar-button>
-        <cr-bar-button data-role="companion-refresh" ?disabled=${companionState.busy} @click=${refreshCompanionSettings}>${t('settings.companionRefresh')}</cr-bar-button>
       </div>
       ${companionState.mobilePaired ? html`<div class="cr-row">
         <cr-bar-button data-role="companion-bubble" ?disabled=${companionState.busy} @click=${startBubble}>${t('settings.companionStartBubble')}</cr-bar-button>
-        <cr-bar-button data-role="companion-forget" ?disabled=${companionState.busy} @click=${forgetPhone}>${t('settings.companionForgetPhone')}</cr-bar-button>
+        <cr-bar-button data-role="companion-forget" variant="danger" ?disabled=${companionState.busy} @click=${forgetPhone}>${t('settings.companionForgetPhone')}</cr-bar-button>
       </div>` : nothing}
       ${companionState.pairing ? html`
-        <p data-role="companion-pairing"><code>${companionState.pairing.code}</code></p>
+        <p class="cr-meta-text" data-role="companion-pairing"><code>${companionState.pairing.code}</code></p>
         <p class="cr-hint">${t('settings.companionPairingExpires', { at: fmtDate(companionState.pairing.expiresAt) })}</p>` : nothing}
-      <ul data-role="companion-devices">
-        ${active.length ? active.map((device) => html`<li>
-          ${device.name}
-          <span class="cr-hint">${device.lastUsedAt
-            ? t('settings.companionLastUsed', { at: fmtDate(device.lastUsedAt) })
-            : t('settings.companionNeverUsed')}</span>
-          <cr-bar-button data-role="companion-revoke" ?disabled=${companionState.busy} @click=${() => revokeDevice(device.id)}>${t('settings.companionRevoke')}</cr-bar-button>
+      <ul class="cr-list" data-role="companion-devices">
+        ${active.length ? active.map((device) => html`<li class="cr-list-item">
+          <div class="cr-list-item-main">
+            <strong>${device.name}</strong>
+            <span class="cr-hint">${device.lastUsedAt
+              ? t('settings.companionLastUsed', { at: fmtDate(device.lastUsedAt) })
+              : t('settings.companionNeverUsed')}</span>
+          </div>
+          <cr-bar-button data-role="companion-revoke" variant="danger" ?disabled=${companionState.busy} @click=${() => revokeDevice(device.id)}>${t('settings.companionRevoke')}</cr-bar-button>
         </li>`) : html`<li class="cr-hint">${t('settings.companionNoDevices')}</li>`}
       </ul>
       <p class="cr-status" role="status" data-tone=${companionState.messageTone || nothing}>${companionState.message}</p>

@@ -165,7 +165,8 @@ test('operator_note / operator_report: hidden from every listing except the oper
   assert.ok(!names(listCretliMcpToolDefs()).includes('operator_report'));
   assert.ok(!names(listCretliMcpToolDefs({ operatorRun: false })).includes('operator_note'));
   const operatorNames = names(listCretliMcpToolDefs({ operatorRun: true }));
-  assert.deepEqual([...operatorNames].sort(), [...OPERATOR_BUILTIN_ALLOWLIST.keys()].sort());
+  // The allowlist plus `operator_act`, whose every call the grant gate decides.
+  assert.deepEqual([...operatorNames].sort(), [...OPERATOR_BUILTIN_ALLOWLIST.keys(), 'operator_act'].sort());
   assert.ok(operatorNames.includes('operator_note') && operatorNames.includes('operator_report'));
   assert.ok(!operatorNames.includes('cretli_feedback') && !operatorNames.includes('todo_update'));
 

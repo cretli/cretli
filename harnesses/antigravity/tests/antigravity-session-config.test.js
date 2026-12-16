@@ -51,3 +51,42 @@ test('dependent reasoning options are rechecked after switching model', async ()
   } };
   await assert.rejects(configureAntigravitySession(connection, 'saved', state, { model: 'gemini-pro-medium', mode: 'agent' }), /thinking level/);
 });
+
+test('parameterized effort value selects base model and thought_level independently', async () => {
+  const state = session();
+  const requests = [];
+  const connection = { async request(method, params) {
+    requests.push([method, params]);
+    state.configOptions.find((item) => item.id === params.configId).currentValue = params.value;
+    return { configOptions: state.configOptions };
+  } };
+  const config = await configureAntigravitySession(connection, 'saved', state, { model: 'gemini-flash::effort=medium', mode: 'agent' });
+  assert.deepEqual(requests.map(([, params]) => [params.configId, params.value]), [['model', 'gemini-flash'], ['thinking', 'medium']]);
+  assert.deepEqual(config, { modelId: 'gemini-flash', thinkingLevel: 'medium', mode: 'default' });
+});
+
+test('parameterized effort value rejects unadvertised model or unsupported thought_level', async () => {
+  await assert.rejects(
+    configureAntigravitySession({ request: async () => ({}) }, 'saved', session(), { model: 'invented-model::effort=medium', mode: 'agent' }),
+    /does not advertise model/,
+  );
+  const state = session();
+  const connection = { async request() {
+    state.configOptions[1].options = [{ value: 'high' }];
+    return state;
+  } };
+  await assert.rejects(
+    configureAntigravitySession(connection, 'saved', state, { model: 'gemini-pro::effort=medium', mode: 'agent' }),
+    /thinking level/,
+  );
+});
+
+test('parameterized effort value falls back to hyphenated slug on legacy session/set_model', async () => {
+  const requests = [];
+  const connection = { async request(method, params) {
+    requests.push([method, params]);
+    return {};
+  } };
+  await configureAntigravitySession(connection, 'saved', { modes: { currentModeId: 'agent', availableModes: [{ id: 'agent' }] } }, { model: 'gemini-flash::effort=high', mode: 'agent' });
+  assert.deepEqual(requests, [['session/set_model', { sessionId: 'saved', modelId: 'gemini-flash-high' }]]);
+});

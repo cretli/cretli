@@ -10,7 +10,7 @@ Official website: [cretli.com](https://cretli.com)
 implement it and a **different** model review it — Claude Code, Codex, DeepSeek,
 OpenRouter and more — from your desktop or your phone, on your own machine.
 
-> **Status:** early/experimental (`v0.6.0`). The server exposes a full shell — read
+> **Status:** early/experimental (`v0.7.0`). The server exposes a full shell — read
 > [SECURITY.md](SECURITY.md) before putting it on a network.
 >
 > Cretli is **not affiliated with** Anysphere, Anthropic, OpenAI, Google or any other
@@ -55,7 +55,7 @@ and its own blind spots. Cretli puts them behind one workflow:
 3. **Integrate.** Each task can run in its own Git worktree; the result is merged back when
    you accept it. Nothing is pushed for you.
 
-The optional **Workspace Watcher** runs this loop on autopilot for ready todos; plan approval
+The optional **Project Watcher** (the workspace watcher) runs this loop on autopilot for ready todos; plan approval
 always stays with you ([docs/workspace-watcher.md](docs/workspace-watcher.md)).
 
 ## Harnesses

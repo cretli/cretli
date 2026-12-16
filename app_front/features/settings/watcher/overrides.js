@@ -7,6 +7,27 @@ import { watcherApi } from './api.js';
 import { refreshWorkspaceWatcherSettingsPanel } from './refresh.js';
 import { queryField } from './format.js';
 
+const REVEAL_ATTEMPTS = 20;
+const REVEAL_INTERVAL_MS = 150;
+
+/**
+ * Link target of the Model selection overview: scroll to the folder override
+ * form once the Watcher panel has rendered it.
+ *
+ * @param {ParentNode} root
+ * @param {number} [attempts]
+ */
+export function revealWorkspaceOverrides(root, attempts = REVEAL_ATTEMPTS) {
+  const target = /** @type {HTMLElement | null} */ (root.querySelector('[data-watcher-override-field="action"]'));
+  const section = target?.closest('.watcher-section');
+  // A form inside a still hidden panel cannot be scrolled to yet.
+  if (section && target.offsetParent !== null) {
+    section.scrollIntoView({ block: 'start' });
+    return;
+  }
+  if (attempts > 1) setTimeout(() => revealWorkspaceOverrides(root, attempts - 1), REVEAL_INTERVAL_MS);
+}
+
 /**
  * @param {{ status?: number, json?: any } | null} res
  * @returns {void}

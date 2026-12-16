@@ -389,8 +389,9 @@ export function removeSdkQueuedPromptLine(chat, userText) {
 }
 
 export function sendQueueControl(chat, type, text, extra = {}) {
-  if (!chat?.ws || chat.ws.readyState !== WebSocket.OPEN) return;
+  if (!chat?.ws || chat.ws.readyState !== WebSocket.OPEN) return false;
   chat.ws.send(JSON.stringify({ ...extra, type, text: String(text || '') }));
+  return true;
 }
 
 export function sendOpenCodeQuestionReply(chat, payload) {

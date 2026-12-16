@@ -12,12 +12,24 @@ import { canCaptureScreen, captureClipboardImageFile, captureScreenImageFile, cr
 import { classifyFile } from '../../../lib/filePreview/fileTypes.js';
 import { filePathToUploadRef, openSdkImageLightbox } from '../history/services/inlineImages.js';
 import { createSendBarClipboardSuggestion, rememberClipboardImage, runClipboardSuggestionCheck } from '../../sendBar/sendBarClipboardSuggestion.js';
+import {
+  deleteNewChatDraftFile,
+  loadNewChatDraftFile,
+  readNewChatDraft,
+  saveNewChatDraftFile,
+  writeNewChatDraft,
+} from '../newChatDraft.js';
 
 const OPEN_PREF_KEY = 'cretli.newChat.openAfterCreate';
 
-/** @type {Array<{ id: number, name: string, kind: 'image'|'video'|'file', path: string, uploading: boolean, previewUrl: string, file: File | null }>} */
+/**
+ * Attachments of the saved draft; they outlive the dialog until the chat is created.
+ * An entry with neither `path` nor `uploading` failed to upload and can be retried.
+ * @type {Array<{ key: string, name: string, kind: 'image'|'video'|'file', path: string, uploading: boolean, previewUrl: string, file: File | null, fingerprint: string }>}
+ */
 let attachments = [];
-let nextAttachmentId = 1;
+/** True while the dialog shows the draft (plain new chat); other flows must not overwrite it. */
+let draftActive = false;
 let wired = false;
 /** @type {ReturnType<typeof createSendBarMedia> | null} */
 let dictation = null;
@@ -64,24 +76,37 @@ function syncCreateLabel() {
   btn.textContent = background ? t('chat.newCreateBackground') : t('chat.create');
 }
 
-function revokePreviews() {
-  for (const item of attachments) {
-    if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-  }
+/** Persist what the dialog holds right now. No-op outside a plain new chat. */
+export function saveNewChatDraft() {
+  if (!draftActive) return;
+  const input = el('chat-new-message-input');
+  const title = el('chat-new-title-input');
+  writeNewChatDraft({
+    text: input instanceof HTMLTextAreaElement ? input.value : '',
+    title: title instanceof HTMLInputElement ? title.value : '',
+    attachments,
+  });
+}
+
+function forgetAttachment(item) {
+  if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+  void deleteNewChatDraftFile(item.key);
 }
 
 function renderAttachments() {
   const host = el('chat-new-attachments');
   if (!(host instanceof HTMLElement)) return;
   host.replaceChildren();
-  host.hidden = attachments.length === 0;
+  host.hidden = !draftActive || attachments.length === 0;
   for (const item of attachments) {
+    const failed = !item.uploading && !item.path;
     const chip = document.createElement('div');
     chip.className = 'chat-new-attachment';
     if (item.uploading) chip.classList.add('is-uploading');
-    if (item.kind === 'image' && item.previewUrl) {
+    const imageSrc = item.previewUrl || filePathToUploadRef(item.path)?.href || '';
+    if (item.kind === 'image' && imageSrc) {
       const img = document.createElement('img');
-      img.src = item.previewUrl;
+      img.src = imageSrc;
       img.alt = '';
       chip.append(img);
     } else {
@@ -95,6 +120,23 @@ function renderAttachments() {
     name.className = 'chat-new-attachment-name';
     name.textContent = item.uploading ? t('chat.newAttachUploading') : item.name;
     chip.append(name);
+
+    if (failed && item.file) {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'chat-new-attachment-remove chat-new-attachment-retry';
+      retry.setAttribute('aria-label', t('chat.newAttachRetry'));
+      retry.title = t('chat.newAttachRetry');
+      const retryIcon = document.createElement('span');
+      retryIcon.className = 'mdi mdi-refresh';
+      retryIcon.setAttribute('aria-hidden', 'true');
+      retry.append(retryIcon);
+      retry.addEventListener('click', (event) => {
+        event.stopPropagation();
+        void uploadAttachment(item);
+      });
+      chip.append(retry);
+    }
 
     const canPreview = item.kind === 'image'
       ? Boolean(item.previewUrl || item.path)
@@ -146,8 +188,9 @@ function renderAttachments() {
     remove.append(removeIcon);
     remove.addEventListener('click', (event) => {
       event.stopPropagation();
-      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-      attachments = attachments.filter((entry) => entry.id !== item.id);
+      forgetAttachment(item);
+      attachments = attachments.filter((entry) => entry.key !== item.key);
+      saveNewChatDraft();
       renderAttachments();
     });
     chip.append(remove);
@@ -158,38 +201,118 @@ function renderAttachments() {
 /**
  * @param {File[]} files
  */
-async function addFiles(files) {
-  const uploads = files.map(async (file) => {
+/**
+ * Content fingerprint used to drop duplicate attachments (the same shot arriving several
+ * times from one paste, e.g. a multi-image clipboard from a screenshot app).
+ * @param {File} file
+ * @returns {Promise<string>}
+ */
+async function fileFingerprint(file) {
+  const base = `${file.type}:${file.size}`;
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+    return `${base}:${Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')}`;
+  } catch {
+    return `${base}:${file.name}:${file.lastModified}`;
+  }
+}
+
+async function addFiles(incoming) {
+  const prints = await Promise.all(incoming.map(fileFingerprint));
+  const seen = new Set(attachments.map((item) => item.fingerprint).filter(Boolean));
+  /** @type {Map<File, string>} */
+  const fresh = new Map();
+  incoming.forEach((file, i) => {
+    if (seen.has(prints[i])) return;
+    seen.add(prints[i]);
+    fresh.set(file, prints[i]);
+  });
+  const added = Array.from(fresh.keys(), (file) => {
     /** @type {'image' | 'video' | 'file'} */
     const kind = file.type.startsWith('image/') ? 'image' : file.type.startsWith('video/') ? 'video' : 'file';
     const item = {
-      id: nextAttachmentId++,
+      key: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`,
       name: file.name || kind,
       kind,
       path: '',
-      uploading: true,
+      uploading: false,
       previewUrl: kind === 'image' ? URL.createObjectURL(file) : '',
       file,
+      fingerprint: fresh.get(file) || '',
     };
     attachments.push(item);
-    renderAttachments();
-    try {
-      const result = kind === 'image'
-        ? await api.uploadScreenshot(file)
-        : kind === 'video'
-          ? await api.uploadVideo(file)
-          : await api.uploadFile(file);
-      if (!result?.ok || !result.path) throw new Error(result?.error || t('chat.unknownError'));
-      item.path = String(result.path);
-      item.uploading = false;
-    } catch (err) {
-      if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
-      attachments = attachments.filter((entry) => entry.id !== item.id);
-      void crAlert(t('chat.newAttachFailed', { detail: err?.message || String(err) }));
-    }
-    renderAttachments();
+    void saveNewChatDraftFile(item.key, file);
+    return item;
   });
-  await Promise.all(uploads);
+  saveNewChatDraft();
+  await Promise.all(added.map((item) => uploadAttachment(item)));
+}
+
+/**
+ * A failed upload keeps the chip and the stored file, so a server outage loses nothing.
+ *
+ * @param {(typeof attachments)[number]} item
+ * @param {{ quiet?: boolean }} [options] `quiet` skips the alert for automatic retries
+ */
+async function uploadAttachment(item, { quiet = false } = {}) {
+  const { file } = item;
+  if (!file || item.uploading || item.path) return;
+  item.uploading = true;
+  renderAttachments();
+  try {
+    const result = item.kind === 'image'
+      ? await api.uploadScreenshot(file)
+      : item.kind === 'video'
+        ? await api.uploadVideo(file)
+        : await api.uploadFile(file);
+    if (!result?.ok || !result.path) throw new Error(result?.error || t('chat.unknownError'));
+    item.path = String(result.path);
+    // The server has the file now; the local copy is no longer needed.
+    void deleteNewChatDraftFile(item.key);
+  } catch (err) {
+    if (!quiet) void crAlert(t('chat.newAttachFailed', { detail: err?.message || String(err) }));
+  }
+  item.uploading = false;
+  // The dialog may have been closed or reopened meanwhile; persist only a still listed item.
+  if (!attachments.includes(item)) return;
+  if (draftActive) saveNewChatDraft();
+  else if (item.path) {
+    const draft = readNewChatDraft();
+    const stored = draft.attachments.find((entry) => entry.key === item.key);
+    if (stored) {
+      stored.path = item.path;
+      writeNewChatDraft(draft);
+    }
+  }
+  renderAttachments();
+}
+
+/** Put the saved draft back into the dialog and retry uploads that never succeeded. */
+function restoreDraft() {
+  const draft = readNewChatDraft();
+  const input = el('chat-new-message-input');
+  if (input instanceof HTMLTextAreaElement) input.value = draft.text;
+  const title = el('chat-new-title-input');
+  if (title instanceof HTMLInputElement && draft.title) title.value = draft.title;
+  // Entries already in memory are reused, so an upload still running keeps its item.
+  const live = new Map(attachments.map((item) => [item.key, item]));
+  attachments = draft.attachments.map((entry) => live.get(entry.key)
+    || { ...entry, uploading: false, previewUrl: '', file: null });
+  renderAttachments();
+  for (const item of attachments) {
+    if (item.path || item.uploading) continue;
+    if (item.file) {
+      void uploadAttachment(item, { quiet: true });
+      continue;
+    }
+    void loadNewChatDraftFile(item.key).then((file) => {
+      if (!file || !attachments.includes(item)) return;
+      item.file = file;
+      if (item.kind === 'image') item.previewUrl = URL.createObjectURL(file);
+      renderAttachments();
+      void uploadAttachment(item, { quiet: true });
+    });
+  }
 }
 
 /** Same "paste the clipboard image?" card as the chat send bar, under the message field. */
@@ -411,6 +534,14 @@ function wire() {
     });
     void addFiles(files);
   });
+  for (const id of ['chat-new-message-input', 'chat-new-title-input']) {
+    el(id)?.addEventListener('input', saveNewChatDraft);
+  }
+  // Dictation writes the field without input events, and a mobile tab may be killed unseen.
+  window.addEventListener('pagehide', saveNewChatDraft);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') saveNewChatDraft();
+  });
   wireClipboardSuggestion();
   wireDictation();
   wireRevealButtons();
@@ -432,9 +563,7 @@ function wire() {
 export function resetNewChatFirstMessage(visible, switchOnly = false) {
   wire();
   stopNewChatDictation();
-  revokePreviews();
-  attachments = [];
-  renderAttachments();
+  draftActive = false;
   const row = el('chat-new-message-row');
   if (row instanceof HTMLElement) row.hidden = !visible && !switchOnly;
   for (const node of row?.querySelectorAll?.('label, textarea, #chat-new-attachments, .chat-new-message-tools-start') || []) {
@@ -442,6 +571,9 @@ export function resetNewChatFirstMessage(visible, switchOnly = false) {
   }
   const input = el('chat-new-message-input');
   if (input instanceof HTMLTextAreaElement) input.value = '';
+  draftActive = visible;
+  if (visible) restoreDraft();
+  else renderAttachments();
   // Hidden flows keep the label applyNewChatModalForkLabels already set.
   setOpenSwitch(readOpenPreference());
   // Offer a fresh clipboard image as soon as the dialog is on screen.
@@ -450,7 +582,12 @@ export function resetNewChatFirstMessage(visible, switchOnly = false) {
 
 /** @returns {boolean} */
 export function hasUploadingNewChatAttachments() {
-  return attachments.some((item) => item.uploading);
+  return draftActive && attachments.some((item) => item.uploading);
+}
+
+/** @returns {boolean} true when an attachment never reached the server */
+export function hasFailedNewChatAttachments() {
+  return draftActive && attachments.some((item) => !item.uploading && !item.path);
 }
 
 /**
@@ -464,7 +601,7 @@ export function readNewChatFirstMessage() {
   stopNewChatDictation();
   const input = el('chat-new-message-input');
   const text = input instanceof HTMLTextAreaElement ? input.value.trim() : '';
-  const suffix = attachments
+  const suffix = (draftActive ? attachments : [])
     .filter((item) => item.path)
     .map((item) => (item.kind === 'video' ? '[Video: ' : item.kind === 'file' ? '[File: ' : '[Screenshot: ') + item.path + ']')
     .join('\n');
@@ -472,11 +609,14 @@ export function readNewChatFirstMessage() {
   return { prompt: prompt.trim(), displayText: prompt.trim() };
 }
 
-/** Drop the composed message after a successful create. */
+/** Drop the composed message and its saved draft after a successful create. */
 export function clearNewChatFirstMessage() {
-  revokePreviews();
+  attachments.forEach(forgetAttachment);
   attachments = [];
   renderAttachments();
   const input = el('chat-new-message-input');
   if (input instanceof HTMLTextAreaElement) input.value = '';
+  writeNewChatDraft({ text: '', title: '', attachments: [] });
+  // Closing the dialog right after must not save the name field back.
+  draftActive = false;
 }

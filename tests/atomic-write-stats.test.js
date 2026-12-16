@@ -31,6 +31,18 @@ test('aggregates grow for JSON and text writes; content is unchanged', (t) => {
   assert.ok(find('a.json').bytes > 0);
 });
 
+test('encoded buffers preserve bytes and count their byte length', (t) => {
+  const dir = tmpDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  resetWriteStats();
+  const file = path.join(dir, 'encoded.txt');
+  const bytes = Buffer.concat([Buffer.from('héllo 🐢'), Buffer.from([0xff, 0x00])]);
+  writeTextAtomic(file, bytes);
+  assert.deepEqual(readFileSync(file), bytes);
+  assert.equal(find('encoded.txt').writes, 1);
+  assert.equal(find('encoded.txt').bytes, bytes.length);
+});
+
 test('keys: outside data dir keeps base name only, hashes become *', (t) => {
   const dir = tmpDir();
   t.after(() => rmSync(dir, { recursive: true, force: true }));

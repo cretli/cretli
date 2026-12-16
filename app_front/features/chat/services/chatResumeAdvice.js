@@ -3,6 +3,7 @@ import { createResumeAdviceController, createResumeAdviceScheduler } from '../ch
 import * as api from '../../../core/api/index.js';
 import { t } from '../../../i18n/index.js';
 import { formatUsd } from '../../../../lib/usage/usage-rates.js';
+import { buildSourceChatReferencePrompt } from '../../../../lib/conversation-fork.js';
 import { hasProtocolAgentRun } from '../chatStatusMeta.js';
 import { chatRuntime } from '../state/chatRuntimeState.js';
 import { createReferenceChat } from '../chatReferenceFork.js';
@@ -126,6 +127,7 @@ export async function createChatFromSendAction(parentChat, message, forkConversa
         agentTransport: parentTransport,
         sdkMode: parentChat.sdkMode,
         sdkUiMode: parentChat.sdkUiMode,
+        sourceChatId: parentChat.id,
       };
       await attachWidgetHostPinToCreatePayload(payload);
       data = await api.postChat(payload);
@@ -144,7 +146,12 @@ export async function createChatFromSendAction(parentChat, message, forkConversa
   if (forkConversation) {
     await pinCreatedChatToHostIfWidget(data.chat);
   }
-  const initialPrompt = forkConversation ? data.initialPrompt || message : message;
+  const initialPrompt = forkConversation
+    ? data.initialPrompt || message
+    : buildSourceChatReferencePrompt(message, {
+        sourceChatId: parentChat.id,
+        sourceChatTitle: parentChat.title,
+      });
   const live = openCreatedChatWithPrompt(data.chat, initialPrompt, message);
   syncWidgetPinUrlUi(live || data.chat);
   notifyWidgetParentPagePinChanged();

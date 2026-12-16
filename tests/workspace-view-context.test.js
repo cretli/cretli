@@ -73,6 +73,7 @@ function harness(options = {}) {
   globalThis.window = win;
   const context = vm.createContext({
     ...helpers,
+    guardSettingsContextSwitch: (switchNow) => switchNow,
     VIEW_CONTEXT_STATUS,
     createViewContextStore,
     hasExplicitWorkspace,

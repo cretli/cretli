@@ -1,12 +1,14 @@
 import './helpers/isolated-data-dir.js';
 import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
+import { Worker } from 'node:worker_threads';
 import { makeTempDir } from './helpers/temp-dir.js';
 import { ISOLATED_DATA_DIR as dataDir } from './helpers/isolated-data-dir.js';
-import { addTodo, getTodo, updateTodo } from '../lib/persist/todos-store.js';
+import { addTodo, getTodo, updateTodo, getActiveTodosBackend, setTodosBackend } from '../lib/persist/todos-store.js';
+import { upsertWorkspaceWatcher, getWorkspaceWatcher, mutateWorkspaceWatcherRow } from '../lib/persist/workspace-watchers-persist.js';
 import { createWatcherHumanDecision, computeDecisionScopeVersion } from '../lib/decisions/decision-request.js';
 import { changeDecision, getDecision, annotateDecision, listDecisionEvents, closeDecisionStores } from '../lib/decisions/decision-store.js';
-import { applyDecisionContinuation, loadContinuationContext, recordContinuationDeliveryError, markContinuationsResumed, linkDecisionDelegation, CONTINUATION_APPLY_LEASE_MS } from '../lib/decisions/decision-continuation.js';
+import { applyDecisionContinuation, reconcileDecisionContinuations, loadContinuationContext, recordContinuationDeliveryError, markContinuationsResumed, linkDecisionDelegation, CONTINUATION_APPLY_LEASE_MS } from '../lib/decisions/decision-continuation.js';
 import { buildWorkspaceWatcherCyclePromptPlan } from '../lib/workspace-watcher-prompt.js';
 import { decideWorkspaceWatcherAction } from '../lib/workspace-watcher.js';
 
@@ -194,4 +196,253 @@ test('R1A1-F2: reconcile and apply skip a superseded saved continuation without 
   await applyDecisionContinuation(dataDir, a.id);
   assert.equal((await getTodo(dataDir, cwd, todo.id)).status, 'ready');
   assert.equal((await getDecision(dataDir, a.id)).continuation.status, 'saved');
+});
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+/**
+ * Intercepts `Worker.prototype.postMessage` until `restore()` is called, resolving
+ * `waitForReply(predicate)` right after the storage worker sends the matching reply.
+ */
+function watchWorkerRequests() {
+  const origPostMessage = Worker.prototype.postMessage;
+  const waiters = [];
+  Worker.prototype.postMessage = function wrappedPostMessage(message, ...rest) {
+    if (message && message.type === 'request') {
+      let payload = null;
+      try { payload = typeof message.payloadJson === 'string' ? JSON.parse(message.payloadJson) : null; } catch { /* ignore */ }
+      for (let i = waiters.length - 1; i >= 0; i -= 1) {
+        const waiter = waiters[i];
+        if (!waiter.predicate(message, payload)) continue;
+        waiters.splice(i, 1);
+        const onMessage = (reply) => {
+          if (reply?.id !== message.id) return;
+          this.off('message', onMessage);
+          setImmediate(() => waiter.resolve({ message, payload, reply }));
+        };
+        this.on('message', onMessage);
+      }
+    }
+    return origPostMessage.call(this, message, ...rest);
+  };
+  return {
+    waitForReply: (predicate) => new Promise((resolve) => { waiters.push({ predicate, resolve }); }),
+    restore: () => { Worker.prototype.postMessage = origPostMessage; },
+  };
+}
+
+test('F2-BARRIER: overlapping reconcile and retry apply the continuation once on durable state and changelog', async () => {
+  const ws = makeTempDir('cretli-f2-overlap-');
+  const todo = (await addTodo(dataDir, ws, { title: 'Barrier overlap saved', status: 'idea' })).item;
+  await updateTodo(dataDir, ws, todo.id, { blockedReason: 'needs_human: choose storage' });
+  upsertWorkspaceWatcher(ws, { mode: 'autopilot' }, { dataDir });
+  mutateWorkspaceWatcherRow(ws, () => ({
+    blockedBackoff: { [todo.id]: { count: 2, until: new Date(Date.now() + 60_000).toISOString() } },
+    failures: { [todo.id]: 2 },
+  }), { dataDir });
+  const card = (await createWatcherHumanDecision(dataDir, ws, {
+    chatId: 'chat-f2-a', cycleId: `cycle-${Math.random()}`, reportId: `r-${Math.random()}`, todoIds: [todo.id],
+    message: 'blocked', options, recommended: 'go', why: 'because', blockerKey: 'f2-overlap-saved', question: 'Which DB?',
+  })).decision;
+  await decide(card);
+
+  const entered = deferred();
+  const release = deferred();
+  let updateCalls = 0;
+  const previousBackend = getActiveTodosBackend();
+  setTodosBackend({
+    ...previousBackend,
+    async updateTodo(dir, folder, id, patch) {
+      if (folder === ws && id === todo.id && patch?.status === 'ready') {
+        updateCalls += 1;
+        entered.resolve();
+        await release.promise;
+      }
+      return previousBackend.updateTodo(dir, folder, id, patch);
+    },
+  });
+  try {
+    const reconcilePromise = reconcileDecisionContinuations(dataDir, ws);
+    await entered.promise;
+    // Card is mid-flight (`applying`) in the durable store; a forced retry joins instead of double-applying.
+    assert.equal((await getDecision(dataDir, card.id)).continuation.status, 'applying');
+    let retrySettled = false;
+    const retryPromise = applyDecisionContinuation(dataDir, card.id, { force: true }).then((result) => {
+      retrySettled = true;
+      return result;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(retrySettled, false, 'retry must wait for the in-flight reconcile instead of returning transient applying');
+    release.resolve();
+    const [, retryResult] = await Promise.all([reconcilePromise, retryPromise]);
+    assert.equal(updateCalls, 1);
+    assert.equal(retryResult.continuation.status, 'waiting');
+  } finally {
+    release.resolve();
+    setTodosBackend(previousBackend);
+  }
+
+  const storedTodo = await getTodo(dataDir, ws, todo.id);
+  assert.equal(storedTodo.status, 'ready');
+  assert.equal(storedTodo.blockedReason ?? null, null);
+  const resumeNotes = (storedTodo.changelog || []).filter((entry) => String(entry.text || '').includes(`Resumed by human decision ${card.id}.`));
+  assert.equal(resumeNotes.length, 1);
+  const watcher = getWorkspaceWatcher(ws, { dataDir });
+  assert.equal(watcher.blockedBackoff?.[todo.id], undefined);
+  assert.equal(watcher.failures?.[todo.id], undefined);
+  const storedCard = await getDecision(dataDir, card.id);
+  assert.equal(storedCard.continuation.status, 'waiting');
+  assert.equal(storedCard.continuation.claimToken, '');
+  const events = (await listDecisionEvents(dataDir, card.id)).items;
+  assert.equal(events.filter((e) => e.type === 'continuation_waiting').length, 1);
+});
+
+test('F2-BARRIER-RECOVERY: after an earlier failure, overlapping retry and reconcile apply once and record one resume', async () => {
+  const ws = makeTempDir('cretli-f2-recovery-');
+  const todo = (await addTodo(dataDir, ws, { title: 'Barrier recovery', status: 'idea' })).item;
+  await updateTodo(dataDir, ws, todo.id, { blockedReason: 'needs_human: unblock after error' });
+  upsertWorkspaceWatcher(ws, { mode: 'autopilot' }, { dataDir });
+  mutateWorkspaceWatcherRow(ws, () => ({
+    blockedBackoff: { [todo.id]: { count: 1, until: new Date(Date.now() + 60_000).toISOString() } },
+    failures: { [todo.id]: 1 },
+  }), { dataDir });
+  const card = (await createWatcherHumanDecision(dataDir, ws, {
+    chatId: 'chat-f2-b', cycleId: `cycle-${Math.random()}`, reportId: `r-${Math.random()}`, todoIds: [todo.id],
+    message: 'blocked', options, recommended: 'go', why: 'because', blockerKey: 'f2-overlap-failed', question: 'Which DB?',
+  })).decision;
+  await decide(card);
+
+  let failOnce = true;
+  let resumeAttempts = 0;
+  const entered = deferred();
+  const release = deferred();
+  const previousBackend = getActiveTodosBackend();
+  const workerWatch = watchWorkerRequests();
+  setTodosBackend({
+    ...previousBackend,
+    async updateTodo(dir, folder, id, patch) {
+      if (folder === ws && id === todo.id && patch?.status === 'ready') {
+        resumeAttempts += 1;
+        if (failOnce) {
+          failOnce = false;
+          throw new Error('simulated transient todo write failure');
+        }
+        entered.resolve();
+        await release.promise;
+      }
+      return previousBackend.updateTodo(dir, folder, id, patch);
+    },
+  });
+  try {
+    // First apply fails and persists `failed` without mutating the parked todo.
+    const failed = await applyDecisionContinuation(dataDir, card.id);
+    assert.equal(failed.continuation.status, 'failed');
+    assert.match(failed.continuation.error, /simulated transient todo write failure/);
+    assert.equal((await getTodo(dataDir, ws, todo.id)).status, 'idea');
+
+    // Now overlap a forced retry with reconcile: reconcile observes the `applying` card in the store.
+    const retryPromise = applyDecisionContinuation(dataDir, card.id, { force: true });
+    await entered.promise;
+    assert.equal((await getDecision(dataDir, card.id)).continuation.status, 'applying');
+
+    const reconcileReadApplying = workerWatch.waitForReply(
+      (msg, payload) => msg.name === 'decisions.list' && payload?.workspaceFolder === ws && payload?.status === 'decided',
+    );
+    let reconcileSettled = false;
+    const reconcilePromise = reconcileDecisionContinuations(dataDir, ws).then(() => { reconcileSettled = true; });
+    await reconcileReadApplying;
+    assert.equal(reconcileSettled, false, 'reconcile must await the in-flight retry rather than returning early');
+
+    release.resolve();
+    const [retryResult] = await Promise.all([retryPromise, reconcilePromise]);
+    assert.equal(retryResult.continuation.status, 'waiting');
+    assert.equal(resumeAttempts, 2, 'one failed attempt followed by exactly one successful apply');
+  } finally {
+    release.resolve();
+    workerWatch.restore();
+    setTodosBackend(previousBackend);
+  }
+
+  const storedTodo = await getTodo(dataDir, ws, todo.id);
+  assert.equal(storedTodo.status, 'ready');
+  assert.equal(storedTodo.blockedReason ?? null, null);
+  const resumeNotes = (storedTodo.changelog || []).filter((entry) => String(entry.text || '').includes(`Resumed by human decision ${card.id}.`));
+  assert.equal(resumeNotes.length, 1);
+  const watcher = getWorkspaceWatcher(ws, { dataDir });
+  assert.equal(watcher.blockedBackoff?.[todo.id], undefined);
+  assert.equal(watcher.failures?.[todo.id], undefined);
+  const storedCard = await getDecision(dataDir, card.id);
+  assert.equal(storedCard.continuation.status, 'waiting');
+  assert.equal(storedCard.continuation.claimToken, '');
+  const events = (await listDecisionEvents(dataDir, card.id)).items;
+  assert.equal(events.filter((e) => e.type === 'continuation_failed').length, 1);
+  assert.equal(events.filter((e) => e.type === 'continuation_waiting').length, 1);
+});
+
+test('F2-BARRIER-CONTENDED-RETRY: two forced retries waiting behind a failing reconcile coalesce into one settled retry', async () => {
+  const ws = makeTempDir('cretli-f2-contended-');
+  const todo = (await addTodo(dataDir, ws, { title: 'Contended retry after fail', status: 'idea' })).item;
+  await updateTodo(dataDir, ws, todo.id, { blockedReason: 'needs_human: contended retry' });
+  const card = (await createWatcherHumanDecision(dataDir, ws, {
+    chatId: 'chat-f2-c', cycleId: `cycle-${Math.random()}`, reportId: `r-${Math.random()}`, todoIds: [todo.id],
+    message: 'blocked', options, recommended: 'go', why: 'because', blockerKey: 'f2-contended-retry', question: 'Which DB?',
+  })).decision;
+  await decide(card);
+
+  const firstEntered = deferred();
+  const firstRelease = deferred();
+  const secondEntered = deferred();
+  const secondRelease = deferred();
+  let calls = 0;
+  const previousBackend = getActiveTodosBackend();
+  setTodosBackend({
+    ...previousBackend,
+    async updateTodo(dir, folder, id, patch) {
+      if (folder === ws && id === todo.id && patch?.status === 'ready') {
+        calls += 1;
+        if (calls === 1) {
+          firstEntered.resolve();
+          await firstRelease.promise;
+          throw new Error('first attempt transient failure');
+        }
+        secondEntered.resolve();
+        await secondRelease.promise;
+      }
+      return previousBackend.updateTodo(dir, folder, id, patch);
+    },
+  });
+  try {
+    const reconcilePromise = reconcileDecisionContinuations(dataDir, ws);
+    await firstEntered.promise;
+    const retryA = applyDecisionContinuation(dataDir, card.id, { force: true });
+    const retryB = applyDecisionContinuation(dataDir, card.id, { force: true });
+    // Release the failing reconcile; both retries wake up and must share one recovery apply without returning `applying`.
+    firstRelease.resolve();
+    await secondEntered.promise;
+    let bSettledEarly = false;
+    const retryBTracked = retryB.then((res) => { bSettledEarly = true; return res; });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(bSettledEarly, false, 'second retry must not observe a transient applying snapshot before the winning retry settles');
+    secondRelease.resolve();
+    const [, resA, resB] = await Promise.all([reconcilePromise, retryA, retryBTracked]);
+    assert.equal(resA.continuation.status, 'waiting');
+    assert.equal(resB.continuation.status, 'waiting');
+    assert.equal(calls, 2);
+  } finally {
+    firstRelease.resolve();
+    secondRelease.resolve();
+    setTodosBackend(previousBackend);
+  }
+
+  const storedTodo = await getTodo(dataDir, ws, todo.id);
+  assert.equal(storedTodo.status, 'ready');
+  const resumeNotes = (storedTodo.changelog || []).filter((entry) => String(entry.text || '').includes(`Resumed by human decision ${card.id}.`));
+  assert.equal(resumeNotes.length, 1);
+  const events = (await listDecisionEvents(dataDir, card.id)).items;
+  assert.equal(events.filter((e) => e.type === 'continuation_waiting').length, 1);
 });

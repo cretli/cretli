@@ -228,7 +228,7 @@ test('costPolicy:false still classifies the injected history and persists it', (
 
 test('enforce re-run keeps the injected history and persists demanding complexity', () => {
   const file = tempFile();
-  // Same object reference the caller injected: the re-run must not rebuild it.
+  // Both passes must share the same profile-scoped snapshot of the injected history.
   const history = { reviewFailCount: 2 };
   const expensive = { harness: 'claude', model: 'opus-x', cost_tier: 4, quality_tier: 5 };
   const allowed = { harness: 'claude', model: 'sonnet-x', cost_tier: 3, quality_tier: 5 };
@@ -275,7 +275,8 @@ test('enforce re-run keeps the injected history and persists demanding complexit
   // First call returns the violating pair + an allowed candidate; the enforced
   // re-run is the second call and must receive the identical history object.
   assert.equal(calls.length, 2);
-  assert.equal(calls[1].history, history);
+  assert.equal(calls[0].history.reviewFailCount, history.reviewFailCount);
+  assert.equal(calls[1].history, calls[0].history);
   assert.deepEqual(calls[1].excludePairs, [{ harness: 'claude', model: 'opus-x' }]);
   assert.ok(picked.cost_policy.rejected.some((row) => row.reasons.includes('cost_ceiling')));
   assert.equal(picked.complexity.level, 'demanding');

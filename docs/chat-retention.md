@@ -29,3 +29,9 @@ When enabled, the hourly housekeeping job (`chat_retention`) applies one batch.
   same as `PATCH /api/chats/:id { archived: false }`).
 
 Bytes saved are an estimate (size of the stored chat row).
+
+## Search index
+
+Archiving a chat does not remove it from the chat search index; content trimmed from history
+stays searchable in the index archive, so MCP `chat_find` and `GET /api/chats/search` still find
+an archived chat (`include_archived` defaults to true). See [chat-search.md](chat-search.md).

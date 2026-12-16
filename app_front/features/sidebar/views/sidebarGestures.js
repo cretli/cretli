@@ -6,11 +6,15 @@ import { initSidebarChatDrag } from '../sidebarChatDrag.js';
 import { initSidebarChatSwipeArchive } from '../sidebarChatSwipeArchive.js';
 import { readChatOrder, writeChatOrderForList } from '../sidebarChatOrder.js';
 import { publishSidebarLayout } from '../sidebarLayoutSync.js';
+import { SIDEBAR_PREFS_APPLIED_EVENT } from '../sidebarPrefsSync.js';
+import { noteChatSearchInput, readChatSearchMode } from '../sidebarChatSearchState.js';
 import { initSidebarWorkspaceDrag } from '../sidebarWorkspaceDrag.js';
 import { readWorkspaceOrder, writeWorkspaceOrder } from '../sidebarWorkspaceOrder.js';
 import { initSidebarSwipe } from '../sidebarSwipe.js';
 import { readPinActiveWorkspaceFlag, writePinActiveWorkspaceFlag } from '../state/sidebarPersistence.js';
 import { clearArchiveGestureFocusSnapshot, registerSidebarArchiveGestureEndFlush, registerSidebarArchiveGestureGuard, runSidebarArchiveGestureEndFlush, tickSidebarArchiveGestureFocusSnapshot } from '../sidebarArchiveVirtualFocus.js';
+
+const SIDEBAR_SEARCH_DEBOUNCE_MS = 150;
 
 /**
  * @param {Record<string, any>} ctx shared sidebar closure: deps, state and sibling modules
@@ -31,10 +35,21 @@ export function createSidebarGestures(ctx) {
   function initSearchInput() {
     const el = getSearchInput();
     if (!el) return;
+    let renderTimer = 0;
     el.addEventListener('input', () => {
       if (document.body?.dataset.sidebarContent && document.body.dataset.sidebarContent !== 'chats') return;
-      setSearchQuery(typeof el.value === 'string' ? el.value : '');
-      forceRerender();
+      // Content mode owns its own query (sidebarContentSearch.js); record it before sidebarContentMode's
+      // input listener runs syncTools() and re-reads sidebar.getSearchQuery().
+      if (readChatSearchMode() === 'content') {
+        noteChatSearchInput(typeof el.value === 'string' ? el.value : '');
+        return;
+      }
+      const value = typeof el.value === 'string' ? el.value : '';
+      setSearchQuery(value);
+      // A render walks every chat, so wait for a pause in typing; clearing the
+      // field answers at once. The render reuses existing Lit hosts in place.
+      clearTimeout(renderTimer);
+      renderTimer = setTimeout(() => updateScheduler.schedule(), value.trim() ? SIDEBAR_SEARCH_DEBOUNCE_MS : 0);
     });
   }
 
@@ -42,6 +57,9 @@ export function createSidebarGestures(ctx) {
     const checkbox = /** @type {HTMLInputElement | null} */ (document.getElementById('sidebar-pin-active-workspace-checkbox'));
     if (!checkbox) return;
     checkbox.checked = readPinActiveWorkspaceFlag();
+    window.addEventListener(SIDEBAR_PREFS_APPLIED_EVENT, () => {
+      checkbox.checked = readPinActiveWorkspaceFlag();
+    });
     checkbox.addEventListener('change', () => {
       writePinActiveWorkspaceFlag(!!checkbox.checked);
       forceRerender();

@@ -2,6 +2,7 @@ import { html, render, nothing } from 'lit';
 import { t } from '../../i18n/index.js';
 import { readCurrentWorkspaceScope } from '../tasks/state/workspaceScope.js';
 import { createDevicesApi } from '../../core/api/devices.js';
+import { navigateSpa } from '../../app/appShell/spaNavigationBridge.js';
 import '../../components/ui/index.js';
 import './devices-panel.scss';
 import './esp32OtaPanel.js';
@@ -12,14 +13,13 @@ import {
   statusBadge, runBadge, canRun, comparisonRows, crossDeviceRows, groupRunsByScript, latestPerDevice, shortHash, scriptChoices,
 } from './deviceViewModel.js';
 
+/** Literal keys keep the platform label domain explicit for the static i18n check. */
+const PLATFORM_LABEL = Object.freeze({ android: 'devices.platform.android', macos: 'devices.platform.macos', windows: 'devices.platform.windows', ios: 'devices.platform.ios' });
 const POLL_MS = 5000;
 const STATUS_EVERY_TICKS = 3;
-const PLATFORMS = Object.freeze(['android', 'macos', 'windows', 'ios']);
-const KINDS = Object.freeze(['adb-wifi', 'chrome-cdp']);
-const emptyForm = () => ({ name: '', platform: 'android', kind: 'adb-wifi', host: '', port: '', cdpPort: '', serial: '', notes: '', separateProfile: false });
 
 const state = {
-  folder: '', devices: [], statuses: {}, runs: [], consents: [], tab: 'devices', dialog: null, help: null,
+  folder: '', devices: [], statuses: {}, runs: [], consents: [], tab: 'devices',
   busy: new Set(), message: '', tone: '', error: '', loaded: false,
   run: { dir: '', entries: [], scriptPath: '', target: 'all', errors: [] },
   compare: { before: '', after: '', result: null, error: '' },
@@ -39,7 +39,7 @@ function syncScope() {
   scopeEpoch += 1; loadSeq += 1;
   state.folder = folder; api = createDevicesApi({ workspaceFolder: folder });
   if (first) return;
-  Object.assign(state, { devices: [], statuses: {}, runs: [], consents: [], dialog: null, help: null, error: '', message: '', tone: '', loaded: false });
+  Object.assign(state, { devices: [], statuses: {}, runs: [], consents: [], error: '', message: '', tone: '', loaded: false });
   state.run = { dir: '', entries: [], scriptPath: '', target: 'all', errors: [] };
   state.compare = { before: '', after: '', result: null, error: '' };
   paint();
@@ -89,45 +89,6 @@ async function load({ statuses = true } = {}) {
   } catch (err) { if (seq === loadSeq) { state.error = errText(err); state.loaded = true; paint(); } }
 }
 
-async function copy(text) {
-  try { await navigator.clipboard.writeText(text); setMessage(t('devices.copied'), 'success'); }
-  catch { setMessage(t('devices.copyFailed'), 'error'); }
-}
-
-/* ---------- dialog: add / edit ---------- */
-function openDialog(device) {
-  state.help = null;
-  state.dialog = { id: device?.id || '', error: '', form: device ? { ...emptyForm(), ...device, port: device.port || '', cdpPort: device.cdpPort ?? '' } : emptyForm() };
-  paint();
-}
-function closeDialog() { state.dialog = null; state.help = null; paint(); }
-const payload = (f) => ({ ...f, port: f.port === '' ? 0 : Number(f.port), cdpPort: f.cdpPort === '' ? null : Number(f.cdpPort) });
-
-async function saveDialog() {
-  const d = state.dialog, epoch = scopeEpoch;
-  await guarded('save', async () => {
-    try {
-      if (d.id) await api.update(d.id, payload(d.form)); else await api.create(payload(d.form));
-      if (epoch !== scopeEpoch) return;
-      state.dialog = null; state.help = null;
-      setMessage(t('devices.saved'), 'success');
-      await load();
-    } catch (err) { d.error = err.status === 400 ? t('devices.error.invalid') : errText(err); }
-  });
-}
-async function showHelp() {
-  const f = state.dialog.form;
-  await guarded('help', async () => {
-    try { state.help = (await api.draftConnectHelp({ platform: f.platform, host: f.host, port: f.port === '' ? undefined : Number(f.port), cdpPort: f.cdpPort === '' ? undefined : Number(f.cdpPort) })).help; }
-    catch (err) { state.dialog.error = errText(err); }
-  });
-}
-async function removeDevice(d) {
-  await guarded(`remove:${d.id}`, async () => {
-    try { await api.remove(d.id); state.dialog = null; setMessage(t('devices.removed'), 'success'); await load(); }
-    catch (err) { setMessage(errText(err), 'error'); }
-  });
-}
 async function launchChrome(d) {
   await guarded(`launch:${d.id}`, async () => {
     try { await api.launchChrome(d.id); setMessage(t('devices.launchSent'), 'success'); await loadStatuses(loadSeq); }
@@ -138,49 +99,10 @@ async function launchChrome(d) {
 function field(labelKey, control) {
   return html`<div class="cr-field"><label class="cr-field-label">${t(labelKey)}</label>${control}</div>`;
 }
-const textField = (labelKey, form, key, type = 'text') => field(labelKey,
-  html`<cr-bar-input type=${type} .value=${String(form[key] ?? '')} @input=${(e) => { form[key] = e.target.value; }}></cr-bar-input>`);
 
-function helpBlock(help) {
-  if (!help) return nothing;
-  const block = (titleKey, text) => html`<div class="devices-help-block">
-    <div class="devices-help-head"><strong>${t(titleKey)}</strong>
-      <cr-bar-button data-copy=${titleKey} @click=${() => copy(text)}>${t('devices.copy')}</cr-bar-button></div>
-    <pre class="devices-command" tabindex="0">${text}</pre></div>`;
-  return html`<div class="devices-help" data-devices-help>
-    ${block('devices.help.connect', help.connect)}
-    ${block('devices.help.cleanup', help.cleanup)}
-    ${(help.hints || []).map((h) => html`<p class="cr-hint">${h}</p>`)}</div>`;
-}
-
-function deviceDialog() {
-  const d = state.dialog;
-  if (!d) return nothing;
-  const f = d.form;
-  return html`<cr-dialog open .heading=${d.id ? t('devices.editTitle') : t('devices.addTitle')} @cr-dialog-close=${closeDialog}>
-    <div class="cr-form devices-form">
-      ${textField('devices.field.name', f, 'name')}
-      ${field('devices.field.platform', html`<select aria-label=${t('devices.field.platform')} @change=${(e) => { f.platform = e.target.value; }}>
-        ${PLATFORMS.map((p) => html`<option value=${p} ?selected=${f.platform === p}>${t(`devices.platform.${p}`)}</option>`)}</select>`)}
-      ${field('devices.field.kind', html`<select aria-label=${t('devices.field.kind')} @change=${(e) => { f.kind = e.target.value; }}>
-        ${KINDS.map((k) => html`<option value=${k} ?selected=${f.kind === k}>${t(`devices.kind.${k}`)}</option>`)}</select>`)}
-      ${textField('devices.field.host', f, 'host')}
-      ${textField('devices.field.port', f, 'port', 'number')}
-      ${textField('devices.field.cdpPort', f, 'cdpPort', 'number')}
-      ${textField('devices.field.serial', f, 'serial')}
-      ${textField('devices.field.notes', f, 'notes')}
-      <label class="cr-check"><input type="checkbox" .checked=${f.separateProfile} @change=${(e) => { f.separateProfile = e.target.checked; }}> ${t('devices.field.separateProfile')}</label>
-      <p class="cr-hint">${t('devices.pairingHint')}</p>
-    </div>
-    <cr-bar-button data-show-help ?disabled=${isBusy('help')} @click=${showHelp}>${t('devices.help.show')}</cr-bar-button>
-    ${helpBlock(state.help)}
-    ${d.error ? html`<p class="cr-status" role="alert" data-tone="error">${d.error}</p>` : nothing}
-    <div slot="actions">
-      ${d.id ? html`<cr-bar-button ?disabled=${isBusy(`remove:${d.id}`)} @click=${() => removeDevice({ id: d.id })}>${t('devices.remove')}</cr-bar-button>` : nothing}
-      <cr-bar-button @click=${closeDialog}>${t('devices.cancel')}</cr-bar-button>
-      <cr-bar-button variant="primary" data-save ?disabled=${isBusy('save')} @click=${saveDialog}>${t('devices.save')}</cr-bar-button>
-    </div>
-  </cr-dialog>`;
+/** Device registration lives in Settings → Connection → Devices. */
+function openSettings() {
+  navigateSpa({ panel: 'settings', settingsTab: 'device-registry' }, { explicit: true });
 }
 
 /* ---------- devices tab ---------- */
@@ -193,17 +115,18 @@ function deviceCard(d) {
     <div class="devices-card-head">
       <span class="devices-card-name">${d.name}</span>
       ${badge(statusBadge(s?.status), s?.detail)}
-      <span class="devices-meta">${t(`devices.platform.${d.platform}`)} · ${d.host || t('devices.noHost')}${d.port ? `:${d.port}` : ''}</span>
+      <span class="devices-meta">${t(PLATFORM_LABEL[d.platform] || 'devices.platform.android')} · ${d.host || t('devices.noHost')}${d.port ? `:${d.port}` : ''}</span>
     </div>
-    <div class="devices-actions">
-      ${s?.status === 'chrome-down' || s?.status === 'unreachable' ? html`<cr-bar-button data-launch ?disabled=${isBusy(`launch:${d.id}`)} @click=${() => launchChrome(d)}>${t('devices.launchChrome')}</cr-bar-button>` : nothing}
-      <cr-bar-button @click=${() => openDialog(d)}>${t('devices.edit')}</cr-bar-button>
-    </div>
+    ${s?.status === 'chrome-down' || s?.status === 'unreachable' ? html`<div class="devices-actions">
+      <cr-bar-button data-launch ?disabled=${isBusy(`launch:${d.id}`)} @click=${() => launchChrome(d)}>${t('devices.launchChrome')}</cr-bar-button>
+    </div>` : nothing}
   </li>`;
 }
 function devicesTab() {
-  if (!state.devices.length) return html`<p class="cr-hint" data-devices-empty>${t('devices.empty')}</p>`;
-  return html`<ul class="devices-list">${state.devices.map(deviceCard)}</ul>`;
+  if (!state.loaded || (state.error && !state.devices.length)) return nothing;
+  const manage = html`<p class="cr-hint"><a href="/settings/device-registry" data-devices-manage @click=${(e) => { e.preventDefault(); openSettings(); }}>${t('devices.manageInSettings')}</a></p>`;
+  if (!state.devices.length) return html`<p class="cr-hint" data-devices-empty>${t('devices.empty')}</p>${manage}`;
+  return html`${manage}<ul class="devices-list">${state.devices.map(deviceCard)}</ul>`;
 }
 
 /* ---------- runs tab ---------- */
@@ -337,30 +260,34 @@ function paint() {
   const root = document.getElementById('devices-root');
   if (!root) return;
   render(html`<div class="devices-root">
-    <div class="devices-header">
-      <span class="cr-status" role="status" data-tone=${state.tone}>${state.message}</span>
-      <span class="devices-spacer"></span>
-      ${!['esp32', 'android', 'desktop'].includes(state.tab) ? html`<cr-bar-button data-refresh ?disabled=${isBusy('refresh')} @click=${() => guarded('refresh', () => load())}>${t('devices.refresh')}</cr-bar-button>
-      <cr-bar-button variant="primary" data-add @click=${() => openDialog(null)}>${t('devices.add')}</cr-bar-button>` : nothing}
-    </div>
-    ${state.error ? html`<p class="cr-status" role="alert" data-tone="error">${state.error}</p>` : nothing}
-    ${!state.loaded ? html`<p class="cr-hint">${t('devices.loading')}</p>` : nothing}
     <div class="cr-tabs devices-tabs" role="tablist" aria-label=${t('devices.tabsAria')}>${tabButton('devices', 'devices.tabDevices')}${tabButton('runs', 'devices.tabRuns')}${tabButton('desktop', 'desktop.tab')}${tabButton('android', 'android.tab')}${tabButton('esp32', 'esp32Ota.tab')}</div>
-    <div class="devices-tab-body">${state.tab === 'desktop' ? html`<cr-desktop-panel></cr-desktop-panel>` : state.tab === 'android' ? html`<cr-android-panel .workspace=${state.folder}></cr-android-panel>` : state.tab === 'esp32' ? html`<cr-esp32-ota .workspace=${state.folder}></cr-esp32-ota>` : state.tab === 'runs' ? runsTab() : devicesTab()}</div>
-    ${deviceDialog()}
+    <div class="devices-tab-body">
+      <p class="cr-status" role="status" data-tone=${state.tone}>${state.message}</p>
+      ${state.error ? html`<p class="cr-status" role="alert" data-tone="error">${state.error}</p>` : nothing}
+      ${!state.loaded && ['devices', 'runs'].includes(state.tab) ? html`<p class="cr-hint">${t('devices.loading')}</p>` : nothing}
+      ${state.tab === 'desktop' ? html`<cr-desktop-panel></cr-desktop-panel>` : state.tab === 'android' ? html`<cr-android-panel .workspace=${state.folder}></cr-android-panel>` : state.tab === 'esp32' ? html`<cr-esp32-ota mode="deploy" .workspace=${state.folder}></cr-esp32-ota>` : state.tab === 'runs' ? runsTab() : devicesTab()}
+    </div>
   </div>`, root);
 }
 
 const panelVisible = () => !document.hidden && document.getElementById('devices-panel')?.classList.contains('active');
 
-export function refreshDevicesPanel() { return load(); }
+export function refreshDevicesPanel() {
+  // Returning from Settings can reuse the same tab and its existing component.
+  const root = document.getElementById('devices-root');
+  const ota = /** @type {import('./esp32OtaPanel.js').CrEsp32Ota | null} */ (root?.querySelector('cr-esp32-ota'));
+  if (ota && ota.workspace === currentFolder()) void ota.run(() => ota.reload());
+  const play = /** @type {import('./playPanel.js').CrPlayPanel | null} */ (root?.querySelector('cr-play-panel'));
+  if (play && play.workspace === currentFolder()) void play.s.call('status');
+  return load();
+}
 
 export function initDevicesPanel() {
   paint();
   window.addEventListener('cretli:workspace-changed', () => { syncScope(); if (panelVisible()) void load(); });
   if (timer) clearInterval(timer);
   timer = setInterval(() => {
-    if (!panelVisible() || ['esp32', 'android', 'desktop'].includes(state.tab) || state.dialog || state.busy.size) return;
+    if (!panelVisible() || ['esp32', 'android', 'desktop'].includes(state.tab) || state.busy.size) return;
     ticks += 1;
     void load({ statuses: ticks % STATUS_EVERY_TICKS === 0 });
   }, POLL_MS);

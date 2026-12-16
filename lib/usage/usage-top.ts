@@ -69,6 +69,10 @@ function groupKeyFn(groupBy, tz, roleIndex?, outcomeIndex?) {
   }
 }
 
+export function freshTokenCount(buckets: ReturnType<typeof sumUsageTokenBuckets>) {
+  return buckets.inputWithoutCache + buckets.cacheWrite + buckets.outputWithoutReasoning + buckets.reasoning;
+}
+
 /**
  * @param {Record<string, any>[]} events
  * @returns {Record<string, any>}
@@ -76,7 +80,7 @@ function groupKeyFn(groupBy, tz, roleIndex?, outcomeIndex?) {
 export function summarizeUsageGroup(events) {
   const buckets = sumUsageTokenBuckets(events);
   const cost = sumUsageCost(events);
-  const fresh = buckets.inputWithoutCache + buckets.cacheWrite + buckets.outputWithoutReasoning + buckets.reasoning;
+  const fresh = freshTokenCount(buckets);
   const measured = events.filter((e) => e.eventType !== 'run');
   const runEvents = events.filter((e) => e.eventType === 'run');
   const harnesses = new Set();

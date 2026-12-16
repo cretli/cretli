@@ -46,7 +46,13 @@ const BASELINE = {
   // Lowered by phase 2a (todo 485f74ad): lib/persist/todos-backend-sqlite.js is row-level and no longer counts.
   // Raised to 41 / 105: lib/decisions/todo-plan-approval.js resolves plan gates along the ancestor chain
   // and the approved subtree, which the repository has no API for (a legitimate whole-document reader).
-  'listTodos(': { files: 41, occurrences: 105 },
+  // Phase 3a.1 (todo 3617e90e): widget reads, the SQLite contract adapter and editor point reads.
+  // The approved split defers the remaining callers and JSON ChangeSet to separate leaves;
+  // these counts guard this slice and are not the final zero-document-API target.
+  // jsonTodosPayload stays at 2 / 10: the detail-route enrich keeps calling it instead of a split
+  // helper, because that split overlapped uncommitted project changes in jsonTodosPayload and was
+  // refused by integration (protected_workspace_change); the conversion moves to the callers leaf.
+  'listTodos(': { files: 40, occurrences: 104 },
   loadTodosData: { files: 8, occurrences: 47 },
   exportSnapshot: { files: 3, occurrences: 11 },
   jsonTodosPayload: { files: 2, occurrences: 10 },

@@ -14,6 +14,7 @@ import {
   isPageCurrentlyHidden,
 } from '../../lib/pageBackgroundGrace.js';
 import { t } from '../../i18n/index.js';
+import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 import { readStorageValueWithAlias, writeStorageValueWithAlias } from '../../lib/storageKeyAlias.js';
 import { isBlockingPersistedLocalChatHarnessState } from './persistedLocalChatState.js';
 
@@ -286,7 +287,16 @@ export function applyChatConnectionRecovery(recoveryDeps, { serverRestarted = fa
     if (serverRestarted) {
       recoveryDeps.appendRecoveryNotice?.(activeChat, t('chat.serverRestarted'), 'warn');
       if (wasChatBusyBeforeRecovery(activeChat)) {
-        recoveryDeps.appendRecoveryNotice?.(activeChat, t('chat.runInterruptedByRestart'), 'warn');
+        void cretliApiFetch('/api/dev-actions/restart-outcomes', { cache: 'no-store' })
+          .then(async (response) => response.ok ? response.json() : null)
+          .then((result) => {
+            const participant = result?.participants?.find((p) => p.chatId === /** @type {any} */ (activeChat).id);
+            if (!participant) return;
+            const key = participant?.interruptStatus === 'unconfirmed'
+              ? 'chat.runForceStoppedByRestart' : 'chat.runInterruptedByRestart';
+            recoveryDeps.appendRecoveryNotice?.(activeChat, t(key), 'warn');
+          })
+          .catch(() => {});
       }
     }
     if (typeof recoveryDeps.forceReconnectChat === 'function') {

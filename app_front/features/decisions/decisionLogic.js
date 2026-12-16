@@ -1,3 +1,4 @@
+import { publishSidebarPref } from '../sidebar/sidebarPrefsSync.js';
 /** Gestures are off after the daily cap and on control cards, which must be decided from the opened details. */
 export function gesturesAllowed(autonomy) {
   return !autonomy || (autonomy.gesturesLeft > 0 && autonomy.nextIsControl !== true);
@@ -60,6 +61,8 @@ export function saveDecisionSortMode(mode, storage = typeof localStorage !== 'un
     const value = mode === 'newest' || mode === 'oldest' ? mode : 'priority';
     storage?.setItem?.(DECISION_SORT_MODE_KEY, value);
   } catch { /* Private browsing may disable storage. */ }
+  // Only the real browser storage is synced; tests pass their own stub.
+  if (typeof localStorage !== 'undefined' && storage === localStorage) publishSidebarPref('decisionsSortMode');
 }
 
 function parseTimestamp(value) {
@@ -230,6 +233,8 @@ export function decisionRequestInit(entry, keepalive) {
       optionId: entry.optionId, expectedRevision: entry.card.revision,
       reason: entry.reason, workspaceFolder: entry.card.workspaceFolder,
       gesture: entry.gesture === true, detailsOpened: entry.detailsOpened === true, openedMs: entry.openedMs,
+      // Audit marker of a spoken answer; the server only adds voice refusals for it, never permissions.
+      ...(entry.source === 'voice' ? { source: 'voice' } : {}),
     }),
   };
 }
@@ -372,6 +377,8 @@ export function reviewErrorKey(status, code = '') {
   return 'decisions.sendError';
 }
 
+const INTEGRATION_REFUSAL_REASONS = new Set(['target_commit_not_on_branch', 'worktree_changes_not_integrated', 'integration_locked', 'smart_merge_no_chat', 'smart_merge_failed']);
+
 /**
  * Formats a failed `POST /api/decisions/:id` response into a clear human-readable message,
  * surfacing the server's error reason/detail instead of hiding it behind a generic fallback.
@@ -383,6 +390,7 @@ export function reviewErrorKey(status, code = '') {
  */
 export function formatDecisionSendError(status, body, translate) {
   const code = String(body?.code || '');
+  if ((status === 409 || code === 'CONFLICT') && body?.staleReason === 'server_restart') return translate('decisions.staleRestart');
   if (status === 409 || code === 'CONFLICT') return translate('decisions.stale');
   if (status === 404) return translate('decisions.notFound');
   if (status === 403) return translate('decisions.review.forbidden');
@@ -390,6 +398,12 @@ export function formatDecisionSendError(status, body, translate) {
   if (code === 'GESTURE_LIMIT') return translate('decisions.gestureLimit');
   if (code === 'TRIAGE_DAILY_LIMIT') return translate('decisions.review.dailyLimitReached');
   const rawError = String(body?.error || '').trim();
+  // Known integration refusals get a plain-language explanation of what to do next.
+  if (INTEGRATION_REFUSAL_REASONS.has(rawError)) {
+    const friendly = translate(`decisions.integrationRefusal.${rawError}`);
+    const extra = String(body?.detail || '').trim();
+    return extra ? `${friendly} (${extra})` : friendly;
+  }
   const rawDetail = String(body?.detail || '').trim();
   const reason = [rawError, rawDetail].filter(Boolean).join(' — ');
   if (reason) return translate('decisions.sendErrorReason', { reason });

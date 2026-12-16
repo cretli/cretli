@@ -229,9 +229,30 @@ test('cleanup skips a worktree whose agent is still active', async (t) => {
   const id = 'bbbbbbb1-0000-0000-0000-000000000001';
   await prep(suite, id, fakeNpmDeps({ runs: 0 }));
   updateWorktreeState({ todoId: id, registryOptions: { dataDir: suite.dataDir }, executionState: 'execution_closed', integrationState: 'integrated' });
+  const nodeModules = path.join(getWorktreeRecord(id, { dataDir: suite.dataDir }).worktreePath, 'node_modules', 'pkg');
+  const before = fs.readdirSync(nodeModules).sort();
   const result = await cleanupWorktrees({ dataDir: suite.dataDir, workspaceFolder: suite.repo, apply: true, hasActiveAgent: () => true });
   assert.equal(result.removed.length, 0);
   assert.equal(result.failed.length, 1);
+  // The node_modules pre-delete is gated on the same checks as the removal: a refused removal keeps every dependency.
+  assert.deepEqual(fs.readdirSync(nodeModules).sort(), before);
+  assert.equal(before.length, 20);
+});
+
+test('cleanup keeps node_modules when the agent becomes active right before the delete', async (t) => {
+  const suite = makeSuite('busy-late');
+  t.after(suite.cleanup);
+  const id = 'bbbbbbb2-0000-0000-0000-000000000002';
+  await prep(suite, id, fakeNpmDeps({ runs: 0 }));
+  updateWorktreeState({ todoId: id, registryOptions: { dataDir: suite.dataDir }, executionState: 'execution_closed', integrationState: 'integrated' });
+  const nodeModules = path.join(getWorktreeRecord(id, { dataDir: suite.dataDir }).worktreePath, 'node_modules', 'pkg');
+  // Idle for the report and the first gate check, busy from the re-check before the delete on.
+  let calls = 0;
+  const result = await cleanupWorktrees({
+    dataDir: suite.dataDir, workspaceFolder: suite.repo, apply: true, hasActiveAgent: () => (calls += 1) > 1,
+  });
+  assert.equal(result.removed.length, 0);
+  assert.equal(fs.readdirSync(nodeModules).length, 20, 'dependencies survive the refused removal');
 });
 
 test('cleanup never removes a rejected worktree with modified or untracked files', async (t) => {

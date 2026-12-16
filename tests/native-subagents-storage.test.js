@@ -14,14 +14,20 @@ import { createRollbackReadOnlyHistoryBackend } from '../lib/persist/chat-histor
 import { normalizeNativeSubagentEvent } from '../lib/native-subagents/contract.js';
 import * as legacy from '../lib/persist/chat-history-persist.js';
 import { resolveDataPath } from '../lib/runtime-paths.js';
+import { bumpChatHistoryRevision, clearChatHistoryRevision } from '../lib/persist/chat-history-revisions.js';
 
 const event = (over = {}) => ({ harness: 'claude', nativeSessionId: 's1', nativeAgentId: 'a1', invocationId: 'r1', type: 'message', role: 'assistant', nativeMessageId: 'm1', text: 'he', ...over });
+/** Same revision publishing as lib/persist/chat-history-service.js `onHistoryCommitted`; the native read cache keys on it. */
+const publishCommit = (e) => {
+  if (e.operation === 'delete') clearChatHistoryRevision(e.chatId);
+  else if (e.operation === 'copy' || (e.operation === 'append' && e.appended?.length)) bumpChatHistoryRevision(e.chatId, Number(e.headSeq) || 0);
+};
 const serviceFor = (adapter, bootId = 'boot-1') => createNativeSubagentService({ persistence: adapter, bootId, getParent: async (id) => ({ id, workspaceId: 'ws-1' }) });
 
 // F1 and F2 use the real coordinator, worker, receipts, pending journal and fragment protocol.
 test('R1A1-F1/F2: two independent adapters replay deltas, isolate invocations, and preserve parent history', async (t) => {
   const root = makeRoot('native-storage-');
-  const parts = await bootParts({ root });
+  const parts = await bootParts({ root, onCommitted: publishCommit });
   t.after(async () => { await parts.close(); fs.rmSync(root, { recursive: true, force: true }); });
   const pending = createHistoryPendingBuffer({ dir: path.join(root, 'pending-other') });
   await pending.open();

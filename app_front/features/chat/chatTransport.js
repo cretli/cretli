@@ -1,9 +1,8 @@
 import { createChatSocketReuse, detachChatSocket, bumpChatSocketGeneration } from './transport/socketReuse.js';
-
+import { dispatchChatSocketStateChanged } from './chatHistoryPollScheduler.js';
 import { isNativePreviewChat } from '../native-subagents/nativeSubagentModel.js';
 import { normalizeSdkMode } from '../../../lib/sdk/sdk-mode.ts';
 import { beginSdkHistoryHydration, finishSdkHistoryHydration, isSdkOpenTerminalHydrating } from './sdkEventReplayGuard.js';
-
 import { traceUiFreeze } from '../../lib/uiFreezeTrace.js';
 
 import { extractSdkRunOutcomeSnapshot, maybeRecoverMissedSdkRunOutcome } from './sdkRunOutcomeRecovery.js';
@@ -462,10 +461,7 @@ export function createChatTransport(deps) {
           deadSocket?.close();
         } catch (_) {}
         chat._reconnectAttempts = 0;
-        if (chat._reconnectTimer) {
-          clearTimeout(chat._reconnectTimer);
-          chat._reconnectTimer = null;
-        }
+        stopChatReconnect(chat);
         if (!isPageCurrentlyHidden()) ensureChatConnection(chat);
       }
     }, probeTimeoutMs);
@@ -488,12 +484,15 @@ export function createChatTransport(deps) {
     const queuedPrompts = Array.isArray(chat?._sdkHelloQueuedPrompts)
       ? chat._sdkHelloQueuedPrompts.splice(0)
       : [];
+    const heldPrompts = Array.isArray(chat?._sdkHelloHeldPrompts) ? chat._sdkHelloHeldPrompts.splice(0) : [];
     delete chat._sdkHelloQueuedPrompts;
+    delete chat._sdkHelloHeldPrompts;
     if (queuedPrompts.length === 0 || chat?._sdkRichView?.queuedCount > 0) return;
     queuedPrompts.forEach((queuedText, index) => {
       if (chat._sdkRichView?.hasQueuedOrSentUserText?.(queuedText)) return;
       appendSdkQueuedPromptLine(chat, queuedText, index + 1);
     });
+    heldPrompts.forEach((heldText) => chat._sdkRichView?.setQueuedPromptHeld?.(heldText, true));
   }
 
   function isMobileResumeQuietPeriod() {
@@ -501,6 +500,7 @@ export function createChatTransport(deps) {
   }
 
   function releaseWsConnectSlot(chat) {
+    dispatchChatSocketStateChanged(); // every open/close/teardown path passes here: re-check the poll fallback
     if (!chat?._wsConnectSlotHeld) return;
     delete chat._wsConnectSlotHeld;
     activeWsConnectCount = Math.max(0, activeWsConnectCount - 1);
@@ -778,10 +778,7 @@ export function createChatTransport(deps) {
     }
     const reuseState = reuseChatSocket(chat, opts);
     if (reuseState) return reuseState;
-    if (chat._reconnectTimer) {
-      clearTimeout(chat._reconnectTimer);
-      chat._reconnectTimer = null;
-    }
+    stopChatReconnect(chat);
     if (chat.ws) {
       try {
         detachChatSocket(chat.ws);
@@ -1002,10 +999,7 @@ export function createChatTransport(deps) {
   function disconnectBackgroundChat(chat) {
     pendingConnectQueue.delete(chat.id);
     openPingChats.delete(chat);
-    if (chat._reconnectTimer) {
-      clearTimeout(chat._reconnectTimer);
-      chat._reconnectTimer = null;
-    }
+    stopChatReconnect(chat);
     if (!chat.ws) {
       if (chat._connectionStatus !== 'disconnected') {
         chat._connectionStatus = 'disconnected';
@@ -1201,10 +1195,7 @@ export function createChatTransport(deps) {
       )
     ) {
       active._reconnectAttempts = 0;
-      if (active._reconnectTimer) {
-        clearTimeout(active._reconnectTimer);
-        active._reconnectTimer = null;
-      }
+      stopChatReconnect(active);
       if (active.ws) {
         const staleSocket = active.ws;
         detachChatSocket(staleSocket);

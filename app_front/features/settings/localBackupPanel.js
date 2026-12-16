@@ -123,27 +123,29 @@ class LocalBackupPanel extends LitElement {
     const service = this.catalog?.service;
     const latest = this.catalog?.snapshots[0];
     const databaseCopy = this.catalog?.snapshots.find((item) => item.sqliteCount > 0);
-    return html`<div class="cr-card cr-backup-card">
-      <h4 class="cr-section-title">${label('title')}</h4>
-      <p class="cr-hint">${label('intro')}</p>
-      <div class="cr-row">
-        <cr-bar-button ?disabled=${this.loading || this.busy} @click=${() => this.load()}>${label('refresh')}</cr-bar-button>
-        <cr-bar-button variant="primary" ?disabled=${!service?.available || service.running || this.busy || this.loading}
-          @click=${() => this.run()}>${label(service?.running || this.busy ? 'running' : 'run')}</cr-bar-button>
+    const staleDb = databaseCopy && Date.now() - Date.parse(databaseCopy.createdAt) > 48 * 3600_000;
+    const statusTone = !service ? 'muted' : (!service.available || service.hasError || staleDb) ? 'error' : service.running ? 'warn' : 'success';
+    return html`<div class="cr-card cr-settings-card cr-backup-card">
+      <div class="cr-card-head">
+        <h4 class="cr-section-title">${label('title')}</h4>
+        <div class="cr-row">
+          <cr-bar-button ?disabled=${this.loading || this.busy} @click=${() => this.load()}>${label('refresh')}</cr-bar-button>
+          <cr-bar-button variant="primary" ?disabled=${!service?.available || service.running || this.busy || this.loading}
+            @click=${() => this.run()}>${label(service?.running || this.busy ? 'running' : 'run')}</cr-bar-button>
+        </div>
       </div>
-      <div role="status" aria-live="polite">
+      <p class="cr-hint">${label('intro')}</p>
+      <div role="status" aria-live="polite" class="cr-field-group">
         ${this.loading && !this.catalog ? html`<p class="cr-hint">${label('loading')}</p>` : nothing}
         ${service ? html`
-          <p>${label('lastCopy', { date: date(latest?.createdAt) })}</p>
-          <p>${label('lastDatabase', { date: date(databaseCopy?.createdAt) })}</p>
-          ${databaseCopy && Date.now() - Date.parse(databaseCopy.createdAt) > 48 * 3600_000
-            ? html`<p class="cr-status" data-tone="error">${label('staleDatabase')}</p>` : nothing}
-          ${service.running ? html`<p>${label('running')}</p>` : nothing}
-          ${service.hasError ? html`<p class="cr-status" data-tone="error">${label('lastError')}</p>` : nothing}
-          ${!service.available ? html`<p class="cr-status" data-tone="error">${label('unavailable')}</p>` : nothing}
+          <p class="cr-status-bar" data-status-tone=${statusTone}>${label('lastCopy', { date: date(latest?.createdAt) })} · ${label('lastDatabase', { date: date(databaseCopy?.createdAt) })}</p>
+          ${staleDb ? html`<p class="cr-alert" data-tone="error">${label('staleDatabase')}</p>` : nothing}
+          ${service.running ? html`<p class="cr-hint">${label('running')}</p>` : nothing}
+          ${service.hasError ? html`<p class="cr-alert" data-tone="error">${label('lastError')}</p>` : nothing}
+          ${!service.available ? html`<p class="cr-alert" data-tone="error">${label('unavailable')}</p>` : nothing}
         ` : nothing}
       </div>
-      ${this.error && !this.detail ? html`<p class="cr-status" data-tone="error" role="alert">${label(this.error === 'BACKUP_UNAVAILABLE' ? 'unavailable' : 'failed')} (${this.error})</p>` : nothing}
+      ${this.error && !this.detail ? html`<p class="cr-alert" data-tone="error" role="alert">${label(this.error === 'BACKUP_UNAVAILABLE' ? 'unavailable' : 'failed')} (${this.error})</p>` : nothing}
       <p class="cr-hint">${label('retention')}</p><p class="cr-hint">${label('localOnly')}</p>
       ${this.catalog?.invalidCount ? html`<p class="cr-status" data-tone="error">${label('invalid', { count: this.catalog.invalidCount })}</p>` : nothing}
       ${this.catalog?.unfinishedCount ? html`<p class="cr-hint">${label('unfinished', { count: this.catalog.unfinishedCount })}</p>` : nothing}

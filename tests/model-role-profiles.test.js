@@ -543,11 +543,21 @@ assert.deepEqual(
   'plural excludes remove their harness/model from the fanout',
 );
 assert.match(actualFanoutMcp.content[0].text, /claude-sonnet-5/);
-assert.equal(actualFanoutMcp.content[0].text.split('\n').length, 2, 'one short line per pick');
+// The text is one short line per pick plus a trailing `pick_id=` line, which
+// text-only MCP clients need to pass pick_id on to delegation_start.
+const fanoutTextLines = actualFanoutMcp.content[0].text.split('\n');
+const fanoutPickLines = fanoutTextLines.filter((textLine) => !textLine.startsWith('pick_id='));
+assert.equal(fanoutPickLines.length, 2, 'one short line per pick');
+assert.equal(fanoutTextLines.length, 3, 'pick lines plus a single pick_id trailer');
+assert.equal(
+  fanoutTextLines.at(-1),
+  `pick_id=${actualFanoutMcp.structuredContent.pickId}  expires_at=${actualFanoutMcp.structuredContent.pickExpiresAt}`,
+  'the pick id trailer matches the structured pick id',
+);
 assert.match(actualFanoutMcp.content[0].text, /tests=no/);
 assert.match(actualFanoutMcp.content[0].text, /reason=/);
 
-assert.match(buildModelPickEligibilityCohort(), /alias-policy-2026-10-12\+role-policy-2026-10-12/);
+assert.match(buildModelPickEligibilityCohort(), /alias-policy-2026-12-04\+role-policy-2026-12-04/);
 
 const mistralHarness = { id: 'mistral', enabled: true, ready: true, can_delegate: true };
 const mistralModels = {

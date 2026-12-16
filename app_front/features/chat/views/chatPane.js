@@ -13,6 +13,9 @@ import * as api from '../../../core/api/index.js';
 import { getHostPagePickLabel } from '../../../embed/widgetHostPagePick.js';
 import { t } from '../../../i18n/index.js';
 import '../widgets/consent/cr-pending-actions-bar.js';
+import '../../../components/chat/cr-manual-queue-bar.js';
+import { addManualQueueItem, removeManualQueueItem } from '../chatManualQueue.js';
+import { composeRecalledQueueDraft } from '../services/sdkQueueEdit.js';
 import { mountNativeSubagentPreview } from '../../native-subagents/mountNativeSubagentPreview.js';
 import { createSdkRichView } from '../../../lib/sdk-rich-view.js';
 import { createSendBar } from '../../sendBar/index.js';
@@ -38,7 +41,7 @@ import {
 } from '../services/chatLifecycle.js';
 import { checkChatResumeAdvice, createChatFromSendAction } from '../services/chatResumeAdvice.js';
 import { bindChatToSharedSdkModeBar } from '../services/chatSdkMode.js';
-import { selectChat } from '../services/chatSelection.js';
+import { openChatById } from '../services/chatSelection.js';
 import { renderChatTerminalState, updateAwaitingInput } from '../services/chatSidebarState.js';
 import {
   resolveSendBarHostPagePick,
@@ -110,7 +113,7 @@ export function openTerminal(chat) {
     parentLink.className = 'chat-delegation-parent-link';
     parentLink.textContent = t('chat.delegationOpenParent');
     parentLink.addEventListener('click', () => {
-      selectChat(chat.delegationParentChatId, { byUser: true });
+      void openChatById(chat.delegationParentChatId);
     });
     pane.appendChild(parentLink);
   }
@@ -125,7 +128,6 @@ export function openTerminal(chat) {
   viewportWrap.className = 'terminal-viewport-wrap';
   const container = document.createElement('div');
   viewportWrap.appendChild(container);
-  viewportWrap.appendChild(chat._todoBanner.root);
   pane._mobileActions = mountChatMobileOverscrollActions({ chat, pane, container, viewportWrap });
   pane.appendChild(viewportWrap);
   // Read-only native subagent group/viewer: a sibling of the transcript container, never inside the parent's answer stream.
@@ -165,6 +167,26 @@ export function openTerminal(chat) {
         onSelect: (message, meta) => chatOnSend(message, { ...meta, steer: true }),
       },
       {
+        id: 'manual-queue',
+        label: t('sendBar.holdInManualQueue'),
+        icon: 'mdi-playlist-plus',
+        onSelect: (message, meta) => {
+          const text = String(message || '').trim();
+          const rawText = typeof meta?.rawText === 'string' ? meta.rawText : text;
+          const attachmentPaths = Array.isArray(meta?.attachmentPaths) ? meta.attachmentPaths : [];
+          const pageSelectionContext = meta?.pageSelectionContext || null;
+          if (!text && attachmentPaths.length === 0 && !pageSelectionContext) return false;
+          addManualQueueItem(chat.id, {
+            text,
+            rawText,
+            attachmentPaths,
+            pageSelectionContext,
+          });
+          chatHost.writeChatDraft(chat.id, '');
+          return true;
+        },
+      },
+      {
         id: 'fork-chat',
         label: t('sendBar.forkChatWithMessage'),
         icon: 'mdi-source-fork',
@@ -179,6 +201,13 @@ export function openTerminal(chat) {
     ],
   });
   pane._sendBar = sendBar;
+  pane.addEventListener('cr-widget-retry-draft', (event) => {
+    const detail = /** @type {CustomEvent} */ (event).detail;
+    if (detail?.chatId !== chat.id || !detail.text || !sendBar.input) return;
+    const current = sendBar.input.value || '';
+    const draft = current.endsWith(detail.text) ? current : [current, detail.text].filter(Boolean).join('\n');
+    if (sendBar.setValue(draft, { focus: true })) event.preventDefault();
+  });
   pane._composerStatus = createChatComposerStatus(() => {
     closeExtraBar();
     pane._mobileActions.toggle();
@@ -198,6 +227,38 @@ export function openTerminal(chat) {
   pendingActions.setAttribute('chat-id', chat.id);
   pendingActions.hidden = true;
   pane.appendChild(pendingActions);
+  const manualQueueBar = document.createElement('cr-manual-queue-bar');
+  manualQueueBar.setAttribute('chat-id', chat.id);
+  manualQueueBar.hidden = true;
+  manualQueueBar.addEventListener('cr-manual-queue-send', (event) => {
+    const item = /** @type {CustomEvent} */ (event).detail?.item;
+    if (!item?.id) return;
+    const accepted = chatOnSend(item.text || '', {
+      rawText: item.rawText || item.text || '',
+      hasText: Boolean((item.rawText || item.text || '').length),
+      hasTrimmedText: Boolean((item.text || '').trim().length),
+      attachmentPaths: Array.isArray(item.attachmentPaths) ? item.attachmentPaths : [],
+      pageSelectionContext: item.pageSelectionContext || null,
+      preserveDraft: true,
+    });
+    if (accepted !== false) {
+      removeManualQueueItem(chat.id, item.id);
+    }
+  });
+  manualQueueBar.addEventListener('cr-manual-queue-edit', (event) => {
+    const item = /** @type {CustomEvent} */ (event).detail?.item;
+    if (!item?.id) return;
+    const input = sendBar.input;
+    if (!input || input.disabled || input.readOnly) return;
+    const nextDraft = composeRecalledQueueDraft(input.value ?? '', item.rawText || item.text || '');
+    const ok = typeof sendBar.setValue === 'function'
+      ? sendBar.setValue(nextDraft, { focus: true })
+      : false;
+    if (!ok) return;
+    chatHost.writeChatDraft(chat.id, nextDraft);
+    removeManualQueueItem(chat.id, item.id);
+  });
+  pane.appendChild(manualQueueBar);
   pane.appendChild(sendBar.root);
   // First idle focus of the composer; the throttle in checkChatResumeAdvice avoids repeats.
   pane.addEventListener('focusin', (event) => {
@@ -260,7 +321,9 @@ export function openTerminal(chat) {
   // (an agent question then stayed invisible until the next run).
   resetViewAppliedState(chat.id, chat);
   chat._sdkRichView = createSdkRichView(chat, container, buildChatRichViewOptions(chat));
-  // Keep advice outside the replayed stream, inside the scrollable conversation.
+  // Keep task navigation and advice outside the replayed stream, inside the scrollable conversation
+  // so they share the exact width of message cards across desktop, mobile and scrollbar states.
+  container.prepend(chat._todoBanner.root);
   container.appendChild(resumeAdviceHost);
   container.appendChild(archiveNoticeHost);
   chat.term = null;

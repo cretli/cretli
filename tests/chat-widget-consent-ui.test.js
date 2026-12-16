@@ -35,9 +35,24 @@ describe('consent answer requests', () => {
       { url: '/api/port-exposures/consent/pe-1', body: { chatId: 'chat-1', decision: 'allow' } });
     assert.equal(consentAnswerRequest('port_expose', 'pe-1', 'chat-1', 'forever'), null, 'port_expose rejects unknown decisions');
     assert.equal(consentAnswerRequest('browser_nav', 'nc 1', 'chat-1', 'allow').url, '/api/browser/consent/nc%201');
+    assert.deepEqual(consentAnswerRequest('chrome_ext_domain', 'ced-1', 'chat-1', 'allow'), { url: '/api/browser/chrome-ext/domain-consents/ced-1', body: { chatId: 'chat-1', decision: 'allow' } });
+    assert.deepEqual(consentAnswerRequest('chrome_ext_domain', 'ced-1', 'chat-1', 'interact'), { url: '/api/browser/chrome-ext/domain-consents/ced-1', body: { chatId: 'chat-1', decision: 'interact' } });
+    assert.equal(consentAnswerRequest('chrome_ext_domain', 'ced-1', 'chat-1', 'once'), null);
     assert.equal(consentAnswerRequest('device_run', 'r-1', 'chat-1', 'deny').url, '/api/devices/chat-run-consents/r-1');
     assert.equal(consentAnswerRequest('device_run', 'r-1', '', 'deny'), null);
-    assert.equal(consentAnswerRequest('widget_trust', 'w-1', 'chat-1', 'once'), null);
+    assert.deepEqual(consentAnswerRequest('android_test_run', 'a-1', 'chat-1', 'once'), { url: '/api/devices/android/test-consents/a-1', body: { chatId: 'chat-1', decision: 'once' } });
+    assert.equal(consentAnswerRequest('android_test_run', 'a-1', 'chat-1', 'allow'), null, 'android_test_run has no permanent grant');
+    assert.deepEqual(consentAnswerRequest('android_device_access', 'ad-1', 'chat-1', 'once'), { url: '/api/devices/android/access-consents/ad-1', body: { chatId: 'chat-1', decision: 'once' } });
+    assert.deepEqual(consentAnswerRequest('android_device_access', 'ad-1', 'chat-1', 'session'), { url: '/api/devices/android/access-consents/ad-1', body: { chatId: 'chat-1', decision: 'session' } });
+    assert.equal(consentAnswerRequest('android_device_access', 'ad-1', 'chat-1', 'allow'), null, 'android_device_access has no permanent chat grant');
+    assert.deepEqual(consentAnswerRequest('android_device_remove', 'ar-1', 'chat-1', 'approve'), { url: '/api/devices/android/remove-consents/ar-1', body: { chatId: 'chat-1', decision: 'approve' } });
+    assert.deepEqual(consentAnswerRequest('android_device_remove', 'ar-1', 'chat-1', 'deny'), { url: '/api/devices/android/remove-consents/ar-1', body: { chatId: 'chat-1', decision: 'deny' } });
+    assert.deepEqual(consentAnswerRequest('android_device_adopt', 'aa-1', 'chat-1', 'approve'), { url: '/api/devices/android/adopt-consents/aa-1', body: { chatId: 'chat-1', decision: 'approve' } });
+    assert.equal(resolutionLabelKey('approve', 'android_device_adopt'), 'chatWidgets.resolution.registered');
+    for (const decision of ['once', 'session', 'allow']) assert.equal(consentAnswerRequest('android_device_remove', 'ar-1', 'chat-1', decision), null, 'removal accepts approve/deny only');
+    assert.deepEqual(consentAnswerRequest('widget_trust', 'wt-1', 'chat-1', 'allow'),
+      { url: '/api/chat-widget-security/consent/wt-1', body: { chatId: 'chat-1', decision: 'allow' } });
+    assert.equal(consentAnswerRequest('widget_trust', 'wt-1', 'chat-1', 'always'), null);
   });
 
   it('reads only the reference props and the server presentation', () => {
@@ -55,6 +70,10 @@ describe('settled result view', () => {
       { decision: 'deny', labelKey: 'chatWidgets.resolution.deny', summary: 'port 5173', decidedAt: '2026-11-28T10:00:00.000Z' });
     assert.equal(resolutionLabelKey('timeout'), 'chatWidgets.resolution.timeout');
     assert.equal(resolutionLabelKey('weird'), 'chatWidgets.resolution.other');
+    assert.equal(resolutionLabelKey('approve', 'play_release'), 'chatWidgets.resolution.approve');
+    assert.equal(resolutionLabelKey('auto', 'play_release'), 'chatWidgets.resolution.auto');
+    assert.equal(resolutionLabelKey('completed', 'play_release'), 'chatWidgets.resolution.completed');
+    assert.equal(resolutionLabelKey('approve', 'android_device_remove'), 'chatWidgets.resolution.removed');
   });
 });
 
@@ -105,11 +124,29 @@ describe('surfaces', () => {
     const { pl } = await import('../app_front/i18n/pl.js');
     for (const lang of [en, pl]) {
       const w = lang.chatWidgets;
-      for (const kind of ['port_expose', 'browser_nav', 'device_run', 'widget_trust']) assert.equal(typeof w.consent.title[kind], 'string');
-      for (const key of ['once', 'session', 'allow', 'deny', 'timeout', 'unavailable', 'other']) assert.equal(typeof w.resolution[key], 'string');
+      for (const kind of ['port_expose', 'browser_nav', 'chrome_ext_domain', 'chrome_ext_upload', 'device_run', 'android_test_run', 'android_device_access', 'android_device_remove', 'widget_trust']) assert.equal(typeof w.consent.title[kind], 'string');
+      for (const key of ['chromeExtDomainText', 'chromeExtDomainHint', 'chromeExtDomainAllow', 'chromeExtDomainAllowHint', 'chromeExtDomainInteract', 'chromeExtDomainInteractHint', 'chromeExtDomainDeny', 'chromeExtDomainDenyHint']) assert.equal(typeof lang.chat[key], 'string');
+      for (const key of ['androidTestConsentText', 'androidTestConsentHash', 'androidTestConsentCommands', 'androidTestConsentDevices', 'androidTestConsentPool', 'androidTestConsentUnsandboxed', 'androidTestConsentOnce', 'androidTestConsentDeny']) assert.equal(typeof lang.chat[key], 'string');
+      for (const key of ['androidDeviceAccessText', 'androidDeviceAccessBusyText', 'androidDeviceAccessHint', 'androidDeviceAccessOnce', 'androidDeviceAccessOnceHint', 'androidDeviceAccessSession', 'androidDeviceAccessSessionHint', 'androidDeviceAccessDeny', 'androidDeviceAccessDenyHint']) assert.equal(typeof lang.chat[key], 'string');
+      for (const key of ['once', 'session', 'allow', 'interact', 'deny', 'timeout', 'unavailable', 'other']) assert.equal(typeof w.resolution[key], 'string');
       for (const key of ['portExposeConsentOnce', 'portExposeConsentSession', 'portExposeConsentAlways', 'portExposeConsentDeny']) assert.equal(typeof lang.chat[key], 'string');
       for (const key of ['count', 'go']) assert.equal(typeof w.pending[key], 'string');
       for (const key of ['title', 'resolvedStyle', 'resolvedCompact', 'resolvedExpanded', 'pendingBar', 'hint']) assert.equal(typeof w.settings[key], 'string');
     }
   });
+});
+
+it('offers a new Play card only for a timeout and drafts for lost prompts', async () => {
+  const { expiredWidgetAction } = await import('../app_front/features/chat/widgets/consent/consentWidgetModel.js');
+  const item = { type: 'consent', state: 'expired', props: { kind: 'play_release', consent_id: 'p' }, chatId: 'c', resolution: { decision: 'timeout' } };
+  assert.equal(expiredWidgetAction(item), 'draft');
+  assert.equal(expiredWidgetAction({ ...item, renewalStatus: 'available' }), 'renew');
+  assert.equal(expiredWidgetAction({ ...item, renewalStatus: 'superseded' }), '');
+  assert.equal(expiredWidgetAction({ ...item, state: 'live' }), '');
+  assert.equal(expiredWidgetAction({ ...item, resolution: { decision: 'unavailable' } }), 'draft');
+  assert.equal(expiredWidgetAction({ ...item, props: { kind: 'browser_nav' } }), 'draft');
+  assert.equal(expiredWidgetAction({ ...item, type: 'secret_request' }), 'draft');
+  for (const decision of ['cancelled', 'approve', 'deny']) {
+    assert.equal(expiredWidgetAction({ ...item, resolution: { decision } }), '');
+  }
 });

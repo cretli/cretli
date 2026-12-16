@@ -99,6 +99,8 @@ export interface RunGitOptions {
   timeoutMs?: number;
   maxBuffer?: number;
   env?: NodeJS.ProcessEnv;
+  /** Output decoding; `latin1` keeps the bytes of a blob intact. Default `utf8`. */
+  encoding?: 'utf8' | 'latin1';
   /** Async runs only: aborting kills the Git child process. */
   signal?: AbortSignal;
 }
@@ -204,7 +206,7 @@ function buildGitInvocation(args: string[], cwd: string, options: RunGitOptions)
     argv: ['-c', `safe.directory=${safeDirectory}`, ...args],
     execOptions: {
       cwd,
-      encoding: 'utf8' as const,
+      encoding: options.encoding ?? ('utf8' as const),
       timeout: options.timeoutMs ?? GIT_TIMEOUT_MS,
       maxBuffer: options.maxBuffer ?? 32 * 1024 * 1024,
       env: { ...buildGitEnv(), ...(options.env || {}) },

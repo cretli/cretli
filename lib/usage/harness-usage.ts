@@ -1,3 +1,4 @@
+import { archiveRunTelemetry, beginRunTelemetry, resolveRunTelemetry, noteRunTelemetryContext } from './run-telemetry-state.js';
 /**
  * Maps harness run/usage payloads onto canonical usage-ledger events.
  *
@@ -26,6 +27,7 @@ import { decodeModelValue } from '../model-catalog.js';
 import { resolveChildUsageModel, resolveUsageContract } from './usage-contract.js';
 import { noteHarnessCacheState } from './cache-state.ts';
 import { beginRunEndSnapshot } from './run-end-snapshot.js';
+import { bindRunProfile, isUnresolvedProfiledRun, profileUsageFields, resolveRunProfile } from './run-profile.js';
 import { getChatByIdAsync } from '../persist/chats-persist.js';
 import { loadSettings } from '../persist/settings.js';
 import { resolveChatWorkspaceScope } from '../workspace-scope.js';
@@ -135,6 +137,7 @@ export function buildHarnessBaselineKey(room, harness) {
  */
 export function beginHarnessRun(room, payload: Record<string, unknown> = {}, ctx: Partial<{ dataDir?: string, persistRunStart?: boolean, harness?: string }> = {}) {
   if (!room || typeof room !== 'object') return;
+  archiveRunTelemetry(room);
   room._usageWorkspaceFilePromise = ctx.persistRunStart === true ? resolveHarnessWorkspaceFile(room) : null;
   room._runStartedAt = Date.now();
   room._firstOutputAt = null;
@@ -184,6 +187,8 @@ export function beginHarnessRun(room, payload: Record<string, unknown> = {}, ctx
     }
   }
   room._runId = runId;
+  // Freeze the run's profile snapshot under its final run id.
+  bindRunProfile(room, runId);
   room._runHadMeasurement = false;
   room._runOutputTokens = 0;
   room._runOutputSeen = false;
@@ -207,6 +212,7 @@ export function beginHarnessRun(room, payload: Record<string, unknown> = {}, ctx
     sessionId: sourceSessionId,
     startedAt: room._runStartedAt,
   });
+  beginRunTelemetry(room);
 }
 
 const FIRST_OUTPUT_EVENT_TYPES = new Set(['assistant', 'thinking', 'text', 'tool_call']);
@@ -328,9 +334,17 @@ export function resolveHarnessUsageContract(harness) {
  * @param {'delta'|'run'} eventType
  * @returns {Record<string, any>}
  */
-function baseUsagePartial(room, harness, eventType) {
+function baseUsagePartial(room, harness, eventType, runIdOverride = '') {
+  room = resolveRunTelemetry(room, runIdOverride);
+  noteRunTelemetryContext(room);
   const contract = resolveUsageContract(harness);
+  // Profile/account context comes from the run's frozen snapshot (looked up by
+  // the event's own run id), never from the current default profile.
+  const runProfile = isUnresolvedProfiledRun(room, runIdOverride)
+    ? { billingIdentityUnresolved: true }
+    : profileUsageFields(resolveRunProfile(room, runIdOverride || room?._runId));
   return {
+    ...runProfile,
     provider: resolveHarnessProvider(harness),
     harness,
     role: resolveHarnessRole(room),
@@ -479,9 +493,11 @@ export function resolveHarnessEventIdentity(harness, event) {
  * @param {Record<string, any>} [identity]
  * @returns {Record<string, any>|null}
  */
-export function buildHarnessDeltaUsage(room, harness, tokens, identity: Record<string, any> = {}) {
+export function buildHarnessDeltaUsage(room, harness, tokens, identity: Record<string, any> = {}, options: { runId?: string } = {}) {
   if (!hasUsageTokens(tokens)) return null;
-  return { ...baseUsagePartial(room, harness, 'delta'), ...identity, tokens };
+  // `options.runId` is the run the event itself belongs to (a late report of
+  // run A after run B started); it selects the full accounting context.
+  return { ...baseUsagePartial(room, harness, 'delta', String(options?.runId || identity?.runId || '')), ...identity, tokens };
 }
 
 /**
@@ -554,6 +570,7 @@ export function resolveHarnessRunCoverage(room) {
  * @returns {Record<string, any>}
  */
 export function buildHarnessRunUsage(room, harness, payload) {
+  room = resolveRunTelemetry(room, payload?.runId);
   const startedAt = Number(room?._runStartedAt);
   const firstOutputAt = Number(room?._firstOutputAt);
   const hasStart = Number.isFinite(startedAt) && startedAt > 0;
@@ -562,8 +579,8 @@ export function buildHarnessRunUsage(room, harness, payload) {
     ? Math.max(0, firstOutputAt - startedAt)
     : undefined;
   const outcome = resolveHarnessRunOutcome(payload?.status, payload?.lastErrorMessage);
-  const base = baseUsagePartial(room, harness, 'run');
   const payloadRunId = String(payload?.runId ?? '').trim();
+  const base = baseUsagePartial(room, harness, 'run', payloadRunId);
   const measurementPresent = room?._runHadMeasurement === true;
   const coverage = resolveHarnessRunCoverage(room);
   return {
@@ -625,7 +642,7 @@ export function applyHarnessPricing(partial, harness, event) {
  * @returns {void}
  */
 function noteHarnessCacheObservation(room, harness, tokens, modelOverride = '') {
-  if (!room || typeof room !== 'object' || !tokens) return;
+  if (!room || typeof room !== 'object' || !tokens || room._usageHistoricalRun) return;
   const chatId = String(room.chatId || '').trim();
   if (!chatId) return;
   noteHarnessCacheState({
@@ -644,7 +661,8 @@ function noteHarnessCacheObservation(room, harness, tokens, modelOverride = '') 
  * @param {(partial: Record<string, any>) => unknown} [record]
  * @returns {unknown} Recorder result, or a promise while workspace metadata is resolved.
  */
-export function recordHarnessUsageDelta(room, harness, event, record: (partial: object) => unknown = safeRecordUsage) {
+export function recordHarnessUsageDelta(room, harness, event, record: (partial: object) => unknown = safeRecordUsage, options: { runId?: string } = {}) {
+  room = resolveRunTelemetry(room, options.runId);
   const tokens = resolveHarnessUsageTokens(harness, event);
   // The cache state mirrors the chat's own turn; a consolidated child report
   // belongs to another session and must not overwrite it.
@@ -681,7 +699,8 @@ export function recordHarnessUsageDelta(room, harness, event, record: (partial: 
       // the parent's room model for someone else's tokens.
       ...(resolveChildUsageModel({ model: event?.model }) ? { model: resolveChildUsageModel({ model: event?.model }) } : {}),
       ...(event?.consolidated === true ? { accountingScope: 'consolidated' } : {}),
-    }
+    },
+    { runId: options?.runId }
   );
   if (!partial) return null;
   return recordHarnessPartial(room, applyHarnessPricing(partial, harness, event), record);
@@ -777,6 +796,7 @@ function toTokenCount(value) {
  * @returns {unknown} Recorder result, or a promise while workspace metadata is resolved.
  */
 export function recordHarnessRunFinished(room, harness, payload, record: (partial: object) => unknown = safeRecordUsage): any {
+  room = resolveRunTelemetry(room, payload?.runId);
   if (room && typeof room === 'object' && room._runFinishedRecorded === true) return null;
   const partial = buildHarnessRunUsage(room, harness, payload);
   if (room && typeof room === 'object') room._runFinishedRecorded = true;
@@ -892,7 +912,8 @@ export function isPlanLimitLockout(snapshot) {
  * @param {(partial: Record<string, any>) => unknown} [record]
  * @returns {unknown} Recorder result, or a promise while workspace metadata is resolved.
  */
-export function recordHarnessUsageSnapshot(room, harness = 'sdk', usage, record: (partial: object) => unknown = safeRecordUsage) {
+export function recordHarnessUsageSnapshot(room, harness = 'sdk', usage, record: (partial: object) => unknown = safeRecordUsage, options: { runId?: string } = {}) {
+  room = resolveRunTelemetry(room, options.runId);
   if (!usage || typeof usage !== 'object') return null;
   if (room && typeof room === 'object') noteHarnessRunMeasurement(room);
   const current = fromSdkUsage(usage);
@@ -910,7 +931,7 @@ export function recordHarnessUsageSnapshot(room, harness = 'sdk', usage, record:
   const partial = buildHarnessDeltaUsage(room, harness, tokens, {
     baselineKey: buildHarnessBaselineKey(room, harness),
     snapshotTokens: current,
-  });
+  }, { runId: options?.runId });
   if (!partial) return null;
   return recordHarnessPartial(room, partial, record);
 }

@@ -125,6 +125,71 @@ test('reconcile after a WSL IP change rewrites only ledger rules', async () => {
   assert.deepEqual(r.foreign.map((f) => f.port), [5000]);
 });
 
+test('reconcile after a switch to mirrored moves NAT entries to the mirrored backend and removes their portproxy', async () => {
+  const exec = fakeExecutor();
+  const { service, state, ledger } = setup({ executor: exec });
+  const created = (await service.expose({ port: 4000, ttlMs: 600_000 }, op)).entry;
+  assert.equal(created.backend, 'wsl-nat');
+  // In mirrored mode `hostname -I` reports the Windows LAN address: it must never become a portproxy target.
+  state.report = natReport({ networkingMode: 'mirrored', wslAddresses: ['172.16.10.33'], portproxy: [...exec.rules.portproxy] });
+  exec.calls.length = 0;
+  const r = await service.reconcile();
+  assert.deepEqual(r.changed, [4000]);
+  const moved = ledger.get(4000);
+  assert.equal(moved.backend, 'wsl-mirrored');
+  assert.equal(moved.state, 'active');
+  assert.equal(moved.migratedFrom, 'wsl-nat');
+  assert.equal(moved.targetIp, undefined);
+  assert.equal(moved.owner, created.owner);
+  assert.equal(moved.expiresAt, created.expiresAt);
+  assert.ok(!exec.rules.portproxy.some((x) => x.listenPort === 4000));
+  assert.ok(exec.rules.firewall.includes(4000));
+  assert.ok(!exec.calls.some((c) => c.op === 'portproxy-add'));
+  // The next pass leaves the migrated entry alone.
+  exec.calls.length = 0;
+  state.report = natReport({ networkingMode: 'mirrored', wslAddresses: ['172.16.10.33'], portproxy: [...exec.rules.portproxy] });
+  assert.deepEqual((await service.reconcile()).changed, []);
+  assert.ok(!exec.calls.some((c) => c.op === 'portproxy-add'));
+});
+
+test('reconcile after a switch back to NAT moves mirrored entries to the NAT backend', async () => {
+  const exec = fakeExecutor();
+  const { service, state, ledger } = setup({ executor: exec, report: natReport({ networkingMode: 'mirrored', wslAddresses: ['172.16.10.33'] }) });
+  await service.expose({ port: 4000 }, op);
+  assert.equal(ledger.get(4000).backend, 'wsl-mirrored');
+  state.report = natReport({ wslAddresses: ['172.20.0.7'] });
+  assert.deepEqual((await service.reconcile()).changed, [4000]);
+  const moved = ledger.get(4000);
+  assert.equal(moved.backend, 'wsl-nat');
+  assert.equal(moved.targetIp, '172.20.0.7');
+  assert.equal(exec.rules.portproxy.find((x) => x.listenPort === 4000).connectAddress, '172.20.0.7');
+});
+
+test('without a helper the mode switch keeps the removal and new commands for the operator', async () => {
+  const { service, state, ledger } = setup();
+  await service.expose({ port: 4000 }, op);
+  state.report = natReport({ networkingMode: 'mirrored', wslAddresses: ['172.16.10.33'] });
+  await service.reconcile();
+  const moved = ledger.get(4000);
+  assert.equal(moved.backend, 'wsl-mirrored');
+  assert.equal(moved.state, 'pending_manual');
+  assert.ok(moved.commands.some((c) => /portproxy delete/.test(c)), 'the NAT rule removal is kept');
+  assert.ok(!moved.commands.some((c) => /portproxy add/.test(c)));
+});
+
+test('networkingMode none leaves WSL entries untouched', async () => {
+  const exec = fakeExecutor();
+  const { service, state, ledger } = setup({ executor: exec });
+  await service.expose({ port: 4000 }, op);
+  const before = ledger.get(4000);
+  // A failed mirrored setup: `hostname -I` lists only Docker bridges.
+  state.report = natReport({ networkingMode: 'none', wslAddresses: ['172.17.0.1'], portproxy: [...exec.rules.portproxy] });
+  exec.calls.length = 0;
+  assert.deepEqual((await service.reconcile()).changed, []);
+  assert.deepEqual(exec.calls, []);
+  assert.deepEqual(ledger.get(4000), before);
+});
+
 test('reconcile flags drift when a rule is missing and no helper can recreate it', async () => {
   const { service, ledger, state } = setup({ report: natReport({ portproxy: [] }) });
   await service.expose({ port: 4000 }, op);
@@ -759,7 +824,14 @@ test('lan-probe: connects to a listening port, reports a refusal, and skips with
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
-  const refused = await probeTcp({ host: '127.0.0.1', port });
+  // Refusal is simulated: a closed loopback port can still answer under WSL mirrored networking.
+  const { EventEmitter } = await import('node:events');
+  const refusingConnect = () => {
+    const socket = Object.assign(new EventEmitter(), { setTimeout() {}, destroy() {} });
+    setImmediate(() => socket.emit('error', Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })));
+    return /** @type {any} */ (socket);
+  };
+  const refused = await probeTcp({ host: '127.0.0.1', port, connect: refusingConnect });
   assert.equal(refused.ok, false);
   assert.equal(refused.error, 'ECONNREFUSED');
   assert.deepEqual(await createLanProber({ getHost: () => null })(port), { ok: false, skipped: 'lan-host-unknown' });

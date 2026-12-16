@@ -1,9 +1,22 @@
-import { matchesSidebarSearch } from '../sidebarSearch.js';
+import {
+  findMatchedSidebarTitleHistory,
+  matchesSidebarSearch,
+  normalizeSidebarSearchNeedle,
+} from '../sidebarSearch.js';
+import {
+  getSidebarTitleHistoryEntry,
+  getSidebarTitleHistoryRevision,
+} from '../sidebarTitleHistoryIndex.js';
 import { collectActiveChatChain, filterChatsByWorktree, filterChatsToLive, chatWorktreeTodoId } from '../sidebarOnlyActiveFilter.js';
 import { readSidebarFavoritesFirstFlag, readSidebarOnlyFavoritesFlag, readSidebarSortMode, filterChatsToFavorites } from '../sidebarListSort.js';
-import { readSidebarHideWatcherChatsFlag, filterChatsExcludingWatcher } from '../sidebarWatcherChat.js';
+import {
+  readSidebarHideWatcherChatsFlag,
+  readSidebarOnlyManualChatsFlag,
+  filterChatsExcludingWatcher,
+  filterChatsToManual,
+} from '../sidebarWatcherChat.js';
 import { readSidebarHideDelegationSubchatsFlag, filterChatsExcludingDelegationSubchats } from '../sidebarHideSubagents.js';
-import { listCloneFoldersForWorkspaceFile, chatBelongsToWorkspaceGroup, findWorkspaceForFolder } from '../workspaceChatMatch.js';
+import { listCloneFoldersForWorkspaceFile, chatBelongsToWorkspaceGroup, findWorkspaceForFolder, buildFolderOwnerIndex } from '../workspaceChatMatch.js';
 import { readViewMode } from '../state/sidebarPersistence.js';
 
 /** Search and workspace scoping for the sidebar list. */
@@ -78,7 +91,15 @@ export function createSidebarSearchService({
     return readSidebarSortMode(readViewMode())
       + (readSidebarFavoritesFirstFlag() ? '' : '-nofav')
       + (readSidebarOnlyFavoritesFlag() && !isActive() ? '+fav@' + (getActiveChatId() || '') : '')
-      + (readSidebarHideWatcherChatsFlag() && !isActive() ? '+nowatcher@' + (getActiveChatId() || '') : '');
+      + (readSidebarHideWatcherChatsFlag() && !isActive() ? '+nowatcher@' + (getActiveChatId() || '') : '')
+      + (readSidebarOnlyManualChatsFlag() && !isActive() ? '+manual@' + (getActiveChatId() || '') : '')
+      + (readSidebarHideDelegationSubchatsFlag() && !isActive() ? '+nodeleg@' + (getActiveChatId() || '') : '');
+  }
+
+  /** The flat view's pool follows the workspace picker and the open chat's chain. */
+  function flatScopeKey() {
+    if (!readSidebarOnlyActiveWorkspaceFlag() || isActive()) return '';
+    return 'scope@' + (getActiveWorkspaceFolder() || '') + '@' + (getActiveChatId() || '');
   }
 
   /** Open chat + fork ancestors (across workspaces), kept by every list filter. */
@@ -104,9 +125,11 @@ export function createSidebarSearchService({
         isFavorite(c.id) ? 1 : 0, c.createdAt, c.title, c.watcherPinned === true ? 1 : 0,
         // Read by activeWorktreeFilterId / filterChatsByWorktree and hide-watcher filter.
         c.todoId, c.onWorktree === true ? 1 : 0, c.pickPurpose || '',
-        c.delegationParentChatId || '', c.delegationRootChatId || '', c.forkKind || '', c.delegationId || '',
+        c.delegationParentChatId || '', c.delegationRootChatId || '', c.forkKind || '', c.delegationId || '', c.todoPlanCoordinator === true ? 1 : 0,
         // Read by the "updated" sort mode only.
         sortByUpdated ? c.updatedAt : '',
+        sortByUpdated ? c.lastPromptAt : '',
+        sortByUpdated ? c.lastFinishedAt : '',
       ].join('\u0001');
     }
     return parts.join('\u0002') + '\u0003' + readChatOrder().join(',');
@@ -120,6 +143,10 @@ export function createSidebarSearchService({
       getPreferredWorkspaceFolder(w.sidebarKey || w.workspaceFile || ''),
     ].join('\u0001'));
     return key + '\u0003' + getPreferredWorkspaceFolder(key) + '\u0003' + parts.join('\u0002');
+  }
+
+  function folderOwnersNow() {
+    return buildFolderOwnerIndex(getWorkspaces(), getPreferredWorkspaceFolder);
   }
 
   function cloneFoldersFor(workspaceFile) {
@@ -160,25 +187,38 @@ export function createSidebarSearchService({
     const groupFolder = normalizePath(
       getPreferredWorkspaceFolder(workspace.sidebarKey || workspace.workspaceFile),
     );
+    const folderOwners = folderOwnersNow();
     const value = getChats().filter((chat) => chatBelongsToWorkspaceGroup(chat, {
       workspaceFile,
       groupFolder,
       isClone: workspace.isClone === true,
       cloneFolders,
+      folderOwners,
     }));
     chatsMemo.set(wsKey(workspace), { key: memoKey, value });
     return value;
   }
 
   function visibleChatsForWorkspace(workspace) {
-    // The search pool expansion depends on external hydration state: no memo while searching.
-    // The flat view re-sorts on every open (last-opened time is not in the fingerprint).
-    const memoable = readSidebarSortMode(readViewMode()) !== 'opened' && workspace.isAllChats !== true
-      && (typeof expandWorkspaceChatsForSearch !== 'function' || !isActive());
+    // Last-opened time is not in the fingerprint, so that sort mode is never memoised.
+    // The search pool expansion depends on external hydration state, so a searched
+    // workspace is not memoised either; the flat view owns every chat and skips it.
+    const memoable = readSidebarSortMode(readViewMode()) !== 'opened'
+      && (workspace.isAllChats === true || typeof expandWorkspaceChatsForSearch !== 'function' || !isActive());
     const worktreeId = activeWorktreeFilterId();
     const liveKey = liveFilterKey();
     const memoKey = memoable
-      ? [chatsFingerprint(), workspacesFingerprint(workspace), query, worktreeId, liveKey, listPrefsKey(), workspace.name || ''].join('\u0004')
+      ? [
+        chatsFingerprint(),
+        workspacesFingerprint(workspace),
+        query,
+        worktreeId,
+        liveKey,
+        listPrefsKey(),
+        workspace.isAllChats === true ? flatScopeKey() : '',
+        workspace.name || '',
+        String(getSidebarTitleHistoryRevision()),
+      ].join('\u0004')
       : '';
     if (memoable) {
       const hit = visibleMemo.get(wsKey(workspace));
@@ -197,27 +237,82 @@ export function createSidebarSearchService({
     const favFiltered = readSidebarOnlyFavoritesFlag() && !isActive()
       ? filterChatsToFavorites(live, { isFavorite: (chat) => isFavorite(chat.id), activeChatId: getActiveChatId(), keepIds: chain })
       : live;
-    const filtered = readSidebarHideWatcherChatsFlag() && !isActive()
-      ? filterChatsExcludingWatcher(favFiltered, { activeChatId: getActiveChatId(), keepIds: chain, allChats: getChats() })
-      : favFiltered;
+    const originParams = { activeChatId: getActiveChatId(), keepIds: chain, allChats: getChats() };
+    const filtered = readSidebarOnlyManualChatsFlag() && !isActive()
+      ? filterChatsToManual(favFiltered, originParams)
+      : readSidebarHideWatcherChatsFlag() && !isActive()
+        ? filterChatsExcludingWatcher(favFiltered, originParams)
+        : favFiltered;
     const delegationFiltered = readSidebarHideDelegationSubchatsFlag() && !isActive()
       ? filterChatsExcludingDelegationSubchats(filtered, { activeChatId: getActiveChatId(), keepIds: chain })
       : filtered;
     const pool = typeof expandWorkspaceChatsForSearch === 'function' && workspace.isAllChats !== true
       ? expandWorkspaceChatsForSearch(workspace, delegationFiltered)
       : delegationFiltered;
-    const value = pool
-      .filter((chat) => chat?.watcherPinned !== true && chat?.operatorChat !== true)
-      .filter((chat) => matchesSidebarSearch(query, {
-        title: chat.title,
-        // In the flat view a chat is matched by its own workspace name (only looked up
-        // while searching: the lookup walks the registry per chat).
-        workspaceName: workspace.isAllChats === true
-          ? (isActive() ? findWorkspaceForFolder(getWorkspaces(), chat.workspaceFolder || '', getPreferredWorkspaceFolder)?.name || '' : '')
-          : workspaceName,
-      }));
+    const needle = normalizeSidebarSearchNeedle(query);
+    const nonPinned = pool.filter((chat) => chat?.watcherPinned !== true && chat?.operatorChat !== true);
+    let value;
+    if (!needle) {
+      value = nonPinned;
+    } else if (workspace.isAllChats === true) {
+      // Cache folder -> workspace name once per pass so flat-view search does not
+      // walk the workspace registry for every single chat.
+      const workspaces = getWorkspaces();
+      /** @type {Map<string, string>} */
+      const folderNameCache = new Map();
+      const resolveFlatWorkspaceName = (folder) => {
+        const key = typeof folder === 'string' ? folder : '';
+        if (!key) return '';
+        let cached = folderNameCache.get(key);
+        if (cached === undefined) {
+          cached = findWorkspaceForFolder(workspaces, key, getPreferredWorkspaceFolder)?.name || '';
+          folderNameCache.set(key, cached);
+        }
+        return cached;
+      };
+      value = nonPinned.filter((chat) => {
+        const historyEntry = getSidebarTitleHistoryEntry(chat.id);
+        return matchesSidebarSearch(query, {
+          title: chat.title,
+          workspaceName: resolveFlatWorkspaceName(chat.workspaceFolder || ''),
+          titleHistoryLower: historyEntry?.lower,
+        }, needle);
+      });
+    } else {
+      value = nonPinned.filter((chat) => {
+        const historyEntry = getSidebarTitleHistoryEntry(chat.id);
+        return matchesSidebarSearch(query, {
+          title: chat.title,
+          workspaceName,
+          titleHistoryLower: historyEntry?.lower,
+        }, needle);
+      });
+    }
     if (memoable) visibleMemo.set(wsKey(workspace), { key: memoKey, value });
     return value;
+  }
+
+  /**
+   * When a chat matched the active title filter only through a former title,
+   * return that former title so the row can show why it matched.
+   *
+   * @param {any} chat
+   * @param {string} [workspaceName]
+   * @returns {string}
+   */
+  function matchedFormerTitleForChat(chat, workspaceName = '') {
+    const needle = normalizeSidebarSearchNeedle(query);
+    if (!needle || !chat?.id) return '';
+    const historyEntry = getSidebarTitleHistoryEntry(chat.id);
+    if (!historyEntry || !historyEntry.raw.length) return '';
+    const resolvedWsName = workspaceName
+      || (chat.workspaceFolder ? findWorkspaceForFolder(getWorkspaces(), chat.workspaceFolder, getPreferredWorkspaceFolder)?.name || '' : '');
+    return findMatchedSidebarTitleHistory(query, {
+      title: chat.title,
+      workspaceName: resolvedWsName,
+      titleHistory: historyEntry.raw,
+      titleHistoryLower: historyEntry.lower,
+    }, needle);
   }
 
   function archivedCountForWorkspace(workspace) {
@@ -239,9 +334,10 @@ export function createSidebarSearchService({
     const groupFolder = normalizePath(
       getPreferredWorkspaceFolder(workspace.sidebarKey || workspace.workspaceFile || ''),
     );
+    const folderOwners = folderOwnersNow();
     return archivedParsed.entries.reduce((total, { file, folder, n }) => {
       const belongs = chatBelongsToWorkspaceGroup({ workspaceFile: file, workspaceFolder: folder }, {
-        workspaceFile, groupFolder, isClone: workspace.isClone === true, cloneFolders,
+        workspaceFile, groupFolder, isClone: workspace.isClone === true, cloneFolders, folderOwners,
       });
       return belongs ? total + n : total;
     }, 0);
@@ -256,6 +352,7 @@ export function createSidebarSearchService({
     liveFilterKey,
     activeChainIds,
     visibleChatsForWorkspace,
+    matchedFormerTitleForChat,
     archivedCountForWorkspace,
     chatsForWorkspace,
     stats,

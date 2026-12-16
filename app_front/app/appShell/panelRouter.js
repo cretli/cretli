@@ -9,7 +9,9 @@ import { resolveBootRouteIntent } from './viewRouteStorage.js';
 import { t } from '../../i18n/index.js';
 import { scheduleChatSendBarReserveSync } from '../../features/chat/chatSendBarLayout.js';
 import { initTabIndicator } from './tabIndicator.js';
-import { getLastMainPanel } from './panelRegistry.js';
+import { getLastMainPanel, getLastNonPlansMainPanel } from './panelRegistry.js';
+import { createTabsMoreMenu } from './tabsMoreMenu.js';
+import { restoreEmbeddedSettingsPanel } from '../../features/settings/settingsEmbeddedPanels.js';
 
 const LAST_PANEL_STORAGE_KEY = 'cretli-last-panel';
 const SETTINGS_TAB_STORAGE_KEY = 'cretli-settings-tab';
@@ -21,7 +23,7 @@ const STATUS_PARSER_PANEL_STORAGE_KEY = 'cretli-debug-status';
  * ?debug-status or localStorage 'cretli-debug-status' = '1'.
  * @returns {boolean}
  */
-function isStatusParserPanelEnabled() {
+export function isStatusParserPanelEnabled() {
   if (typeof window === 'undefined') return false;
   const query = (typeof window.location !== 'undefined' && window.location.search) || '';
   if (/\bdebug-status\b/.test(query)) return true;
@@ -134,14 +136,21 @@ export function createPanelRouter(deps = {}) {
     ensureFilesPanelInitialized = () => {},
     refreshFilesPanel = () => {},
     refreshGitInfo = () => {},
-    refreshGithubPanel = () => {},
+    refreshGithubVisibility = () => {},
+    applyGitSubview = () => {},
     refreshInstancesPanel = () => {},
     refreshAppsPanel = () => {},
     refreshDevicesPanel = () => {},
     refreshBrowserPanel = () => {},
+    refreshDecisionsPanel = () => import('../../features/decisions/decisionsPanel.js').then((mod) => mod.refreshDecisionsPanel()),
+    refreshDocsPanel = () => import(/* webpackChunkName: "panel-docs" */ '../../features/docs/docsPanel.js').then((mod) => mod.refreshDocsPanel()),
+    refreshInitiativesPanel = () => import(/* webpackChunkName: "panel-plans" */ '../../features/initiatives/initiativesPanel.js').then((mod) => mod.refreshInitiativesPanel()),
     onShowSettings = () => {},
     onMainTabSelect = null,
   } = deps;
+
+  /** @type {ReturnType<typeof createTabsMoreMenu> | null} */
+  let tabsMoreMenu = null;
 
   function isPanelAllowed(panelId, modeConfig) {
     if (!panelId || !modeConfig?.allowedPanels) return false;
@@ -208,9 +217,11 @@ export function createPanelRouter(deps = {}) {
   function resolveLegacyPanel(panelId) {
     const remapped = remapLegacySpaPanel(panelId);
     if (!remapped) return panelId;
-    try {
-      writeStorageValueWithAlias(localStorage, SETTINGS_TAB_STORAGE_KEY, remapped.settingsTab);
-    } catch (_) {}
+    if (remapped.settingsTab) {
+      try {
+        writeStorageValueWithAlias(localStorage, SETTINGS_TAB_STORAGE_KEY, remapped.settingsTab);
+      } catch (_) {}
+    }
     return remapped.panel;
   }
 
@@ -254,10 +265,17 @@ export function createPanelRouter(deps = {}) {
 
   /** Todo routes open the sidebar while retaining a usable main panel behind it. */
   function showPanel(panelId, modeConfig = appModes.main) {
+    if (panelId === 'github') {
+      if (!isPanelAllowed('git', modeConfig)) return;
+      showPanelImpl('git', modeConfig);
+      applyGitSubview('github');
+      return;
+    }
     if (panelId !== 'todo') return showPanelImpl(panelId, modeConfig);
     if (!isPanelAllowed(panelId, modeConfig)) return;
     const background = document.querySelector('.panel.active');
     if (!background || background.id === 'settings-panel') showPanelImpl(getLastMainPanel(), modeConfig);
+    else if (background.id === 'plans-panel') showPanelImpl(getLastNonPlansMainPanel(), modeConfig);
     // Route restoration can open a task before the sidebar's lazy controller mounts.
     document.getElementById('todo-panel')?.classList.add('active');
     window.dispatchEvent(new CustomEvent('cr-todo-browse'));
@@ -274,6 +292,12 @@ export function createPanelRouter(deps = {}) {
     const extraBarWrap = document.getElementById('chat-extra-bar-wrap');
     if (extraBarWrap) extraBarWrap.classList.remove('is-visible');
 
+    const wasPlansActive = document.getElementById('plans-panel')?.classList?.contains?.('active') === true;
+
+    if (panelId !== 'settings') {
+      restoreEmbeddedSettingsPanel();
+    }
+
     document
       .querySelectorAll('.send-keys-toggle-extra-btn.is-open')
       .forEach((btn) => btn.classList.remove('is-open'));
@@ -285,6 +309,23 @@ export function createPanelRouter(deps = {}) {
     document.querySelectorAll('.tabs button').forEach((btn) => btn.classList.remove('active'));
     const tabBtn = document.querySelector(`.tab[data-panel="${panelId}"]`);
     if (tabBtn) tabBtn.classList.add('active');
+    tabsMoreMenu?.syncActivePanel(panelId);
+    const decisionsBtn = document.getElementById('header-decisions-btn');
+    if (decisionsBtn) {
+      const isDecisions = panelId === 'decisions';
+      decisionsBtn.classList.toggle('active', isDecisions);
+      decisionsBtn.setAttribute('aria-pressed', isDecisions ? 'true' : 'false');
+    }
+    const canDispatch = typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function';
+    if (canDispatch && panelId !== 'plans' && wasPlansActive) {
+      window.dispatchEvent(new CustomEvent('cr-todo-subview-sync', { detail: { subview: 'tasks' } }));
+    }
+    if (canDispatch && (panelId === 'files' || panelId === 'docs')) {
+      window.dispatchEvent(new CustomEvent('cr-sidebar-content-sync', { detail: { mode: panelId } }));
+    }
+    if (canDispatch && panelId === 'plans') {
+      window.dispatchEvent(new CustomEvent('cr-sidebar-content-sync', { detail: { mode: 'todo', subview: 'plans' } }));
+    }
 
     if (panelId === 'chat') {
       loadChatsFromServer({ skipIfInFlight: true });
@@ -348,28 +389,22 @@ export function createPanelRouter(deps = {}) {
     }
 
     if (panelId === 'git') {
-      runPanelReady('git', () => refreshGitInfo());
-    }
-
-    if (panelId === 'github') {
-      const githubTab = document.querySelector('.tab[data-panel="github"]');
-      if (githubTab?.hidden) {
-        showPanel('git', modeConfig);
-        return;
-      }
-      runPanelReady('github', () => refreshGithubPanel());
+      runPanelReady('git', () => {
+        refreshGitInfo();
+        void refreshGithubVisibility();
+      });
     }
 
     if (panelId === 'decisions') {
-      void import('../../features/decisions/decisionsPanel.js').then((mod) => mod.refreshDecisionsPanel());
+      void refreshDecisionsPanel();
     }
 
     if (panelId === 'docs') {
-      void import(/* webpackChunkName: "panel-docs" */ '../../features/docs/docsPanel.js').then((mod) => mod.refreshDocsPanel());
+      void refreshDocsPanel();
     }
 
     if (panelId === 'plans') {
-      void import(/* webpackChunkName: "panel-plans" */ '../../features/initiatives/initiativesPanel.js').then((mod) => mod.refreshInitiativesPanel());
+      void refreshInitiativesPanel();
     }
 
     if (panelId === 'tests') {
@@ -391,13 +426,23 @@ export function createPanelRouter(deps = {}) {
     } catch (_) {}
   }
 
+  function selectMainTab(targetPanelId, modeConfig) {
+    if (!isPanelAllowed(targetPanelId, modeConfig)) return;
+    if (mainPanels.includes(targetPanelId)) {
+      setLastMainPanel(targetPanelId);
+    }
+    if (typeof onMainTabSelect === 'function') {
+      onMainTabSelect(targetPanelId, modeConfig);
+      return;
+    }
+    showPanel(targetPanelId, modeConfig);
+  }
+
   function initTabs(modeConfig = appModes.main) {
     document.querySelectorAll('.tab').forEach((btn) => {
       const panelId = btn.dataset.panel || '';
       const allowed = isPanelAllowed(panelId, modeConfig);
-      if (panelId === 'github') {
-        btn.hidden = true;
-      } else if (panelId === 'tests') {
+      if (panelId === 'tests') {
         btn.hidden = !allowed || !isStatusParserPanelEnabled();
       } else {
         btn.hidden = !allowed;
@@ -405,18 +450,15 @@ export function createPanelRouter(deps = {}) {
       if (!allowed) return;
 
       btn.addEventListener('click', () => {
-        const targetPanelId = btn.dataset.panel || '';
-        if (!isPanelAllowed(targetPanelId, modeConfig)) return;
-        if (mainPanels.includes(targetPanelId)) {
-          setLastMainPanel(targetPanelId);
-        }
-        if (typeof onMainTabSelect === 'function') {
-          onMainTabSelect(targetPanelId, modeConfig);
-          return;
-        }
-        showPanel(targetPanelId, modeConfig);
+        selectMainTab(btn.dataset.panel || '', modeConfig);
       });
     });
+    tabsMoreMenu = createTabsMoreMenu({
+      isPanelAllowed,
+      modeConfig,
+      onSelectPanel: (targetPanelId) => selectMainTab(targetPanelId, modeConfig),
+    });
+    tabsMoreMenu.init();
     initTabIndicator();
   }
 

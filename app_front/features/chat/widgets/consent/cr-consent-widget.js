@@ -14,10 +14,31 @@ const DECISION_LABEL_KEYS = Object.freeze({
     allow: 'chat.portExposeConsentAlways',
     deny: 'chat.portExposeConsentDeny',
   },
-  browser_nav: { once: 'chat.browserConsentOnce', allow: 'chat.browserConsentAlways', deny: 'chat.browserConsentDeny' },
+  browser_nav: { shared: 'chat.browserConsentShared', once: 'chat.browserConsentOnce', allow: 'chat.browserConsentAlways', deny: 'chat.browserConsentDeny' },
   // Cretli's own UI: the `allow` answer turns on the workspace allowSelfOrigin opt-in.
   browser_nav_self: { once: 'chat.browserConsentSelfOnce', allow: 'chat.browserConsentSelfAlways', deny: 'chat.browserConsentDeny' },
+  chrome_ext_domain: {
+    allow: 'chat.chromeExtDomainAllow',
+    interact: 'chat.chromeExtDomainInteract',
+    deny: 'chat.chromeExtDomainDeny',
+  },
+  chrome_ext_policy: {
+    once: 'chat.chromeExtPolicyOnce',
+    allow: 'chat.chromeExtPolicyAllow',
+    deny: 'chat.chromeExtPolicyDeny',
+  },
+  chrome_ext_upload: { once: 'chat.chromeExtUploadOnce', deny: 'chat.chromeExtUploadDeny' },
   device_run: { once: 'chat.deviceRunConsentOnce', deny: 'chat.deviceRunConsentDeny' },
+  android_test_run: { once: 'chat.androidTestConsentOnce', deny: 'chat.androidTestConsentDeny' },
+  android_device_access: {
+    once: 'chat.androidDeviceAccessOnce',
+    session: 'chat.androidDeviceAccessSession',
+    deny: 'chat.androidDeviceAccessDeny',
+  },
+  android_device_remove: { approve: 'chat.androidDeviceRemoveApprove', deny: 'chat.androidDeviceRemoveDeny' },
+  android_device_adopt: { approve: 'chat.androidDeviceAdoptApprove', deny: 'chat.androidDeviceAdoptDeny' },
+  play_release: { approve: 'chatWidgets.consent.play.approve', deny: 'chatWidgets.consent.play.deny' },
+  widget_trust: { once: 'chatWidgets.consent.trust.once', allow: 'chatWidgets.consent.trust.allow', deny: 'chatWidgets.consent.trust.deny' },
 });
 
 /** Short secondary descriptions explaining the scope of each decision. */
@@ -32,7 +53,38 @@ const DECISION_HINT_KEYS = Object.freeze({
     once: 'chat.browserConsentSelfOnceHint',
     allow: 'chat.browserConsentSelfAlwaysHint',
   },
+  chrome_ext_domain: {
+    allow: 'chat.chromeExtDomainAllowHint',
+    interact: 'chat.chromeExtDomainInteractHint',
+    deny: 'chat.chromeExtDomainDenyHint',
+  },
+  chrome_ext_policy: {
+    once: 'chat.chromeExtPolicyOnceHint',
+    allow: 'chat.chromeExtPolicyAllowHint',
+    deny: 'chat.chromeExtPolicyDenyHint',
+  },
+  android_device_access: {
+    once: 'chat.androidDeviceAccessOnceHint',
+    session: 'chat.androidDeviceAccessSessionHint',
+    deny: 'chat.androidDeviceAccessDenyHint',
+  },
+  android_device_remove: {
+    approve: 'chat.androidDeviceRemoveApproveHint',
+    deny: 'chat.androidDeviceRemoveDenyHint',
+  },
+  android_device_adopt: {
+    approve: 'chat.androidDeviceAdoptApproveHint',
+    deny: 'chat.androidDeviceAdoptDenyHint',
+  },
 });
+
+/** Declared CSP lists of a `widget_trust` prompt and their labels. */
+const TRUST_DOMAIN_LISTS = Object.freeze([
+  ['connect', 'chatWidgets.consent.trust.connect'],
+  ['resource', 'chatWidgets.consent.trust.resource'],
+  ['frame', 'chatWidgets.consent.trust.frame'],
+  ['baseUri', 'chatWidgets.consent.trust.baseUri'],
+]);
 
 /**
  * Native renderer of the server-only `consent` widget. While live it shows the prompt data the
@@ -113,6 +165,8 @@ export class CrConsentWidget extends LitElement {
     .decision-option { border-radius: var(--cr-radius-md); }
     .decision-option[data-option-id='deny']:hover:not([disabled]) { border-color: var(--cr-error); }
     .decision-option-effect { font-size: var(--cr-font-size-xs); line-height: 1.35; }
+    .mono { font-family: var(--cr-font-mono); overflow-wrap: anywhere; }
+    .list { margin: 0 0 var(--cr-space-2); padding-left: var(--cr-space-4); }
   `];
 
   constructor() {
@@ -204,12 +258,138 @@ export class CrConsentWidget extends LitElement {
         <p class="text">${t('chat.browserConsentText', { origin: data.origin || '' })}</p>
         ${data.origin ? html`<div class="meta"><span class="pill pill--mono">${data.origin}</span></div>` : nothing}`;
     }
+    if (view.kind === 'chrome_ext_domain') {
+      return html`
+        <p class="text">${t('chat.chromeExtDomainText', { domain: data.domain || '' })}</p>
+        <div class="meta">
+          ${data.domain ? html`<span class="pill pill--mono">${data.domain}</span>` : nothing}
+          ${data.toolName ? html`<span class="pill">${data.toolName}</span>` : nothing}
+        </div>
+        <p class="hint">${t('chat.chromeExtDomainHint')}</p>`;
+    }
+    if (view.kind === 'chrome_ext_policy') {
+      return html`
+        <p class="text">${t('chat.chromeExtPolicyText')}</p>
+        ${data.toolName ? html`<div class="meta"><span class="pill">${data.toolName}</span></div>` : nothing}
+        <p class="hint">${t('chat.chromeExtPolicyHint')}</p>`;
+    }
+    if (view.kind === 'chrome_ext_upload') {
+      const files = Array.isArray(data.files) ? data.files : [];
+      return html`
+        <p class="text">${t('chat.chromeExtUploadText', { domain: data.domain || '' })}</p>
+        <ul class="list">${files.map((file) => html`<li class="mono">${file.path} (${Math.max(1, Math.round(file.size / 1024))} KB)</li>`)}</ul>
+        <p class="hint hint--warn">${t('chat.chromeExtUploadHint')}</p>`;
+    }
     if (view.kind === 'device_run') {
       return html`
         <p class="text">${t('chat.deviceRunConsentText', { path: data.scriptPath || '', hash: data.hash || '', device: data.deviceLabel || '' })}</p>
         <p class="hint hint--warn">${t('chat.deviceRunConsentUnsandboxed')}</p>`;
     }
+    if (view.kind === 'android_test_run') {
+      const commands = Array.isArray(data.commands) ? data.commands : [];
+      const devices = Array.isArray(data.devices) ? data.devices : [];
+      const target = data.operationTarget;
+      return html`
+        <p class="text">${t('chat.androidTestConsentText', { suite: data.suite || '', path: data.configPath || '', workspace: data.workspace || '' })}</p>
+        <p class="hint">${t('chat.androidTestConsentHash', { hash: data.hash || '' })}</p>
+        ${commands.length ? html`<p class="hint">${t('chat.androidTestConsentCommands')}</p><pre class="reason-box">${commands.join('\n')}</pre>` : nothing}
+        <p class="hint">${t('chat.androidTestConsentDevices', { devices: devices.map((d) => (d === 'pool' ? t('chat.androidTestConsentPool') : d)).join(', ') })}</p>
+        ${target ? html`<p class="hint">${t('chat.androidTestConsentTarget', { module: target.moduleId, path: target.path })}</p>` : nothing}
+        <p class="hint hint--warn">${t('chat.androidTestConsentUnsandboxed')}</p>`;
+    }
+    if (view.kind === 'android_device_access') {
+      const device = data.deviceLabel || data.serial || '';
+      const textKey = data.foreground ? 'chat.androidDeviceAccessBusyText' : 'chat.androidDeviceAccessText';
+      return html`
+        <p class="text">${t(textKey, { device, foreground: data.foreground || '' })}</p>
+        <div class="meta">
+          ${data.serial ? html`<span class="pill pill--mono">${data.serial}</span>` : nothing}
+          ${data.foreground ? html`<span class="pill pill--mono">${data.foreground}</span>` : nothing}
+          ${data.toolName ? html`<span class="pill">${data.toolName}</span>` : nothing}
+        </div>
+        <p class="hint">${t('chat.androidDeviceAccessHint')}</p>`;
+    }
+    if (view.kind === 'android_device_remove') {
+      return html`
+        <p class="text">${t('chat.androidDeviceRemoveText', { device: data.deviceLabel || data.serial || '' })}</p>
+        <div class="meta">
+          ${data.address ? html`<span class="pill pill--mono">${data.address}</span>` : nothing}
+          ${data.state ? html`<span class="pill">${data.state}</span>` : nothing}
+          ${data.toolName ? html`<span class="pill">${data.toolName}</span>` : nothing}
+        </div>
+        <p class="hint hint--warn">${t('chat.androidDeviceRemoveHint')}</p>`;
+    }
+    if (view.kind === 'android_device_adopt') {
+      return html`
+        <p class="text">${t('chat.androidDeviceAdoptText', { device: data.deviceLabel || data.serial || '' })}</p>
+        <div class="meta">
+          ${data.serial ? html`<span class="pill pill--mono">${data.serial}</span>` : nothing}
+          ${data.otherWorkspace ? html`<span class="pill">${t('chat.androidDeviceAdoptFrom', { project: data.otherWorkspace.split('/').filter(Boolean).pop() || data.otherWorkspace })}</span>` : nothing}
+          ${data.toolName ? html`<span class="pill">${data.toolName}</span>` : nothing}
+        </div>
+        <p class="hint">${t('chat.androidDeviceAdoptHint')}</p>`;
+    }
+    if (view.kind === 'widget_trust') return this._renderTrust(data);
+    if (view.kind === 'play_release') return this._renderPlay(data);
     return html`<p class="text">${t('chatWidgets.consent.unsupported', { kind: view.kind })}</p>`;
+  }
+
+  /**
+   * What a sandboxed widget asks for: its source, the external domains it may reach and the
+   * device permissions. Values come from the server registry, never from the View.
+   * @param {Record<string, any>} data
+   */
+  _renderTrust(data) {
+    const domains = data.domains && typeof data.domains === 'object' ? data.domains : {};
+    const permissions = Array.isArray(data.permissions) ? data.permissions : [];
+    const source = data.label || data.serverId || '';
+    const tools = Array.isArray(data.tools) ? data.tools : [];
+    // Custom packages, their mutating tools and app widgets have their own lead and warning.
+    const notice = ['custom_package', 'mutating_tools', 'app_backend'].includes(data.notice) ? data.notice : '';
+    return html`
+      <p class="text">${t(notice ? `chatWidgets.consent.trust.lead.${notice}` : 'chatWidgets.consent.trust.text', { source })}</p>
+      ${data.resourceUri ? html`<p class="hint mono">${data.resourceUri}</p>` : nothing}
+      ${notice ? html`<p class="hint" data-consent-trust-notice=${notice}>${t(`chatWidgets.consent.trust.notice.${notice}`)}</p>` : nothing}
+      ${tools.length ? html`<p class="hint">${t('chatWidgets.consent.trust.tools')}</p><ul class="list" data-consent-trust-tools>${tools.map((/** @type {string} */ tool) => html`<li class="mono">${tool}</li>`)}</ul>` : nothing}
+      ${data.changed ? html`<p class="hint">${t('chatWidgets.consent.trust.changed')}</p>` : nothing}
+      ${TRUST_DOMAIN_LISTS.map(([key, label]) => (Array.isArray(domains[key]) && domains[key].length
+    ? html`<p class="hint">${t(label)}</p><ul class="list">${domains[key].map((domain) => html`<li class="mono">${domain}</li>`)}</ul>`
+    : nothing))}
+      ${permissions.length ? html`<p class="hint">${t('chatWidgets.consent.trust.permissions', { list: permissions.map((name) => t(`chatWidgets.consent.trust.permission.${name}`)).join(', ') })}</p>` : nothing}`;
+  }
+
+  /**
+   * One Google Play step: the exact values the approved call will use, from the server registry.
+   * @param {Record<string, any>} data
+   */
+  _renderPlay(data) {
+    const action = ['prepare', 'submit', 'publish_draft', 'reconcile', 'trust_folder'].includes(data.action) ? data.action : '';
+    if (!action) return nothing;
+    if (action === 'trust_folder') {
+      return html`
+        <p class="text" data-consent-play-action=${action}>${t('chatWidgets.consent.play.text.trust_folder')}</p>
+        <p class="hint mono">${data.trustFolder}</p>
+        <p class="hint">${t(data.worktrees ? 'chatWidgets.consent.play.trustWorktreesOn' : 'chatWidgets.consent.play.trustWorktreesOff')}</p>
+        <p class="hint hint--warn">${t('devices.play.autoTrustHint')}</p>`;
+    }
+    const notes = Array.isArray(data.notes) ? data.notes : [];
+    const publishes = action === 'submit' || action === 'publish_draft';
+    return html`
+      <p class="text" data-consent-play-action=${action}>${t(`chatWidgets.consent.play.text.${action}`)}</p>
+      <div class="meta">
+        ${data.packageName ? html`<span class="pill pill--mono">${data.packageName}</span>` : nothing}
+        ${data.versionCode ? html`<span class="pill pill--mono">${[data.versionName, `(${data.versionCode})`].filter(Boolean).join(' ')}</span>` : nothing}
+        ${data.track ? html`<span class="pill">${t(`chatWidgets.consent.play.track.${data.track}`)}</span>` : nothing}
+        ${data.releaseState ? html`<span class="pill">${data.releaseState}</span>` : nothing}
+      </div>
+      ${data.buildFolder || data.folder ? html`<p class="hint mono">${data.buildFolder || data.folder}</p>` : nothing}
+      ${data.autoBlocked === 'untrusted-build-folder' ? html`<p class="hint hint--warn" data-consent-play-auto-blocked>${t('chatWidgets.consent.play.autoUntrustedFolder')}</p>` : nothing}
+      ${notes.map((/** @type {{ language: string, text: string }} */ note) => html`<p class="reason-box">${note.language}: ${note.text}</p>`)}
+      ${data.hash ? html`<p class="hint mono">AAB SHA-256: ${data.hash}</p>` : nothing}
+      ${Array.isArray(data.commits) ? data.commits.map((/** @type {{ repository: string, commit: string }} */ item) => html`<p class="hint mono">${t('chatWidgets.consent.play.commit', item)}</p>`) : nothing}
+      ${data.fingerprint ? html`<p class="hint mono">${t('chatWidgets.consent.play.certificate', { fingerprint: data.fingerprint })}</p>
+        <p class="hint">${t(data.certificateCompared ? 'chatWidgets.consent.play.certificateCompared' : 'chatWidgets.consent.play.certificateNotCompared')}</p>` : nothing}
+      ${publishes && data.track === 'production' ? html`<p class="hint hint--warn">${t('chatWidgets.consent.play.productionWarn')}</p>` : nothing}`;
   }
 
   render() {

@@ -1,3 +1,4 @@
+import { resolveCodexProfileContext, hasCodexProfileCredentials } from '../codex/codex-profile.ts';
 /**
  * Static descriptors for built-in harness providers.
  *
@@ -106,6 +107,8 @@ export interface HarnessRoom {
  */
 export interface HarnessCreateContext {
   resolveWorkspaceFolder: () => string;
+  /** Account already validated by the create route, before readiness. */
+  credentialProfile?: { credentialProfileId?: string; credentialProfileGeneration?: number } | null;
 }
 
 export interface BuiltinHarnessProvider {
@@ -190,8 +193,9 @@ export const CODEX_HARNESS_PROVIDER = defineBuiltinProvider('codex', {
   handlerLabel: 'Codex agent handler',
   registerRoutes: (app) => registerCodexRoutes(app),
   room: { getDiag: getCodexRoomDiag, dispose: disposeCodexRoom, syncModel: syncCodexRoomModelFromChat },
-  checkCreateReady: async () => {
-    if (!hasCodexCredentials()) {
+  checkCreateReady: async (ctx) => {
+    const profile = resolveCodexProfileContext(ctx.credentialProfile);
+    if (!(profile.legacy ? hasCodexCredentials() : hasCodexProfileCredentials(profile))) {
       return 'Codex chat requires ChatGPT sign-in or an API key in Settings → Harness → Codex.';
     }
     if (!(await isCodexSdkAvailable())) {
@@ -217,8 +221,9 @@ export const CLAUDE_HARNESS_PROVIDER = defineBuiltinProvider('claude', {
   handlerLabel: 'Claude agent handler',
   registerRoutes: (app) => registerClaudeRoutes(app),
   room: { getDiag: getClaudeRoomDiag, dispose: disposeClaudeRoom, syncModel: syncClaudeRoomModelFromChat },
-  checkCreateReady: async () => {
-    if (!isClaudeHarnessConfigured()) {
+  checkCreateReady: async (ctx) => {
+    const managed = ctx.credentialProfile?.credentialProfileId && !ctx.credentialProfile.credentialProfileId.startsWith('legacy:');
+    if (!managed && !isClaudeHarnessConfigured()) {
       return 'Claude chat requires Anthropic API/provider credentials: set ANTHROPIC_API_KEY or configure Bedrock, Vertex, or Foundry with your own provider credentials.';
     }
     if (!(await isClaudeSdkAvailable())) {

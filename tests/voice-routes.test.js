@@ -57,6 +57,7 @@ test('registers the voice endpoints', () => {
   assert.deepEqual(
     [...app.routes.keys()].sort(),
     [
+      '/api/voice/authority',
       '/api/voice/azure-probe',
       '/api/voice/gemini-live-token',
       '/api/voice/gemini-probe',

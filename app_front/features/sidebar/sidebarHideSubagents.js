@@ -5,6 +5,7 @@
 
 import { readStorageValueWithAlias, writeStorageValueWithAlias } from '../../lib/storageKeyAlias.js';
 import { isChatArchived } from '../../../lib/chat-tree.js';
+import { publishSidebarPref } from './sidebarPrefsSync.js';
 
 export const SIDEBAR_HIDE_SUBAGENTS_KEY = 'cretli-sidebar-hide-subagents';
 
@@ -24,6 +25,7 @@ export function writeSidebarHideSubagentsFlag(value) {
   try {
     writeStorageValueWithAlias(localStorage, SIDEBAR_HIDE_SUBAGENTS_KEY, value ? '1' : '0');
   } catch (_) {}
+  publishSidebarPref('hideSubagents');
 }
 
 export const SIDEBAR_HIDE_DELEGATION_SUBCHATS_KEY = 'cretli-sidebar-hide-delegation-subchats';
@@ -44,6 +46,7 @@ export function writeSidebarHideDelegationSubchatsFlag(value) {
   try {
     writeStorageValueWithAlias(localStorage, SIDEBAR_HIDE_DELEGATION_SUBCHATS_KEY, value ? '1' : '0');
   } catch (_) {}
+  publishSidebarPref('hideDelegationSubchats');
 }
 
 /**

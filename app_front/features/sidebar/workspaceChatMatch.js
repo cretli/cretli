@@ -91,13 +91,44 @@ export function listCloneFoldersForWorkspaceFile(
 }
 
 /**
+ * Which workspace row pins each folder as its sidebar folder. A folder pinned by exactly one row is
+ * owned by that row: a chat stored in it belongs there even when its `workspaceFile` still names
+ * another row (for example a clone that became its own project). Folders pinned by several rows are
+ * ambiguous and left out, so they keep the `workspaceFile` rule.
+ *
+ * @param {Array<{ workspaceFile?: string, sidebarKey?: string, isAllChats?: boolean } | null | undefined>} workspaces
+ * @param {(sidebarKey: string) => string} getPreferredFolder
+ * @returns {Map<string, { file: string, folder: string }>}
+ */
+export function buildFolderOwnerIndex(workspaces, getPreferredFolder) {
+  const getFolder = typeof getPreferredFolder === 'function' ? getPreferredFolder : () => '';
+  /** @type {Map<string, { file: string, folder: string }>} */
+  const owners = new Map();
+  /** @type {Set<string>} */
+  const ambiguous = new Set();
+  for (const workspace of Array.isArray(workspaces) ? workspaces : []) {
+    if (!workspace || workspace.isAllChats === true) continue;
+    const file = normalizeWorkspacePath(workspace.workspaceFile);
+    const folder = normalizeWorkspacePath(getFolder(workspace.sidebarKey || workspace.workspaceFile || ''));
+    if (!file || !folder) continue;
+    const known = owners.get(folder);
+    if (known && (known.file !== file || known.folder !== folder)) ambiguous.add(folder);
+    else owners.set(folder, { file, folder });
+  }
+  for (const folder of ambiguous) owners.delete(folder);
+  return owners;
+}
+
+/**
  * @param {object | null | undefined} chat
  * @param {{
  *   workspaceFile?: string,
  *   groupFolder?: string,
  *   isClone?: boolean,
  *   cloneFolders?: Iterable<string>,
- * }} params
+ *   folderOwners?: Map<string, { file: string, folder: string }>,
+ * }} params `folderOwners` (from `buildFolderOwnerIndex`) lets the owner of the chat's folder win
+ *   over the chat's `workspaceFile`; without it only the file rule applies.
  * @returns {boolean}
  */
 export function chatBelongsToWorkspaceGroup(chat, params = {}) {
@@ -108,6 +139,14 @@ export function chatBelongsToWorkspaceGroup(chat, params = {}) {
   const cloneFolders = cloneFolderSet(params.cloneFolders);
 
   if (!workspaceFile) return false;
+
+  // A folder pinned by one workspace row belongs to that row, whatever file the chat was saved with.
+  const folderOwner = chatFolder && params.folderOwners ? params.folderOwners.get(chatFolder) : undefined;
+  if (folderOwner) {
+    // Another row owns this folder: the chat is not ours. When this group is the owner it is ours.
+    if (folderOwner.file !== workspaceFile) return false;
+    if (folderOwner.folder === groupFolder) return true;
+  }
 
   if (!chatFile) {
     // Chats without workspaceFile (e.g. watcher orchestrator chats and their

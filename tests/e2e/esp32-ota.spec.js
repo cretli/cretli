@@ -86,12 +86,18 @@ for (const appearance of ['dark', 'light']) {
       await expect(panel.locator('[data-ota-empty]')).toBeVisible();
       await page.screenshot({ path: info.outputPath('esp32-empty.png') });
 
-      await panel.locator('[data-ota-add]').click();
-      const dialog = panel.locator('cr-dialog[open]');
+      await panel.locator('[data-ota-settings]').click();
+      const registry = page.locator('#esp32-settings');
+      await registry.locator('[data-ota-add]').click();
+      const dialog = page.locator('cr-esp32-ota cr-dialog[open]');
       const fill = (id, value) => dialog.locator(`#ota-${id} input`).fill(value);
       await fill('name', 'Workshop printer'); await fill('room', 'Workshop'); await fill('host', 'my-esp32.local');
       await fill('token', 'test-token-for-device-123456789');
       await dialog.locator('[data-ota-confirm]').click();
+      await expect(registry.locator('[data-ota-device="board-1"]')).toBeVisible();
+      await page.goBack();
+      const closeSidebar = page.locator('body.sidebar-open #sidebar-close-btn');
+      if (await closeSidebar.isVisible()) await closeSidebar.click();
       await expect(panel.locator('[data-ota-device="board-1"]')).toBeVisible();
       await expect(panel.locator('[data-ota-deploy] button')).toBeDisabled();
       await panel.locator('[data-ota-file]').setInputFiles({ name: 'firmware.bin', mimeType: 'application/octet-stream', buffer: bytes });
@@ -111,10 +117,11 @@ for (const appearance of ['dark', 'light']) {
       fake.badStatus = true;
       await panel.locator('[data-ota-status]').click();
       await expect(panel.locator('[role="alert"]')).toContainText('device-unreachable');
-      await panel.locator('[data-ota-remove]').click();
+      await panel.locator('[data-ota-settings]').click();
+      await registry.locator('[data-ota-remove]').click();
       expect(fake.devices.length).toBe(1);
       await dialog.locator('[data-ota-confirm]').click();
-      await expect(panel.locator('[data-ota-empty]')).toBeVisible();
+      await expect(registry.locator('[data-ota-empty]')).toBeVisible();
       expect(errors).toEqual([]);
     });
   }

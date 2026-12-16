@@ -1,15 +1,18 @@
 /**
- * Todo controls in the sidebar mode bar: one filter icon (status, review,
- * integration, sort and list actions, like the chat filter menu) and a
- * "new task" square. The tabs move into the same bar, next to them.
+ * Todo controls in the sidebar mode bar: one filter icon (group-by-workspace,
+ * status, review, integration, sort and list actions, like the chat filter menu)
+ * and a "new task" square. The tabs move into the same bar, next to them.
  */
 import { t } from '../../../i18n/index.js';
 import { CrDropdownMenu } from '../../../components/ui/cr-dropdown-menu.js';
 import { invalidateTodoListCache } from '../../../core/api/index.js';
+import { readSidebarOnlyActiveWorkspaceFlag } from '../../sidebar/sidebarOnlyActiveFilter.js';
+import { readGroupByWorkspaceFlag, writeGroupByWorkspaceFlag } from '../../sidebar/state/sidebarPersistence.js';
 import { S, todoList } from '../state/todoPanelState.js';
 import { toggleBatchSelectionMode } from '../services/todoBatchFlow.js';
 import { isIntegrationPendingSelection } from '../services/todoPanelContext.js';
 import { refreshTodoList } from '../services/todoListRefresh.js';
+import { renderList } from './todoListRender.js';
 import {
   applyStatusFilterToggle,
   applyTodoSort,
@@ -20,6 +23,7 @@ import {
 
 const SORT_PREFIX = 'sort:';
 const ACTION_PREFIX = 'action:';
+const GROUP_BY_WORKSPACE_VALUE = 'groupByWorkspace';
 
 /** Whether the list differs from the default view (pending integration, manual order). */
 function viewOptionsChanged() {
@@ -31,7 +35,17 @@ function viewOptionsChanged() {
 
 /** @returns {import('../../../components/ui/cr-dropdown-menu.js').CrDropdownMenuItem[]} */
 function menuItems() {
+  const scoped = readSidebarOnlyActiveWorkspaceFlag();
   return [
+    {
+      kind: 'checkbox',
+      value: GROUP_BY_WORKSPACE_VALUE,
+      label: t('sidebar.groupByWorkspace'),
+      title: t(scoped ? 'sidebar.groupByWorkspaceScopedHint' : 'sidebar.groupByWorkspaceHint'),
+      checked: readGroupByWorkspaceFlag(),
+      disabled: scoped,
+    },
+    { kind: 'divider' },
     ...statusFilterMenuItems(),
     { kind: 'heading', label: t('todo.sortTitle') },
     ...todoSortMenuItems(SORT_PREFIX),
@@ -42,6 +56,7 @@ function menuItems() {
       icon: 'mdi-checkbox-multiple-marked-outline',
       label: t(S.batchSelectionMode ? 'todo.batchSelectModeExit' : 'todo.batchSelectMode'),
       description: S.batchSelectionMode ? '' : t('todo.batchSelectLongPressHint'),
+      disabled: !scoped,
     },
     { kind: 'option', value: ACTION_PREFIX + 'refresh', icon: 'mdi-refresh', label: t('git.refreshTitle') },
     { kind: 'option', value: ACTION_PREFIX + 'usage', icon: 'mdi-chart-box-outline', label: t('todo.usageOpenTitle') },
@@ -78,7 +93,19 @@ export function ensureTodoModeMenu() {
   S.onTodoViewOptionsChanged = sync;
 
   menu.addEventListener('cr-menu-toggle', (event) => {
-    applyStatusFilterToggle(/** @type {CustomEvent<any>} */ (event).detail);
+    const detail = /** @type {CustomEvent<{ value: string, checked: boolean, item?: { group?: string } }>} */ (event).detail;
+    if (detail?.value === GROUP_BY_WORKSPACE_VALUE) {
+      writeGroupByWorkspaceFlag(detail.checked === true);
+      menu.items = menuItems();
+      if (S.latestItems.length || S.listEl?.querySelector('.todo-empty')) {
+        renderList({ items: S.latestItems, scope: S.latestScope });
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('cretli:sidebar-scope-changed', { detail: { source: 'todo' } }));
+      }
+      return;
+    }
+    applyStatusFilterToggle(detail);
     menu.items = menuItems();
   });
   menu.addEventListener('cr-menu-select', (event) => {

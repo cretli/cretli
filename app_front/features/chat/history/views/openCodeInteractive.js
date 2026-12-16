@@ -68,6 +68,13 @@ export function installOpenCodeInteractive(rv) {
     return [...roots].flatMap((root) => [...root.querySelectorAll('.sdk-rich-opencode-question')]);
   }
 
+  /** @param {HTMLElement} block */
+  function isQuestionCardSettled(block) {
+    return block.classList.contains('sdk-rich-opencode-question--resolved')
+      || block.classList.contains('sdk-rich-opencode-question--answered')
+      || block.classList.contains('sdk-rich-opencode-question--rejected');
+  }
+
   /**
    * A finished AskUserQuestion call closes its card and shows the chosen answer. The
    * persisted `questionResolved` record can be missing (older chats never saved it) or
@@ -183,6 +190,14 @@ export function installOpenCodeInteractive(rv) {
       const existing = rv.openCodeQuestionByRequestId.get(requestId);
       if (existing?.isConnected) return;
       rv.openCodeQuestionByRequestId.delete(requestId);
+    }
+    // A question already drawn in the history (answered in the chat or from the Decisions panel) is
+    // left where it is. A replayed event (opening the chat later, a reconnect) would otherwise append
+    // a second copy under the agent's later reply, which reads as "answered, then nothing happened".
+    const drawn = listQuestionCards().find((card) => card.dataset.requestId === requestId);
+    if (drawn) {
+      if (!isQuestionCardSettled(drawn)) rv.openCodeQuestionByRequestId.set(requestId, drawn);
+      return;
     }
     const block = rv.createSdkBlock({
       variant: 'question',

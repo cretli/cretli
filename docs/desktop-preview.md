@@ -74,8 +74,9 @@ than trying to unlock or bypass that desktop.
 Only one connection may be active. Connecting starts in view-only mode; input
 requires enabling control in that connection. Host access is deliberately
 independent of the selected workspace. Only real browser owner sessions are
-accepted: widgets, MCP tokens, agent sessions and built-in Browser preview
-sessions are rejected. All mutations require the normal session CSRF token.
+accepted: widget access tokens (`req.widgetAccess`), MCP tokens, agent sessions
+and built-in Browser preview sessions are rejected. The native `desktop` chat
+widget uses the signed-in browser owner session. All mutations require the normal session CSRF token.
 Session ids are random, owner-bound, and sent in POST bodies, never URLs.
 Responses use `Cache-Control: no-store`. Frames remain in memory and are not
 written to Cretli history or disk. Anyone with an authorized owner session can
@@ -277,3 +278,21 @@ Live mode-change verification is explicitly opt-in:
 `CRETLI_TEST_DESKTOP_RESIZE=1 node --test tests/desktop-helper-live.test.js`.
 It temporarily changes the real main monitor and verifies its mode after helper
 shutdown. Ordinary tests use a fake display transport and do not change Windows.
+
+## Klikalny wycinek w czacie
+
+Agent może utworzyć natywny widget `desktop` z tytułem i propozycją wycinka
+monitora głównego. Samo pokazanie karty odczytuje wyłącznie status. Człowiek
+wybiera **Połącz**, a następnie osobno **Włącz sterowanie**, aby stukać elementy.
+Karta używa JPEG w jakości high (1920 px), pozwala pokazać cały ekran, zaznaczyć
+własny wycinek oraz przywrócić propozycję agenta. Wybór pozostaje w pamięci karty.
+Nie obsługuje wpisywania tekstu ani wyboru innego monitora.
+
+Ręczne połączenie przejmuje sesję tego samego właściciela przeglądarki; widget
+najpierw pyta o potwierdzenie. Automatyczne wznowienie panelu może zastąpić
+wyłącznie sesję tego samego klienta. `client` jest identyfikatorem instancji,
+nie uprawnieniem. `resume: true` od innego klienta otrzymuje `session-replaced`,
+również podczas uruchamiania helpera. Status podaje tylko `none`, `own` lub `other`.
+Widget nigdy sam nie wznawia połączenia. Rozłącza się po ukryciu strony, usunięciu
+karty, wyjściu ze stanu `live`, 10 sekundach poza widokiem lub 2 minutach bez
+stuknięcia. Obraz nie trafia do historii, propsów, logów ani plików.

@@ -118,6 +118,7 @@ it started itself for that app.
       ],
       "exposure": "local",
       "autoStart": true,
+      "widget": { "port": 5173, "path": "/widget", "title": "Cost calculator", "height": 420, "permissions": { "tools": [] } },
       "notes": "Example only; replace the ports with your own."
     }
   ]
@@ -132,6 +133,7 @@ it started itself for that app.
 | `ports[]` | `{ port (1-65535, unique across all apps), bind (default 127.0.0.1; an IP address, `localhost` or `*`), role: http|api|db|other (default other), healthPath?, expectCommand? }`. `expectCommand` is the process name expected on the port (for example `node`); when another process listens there, `app_status` and the Apps panel show the warning `unexpected-listener`. `port_expose` fills it in for the apps it registers. `healthPath` must start with a single `/` (no whitespace, backslash or `#`). Health probes only connect to loopback (wildcards probe 127.0.0.1 / ::1) or to an address of a local network interface; anything else is skipped |
 | `exposure` | `local` (default) or `lan`; the monitor warns when the real bind address contradicts it |
 | `autoStart` | Optional. Starts this non-external app once on Cretli boot; an unexpected exit also raises a notification |
+| `widget` | Optional chat widget view, see [Chat widget](#chat-widget). `{ port, path?, title?, height?, permissions? }`: `port` must be one of this app's ports with role `http`; `path` (default `/`) follows the `healthPath` rule and may not contain `.`/`..` segments; `title` 1-120 characters; `height` 80-2000 px; `permissions` is `{ "tools": [tool names] }`. Unknown fields are refused |
 | `notes` | Optional free text |
 
 `{ "external": true }` describes an app that something else runs, such as a system nginx.
@@ -142,6 +144,59 @@ declared port listens, and such a listener has `ownedBy: "external"` instead of 
 A missing file is an empty registry. A file that is not valid JSON or does not
 match the schema never affects the server: the API answers `400` with
 `error: "apps-file-invalid"` and an `errors` array of readable messages.
+
+### Chat widget
+
+An app with a `widget` field can be shown inside a chat: the agent calls
+`widget_show { type: "app", props: { app_id, view: "embed" } }` (an app without `widget` is
+refused with a validation error; `view: "status"` stays the status card). Code:
+`lib/chat-widgets/app-proxy.js`, `lib/chat-widgets/types/app.js`,
+`app_front/features/chat/widgets/app/`.
+
+- **Never started by showing it.** `widget_show` only reads the status. A stopped app shows its
+  state and a Start button the human clicks (the same `POST /api/apps/:id/start` as the Apps
+  panel); the tool result says `state` and `canStart`. `app_start` is unchanged.
+- **Through the Cretli proxy, not the LAN.** The frame loads `/widget-proxy/<instance>/<path>`
+  from Cretli, which forwards only to `127.0.0.1:<widget.port>`. No `port_expose` is needed and
+  the app may keep listening on loopback only. WebSocket upgrades (dev-server HMR) pass too.
+- **Sandboxed.** The iframe has `sandbox="allow-scripts allow-forms"` and never
+  `allow-same-origin`; every proxied response carries a CSP with a `sandbox` directive, so the
+  app runs in an opaque origin even when the proxy URL is opened directly. It cannot read Cretli
+  cookies, `localStorage` or DOM.
+- **Relative URLs only.** The instance id is part of the path, so the widget page must load its
+  scripts, styles, `fetch` and WebSocket URLs relative to itself (`./app.js`, not `/app.js`). An
+  absolute path resolves against Cretli and is blocked by the CSP; external hosts are blocked too.
+- **Session and tokens.** The chat host first opens a sandbox session
+  (`POST /api/chat-widgets/:id/sandbox-session`, shared with MCP Apps), then
+  `POST /api/chat-widgets/:id/app-proxy` with that session token returns a proxy URL with a
+  one-time launch token (60 s). The instance id (256 bits) is bound to that chat and widget, is
+  closed when the frame goes away, the widget leaves `live` or after 30 idle minutes.
+- **Checks on every request.** The port must still be the `widget.port` of the app and an `http`
+  port (else `403 widget_proxy_port_forbidden`); an unknown, expired or foreign token answers
+  `401 widget_proxy_token_invalid`; dot segments and encoded slashes answer `400`; a redirect is
+  rewritten into the instance or refused (`502 widget_proxy_redirect_blocked`); a response larger
+  than the widget `maxHtmlBytes` limit is cut off (`413`), and a chat may hold at most
+  `maxActivePerChat` open app widgets (`429`).
+- **Headers.** Cretli cookies, `Authorization`, `Origin`, `Referer`, `X-Cretli-*`,
+  `X-Forwarded-*` and hop-by-hop headers never reach the app; the app's `Set-Cookie`,
+  `Clear-Site-Data`, CSP, framing, CORS and HSTS headers never reach the browser.
+- **Bridge.** The app may speak the MCP Apps bridge (`ui/message` puts text into the composer,
+  `ui/notifications/size-changed` resizes the frame) and `tools/call` on builtin Cretli tools
+  through the shared tool gate (`lib/chat-widgets/custom/tool-gate.js`): only tools listed in
+  `widget.permissions.tools` that are `readOnly` in the builtin catalog (mutating tools are
+  always refused for apps), and only after the human consented to that exact `widget` entry.
+  The consent `{ kind: "app", subject: "widget <workspace> <appId>", hash }` hashes the
+  canonical JSON of `{ port, path, permissions }`: any change of the entry (also an agent adding
+  a tool) asks again on the next call. The first call without consent answers
+  `consent_required` (JSON-RPC `-32004`) and opens a trust card that names the app, its tools
+  and warns that the app's own backend can send what it reads out of Cretli. The consent covers
+  permissions, not code: rendering the running app needs none ([chat-widgets.md](chat-widgets.md),
+  "Tools from widgets").
+
+Denials are written to the widget audit log (`data/chat-widget-audit.jsonl`) as metadata only
+(no header values, no bodies). Tests: `tests/apps-widget-schema.test.js`,
+`tests/apps-widget-proxy.test.js`, `tests/apps-widget-embed.test.js` and the app widget specs in
+`tests/e2e/chat-widgets.spec.js`.
 
 ### Runtime state
 

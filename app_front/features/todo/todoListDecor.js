@@ -4,6 +4,7 @@
  * Separators are a `data-day-label` attribute on the first root row of a day,
  * drawn by CSS, so the index-based row placement of the list stays intact.
  */
+import { passMemo } from './todoPassCache.js';
 import { getCurrentLang, t } from '../../i18n/index.js';
 import { formatDateSeparatorLabel, localDayKey } from '../sidebar/sidebarDateSeparators.js';
 import { resolveTodoLastActivityAt } from './todoTreeView.js';
@@ -57,7 +58,7 @@ function childrenByParent(items) {
  * @param {Map<string, any[]>} [groups]
  * @returns {{ done: number, total: number } | null}
  */
-export function todoSubtreeProgress(items, id, groups = childrenByParent(items)) {
+export function todoSubtreeProgress(items, id, groups = passMemo(items, 'progressGroups', () => childrenByParent(items))) {
   if (!(groups.get(String(id)) || []).length) return null;
   let done = 0;
   let total = 0;

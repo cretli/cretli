@@ -16,6 +16,38 @@ import {
 
 /** @typedef {Record<string, any>} ServerChat */
 
+/**
+ * Origin and delegation fields copied verbatim from the server row. The sidebar
+ * reads them to tell Watcher / Scout / todo plan chats and delegated subchats
+ * from manual ones (badges and the origin filters); without them a reconciled
+ * row looks manual.
+ */
+const ORIGIN_FIELDS = Object.freeze([
+  'pickPurpose',
+  // Account pin (read-only on the client): the header badge shows it after a list sync.
+  'credentialProfileId',
+  'credentialProfileGeneration',
+  'todoPlanCoordinator',
+  'delegationId',
+  'delegationParentChatId',
+  'delegationRootChatId',
+  'delegationDepth',
+  'delegationAssignment',
+]);
+
+/**
+ * @param {ServerChat} target
+ * @param {ServerChat} serverChat
+ */
+function copyOriginFields(target, serverChat) {
+  for (const field of ORIGIN_FIELDS) {
+    const value = serverChat[field];
+    const present = typeof value === 'string' ? value.trim() !== '' : value === true || Number.isFinite(value);
+    if (present) target[field] = typeof value === 'string' ? value.trim() : value;
+    else delete target[field];
+  }
+}
+
 /** Reconcile with yields when the server payload exceeds this row count. */
 export const CHAT_LIST_SERVER_RECONCILE_SLICE_THRESHOLD = 64;
 
@@ -109,6 +141,7 @@ export function mergeExistingChatFromServerRow(existing, serverChat, ctx) {
   } else {
     delete existing.forkKind;
   }
+  copyOriginFields(existing, serverChat);
   if (typeof serverChat.widgetPinnedUrl === 'string' && serverChat.widgetPinnedUrl.trim()) {
     existing.widgetPinnedUrl = serverChat.widgetPinnedUrl.trim();
   } else {
@@ -206,6 +239,7 @@ export function createRuntimeChatFromServerRow(serverChat, ctx) {
   if (typeof serverChat.forkKind === 'string' && serverChat.forkKind.trim()) {
     created.forkKind = serverChat.forkKind.trim();
   }
+  copyOriginFields(created, serverChat);
   if (typeof serverChat.widgetPinnedUrl === 'string' && serverChat.widgetPinnedUrl.trim()) {
     created.widgetPinnedUrl = serverChat.widgetPinnedUrl.trim();
   }

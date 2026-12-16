@@ -100,6 +100,11 @@ still not a network boundary.
   it is on, the Browser signs itself in with the in-memory local-login token, and that
   token is attached per request only toward Cretli's own-origin hops — it never leaves
   toward a third-party origin or a foreign redirect.
+- **Chrome extension and Cretli's own page.** The extension reaches Cretli only
+  after a human allows one exact https origin in its popup, and then with
+  navigation-only access: clicks are limited to elements marked `data-agent-nav`,
+  and typing, uploads and downloads are refused. See
+  `docs/chrome-extension-bridge.md`.
 - **Redirects are re-checked.** Playwright does not expose server redirects to route
   handlers, so every request is fetched with `maxRedirects: 0` and each redirect hop is
   re-evaluated by the URL policy (navigation *and* subresources). Service workers stay

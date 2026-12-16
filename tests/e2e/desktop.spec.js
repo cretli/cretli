@@ -1,11 +1,16 @@
 import { test, expect } from '@playwright/test';
 import { buildSync } from 'esbuild';
+import { compile } from 'sass';
+import sharp from 'sharp';
+
+const desktopCss = compile('app_front/features/devices/desktop-panel.scss').css;
 
 const harness = buildSync({
-  stdin: { resolveDir: process.cwd(), contents: "import './app_front/features/devices/desktopPanel.js';" },
+  stdin: { resolveDir: process.cwd(), contents: "import './app_front/features/devices/desktopPanel.js'; import './app_front/features/chat/widgets/desktop/cr-desktop-widget.js';" },
   bundle: true, write: false, format: 'iife', platform: 'browser', loader: { '.scss': 'empty' },
 }).outputFiles[0].text;
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
+const png = await sharp({ create: { width: 192, height: 108, channels: 3, background: '#888' } }).png().toBuffer();
+const portraitPng = await sharp({ create: { width: 108, height: 226, channels: 3, background: '#888' } }).png().toBuffer();
 
 test.use({ serviceWorkers: 'block' });
 
@@ -15,7 +20,7 @@ async function fixture(page, { enabled = true, delayedStart = false, virtual = f
     ...(virtual ? [{ id: '\\\\.\\DISPLAY3', primary: false, virtualDisplay: true, width: 1920, height: 1080, modes: [{ width: 604, height: 1252 }, { width: 1920, height: 1080 }] }] : []),
   ] };
   const calls = [];
-  await page.route('**/__desktop-test', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body><section id="devices-panel" class="active" style="width:400px"><cr-desktop-panel></cr-desktop-panel></section><script src="/__desktop-test.js"></script></body></html>' }));
+  await page.route('**/__desktop-test', (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>:root { --cr-space-1:4px; --cr-space-2:8px; --cr-space-3:12px; --cr-space-4:16px; } ${desktopCss}</style></head><body><section id="devices-panel" class="active" style="width:400px"><cr-desktop-panel></cr-desktop-panel></section><script src="/__desktop-test.js"></script></body></html>` }));
   await page.route('**/__desktop-test.js', (route) => route.fulfill({ contentType: 'text/javascript', body: harness }));
   await page.route('**/api/desktop/**', async (route) => {
     const action = route.request().url().split('/').at(-1);
@@ -23,10 +28,10 @@ async function fixture(page, { enabled = true, delayedStart = false, virtual = f
     calls.push({ action, data });
     if (['displays', 'display', 'restore'].includes(action)) return route.fulfill({ json: catalog });
     if (action === 'frame') return route.fulfill(portrait
-      ? { contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="2256"><rect width="1080" height="2256" fill="gray"/></svg>' }
+      ? { contentType: 'image/png', body: portraitPng }
       : { contentType: 'image/png', body: png });
     if (action === 'start' && delayedStart) await new Promise((resolve) => setTimeout(resolve, 300));
-    return route.fulfill({ json: action === 'status' ? { enabled, supported: true } : action === 'start' ? { id: 'test-session' } : { ok: true } });
+    return route.fulfill({ json: action === 'status' ? { enabled, supported: true, stream: await page.evaluate(() => Boolean(window.desktopSockets)) } : action === 'start' ? { id: 'test-session' } : { ok: true } });
   });
   await page.goto('/__desktop-test');
   const panel = page.locator('cr-desktop-panel');
@@ -37,7 +42,7 @@ async function fixture(page, { enabled = true, delayedStart = false, virtual = f
 test('desktop is view-only until opted in; pointer/text input, Escape and leaving panel release the session', async ({ page }) => {
   const { panel, calls } = await fixture(page);
   await panel.getByRole('button', { name: /Connect to desktop|Połącz z pulpitem/ }).click();
-  const image = panel.locator('img'); await expect(image).toBeVisible();
+  const image = panel.locator('.desktop-viewport'); await expect(image).toBeVisible();
   await image.click();
   expect(calls.filter((c) => c.action === 'input')).toHaveLength(0);
   await panel.getByRole('button', { name: /Enable control|Włącz sterowanie/ }).click();
@@ -46,11 +51,12 @@ test('desktop is view-only until opted in; pointer/text input, Escape and leavin
   await expect.poll(() => calls.filter((c) => c.action === 'input' && c.data.event.type === 'pointer').length).toBeGreaterThanOrEqual(2);
   await panel.getByRole('button', { name: /^Keyboard$|^Klawiatura$/ }).click();
   await panel.getByRole('textbox').fill('Zażółć');
-  await panel.getByRole('button', { name: /Type text|Wpisz tekst/ }).click();
+  // Live typing forwards edits directly; no Send action is needed.
   await expect.poll(() => calls.some((c) => c.data?.event?.text === 'Zażółć')).toBe(true);
   await image.focus(); await page.keyboard.press('Escape');
   await expect(panel.getByRole('button', { name: /Enable control|Włącz sterowanie/ })).toBeVisible();
   await expect.poll(() => calls.some((c) => c.action === 'control' && !c.data.enabled)).toBe(true);
+  await panel.evaluate((p) => { p.backgroundMinutes = 0; });
   await page.locator('#devices-panel').evaluate((el) => el.classList.remove('active'));
   await expect.poll(() => calls.some((c) => c.action === 'stop')).toBe(true);
   await expect(image).toHaveCount(0);
@@ -62,26 +68,27 @@ test('disabled server prevents connecting', async ({ page }) => {
   expect(calls.some((c) => c.action === 'start')).toBe(false);
 });
 
-test('portrait mobile desktop keeps controls above a bounded preview and allows page scrolling beside it', async ({ page }) => {
+test('portrait mobile desktop keeps a bounded preview and allows page scrolling beside it', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const { panel, calls } = await fixture(page, { portrait: true });
   await page.locator('#devices-panel').evaluate((el) => {
     document.body.style.margin = '0';
-    el.style.cssText = 'width:100%;height:100dvh;overflow:auto';
+    el.style.cssText = 'width:100%;height:500px;overflow:auto';
   });
   await panel.getByRole('button', { name: /Connect to desktop|Połącz z pulpitem/ }).click();
   await panel.getByRole('button', { name: /Enable control|Włącz sterowanie/ }).click();
-  const viewport = panel.locator('.viewport');
+  const viewport = panel.locator('.desktop-viewport');
   await expect.poll(() => viewport.evaluate((el) => el.getBoundingClientRect().height / el.getBoundingClientRect().width)).toBeGreaterThan(2);
   const rect = await viewport.boundingBox();
   expect(rect.height).toBeLessThanOrEqual(844 * 0.48 + 1);
   const click = panel.getByRole('button', { name: /^(Left click|Lewy klik)$/ });
-  expect((await click.boundingBox()).y).toBeLessThan(rect.y);
+  expect((await click.boundingBox()).y).toBeGreaterThan(rect.y);
   await viewport.scrollIntoViewIfNeeded();
   const scroller = page.locator('#devices-panel');
+  await scroller.evaluate((el) => { el.scrollTop = Math.min(120, el.scrollHeight - el.clientHeight); });
   const before = await scroller.evaluate((el) => el.scrollTop);
   expect(before).toBeGreaterThan(0);
-  const preview = await panel.locator('.preview').boundingBox();
+  const preview = await panel.locator('.desktop-preview').boundingBox();
   const cdp = await page.context().newCDPSession(page);
   const point = (y) => ({ id: 1, x: preview.x + 4, y });
   const start = Math.max(50, preview.y + 25);
@@ -114,7 +121,7 @@ test('view-only preview swipes scroll the page and full screen overlays collapsi
     el.style.cssText = 'width:100%;height:500px;overflow:auto';
   });
   await panel.getByRole('button', { name: /Connect to desktop|Połącz z pulpitem/ }).click();
-  const viewport = panel.locator('.viewport');
+  const viewport = panel.locator('.desktop-viewport');
   await expect(viewport).toHaveClass(/page-scroll/);
   await viewport.scrollIntoViewIfNeeded();
   const before = await scroller.evaluate((el) => el.scrollTop);
@@ -136,13 +143,13 @@ test('view-only preview swipes scroll the page and full screen overlays collapsi
   await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(afterUp);
   await panel.getByRole('button', { name: /^Full screen$|^Pełny ekran$/ }).click();
   await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
-  const floating = panel.locator('.floating');
+  const floating = panel.locator('.desktop-fs-dock');
   await expect(floating).toBeVisible();
-  await expect(panel.locator('.controls')).toBeHidden();
+  await expect(panel.locator('.desktop-fs-popover')).toHaveCount(0);
   expect((await viewport.boundingBox()).height).toBeGreaterThan(800);
   await floating.getByRole('button', { name: /^Controls$|^Sterowanie$/ }).click();
-  await expect(panel.locator('.controls')).toBeVisible();
-  const overlay = await panel.locator('.controls').boundingBox();
+  await expect(panel.locator('.desktop-fs-popover')).toBeVisible();
+  const overlay = await panel.locator('.desktop-fs-popover').boundingBox();
   expect(overlay.y).toBeLessThan((await viewport.boundingBox()).y + 150);
   await floating.getByRole('button', { name: /Enable control|Włącz sterowanie/ }).click();
   await expect.poll(() => calls.some((c) => c.action === 'control' && c.data.enabled)).toBe(true);
@@ -156,7 +163,7 @@ test('mobile pinch zooms locally without sending a mouse press, and fit restores
   const { panel, calls } = await fixture(page);
   await panel.getByRole('button', { name: /Connect to desktop|Połącz z pulpitem/ }).click();
   await panel.getByRole('button', { name: /Enable control|Włącz sterowanie/ }).click();
-  const viewport = panel.locator('.viewport'); await viewport.scrollIntoViewIfNeeded();
+  const viewport = panel.locator('.desktop-viewport'); await viewport.scrollIntoViewIfNeeded();
   const rect = await viewport.boundingBox();
   const cdp = await page.context().newCDPSession(page);
   const point = (id, x, y) => ({ id, x: rect.x + x, y: rect.y + y });
@@ -164,10 +171,10 @@ test('mobile pinch zooms locally without sending a mouse press, and fit restores
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point(1, 100, 100), point(2, 200, 100)] });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point(1, 60, 100), point(2, 260, 100)] });
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await expect.poll(() => panel.locator('.zoom').textContent()).not.toBe('100%');
+  await expect.poll(() => panel.locator('.desktop-zoom').textContent()).not.toBe('100%');
   expect(calls.filter((c) => c.data?.event?.action === 'down')).toHaveLength(0);
   await panel.getByRole('button', { name: /Fit screen|Dopasuj ekran/ }).click();
-  await expect(panel.locator('.zoom')).toHaveText('100%');
+  await expect(panel.locator('.desktop-zoom')).toHaveText('100%');
 });
 
 test('touchpad moves without pressing, taps click, and mode changes release a held drag', async ({ page }) => {
@@ -175,7 +182,7 @@ test('touchpad moves without pressing, taps click, and mode changes release a he
   await panel.getByRole('button', { name: /Connect to desktop|Połącz z pulpitem/ }).click();
   await panel.getByRole('button', { name: /Enable control|Włącz sterowanie/ }).click();
   await panel.getByRole('button', { name: 'Touchpad', exact: true }).click();
-  const viewport = panel.locator('.viewport'); await viewport.scrollIntoViewIfNeeded();
+  const viewport = panel.locator('.desktop-viewport'); await viewport.scrollIntoViewIfNeeded();
   const rect = await viewport.boundingBox();
   const cdp = await page.context().newCDPSession(page);
   const point = (x, y) => ({ id: 1, x: rect.x + x, y: rect.y + y });
@@ -224,4 +231,180 @@ test('missing virtual driver explains setup and does not apply a physical mode',
   await panel.getByRole('button', { name: /Install virtual display in Windows|Zainstaluj wirtualny ekran w Windows/ }).click();
   await expect.poll(() => calls.some((c) => c.action === 'install')).toBe(true);
   expect(calls.find((c) => c.action === 'install').data.width).toBeGreaterThanOrEqual(320);
+});
+
+async function mockDesktopSocket(page, { holdFrames = false } = {}) {
+  await page.addInitScript(({ png, holdFrames }) => {
+    window.desktopHoldFrames = holdFrames;
+    window.desktopSockets = [];
+    window.WebSocket = class {
+      constructor() { this.readyState = 0; this.sent = []; window.desktopSockets.push(this); setTimeout(() => { this.readyState = 1; this.onopen?.(); }, 0); }
+      send(raw) {
+        const msg = JSON.parse(raw); this.sent.push(msg);
+        if (msg.type === 'hello') {
+          this.onmessage?.({ data: JSON.stringify({ type: 'ready' }) });
+          const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0)), frame = new Uint8Array(20 + bytes.length);
+          frame[0] = 1; frame.set(bytes, 20); this.frameData = frame.buffer;
+          if (!window.desktopHoldFrames) this.frame();
+        }
+      }
+      frame() { this.onmessage?.({ data: this.frameData }); }
+      close() { this.readyState = 3; this.onclose?.({ code: 1000 }); }
+      drop(code = 4410) { this.readyState = 3; this.onclose?.({ code }); }
+    };
+  }, { png: png.toString('base64'), holdFrames });
+}
+
+test('panel reconnects with stable client, resumes lost responses, stops after replacement and manual connect stays manual', async ({ page }) => {
+  await mockDesktopSocket(page);
+  const { panel, calls } = await fixture(page);
+  let starts = 0, activeSession = null, orphan = null, orphanResumed = false;
+  await page.route('**/api/desktop/stop', (route) => {
+    if (activeSession?.id === route.request().postDataJSON().id) activeSession = null;
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.route('**/api/desktop/start', async (route) => {
+    const data = route.request().postDataJSON(); calls.push({ action: 'start', data }); starts++;
+    if (starts === 4) activeSession = { id: 'widget-session', client: 'other-widget-client' };
+    if (data.resume && activeSession && activeSession.client !== data.client) return route.fulfill({ status: 409, json: { error: 'session-replaced' } });
+    if (starts === 3) {
+      orphanResumed = Boolean(orphan && activeSession?.id === orphan.id && data.resume === true && data.client === orphan.client);
+      if (!orphanResumed) return route.fulfill({ status: 409, json: { error: 'session-replaced' } });
+    }
+    activeSession = { id: `session-${starts}`, client: data.client };
+    if (starts === 2) { orphan = { ...activeSession }; return route.abort('failed'); }
+    return route.fulfill({ json: { id: activeSession.id } });
+  });
+  await panel.getByRole('button', { name: /Connect to desktop|Połącz z pulpitem/ }).click();
+  await expect.poll(() => page.evaluate(() => window.desktopSockets.length)).toBe(1);
+  await page.evaluate(() => window.desktopSockets.at(-1).drop(1006));
+  await expect.poll(() => starts).toBe(3);
+  expect(orphanResumed).toBe(true);
+  expect(orphan.id).toBe('session-2');
+  await expect.poll(() => page.evaluate(() => document.querySelector('cr-desktop-panel').session)).toBe('session-3');
+  const initial = calls.filter((c) => c.action === 'start');
+  expect(initial.map((c) => c.data.resume)).toEqual([false, true, true]);
+  expect(new Set(initial.map((c) => c.data.client)).size).toBe(1);
+  await page.evaluate(() => window.desktopSockets.at(-1).drop());
+  await expect.poll(() => starts).toBe(4);
+  await expect(panel).toContainText(/opened elsewhere|otwarty w innym miejscu/);
+  await page.waitForTimeout(1400); expect(starts).toBe(4);
+  await panel.getByRole('button', { name: /Connect to desktop|Połącz z pulpitem/ }).click();
+  await expect.poll(() => starts).toBe(5);
+  expect(calls.filter((c) => c.action === 'start').at(-1).data.resume).toBe(false);
+});
+
+test('panel resumes its client after background keepalive fails', async ({ page }) => {
+  await mockDesktopSocket(page);
+  const { panel, calls } = await fixture(page);
+  await panel.getByRole('button', { name: /Connect to desktop|Połącz z pulpitem/ }).click();
+  await expect.poll(() => calls.filter((c) => c.action === 'start').length).toBe(1);
+  await page.route('**/api/desktop/keepalive', (route) => route.fulfill({ status: 410, json: { error: 'session-expired' } }));
+  await panel.evaluate(async (p) => { await p.enterBackground(); await p.leaveBackground(); });
+  await expect.poll(() => calls.filter((c) => c.action === 'start').length).toBe(2);
+  const starts = calls.filter((c) => c.action === 'start');
+  expect(starts[1].data).toEqual({ client: starts[0].data.client, resume: true });
+});
+
+test('native desktop widget mounts without start, confirms takeover, crops, controls only after opt-in and stops on state change', async ({ page }) => {
+  await mockDesktopSocket(page);
+  const calls = [];
+  await page.route('**/__desktop-widget', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en"><body><div style="width:390px"><cr-desktop-widget></cr-desktop-widget></div><script src="/__desktop-test.js"></script></body></html>' }));
+  await page.route('**/__desktop-test.js', (route) => route.fulfill({ contentType: 'text/javascript', body: harness }));
+  await page.route('**/api/desktop/**', (route) => {
+    const action = route.request().url().split('/').at(-1); calls.push({ action, data: route.request().postDataJSON() });
+    return route.fulfill({ json: action === 'status' ? { enabled: true, supported: true, session: 'own' } : action === 'start' ? { id: 'widget-session' } : { ok: true } });
+  });
+  await page.goto('/__desktop-widget');
+  const widget = page.locator('cr-desktop-widget');
+  await widget.evaluate((w) => { w.props = { title: 'Save and publish', region: { x: .2, y: .1, w: .6, h: .8 } }; });
+  await expect.poll(() => calls.length).toBe(1); expect(calls[0].action).toBe('status');
+  await Promise.all([page.waitForEvent('dialog').then((dialog) => dialog.dismiss()), widget.getByRole('button', { name: /^(Connect|Połącz)$/ }).click()]);
+  await expect(widget.getByRole('button', { name: /^(Connect|Połącz)$/ })).toBeEnabled();
+  expect(calls.some((c) => c.action === 'start')).toBe(false);
+  await Promise.all([page.waitForEvent('dialog').then((dialog) => dialog.accept()), widget.getByRole('button', { name: /^(Connect|Połącz)$/ }).click()]);
+  await expect(widget.locator('canvas')).toBeVisible();
+  await expect.poll(() => widget.evaluate((w) => Boolean(w.frame?.width === 192 && w.session.frameAvailable))).toBe(true);
+  expect(await widget.locator('canvas').evaluate((c) => [c.width, c.height, c.getContext('2d').getImageData(1, 1, 1, 1).data[3]])).toEqual([115, 86, 255]);
+  await expect(widget.getByRole('button', { name: /Enable control|Włącz sterowanie/ })).toBeEnabled();
+  await widget.locator('canvas').click();
+  expect(await page.evaluate(() => window.desktopSockets[0].sent.filter((m) => m.type === 'input').length)).toBe(0);
+  await widget.getByRole('button', { name: /Enable control|Włącz sterowanie/ }).click();
+  await expect.poll(() => calls.some((c) => c.action === 'control')).toBe(true);
+  await widget.locator('canvas').click({ position: { x: 97.5, y: (390 * 86 / 115) * .75 } });
+  await expect.poll(() => page.evaluate(() => window.desktopSockets[0].sent.filter((m) => m.type === 'input').length)).toBe(2);
+  const events = await page.evaluate(() => window.desktopSockets[0].sent.filter((m) => m.type === 'input').map((m) => m.event));
+  expect(events[0].x).toBeCloseTo(.35); expect(events[0].y).toBeCloseTo(.7);
+  expect(events[1]).toEqual({ ...events[0], action: 'up' });
+  await widget.getByRole('button', { name: /^(Full screen|Cały ekran)$/ }).click();
+  expect(await widget.evaluate((w) => w.region)).toEqual({ x: 0, y: 0, w: 1, h: 1 });
+  expect(await widget.locator('canvas').evaluate((c) => [c.width, c.height])).toEqual([192, 108]);
+  await widget.getByRole('button', { name: /Restore agent region|Przywróć wycinek agenta/ }).click();
+  expect(await widget.evaluate((w) => w.region)).toEqual({ x: .2, y: .1, w: .6, h: .8 });
+  // F2: resync keeps the human crop and never converts a selection gesture to a click.
+  await widget.evaluate(async (w) => {
+    w.setCrop({ x: .1, y: .2, w: .5, h: .4 }); await w.updateComplete;
+    w.props = structuredClone(w.props); await w.updateComplete;
+  });
+  expect(await widget.evaluate((w) => w.region)).toEqual({ x: .1, y: .2, w: .5, h: .4 });
+  await widget.getByRole('button', { name: /Select region|Zaznacz wycinek/ }).click();
+  const box = await widget.locator('canvas').boundingBox();
+  await page.mouse.move(box.x + 70, box.y + 40); await page.mouse.down();
+  await widget.evaluate(async (w) => { w.props = structuredClone(w.props); await w.updateComplete; });
+  expect(await widget.evaluate((w) => w.selecting)).toBe(true);
+  await page.mouse.move(box.x + 74, box.y + 42); await page.mouse.up();
+  expect(await page.evaluate(() => window.desktopSockets[0].sent.filter((m) => m.type === 'input').length)).toBe(2);
+  await widget.getByRole('button', { name: /Restore agent region|Przywróć wycinek agenta/ }).click();
+  const cropBox = await widget.locator('canvas').boundingBox();
+  await page.mouse.move(cropBox.x + 70, cropBox.y + 40); await page.mouse.down();
+  await widget.evaluate(async (w) => { w.props = { ...w.props, region: { x: .1, y: .1, w: .5, h: .5 } }; await w.updateComplete; });
+  expect(await widget.evaluate((w) => w.drag)).toBe(null);
+  await page.mouse.up();
+  expect(await page.evaluate(() => window.desktopSockets[0].sent.filter((m) => m.type === 'input').length)).toBe(2);
+  await widget.evaluate((w) => { w.live = false; });
+  await expect.poll(() => calls.some((c) => c.action === 'stop')).toBe(true);
+  await expect(widget.locator('canvas')).toHaveCount(0);
+  expect(calls.filter((c) => c.action === 'start')[0].data.resume).toBe(false);
+});
+
+
+test('F3/F4 native card gates controls on drawn frames and keeps disabled help after hiding', async ({ page }) => {
+  await mockDesktopSocket(page, { holdFrames: true });
+  let enabled = false;
+  await page.route('**/__desktop-state', (route) => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en"><body><div style="width:390px"><cr-desktop-widget></cr-desktop-widget></div><script src="/__desktop-test.js"></script></body></html>' }));
+  await page.route('**/__desktop-test.js', (route) => route.fulfill({ contentType: 'text/javascript', body: harness }));
+  await page.route('**/api/desktop/**', (route) => {
+    const action = route.request().url().split('/').at(-1);
+    return route.fulfill({ json: action === 'status' ? { enabled, supported: true, session: 'none' } : action === 'start' ? { id: 'state-session' } : { ok: true } });
+  });
+  await page.goto('/__desktop-state'); const widget = page.locator('cr-desktop-widget');
+  await expect(widget).toContainText(/Desktop is disabled|Pulpit jest wyłączony/);
+  const docs = widget.getByRole('link', { name: /Desktop documentation|Dokumentacja Pulpitu/ });
+  await expect(docs).toBeVisible(); const href = await docs.getAttribute('href');
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'hidden', { value: false, configurable: true }); document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(docs).toHaveAttribute('href', href);
+  await expect(widget).toContainText(/Desktop is disabled|Pulpit jest wyłączony/);
+  await expect(widget.getByRole('button', { name: /^(Connect|Połącz)$/ })).toHaveCount(0);
+  enabled = true; await widget.evaluate((w) => w.session.load());
+  await widget.getByRole('button', { name: /^(Connect|Połącz)$/ }).click();
+  await expect.poll(() => widget.evaluate((w) => w.session.ready)).toBe(true);
+  const control = widget.getByRole('button', { name: /Enable control|Włącz sterowanie/ });
+  await expect(control).toBeDisabled();
+  await page.evaluate(() => window.desktopSockets[0].frame());
+  await expect(control).toBeEnabled(); await control.click();
+  await page.evaluate(() => window.desktopSockets[0].onmessage({ data: JSON.stringify({ type: 'desktop', name: 'Winlogon' }) }));
+  await expect(widget).toContainText(/Desktop locked|Pulpit zablokowany/);
+  const count = await page.evaluate(() => window.desktopSockets[0].sent.filter((m) => m.type === 'input').length);
+  await widget.locator('canvas').click();
+  expect(await page.evaluate(() => window.desktopSockets[0].sent.filter((m) => m.type === 'input').length)).toBe(count);
+  await page.evaluate(() => window.desktopSockets[0].onmessage({ data: JSON.stringify({ type: 'desktop', name: 'Default' }) }));
+  await widget.locator('canvas').click();
+  expect(await page.evaluate(() => window.desktopSockets[0].sent.filter((m) => m.type === 'input').length)).toBe(count);
+  await page.evaluate(() => window.desktopSockets[0].frame());
+  await expect.poll(() => widget.evaluate((w) => w.session.canInteract)).toBe(true);
+  await widget.locator('canvas').click();
+  expect(await page.evaluate(() => window.desktopSockets[0].sent.filter((m) => m.type === 'input').length)).toBe(count + 2);
 });

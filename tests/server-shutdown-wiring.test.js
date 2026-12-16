@@ -12,8 +12,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { OPENCODE_SHUTDOWN_TOTAL_MS } from '../harnesses/opencode/opencode-server-manager.js';
-import { CHILD_PROCESS_SHUTDOWN_TOTAL_MS } from '../lib/child-process-registry.js';
+import { EXTERNAL_STOP_TOTAL_MS, EXTERNAL_STOP_PREPARE_MS } from '../lib/external-stop-budget.js';
+import { SUPERVISOR_DEFAULTS, supervisorConfig } from '../lib/cretli-supervisor.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const serverSource = readFileSync(path.join(projectRoot, 'server.js'), 'utf8');
@@ -22,7 +22,7 @@ const serverSource = readFileSync(path.join(projectRoot, 'server.js'), 'utf8');
 const beginIdx = serverSource.indexOf('beginProcessLifecycleStop(');
 const finishIdx = serverSource.indexOf('await finishProcessLifecycleStop(');
 const childBeginIdx = serverSource.indexOf('beginChildProcessShutdown()');
-const childFinishIdx = serverSource.indexOf('await finishChildProcessShutdown()');
+const childFinishIdx = serverSource.indexOf('finishChildProcessShutdown()');
 const browserIdx = serverSource.indexOf('await browserManager.closeAll');
 // The delegation teardown runs inside a timed shutdown step, alongside (not before) the browser close.
 const delegationIdx = serverSource.indexOf('shutdownDelegationRuntime({ timeoutMs');
@@ -40,6 +40,9 @@ assert.ok(
 assert.ok(serverSource.includes('beginServerShutdown()'), 'new chat runs must be refused from phase 1');
 assert.ok(serverSource.includes('beginDelegationShutdown()'), 'new delegations must be refused from phase 1');
 assert.ok(serverSource.includes('registerServerDescendants()'), 'phase 1 must adopt SDK-managed harness descendants');
+assert.ok(serverSource.includes('await runExternalStop({'), 'external stop must share one deadline across preparation and teardown');
+assert.ok(serverSource.includes('return await (Number.isFinite(deadlineAt)'), 'shutdown step waits must be bounded by the deadline');
+assert.ok(serverSource.includes("timedShutdownStep(signal, 'chat-state-flush'"), 'chat flush must use the deadline-bound step');
 assert.ok(
   /try\s*\{\s*\n\s*registerServerDescendants\(\)/.test(serverSource),
   'descendant discovery must run in its own try block',
@@ -84,7 +87,7 @@ assert.match(
 );
 assert.match(
   serverSource,
-  /if \(shutdownIntentReason\) recordShutdownIntent\(\{ signal, reason: shutdownIntentReason \}\);/,
+  /if \(shutdownIntentReason && options\.externalStopIntentRecorded !== true\) recordShutdownIntent\(\{ signal, reason: shutdownIntentReason, source:/,
   'a non-graceful/fatal event must write no intent',
 );
 assert.ok(
@@ -98,9 +101,20 @@ const sleepMatch = scriptSource.match(/kill \$\{OLD_PID\}[\s\S]*?sleep (\d+)/);
 assert.ok(sleepMatch, 'task-restart-server.sh must wait between kill and kill -9');
 const hardKillWindowMs = Number(sleepMatch[1]) * 1000;
 assert.ok(
-  hardKillWindowMs > OPENCODE_SHUTDOWN_TOTAL_MS + CHILD_PROCESS_SHUTDOWN_TOTAL_MS,
-  `restart window ${hardKillWindowMs}ms must exceed the combined escalation budget `
-    + `${OPENCODE_SHUTDOWN_TOTAL_MS + CHILD_PROCESS_SHUTDOWN_TOTAL_MS}ms`,
+  hardKillWindowMs > EXTERNAL_STOP_TOTAL_MS,
+  `restart window ${hardKillWindowMs}ms must exceed the external stop budget ${EXTERNAL_STOP_TOTAL_MS}ms`,
 );
+assert.ok(EXTERNAL_STOP_PREPARE_MS < EXTERNAL_STOP_TOTAL_MS);
+assert.ok(EXTERNAL_STOP_TOTAL_MS + 3000 <= SUPERVISOR_DEFAULTS.stopTimeoutMs,
+  'supervisor escalation must leave a margin after the whole external stop');
+assert.ok(EXTERNAL_STOP_TOTAL_MS + 3000 <= supervisorConfig({ CRETLI_SUPERVISOR_STOP_TIMEOUT_MS: '1' }).stopTimeoutMs,
+  'configured stop timeout must preserve the same margin');
+assert.ok(hardKillWindowMs < 45_000, 'external stop must fit the installed systemd stop window');
+const helperSource = readFileSync(path.join(projectRoot, 'scripts/restart-server-helper.js'), 'utf8');
+const helperTimeout = Number(helperSource.match(/const STOP_TIMEOUT_MS = ([\d_]+);/)?.[1].replaceAll('_', ''));
+assert.ok(helperTimeout >= hardKillWindowMs, 'UI restart helper must wait for the interrupt and flush phases');
+const forceTimeout = Number(helperSource.match(/const FORCE_STOP_TIMEOUT_MS = ([\d_]+);/)?.[1].replaceAll('_', ''));
+const responseGrace = Number(helperSource.match(/const RESPONSE_GRACE_MS = ([\d_]+);/)?.[1].replaceAll('_', ''));
+assert.ok(helperTimeout + forceTimeout + responseGrace < 45_000, 'UI helper budget must fit the installed stop window');
 
 console.log('server-shutdown-wiring.test.js OK');

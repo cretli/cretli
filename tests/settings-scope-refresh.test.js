@@ -39,7 +39,7 @@ test('workspace switches and language changes refresh mounted badges without a r
     runtime = { workspaceFile: '', workspaceFolder: '' };
     listeners['cretli-view-context-changed']();
     assert.equal(elements[0].children[0].name, '');
-    assert.equal(elements[0].children[0].emptyLabel, 'No workspace selected');
+    assert.equal(elements[0].children[0].emptyLabel, 'No project selected');
   } finally {
     setSharedViewContextStore(null);
     Object.assign(globalThis, original);
@@ -125,7 +125,7 @@ test('MCP form Edit and Cancel keep the scope badge in step with the picker', as
     assert.equal(root.children[0].name, '2 selected');
     resetServerForm(root);
     assert.deepEqual(radios.map((r) => r.checked), [true, false]);
-    assert.equal(root.children[0].name, 'All workspaces', 'Cancel/reset publishes the default scope');
+    assert.equal(root.children[0].name, 'All projects', 'Cancel/reset publishes the default scope');
   } finally {
     Object.assign(globalThis, original);
   }

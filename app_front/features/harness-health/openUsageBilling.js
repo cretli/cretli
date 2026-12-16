@@ -27,12 +27,17 @@ const MAX_WAIT_FRAMES = 30;
 export function openUsageBilling(deps = {}) {
   const doc = deps.doc || (typeof document !== 'undefined' ? document : null);
   if (!doc) return;
-  // Select the Billing sub-view before the tab opens, so the tab loads only it.
-  const viewBtn = doc.querySelector('[data-usage-view-tab="billing"]');
-  if (viewBtn && typeof viewBtn.click === 'function') viewBtn.click();
-  const tabBtn = doc.querySelector('#settings-tabs [data-settings-tab="usage"]')
-    || doc.querySelector('.settings-tab[data-settings-tab="usage"]');
-  if (tabBtn && typeof tabBtn.click === 'function') tabBtn.click();
+  const treeBtn = doc.querySelector('#sidebar-settings-tree [data-settings-tab="usage-billing"]');
+  if (treeBtn && typeof treeBtn.click === 'function') {
+    treeBtn.click();
+  } else {
+    // Select the Billing sub-view before the tab opens, so the tab loads only it.
+    const viewBtn = doc.querySelector('[data-usage-view-tab="billing"]');
+    if (viewBtn && typeof viewBtn.click === 'function') viewBtn.click();
+    const tabBtn = doc.querySelector('#settings-tabs [data-settings-tab="usage"]')
+      || doc.querySelector('.settings-tab[data-settings-tab="usage"]');
+    if (tabBtn && typeof tabBtn.click === 'function') tabBtn.click();
+  }
   const mm = deps.matchMedia || (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia.bind(window) : null);
   const reduced = Boolean(mm && mm('(prefers-reduced-motion: reduce)').matches);
   const defer = deps.defer

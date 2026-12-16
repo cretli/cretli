@@ -1,6 +1,7 @@
 /**
  * Event wiring of the new-chat, delete/archive confirm and context-details modals.
  */
+import { NEW_CHAT_ACCOUNT_CHANGE_EVENT, initNewChatAccountRow } from '../../accounts/newChatAccount.js';
 import { syncNewChatWorktreeRow } from './newChatWorktreeRow.js';
 import * as api from '../../../core/api/index.js';
 import { applyEnabledHarnesses, applyHarnessOrder, getEnabledHarnessIds } from '../../settings/models/harnessSettings.js';
@@ -32,7 +33,7 @@ import {
   syncNewChatAgentModelPicker,
   syncNewChatHarnessUi,
 } from '../services/newChatHarnessState.js';
-import { refreshNewChatHarnessStatus } from '../services/newChatHarnessStatus.js';
+import { refreshNewChatHarnessStatus, runNewChatHarnessStatusCheck } from '../services/newChatHarnessStatus.js';
 import { LAST_NEW_CHAT_EXECUTOR_KEY, LAST_NEW_CHAT_LOCATION_KEY } from '../services/newChatLastSelection.js';
 import {
   loadNewChatLocationGroups,
@@ -51,6 +52,13 @@ import {
 
 /** Wire modal elements and listeners. */
 export function bindChatPanelModals() {
+  initNewChatAccountRow();
+  // A different account has its own limits: re-read them for the chosen account (never the host's).
+  document.addEventListener(NEW_CHAT_ACCOUNT_CHANGE_EVENT, (event) => {
+    void refreshNewChatUsageLimits();
+    const harness = event instanceof CustomEvent ? event.detail?.harness : undefined;
+    if (harness === 'claude' || harness === 'codex') void runNewChatHarnessStatusCheck(harness, { profileChanged: true });
+  });
   newChatModalState.chatNewModalApi = initModal(document.getElementById('chat-new-modal'), {
     backdropSelector: '.chat-settings-backdrop',
   });

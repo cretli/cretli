@@ -209,6 +209,26 @@ const thinkingEvents = createClaudeEventNormalizer().normalize({
 assert.equal(thinkingEvents[0].type, 'thinking');
 assert.equal(thinkingEvents[0].text, 'Checking code…');
 
+// A delta that repeats the start of the answer is still new text.
+const prefixNormalizer = createClaudeEventNormalizer();
+let prefixLast = [];
+for (const text of ['Poniżej instrukcja.\n\n> **', 'P', 'ILNE**']) {
+  prefixLast = prefixNormalizer.normalize({
+    type: 'stream_event',
+    event: { type: 'content_block_delta', delta: { type: 'text_delta', text } },
+  });
+}
+assert.equal(readAssistantText(prefixLast[0]), 'Poniżej instrukcja.\n\n> **PILNE**');
+const prefixThinking = createClaudeEventNormalizer();
+let thinkingLast = [];
+for (const thinking of ['Check', 'C', 'ode']) {
+  thinkingLast = prefixThinking.normalize({
+    type: 'stream_event',
+    event: { type: 'content_block_delta', delta: { type: 'thinking_delta', thinking } },
+  });
+}
+assert.equal(thinkingLast[0].text, 'CheckCode');
+
 const turnNormalizer = createClaudeEventNormalizer();
 const turnEvents = [
   ...turnNormalizer.normalize({

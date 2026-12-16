@@ -32,7 +32,8 @@ function createFakeStorage(initial = {}) {
 }
 
 async function withBrowserShims(storage, run) {
-  const previous = { localStorage: globalThis.localStorage, document: globalThis.document };
+  const previous = { window: globalThis.window, localStorage: globalThis.localStorage, document: globalThis.document };
+  globalThis.window = Object.assign(new EventTarget(), { location: new URL('https://example.com/') });
   globalThis.localStorage = storage;
   globalThis.document = {
     body: { classList: { contains: () => false } },
@@ -42,6 +43,8 @@ async function withBrowserShims(storage, run) {
   try {
     return await run();
   } finally {
+    if (previous.window === undefined) delete globalThis.window;
+    else globalThis.window = previous.window;
     if (previous.localStorage === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = previous.localStorage;
     if (previous.document === undefined) delete globalThis.document;

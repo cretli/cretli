@@ -277,6 +277,34 @@ test('decorateHarnessPrompt repeats plan/ask hints every turn while the mode is 
   }
 });
 
+test('all chat harnesses get the decision widget flow without project rules, including follow-ups', () => {
+  const cwd = mkdtempSync(path.join(os.tmpdir(), 'decision-prompt-'));
+  try {
+    for (const transport of ['sdk', 'codex', 'claude', 'opencode', 'qwen', 'deepseek', 'openrouter',
+      'antigravity', 'codebuddy', 'mimo', 'mistral', 'zai']) {
+      const decorate = transport === 'sdk' ? applySdkHarnessOutboundPrompt : applyHarnessOutboundPrompt;
+      for (const mode of ['agent', 'plan', 'ask']) {
+        const input = {
+          cwd, transport, mode, skipPlanHint: transport === 'opencode',
+          sessionKey: `decision-prompt-${transport}-${mode}#g0`,
+          staticMode: PROMPT_DECORATION_STATIC_MODE.DEDUPE,
+        };
+        for (const text of ['[Screenshot: example.jpg]', 'Continue']) {
+          const prompt = decorate(text, input);
+          assert.equal(prompt.split('In direct Cretli chats').length, 2, input.sessionKey);
+          assert.match(prompt, /decision_request.*widget_show.*cretli-widget id=/);
+          assert.match(prompt, /Wait for the answer.*Preserve dedicated plan, todo and permission flows/);
+          if (transport === 'sdk' || transport === 'opencode') {
+            assert.ok(!prompt.includes(HARNESS_PLAN_MODE_HINT) && !prompt.includes(HARNESS_ASK_MODE_HINT));
+          }
+        }
+      }
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test('qwen records a context restart when the CLI session identity changes', async () => {
   resetContextRestartsForTests();
   const room = { chatId: 'chat-qwen-identity' };

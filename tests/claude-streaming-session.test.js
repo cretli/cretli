@@ -264,11 +264,15 @@ function createFakeClaudeSdk(config = {}) {
       },
       close() {
         call.closes += 1;
-        closed = true;
-        while (waiters.length > 0) {
-          const waiter = waiters.shift();
-          waiter({ value: undefined });
-        }
+        const finishClose = () => {
+          closed = true;
+          while (waiters.length > 0) {
+            const waiter = waiters.shift();
+            waiter({ value: undefined });
+          }
+        };
+        if (typeof config.closeGate === 'function') config.closeGate(call, finishClose);
+        else finishClose();
       },
       [Symbol.asyncIterator]() {
         return iterator;
@@ -419,6 +423,82 @@ function noticeEvents(events) {
 }
 
 try {
+  // Nonlegacy profile leases cover live streaming processes, including turn cleanup.
+  {
+    const savedGate = process.env.CRETLI_INTEGRATION_PROFILES_ENABLED;
+    const savedAttestation = process.env.CRETLI_CLAUDE_PROFILE_VERIFIED_PLATFORMS;
+    process.env.CRETLI_INTEGRATION_PROFILES_ENABLED = '1';
+    process.env.CRETLI_CLAUDE_PROFILE_VERIFIED_PLATFORMS = process.platform;
+    const { saveProfileRegistry } = await import('../lib/integration-profiles/registry.js');
+    const profileId = 'profile:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    saveProfileRegistry({ profiles: [{ id: profileId, harness: 'claude', label: 'test', isolation: 'profile', status: 'active', authMethod: 'claude-cli-config-dir', identityGeneration: 1, endpoint: '', billingAccountId: '', secretRef: '' }], defaults: {}, legacyDefaultsSeeded: true });
+    const { registerClaudeRoutes } = await import('../lib/routes/claude-routes.js');
+    const { createClaudeProfileLoginManager } = await import('../lib/claude/claude-profile-login.ts');
+    const { resolveClaudeProfileContext } = await import('../lib/claude/claude-profile.ts');
+    const routes = new Map();
+    const loginManager = createClaudeProfileLoginManager({
+      resolve: (c) => resolveClaudeProfileContext({ credentialProfileId: c.profileId, credentialProfileGeneration: c.generation }),
+      createClient: () => {
+        let dir;
+        return {
+          async start({ configDir }) { dir = configDir; return { url: 'https://login.invalid' }; },
+          async submitCode() { fs.writeFileSync(path.join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'account-A' } })); },
+          async identity() { return 'account-A'; },
+        };
+      },
+    });
+    registerClaudeRoutes({ get: () => {}, post: (url, handler) => routes.set(url, handler) }, { profileLogins: loginManager });
+    async function httpLogin(action, extra = {}) {
+      let result;
+      const res = { status() { return res; }, json(value) { result = value; return res; } };
+      await routes.get('/api/claude/login/' + action)({ body: { credentialProfileId: profileId, credentialProfileGeneration: 1, ...extra } }, res);
+      return result;
+    }
+    const login = await httpLogin('start');
+    assert.equal((await httpLogin('complete', { attemptId: login.login.attemptId, code: 'fake' })).ok, true);
+    let finishFirstClose;
+    const fake = createFakeClaudeSdk({ autoResult: false, closeGate: (call, finish) => {
+      if (call === fake.calls[0]) finishFirstClose = finish; else finish();
+    } });
+    const row = () => ({ credentialProfileId: profileId, credentialProfileGeneration: 1 });
+    const firstRoom = createRoom({ sessionKey: 'profile-room-1' });
+    const secondRoom = createRoom({ sessionKey: 'profile-room-2' });
+    const first = createRunner({ room: firstRoom, sdk: fake.sdk, chatRow: row });
+    const second = createRunner({ room: secondRoom, sdk: fake.sdk, chatRow: row });
+    const tick = () => new Promise((resolve) => setImmediate(resolve));
+    try {
+      const p1 = first.runner.startPrompt('first');
+      for (let i = 0; i < 100 && !fake.calls[0]?.pendingResult; i++) await tick();
+      assert.equal(fake.calls.length, 1);
+      const p2 = second.runner.startPrompt('second');
+      await tick(); await tick();
+      assert.equal(fake.calls.length, 1, 'second room cannot spawn while the first process owns its store');
+      fake.calls[0].completeTurn();
+      for (let i = 0; i < 100 && !finishFirstClose; i++) await tick();
+      assert.equal(typeof finishFirstClose, 'function');
+      assert.equal(fake.calls.length, 1, 'lease remains held until the closing consumer actually ends');
+      finishFirstClose();
+      await p1;
+      for (let i = 0; i < 100 && !fake.calls[1]?.pendingResult; i++) await tick();
+      assert.ok(fake.calls[0].closes > 0, 'old process is closed before the next room starts');
+      assert.equal(firstRoom._claudeSession, null, 'nonlegacy room keeps no idle process');
+      assert.equal(fake.calls.length, 2);
+      assert.equal((await httpLogin('logout')).ok, true);
+      assert.equal(secondRoom._claudeSession.alive, true, 'logout does not swap the live process store');
+      for (const identity of ['account-B', '']) {
+        const rejected = await httpLogin('start', { identity });
+        assert.equal(rejected.error, 'profile_generation_logged_out', 'different and unknown identities cannot enter the active generation');
+      }
+      fake.calls[1].completeTurn();
+      await p2;
+      assert.ok(fake.calls[1].closes > 0);
+      assert.equal(secondRoom._claudeSession, null);
+    } finally {
+      if (savedGate === undefined) delete process.env.CRETLI_INTEGRATION_PROFILES_ENABLED; else process.env.CRETLI_INTEGRATION_PROFILES_ENABLED = savedGate;
+      if (savedAttestation === undefined) delete process.env.CRETLI_CLAUDE_PROFILE_VERIFIED_PLATFORMS; else process.env.CRETLI_CLAUDE_PROFILE_VERIFIED_PLATFORMS = savedAttestation;
+    }
+  }
+
   // --- SDKUserMessage shape ---
   const userMessage = buildClaudeUserMessage('sess-9', 'hello');
   assert.equal(userMessage.type, 'user');

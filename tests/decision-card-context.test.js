@@ -65,7 +65,8 @@ test('plan_approval card has the shared context; human-only options never reach 
   const card = (await syncDecisionCards(dataDir, workspaceFolder)).items.find((row) => row.kind === 'plan_approval');
   assert.ok(card);
   const sections = assertContextFormat(card, ['plan', 'review']);
-  assert.match(sections.risk, /Human-only/);
+  assert.match(sections.risk, /Human-only approval opens implementation of this todo\./);
+  assert.ok(!sections.risk.includes('subtree leaves'));
   assert.deepEqual(card.options.map((option) => option.id), ['approve', 'reject']);
   assert.equal(classifyDecision('plan_approval').humanOnly, true);
   assert.ok(card.options.every((option) => option.risk === 'high' && option.reversible === false));
@@ -177,4 +178,84 @@ test('rescope (cancel_unconfirmed) gate card gets the shared context; triage act
   } finally {
     unregister();
   }
+});
+
+test('Effect parser reads PL/EN sections, ignores other headings and clips card content', async () => {
+  const { parsePlanEffect, planApprovalContext, DECISION_CONTEXT_SECTION_MAX } = await import('../lib/decisions/decision-context.js');
+  for (const [heading, labels] of [['Effect', ['Area', 'Change', 'Risk']], ['Efekt', ['Dotyczy', 'Zmieni', 'Może zepsuć']]]) {
+    const markdown = `## ${heading}\n${labels[0]}: lib/cache.js\n${labels[1]}: Refactor only; behavior unchanged.\n${labels[2]}: Cache invalidation.\n## Steps\nRisk: ignored`;
+    assert.deepEqual(parsePlanEffect(markdown), { area: 'lib/cache.js', change: 'Refactor only; behavior unchanged.', risk: 'Cache invalidation.' });
+    const card = planApprovalContext({ id: 'a', title: 'Cache', plan: { markdown } }, 'r1', 'en', 3);
+    const sections = parseDecisionContext(card.summary);
+    assert.match(sections.what, /Cache: lib\/cache.js/);
+    assert.match(sections.done, /behavior unchanged/);
+    assert.match(sections.risk, /Cache invalidation.*3 subtree leaves/);
+    assert.match(card.evidence.find((e) => e.kind === 'details').note, /r1/);
+  }
+  assert.equal(parsePlanEffect('## Steps\nArea: elsewhere'), null);
+  const card = planApprovalContext({ id: 'a', title: 'x'.repeat(1000), plan: { markdown: '## Effect\nArea: ' + 'a'.repeat(1000) + '\nChange: ' + 'c'.repeat(1000) + '\nRisk: ' + 'r'.repeat(1000) } }, 'r', 'pl', 2);
+  for (const value of Object.values(parseDecisionContext(card.summary))) assert.ok(value.length <= DECISION_CONTEXT_SECTION_MAX);
+  assert.match(parseDecisionContext(card.summary).risk, /2 liści/);
+  assert.equal(card.evidence.find((e) => e.kind === 'plan').note.length, 1200);
+});
+
+test('legacy plans show up to five file hints, first body paragraph and step count', async () => {
+  const { planApprovalContext } = await import('../lib/decisions/decision-context.js');
+  const markdown = '1. Fix lib/a.js and lib/b.ts\n2. Test style.scss, docs/readme.md, src/c.js, src/d.js and lib/a.js';
+  const sections = parseDecisionContext(planApprovalContext({ id: 'a', title: 'Fix', body: 'Users can save again.\n\nInternal notes.', plan: { markdown } }, 'r', 'en').summary);
+  assert.match(sections.what, /lib\/a.js.*lib\/b.ts.*style.scss.*docs\/readme.md.*src\/c.js/);
+  assert.ok(!sections.what.includes('src/d.js'));
+  assert.match(sections.done, /Users can save again.*2 steps/);
+  assert.ok(!sections.done.includes('Internal notes'));
+  assert.match(sections.risk, /does not name specific regression risks/);
+});
+
+test('legacy hints exclude Effect bullets and files through the next top-level section or plan end', async () => {
+  const { planApprovalContext } = await import('../lib/decisions/decision-context.js');
+  for (const heading of ['Effect', 'Efekt']) {
+    for (const boundary of ['# Steps', '## Steps', '']) {
+      const markdown = `# Plan\n1. Fix lib/before.js\n## ${heading}\n- Context: lib/effect-only.js\n- Risk: Lost drafts.\n### Details\n* More effect details.\n${boundary ? `${boundary}\n2. Test lib/after.js` : ''}`;
+      const sections = parseDecisionContext(planApprovalContext({ id: 'a', title: 'Fix', plan: { markdown } }, 'r', 'en').summary);
+      assert.match(sections.done, new RegExp(`Draft contains ${boundary ? 2 : 1} steps;`));
+      assert.match(sections.what, /lib\/before\.js/);
+      assert.ok(!sections.what.includes('lib/effect-only.js'));
+      if (boundary) assert.match(sections.what, /lib\/after\.js/);
+    }
+  }
+});
+
+test('plan card without descendant leaves describes the todo itself in both languages', async () => {
+  const { planApprovalContext } = await import('../lib/decisions/decision-context.js');
+  const row = { id: 'a', title: 'Fix', plan: { markdown: '1. Fix lib/a.js' } };
+  for (const [lang, message] of [
+    ['en', 'Human-only approval opens implementation of this todo.'],
+    ['pl', 'Zatwierdzenie przez człowieka odblokowuje implementację tego todo.'],
+  ]) {
+    const sections = parseDecisionContext(planApprovalContext(row, 'r', lang, 0).summary);
+    assert.ok(sections.risk.includes(message));
+  }
+});
+
+test('plan card gate counts actual subtree leaves', async () => {
+  const folder = `/tmp/ctx-leaves-${randomUUID()}`;
+  const root = (await addTodo(dataDir, folder, { title: 'Root', status: 'ready' })).item;
+  for (const title of ['A', 'B']) await addTodo(dataDir, folder, { title, parentId: root.id, status: 'idea' });
+  await updateTodo(dataDir, folder, root.id, { plan: { markdown: '## Effect\nRisk: UI regression.' } });
+  const card = (await syncDecisionCards(dataDir, folder)).items.find((row) => row.subject.todoId === root.id);
+  assert.match(parseDecisionContext(card.summary).risk, /2 subtree leaves/);
+});
+
+test('legacy file scanning handles a long single token and caps the scanned plan', async () => {
+  const { planApprovalContext } = await import('../lib/decisions/decision-context.js');
+  const start = performance.now();
+  const card = planApprovalContext({ id: 'a', title: 'Legacy', plan: { markdown: 'x'.repeat(200000) + ' lib/outside.js' } }, '', 'en');
+  assert.ok(performance.now() - start < 1000);
+  assert.ok(!parseDecisionContext(card.summary).what.includes('outside.js'));
+});
+
+test('integration card recommends confirm only for a done todo', async () => {
+  const { recommendedIntegrationOption } = await import('../lib/decisions/decision-adapters.js');
+  assert.equal(recommendedIntegrationOption({ status: 'done' }), 'confirm');
+  assert.equal(recommendedIntegrationOption({ status: 'doing' }), 'reject');
+  assert.equal(recommendedIntegrationOption({ status: 'done' }, 'worktree_changes_not_integrated'), 'smart_merge');
 });

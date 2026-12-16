@@ -15,8 +15,9 @@ export class AndroidState {
     this.changed();
     if (workspace) return this.refresh();
   }
-  select(serial) {
+  select(serial, externalDevice = null) {
     if (this.busy) return;
+    if (externalDevice && !this.devices.some((device) => device.serial === serial)) this.devices = [externalDevice, ...this.devices];
     this.serial = this.devices.some((device) => device.serial === serial) ? serial : '';
     this.clearImage(); this.error = ''; this.changed();
   }

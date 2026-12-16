@@ -58,10 +58,14 @@ load: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) (not a webpack problem)
   after each `app_front/` change. `npm run build:front` is a one-shot build for
   when the watcher is down. No in-process HMR: `server.js` must never load webpack.
 - Never restart a running server with `systemctl restart`, `kill` or a second
-  `npm start` (kills other workspaces' agents): use MCP `server_restart` or ask.
+  `npm start` (kills other projects' agents): use MCP `server_restart` or ask.
 - Restart vs brief disconnect: compare `serverInstanceToken` from
   `GET /api/settings`; see the doc for recovery and the `generating` PTY-size
   pitfall (never clamp a resize to the previous size).
+- Stop processes by a PID saved at startup (`$!`), the harness background-task
+  tool (for example, `KillShell` or `TaskStop`), or a self-non-matching pattern
+  such as `pkill -f '[G]radleWrapperMain'`; never combine `pkill -f` or
+  `pgrep -f | kill` with further work in the same command.
 
 ## Todo plans and tracks
 

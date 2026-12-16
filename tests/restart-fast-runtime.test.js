@@ -1,12 +1,14 @@
+import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import {
   createFastRestartRunner, planFastRestartContinuations, dispatchFastRestartContinuations, resumeFastRestartWatchers,
+  FAST_RESTART_UNCONFIRMED_PROMPT, FAST_RESTART_CONTINUATION_PROMPT,
 } from '../lib/restart-fast-runtime.js';
 import {
   dispatchedFastRestartChatIds, writeFastRestartParticipants, readFastRestartParticipants, pendingFastRestartChatIds,
 } from '../lib/restart-fast.js';
-import { requestServerRestart } from '../lib/routes/dev-actions-routes.js';
+import { requestServerRestart, listRestartOutcomes } from '../lib/routes/dev-actions-routes.js';
 
 function newDb() {
   const db = new DatabaseSync(':memory:');
@@ -22,6 +24,19 @@ const goodDeps = (db, over = {}) => ({
   listRunsForChat: () => [{ family: 'chat', state: 'interrupted' }],
   ...over,
 });
+
+// An external stop may resume at the next boot only inside its short window.
+{
+  const db = newDb();
+  const writtenAt = Date.now();
+  writeFastRestartParticipants(db, {
+    source: 'external_stop', participants: [participant('early')],
+  }, { now: writtenAt });
+  assert.equal((await planFastRestartContinuations({ deps: goodDeps(db, { now: () => writtenAt + 9 * 60_000 }) })).eligible.length, 1);
+  const late = await planFastRestartContinuations({ deps: goodDeps(db, { now: () => writtenAt + 11 * 60_000 }) });
+  assert.deepEqual(late.skipped, [{ chatId: 'early', reason: 'external_stop_resume_window_expired' }]);
+  assert.equal(readFastRestartParticipants(db).participants[0].state, 'failed');
+}
 
 // Runner: pauses only unpaused watchers, steers only claude/codex, writes the record, then triggers.
 {
@@ -50,6 +65,89 @@ const goodDeps = (db, over = {}) => ({
   assert.deepEqual(record.participants.map((p) => p.chatId), ['a']);
 }
 
+// The external signal path uses the same durable runner with its own deadline.
+{
+  const db = newDb();
+  let clock = 0;
+  const runner = createFastRestartRunner({ dataDir: '/d', deps: {
+    getDb: () => db, loadSettings: () => ({ restartGraceMs: 300000 }),
+    listLive: () => [{ transport: 'codex', chatId: 'external', sessionId: 's-external', runId: 'run-1', busy: true, canSteer: false }],
+    loadWatchers: () => [], interrupt: async () => 'failed',
+    now: () => clock, sleep: async (ms) => { clock += ms; },
+  } });
+  const result = await runner({ source: 'external_stop', graceMs: 20000, trigger: () => {} });
+  const record = readFastRestartParticipants(db);
+  assert.equal(result.graceMs, 20000);
+  assert.equal(record.source, 'external_stop');
+  assert.ok(Date.parse(record.resumeDeadlineAt) - Date.parse(record.writtenAt) === 10 * 60_000);
+  assert.equal(record.participants[0].interruptStatus, 'unconfirmed');
+}
+
+// After a durable external-stop record, a late preparation error must leave Watchers paused for boot cleanup.
+{
+  const db = newDb();
+  const patched = [];
+  const runner = createFastRestartRunner({ dataDir: '/d', deps: {
+    getDb: () => db,
+    loadSettings: () => ({}),
+    loadWatchers: () => [{ workspaceFolder: '/w', enabled: true, mode: 'autopilot', paused: false }],
+    patchWatcher: ({ patch }) => patched.push(patch.paused),
+    runFastRestart: async (deps) => {
+      deps.setWatcherPaused(true);
+      deps.writeRecord({ participants: [participant('external')], previouslyPaused: false });
+      throw new Error('deadline');
+    },
+  } });
+  await assert.rejects(() => runner({ source: 'external_stop', trigger: () => {} }), (error) => error.externalStopPrepared === true);
+  assert.deepEqual(patched, [true]);
+  assert.equal(readFastRestartParticipants(db).source, 'external_stop');
+}
+
+// A restart during an already dispatched continuation cannot start a resume loop.
+{
+  const db = newDb();
+  writeFastRestartParticipants(db, { participants: [participant('again', { state: 'dispatched' })] });
+  let clock = 0;
+  const runner = createFastRestartRunner({ dataDir: '/d', deps: {
+    getDb: () => db,
+    loadSettings: () => ({ restartGraceMs: 20000 }),
+    listLive: () => [{ transport: 'claude', chatId: 'again', sessionId: 's-again', busy: true, canSteer: false }],
+    loadWatchers: () => [],
+    now: () => clock,
+    sleep: async (ms) => { clock += ms; },
+    interrupt: async () => 'clean',
+  } });
+  await runner({ trigger: () => {} });
+  assert.equal(readFastRestartParticipants(db).participants[0].state, 'failed');
+  assert.equal((await planFastRestartContinuations({ deps: goodDeps(db) })).eligible.length, 0);
+}
+
+// The same chat can resume a later independent run after its previous continuation ended.
+{
+  const db = newDb();
+  writeFastRestartParticipants(db, { participants: [participant('same', {
+    state: 'dispatched', runId: 'original', continuationRunId: 'continuation',
+  })] });
+  const create = (runId) => {
+    let clock = 0;
+    return createFastRestartRunner({ dataDir: '/d', deps: {
+    getDb: () => db, loadSettings: () => ({ restartGraceMs: 20000 }),
+    listLive: () => [{ transport: 'claude', chatId: 'same', sessionId: 's-same', runId, busy: true, canSteer: false }],
+    loadWatchers: () => [], interrupt: async () => 'clean',
+    now: () => clock, sleep: async (ms) => { clock += ms; },
+  } });
+  };
+  await create('continuation')({ trigger: () => {} });
+  assert.equal(readFastRestartParticipants(db).participants[0].state, 'failed');
+  writeFastRestartParticipants(db, { participants: [participant('same', {
+    state: 'dispatched', runId: 'original', continuationRunId: 'continuation',
+  })] });
+  await create('new-user-run')({ trigger: () => {} });
+  const next = readFastRestartParticipants(db).participants[0];
+  assert.equal(next.state, 'pending');
+  assert.equal(next.runId, 'new-user-run');
+}
+
 // Plan: eligible participant passes; each gate fails closed.
 {
   const db = newDb();
@@ -64,6 +162,16 @@ const goodDeps = (db, over = {}) => ({
     }],
   }) });
   assert.deepEqual(plan.eligible.map((p) => p.chatId).sort(), ['nocaps', 'off', 'ok']);
+}
+// Restart cancellation is resumable; a user stop still wins over the record.
+{
+  const db = newDb();
+  writeFastRestartParticipants(db, { participants: [participant('restart', { interrupted: true }), participant('user', { interrupted: true })] });
+  const plan = await planFastRestartContinuations({ deps: goodDeps(db, {
+    listRunsForChat: (id) => [{ family: 'chat', state: 'cancelled', runStoppingAt: id === 'user' ? '2026-01-01' : '' }],
+  }) });
+  assert.deepEqual(plan.eligible.map((p) => p.chatId), ['restart']);
+  assert.deepEqual(plan.skipped.map((p) => p.reason), ['stopped']);
 }
 // `off` wins even over the confirmed fast restart; unsupported harness skipped.
 {
@@ -95,7 +203,8 @@ assert.deepEqual((await planFastRestartContinuations({ deps: { getDb: () => { th
     deps: {
       getDb: () => db,
       probeLiveness: async ({ chatId }) => ({ busy: chatId === 'b' }),
-      startChatRun: async ({ chatId, prompt }) => { if (chatId === 'c') throw new Error('boom'); started.push([chatId, prompt]); return { accepted: true }; },
+      listRunsForChat: () => [{ family: 'chat', state: 'interrupted' }],
+      startChatRun: async ({ chatId, prompt }) => { if (chatId === 'c') throw new Error('boom'); started.push([chatId, prompt]); return { accepted: true, runId: `resume-${chatId}` }; },
       patchWatcher: (input) => patched.push(`${input.workspaceFolder}:${input.patch.paused}`),
     },
   });
@@ -106,6 +215,51 @@ assert.deepEqual((await planFastRestartContinuations({ deps: { getDb: () => { th
   // The dispatched participant keeps its hold; the record is not cleared (F2).
   assert.deepEqual([...dispatchedFastRestartChatIds(db)], ['a']);
   assert.deepEqual(readFastRestartParticipants(db).pausedWorkspaces, []);
+}
+
+// Recheck the deadline and durable Stop after an earlier plan and the liveness probe.
+{
+  const db = newDb();
+  const writtenAt = Date.now();
+  writeFastRestartParticipants(db, { source: 'external_stop', participants: [participant('late'), participant('stopped', { interrupted: true })] }, { now: writtenAt });
+  const eligible = (await planFastRestartContinuations({ deps: goodDeps(db, { now: () => writtenAt + 1 }) })).eligible;
+  let time = writtenAt + 1;
+  const started = [];
+  const result = await dispatchFastRestartContinuations({ eligible, dataDir: '/d', deps: {
+    getDb: () => db,
+    now: () => time,
+    probeLiveness: async ({ chatId }) => { if (chatId === 'late') time = writtenAt + 11 * 60_000; return { busy: false }; },
+    listRunsForChat: (chatId) => [{ family: 'chat', state: chatId === 'stopped' ? 'cancelled' : 'interrupted', cancelReason: chatId === 'stopped' ? 'user_stop' : '' }],
+    startChatRun: async (args) => { started.push(args); return { accepted: true, runId: 'continued' }; },
+  } });
+  assert.deepEqual(result, { dispatched: 0, failed: 2 });
+  assert.deepEqual(started, []);
+}
+
+// A failed interrupt remains distinguishable after boot and is dispatched only once.
+{
+  const db = newDb();
+  writeFastRestartParticipants(db, { participants: [
+    participant('forced', { interruptStatus: 'unconfirmed' }),
+    participant('gentle', { interruptStatus: 'confirmed' }),
+  ] });
+  assert.deepEqual(listRestartOutcomes({ getDb: () => db }), [
+    { chatId: 'forced', interruptStatus: 'unconfirmed' },
+    { chatId: 'gentle', interruptStatus: 'confirmed' },
+  ]);
+  const started = [];
+  const deps = {
+    getDb: () => db,
+    probeLiveness: async () => ({ busy: false }),
+    listRunsForChat: () => [{ family: 'chat', state: 'interrupted' }],
+    startChatRun: async (input) => { started.push(input); return { accepted: true, runId: `resume-${input.chatId}` }; },
+    patchWatcher: () => {},
+  };
+  const plan = await planFastRestartContinuations({ deps: goodDeps(db) });
+  assert.equal((await dispatchFastRestartContinuations({ eligible: plan.eligible, dataDir: '/d', deps })).dispatched, 2);
+  assert.equal(started.find((p) => p.chatId === 'forced').prompt, FAST_RESTART_UNCONFIRMED_PROMPT);
+  assert.equal(started.find((p) => p.chatId === 'gentle').prompt, FAST_RESTART_CONTINUATION_PROMPT);
+  assert.equal((await planFastRestartContinuations({ deps: goodDeps(db) })).eligible.length, 0);
 }
 
 // No eligible participant (F1): boot dispatch still resumes the Watchers this restart paused, even from an expired record.
@@ -126,7 +280,7 @@ assert.deepEqual((await planFastRestartContinuations({ deps: { getDb: () => { th
   writeFastRestartParticipants(db, { pausedWorkspaces: [], participants: [participant('a')] });
   await dispatchFastRestartContinuations({
     eligible: readFastRestartParticipants(db).participants, dataDir: '/d',
-    deps: { getDb: () => db, probeLiveness: async () => ({ busy: false }), startChatRun: async () => ({ accepted: true }), patchWatcher: () => {} },
+    deps: { getDb: () => db, probeLiveness: async () => ({ busy: false }), listRunsForChat: () => [{ family: 'chat', state: 'interrupted' }], startChatRun: async () => ({ accepted: true, runId: 'resume-a' }), patchWatcher: () => {} },
   });
   const record = readFastRestartParticipants(db);
   assert.ok(Date.parse(record.expiresAt) > t0 + 60 * 60 * 1000, 'dispatched hold outlives the 15 min TTL');

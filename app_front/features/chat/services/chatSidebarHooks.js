@@ -68,7 +68,8 @@ export function getSidebarChatStateMeta(chat) {
   // Finished-run check only paints over a settled row. It sits after the stabilizer, so the
   // working hysteresis never sees it and a new run replaces it immediately.
   if (stable.tone !== 'idle') return stable;
-  return resolveFinishedReadMeta(chat, { translate: t }) || stable;
+  const read = /** @type {typeof stable | null} */ (resolveFinishedReadMeta(chat, { translate: t }));
+  return read || stable;
 }
 
 /**
@@ -139,7 +140,7 @@ export function setSidebarRenderHook(fn) {
  * repaints the in-place visuals that live outside the structural signature (active
  * chat row, settled-group summaries, parent badges) even when the frame's render
  * short-circuits.
- * @param {(() => void)|null} fn
+ * @param {((change: { dirtyIds: Set<string>, chatById: Map<string, any> } | null) => void)|null} fn
  * @returns {void}
  */
 export function setSidebarTransientPatchHook(fn) {

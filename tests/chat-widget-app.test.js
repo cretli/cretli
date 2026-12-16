@@ -27,14 +27,15 @@ const report = {
   orphans: [],
 };
 
-// Props schema: app_id required, view status|embed (embed only stored, the native view is status).
+// Props schema: app_id required, view status|embed.
 assert.equal(validateChatWidget('app', { app_id: 'web' }).ok, true);
 assert.equal(validateChatWidget('app', { app_id: 'web', view: 'status' }).ok, true);
 assert.equal(validateChatWidget('app', { app_id: 'web', view: 'iframe' }).ok, false);
 assert.equal(validateChatWidget('app', { app_id: '' }).ok, false);
 assert.equal(validateChatWidget('app', { app_id: 'web', extra: 1 }).ok, false);
 assert.deepEqual(readAppWidgetProps({ app_id: ' web ' }), { appId: 'web', view: 'status', supported: true });
-assert.equal(readAppWidgetProps({ app_id: 'web', view: 'embed' }).supported, false);
+assert.deepEqual(readAppWidgetProps({ app_id: 'web', view: 'embed' }), { appId: 'web', view: 'embed', supported: true });
+assert.equal(readAppWidgetProps({ app_id: 'web', view: 'iframe' }).supported, false);
 
 // View model: actions follow ownership and state; an external app is observed only.
 {
@@ -90,7 +91,7 @@ assert.match(describeAppWidgetLine(null, 'x'), /not found/);
   assert.ok(markup.includes(en.chatWidgets.app.notFound));
 }
 {
-  const markup = flattenLit(renderAppWidgetBody({ report, appId: 'web', view: 'embed' }));
+  const markup = flattenLit(renderAppWidgetBody({ report, appId: 'web', view: 'iframe' }));
   assert.match(markup, /data-app-note="view"/);
   assert.match(markup, /data-app-status="running"/, 'an unsupported view falls back to the status view');
 }
@@ -128,9 +129,10 @@ try {
   assert.deepEqual(calls, [`status:${dataDir}`, `status:${dataDir}`], 'only status reads, scoped to the chat workspace');
   assert.equal(JSON.stringify(report), snapshot, 'the app state is unchanged');
 
-  // `embed` is a later stage: refused before an instance is stored.
-  await assert.rejects(handler({ type: 'app', props: { app_id: 'web', view: 'embed' } }, { session }), /only view "status"/);
+  // `embed` of an app without a declared `widget` is refused before an instance is stored.
+  await assert.rejects(handler({ type: 'app', props: { app_id: 'web', view: 'embed' } }, { session }), /declares no "widget"/);
   assert.equal(createChatWidgetStore({ dataDir }).list('chat-1').length, 2);
+  assert.deepEqual(calls.filter((call) => !call.startsWith('status:')), [], 'embed checks only read the status');
 
   // A failing status read never fails the tool.
   setBuiltinMcpRuntimeDeps({ appsService: { async status() { throw new Error('ss failed'); } } });

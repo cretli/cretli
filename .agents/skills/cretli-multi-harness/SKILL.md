@@ -94,7 +94,7 @@ user agrees, and repeat that limitation in the final report.
   picks, review traits and premium-model restraint.
 - `references/loop-protocol.md` — starting a child, `delegation_wait`,
   verdict → next step, verify, ack, rating, caps, handoff.
-- `references/watcher-autopilot.md` — Workspace Watcher autopilot cycles.
+- `references/watcher-autopilot.md` — Project Watcher (workspace watcher) autopilot cycles.
 
 Read a reference only when the current step needs it; do not preload all three.
 

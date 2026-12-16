@@ -1,12 +1,13 @@
 import { chatOpenedMs } from '../sidebar/sidebarOpenedOrder.js';
 import { chatWorktreeTodoId } from '../sidebar/sidebarOnlyActiveFilter.js';
+import { findWorkspaceFileContainingFolder } from '../sidebar/workspaceChatMatch.js';
 import { decodeNewChatModelChoice } from './newChatModelOptions.js';
 import { decodeNewChatLocation } from './newChatLocationOptions.js';
 
 /**
  * "Recently used" ordering for the new-chat modal. Recency comes from the chats themselves:
  * a harness+model pair, folder or worktree counts as used when a chat that carries it was
- * last opened; a workspace only when the user last wrote to one of its chats.
+ * last opened; a workspace only when the user last wrote to (or created) one of its own chats.
  */
 
 /** @param {any} chat */
@@ -26,6 +27,31 @@ function promptedMs(chat) {
   return Number.isFinite(ms) ? ms : 0;
 }
 
+/**
+ * A chat an agent or the Watcher opened (delegation child, watcher cycle, todo coordinator, fork).
+ * It never lifts a workspace: the user did not choose to work there.
+ *
+ * @param {any} chat
+ */
+function isAutomaticChat(chat) {
+  return Boolean(chat?.delegationId || chat?.delegationParentChatId || chat?.pickPurpose
+    || chat?.todoPlanCoordinator || chat?.forkKind || chat?.operatorChat || chat?.isTemporary);
+}
+
+/**
+ * When the user last worked in the chat's workspace: the last prompt they typed, else (chats from
+ * before prompts were recorded) when they created the chat by hand.
+ *
+ * @param {any} chat
+ */
+function workspaceUsedMs(chat) {
+  if (isAutomaticChat(chat)) return 0;
+  const prompted = promptedMs(chat);
+  if (prompted) return prompted;
+  const created = typeof chat?.createdAt === 'string' ? Date.parse(chat.createdAt) : 0;
+  return Number.isFinite(created) ? created : 0;
+}
+
 /** Keep the newest time per key. */
 function bump(map, key, ms) {
   if (key && ms > (map.get(key) || 0)) map.set(key, ms);
@@ -33,16 +59,32 @@ function bump(map, key, ms) {
 
 /**
  * @param {any[]} chats
+ * @param {any[]} [workspaces] configured workspaces: chats that only store a folder (registry
+ *   workspaces without a `.code-workspace` file) are credited to the workspace owning that folder
  * @returns {{ workspace: Map<string, number>, model: Map<string, number>, folder: Map<string, number>, worktree: Map<string, number> }}
  */
-export function buildNewChatRecency(chats) {
+export function buildNewChatRecency(chats, workspaces = []) {
   const workspace = new Map();
   const model = new Map();
   const folder = new Map();
   const worktree = new Map();
+  /** @type {Map<string, string>} folder -> owning workspace key */
+  const folderOwner = new Map();
+  const rows = Array.isArray(workspaces) ? workspaces : [];
+  // The workspace's own default folder names it more precisely than plain membership.
+  const defaultFolderOf = new Map(rows.map((w) => [w?.sidebarKey || w?.workspaceFile || w?.id || '', w?.defaultFolder || '']));
+  const preferredFolder = (key) => defaultFolderOf.get(key) || '';
+  const workspaceKeyOf = (chat) => {
+    if (chat.workspaceFile) return chat.workspaceFile;
+    const dir = typeof chat.workspaceFolder === 'string' ? chat.workspaceFolder : '';
+    if (!dir || !rows.length) return '';
+    if (!folderOwner.has(dir)) folderOwner.set(dir, findWorkspaceFileContainingFolder(rows, dir, preferredFolder));
+    return folderOwner.get(dir) || '';
+  };
   for (const chat of Array.isArray(chats) ? chats : []) {
     if (!chat || chat.archived) continue;
-    bump(workspace, chat.workspaceFile, promptedMs(chat));
+    const usedWorkspaceMs = workspaceUsedMs(chat);
+    if (usedWorkspaceMs) bump(workspace, workspaceKeyOf(chat), usedWorkspaceMs);
     const ms = usedMs(chat);
     if (!ms) continue;
     const harness = String(chat.agentTransport || 'sdk').trim().toLowerCase();

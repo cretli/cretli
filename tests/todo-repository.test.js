@@ -61,6 +61,43 @@ describe('todo repository (JSON backend)', () => {
     assert.equal((await repo.listPage(cwd, { limit: 3 })).rows.length, 3);
   });
 
+  it('readyLeaves uses SQLite result shape, priority cursor pagination, root filtering and revisions', async () => {
+    const first = await repo.readyLeaves(cwd, { limit: 3 });
+    assert.ok(Array.isArray(first.items));
+    assert.equal('rows' in first, false);
+    assert.ok(first.revision);
+    assert.ok(first.items.length <= 3);
+    if (first.nextCursor) {
+      const second = await repo.readyLeaves(cwd, { limit: 3, cursor: first.nextCursor });
+      const ids = [...first.items, ...second.items].map((row) => row.id);
+      assert.equal(new Set(ids).size, ids.length, 'cursor pages have no duplicates');
+      assert.ok(first.items.at(-1).priority < second.items[0].priority
+        || (first.items.at(-1).priority === second.items[0].priority && first.items.at(-1).id < second.items[0].id));
+      assert.deepEqual(Object.keys(first.items[0]).sort(), Object.keys(second.items[0]).sort());
+    }
+    const missingRoot = await repo.readyLeaves(cwd, { rootId: 'missing-root', limit: 10 });
+    assert.deepEqual(missingRoot.items, []);
+    assert.equal(missingRoot.nextCursor, null);
+  });
+
+  it('readyLeaves preserves text priorities and pages ties by id', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'cr-ready-priority-'));
+    const dir = path.join(root, 'data');
+    const ws = path.join(root, 'workspace');
+    const rows = ['urgent', 'high', 'high', 'normal'].map((priority, i) => ({
+      id: `ready-${i}`, title: `Ready ${i}`, status: 'ready', priority,
+      createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+    }));
+    writeFixtureDocument(dir, ws, rows);
+    const local = createJsonTodoRepository({ dataDir: dir });
+    const first = await local.readyLeaves(ws, { limit: 2 });
+    assert.deepEqual(first.items.map((row) => row.id), ['ready-1', 'ready-2']);
+    assert.deepEqual(first.nextCursor, { p: 'high', id: 'ready-2' });
+    const second = await local.readyLeaves(ws, { limit: 2, cursor: first.nextCursor });
+    assert.deepEqual(second.items.map((row) => row.id), ['ready-3', 'ready-0']);
+    assert.equal(second.nextCursor, null);
+  });
+
   it('returns light rows only', async () => {
     const page = await repo.listPage(cwd, { limit: 200 });
     for (const row of page.rows) {

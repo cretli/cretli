@@ -3,7 +3,7 @@ process.env.CRETLI_DELEGATION_STORE = 'sqlite';
 import assert from 'node:assert/strict';
 const { openDelegationSqlite, upsertDelegationSqlite } = await import('../lib/persist/delegation-sqlite.js');
 const {
-  listDelegationsForChatIds, listDelegationsForWorkspace,
+  listDelegationsForChatIds, listDelegationsForLeavesAndControllers, listDelegationsForWorkspace,
   listDelegationsForBootReconciliation, listDelegationsForFamilyRecovery,
   listDelegationsForRetention,
 } = await import('../lib/persist/delegations-persist.js');
@@ -13,8 +13,9 @@ const put = (id, fields = {}) => upsertDelegationSqlite(db, {
   workspaceFolder: '/tmp/query-workspace', createdAt: '2026-01-01T00:00:00Z',
   archivedAt: '2026-02-01T00:00:00Z', historyDeliveredAt: '2026-02-01T00:00:00Z', ...fields,
 });
+const LEAF_ACTIVE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 put('settled');
-put('active', { status: 'running' });
+put('active', { status: 'running', leafId: LEAF_ACTIVE });
 put('unarchived', { archivedAt: '' });
 put('verify', { verifyPending: { attemptId: 'a' } });
 put('history', { historyDeliveredAt: '' });
@@ -53,6 +54,10 @@ assert.equal(listDelegationsForRetention({ maxAttempts: 20, maxOutbox: 40 }).fin
 put('unrelated', { parentChatId: 'other', workspaceFolder: '/tmp/other-workspace' });
 db.prepare('UPDATE delegations SET json = ? WHERE id = ?').run('invalid-json', 'unrelated');
 assert.deepEqual(ids(listDelegationsForChatIds(['controller-chat', ...Array.from({ length: 12000 }, (_, i) => `missing-${i}`)])), ['controller']);
+assert.deepEqual(ids(listDelegationsForLeavesAndControllers({ leafIds: [LEAF_ACTIVE], controllerChatIds: ['controller-chat'] })), ['active', 'controller']);
+assert.deepEqual(ids(listDelegationsForLeavesAndControllers({ leafIds: [LEAF_ACTIVE] })), ['active']);
+assert.deepEqual(ids(listDelegationsForLeavesAndControllers({ controllerChatIds: ['controller-chat'] })), ['controller']);
+assert.deepEqual(listDelegationsForLeavesAndControllers({}), []);
 assert.equal(listDelegationsForWorkspace('/tmp/query-workspace').length, 10);
 assert.deepEqual(listDelegationsForWorkspace('/tmp/missing-workspace'), []);
 console.log('delegation-hot-path-queries ok');

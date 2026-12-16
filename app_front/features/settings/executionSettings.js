@@ -119,41 +119,47 @@ function render(root, data) {
   const field = (id, key, label, placeholder) => `<label class="cr-field"><span class="cr-field-label">${esc(t(label))}</span><cr-bar-input id="${id}" type="text" aria-label="${esc(t(label))}" placeholder="${esc(placeholder)}" value="${esc(wt[key] || '')}"></cr-bar-input></label>`;
   root.innerHTML = `
     <div class="cr-execution-body">
-      <p class="cr-hint">${esc(t('settings.executionHint'))}</p>
-      <div class="cr-field">
-        <span class="cr-field-label">${esc(t('settings.executionMode'))}</span>
-        <label class="cr-check"><input type="radio" name="execution-mode" value="project"${isWorktree ? '' : ' checked'}> ${esc(t('settings.executionModeProject'))}</label>
-        <label class="cr-check"><input type="radio" name="execution-mode" value="worktree"${isWorktree ? ' checked' : ''}> ${esc(t('settings.executionModeWorktree'))}</label>
+      <div class="cr-card cr-settings-card cr-form">
+        <p class="cr-hint">${esc(t('settings.executionHint'))}</p>
+        <div class="cr-field">
+          <span class="cr-field-label">${esc(t('settings.executionMode'))}</span>
+          <label class="cr-check"><input type="radio" name="execution-mode" value="project"${isWorktree ? '' : ' checked'}> ${esc(t('settings.executionModeProject'))}</label>
+          <label class="cr-check"><input type="radio" name="execution-mode" value="worktree"${isWorktree ? ' checked' : ''}> ${esc(t('settings.executionModeWorktree'))}</label>
+        </div>
+        ${field('execution-root', 'root', 'settings.executionWorktreeRoot', '/var/lib/cretli/worktrees')}
+        ${field('execution-namespace', 'namespace', 'settings.executionWorktreeNamespace', 'my-app')}
+        ${field('execution-branch-prefix', 'branchPrefix', 'settings.executionWorktreeBranchPrefix', 'my-app/todo/')}
+        ${field('execution-directory-prefix', 'directoryPrefix', 'settings.executionWorktreeDirectoryPrefix', 't-')}
+        <div class="cr-field">
+          <span class="cr-field-label">${esc(t('settings.executionDirtyPolicy'))}</span>
+          <cr-bar-select id="execution-dirty-policy" value="${DIRTY_POLICIES.includes(wt.dirtyPolicy) ? wt.dirtyPolicy : 'block'}"></cr-bar-select>
+          <p class="cr-hint">${esc(t('settings.executionDirtyPolicyHint'))}</p>
+        </div>
+        <div class="cr-field-group">
+          <label class="cr-field"><span class="cr-field-label">${esc(t('settings.executionPrepare'))}</span><cr-bar-textarea id="execution-prepare" rows="3" aria-label="${esc(t('settings.executionPrepare'))}" placeholder="npm&#10;ci" value="${esc(prepareLines(wt.prepareCommand).join('\n'))}"></cr-bar-textarea></label>
+          <p class="cr-hint">${esc(t('settings.executionPrepareHint'))}</p>
+        </div>
+        ${data.proposal?.available ? `<p class="cr-hint">${esc(t('settings.executionProposalHint'))} <code>${esc(data.proposal.repoRoot || '')}</code></p>` : ''}
       </div>
-      ${field('execution-root', 'root', 'settings.executionWorktreeRoot', '/var/lib/cretli/worktrees')}
-      ${field('execution-namespace', 'namespace', 'settings.executionWorktreeNamespace', 'my-app')}
-      ${field('execution-branch-prefix', 'branchPrefix', 'settings.executionWorktreeBranchPrefix', 'my-app/todo/')}
-      ${field('execution-directory-prefix', 'directoryPrefix', 'settings.executionWorktreeDirectoryPrefix', 't-')}
-      <div class="cr-field">
-        <span class="cr-field-label">${esc(t('settings.executionDirtyPolicy'))}</span>
-        <cr-bar-select id="execution-dirty-policy" value="${DIRTY_POLICIES.includes(wt.dirtyPolicy) ? wt.dirtyPolicy : 'block'}"></cr-bar-select>
-        <p class="cr-hint">${esc(t('settings.executionDirtyPolicyHint'))}</p>
+      <div class="cr-card cr-settings-card cr-form">
+        <h3 class="cr-section-title">${esc(t('settings.executionCleanupTitle'))}</h3>
+        <p class="cr-hint">${esc(t('settings.executionCleanupHint'))}</p>
+        <div class="cr-field">
+          <span class="cr-field-label">${esc(t('settings.executionCleanupMode'))}</span>
+          <cr-bar-select id="execution-cleanup-mode" value="${esc(CLEANUP_MODES.includes(cleanup.mode) ? cleanup.mode : 'apply')}"></cr-bar-select>
+        </div>
+        <label class="cr-field"><span class="cr-field-label">${esc(t('settings.executionCleanupInterval', limits.intervalMinutes))}</span><cr-bar-input id="execution-cleanup-interval" type="number" min="${limits.intervalMinutes.min}" max="${limits.intervalMinutes.max}" step="1" value="${esc(cleanup.intervalMinutes)}"></cr-bar-input></label>
+        <label class="cr-field"><span class="cr-field-label">${esc(t('settings.executionCleanupMaxRemovals', limits.maxRemovals))}</span><cr-bar-input id="execution-cleanup-max" type="number" min="${limits.maxRemovals.min}" max="${limits.maxRemovals.max}" step="1" value="${esc(cleanup.maxRemovals)}"></cr-bar-input></label>
+        <p class="cr-hint" id="execution-cleanup-env" hidden></p>
+        <p class="cr-hint" id="execution-cleanup-unsaved" hidden>${esc(t('settings.executionCleanupUnsaved'))}</p>
+        <p class="cr-hint" id="execution-cleanup-last"></p>
+        <ul class="cr-hint" id="execution-cleanup-candidates" hidden></ul>
+        <div class="cr-row">
+          <cr-bar-button id="execution-cleanup-preview">${esc(t('settings.executionCleanupPreview'))}</cr-bar-button>
+          <cr-bar-button id="execution-cleanup-run">${esc(t('settings.executionCleanupRunNow'))}</cr-bar-button>
+        </div>
+        <p class="cr-status" id="execution-status" data-tone=""></p>
       </div>
-      <label class="cr-field"><span class="cr-field-label">${esc(t('settings.executionPrepare'))}</span><cr-bar-textarea id="execution-prepare" rows="3" aria-label="${esc(t('settings.executionPrepare'))}" placeholder="npm&#10;ci" value="${esc(prepareLines(wt.prepareCommand).join('\n'))}"></cr-bar-textarea></label>
-      <p class="cr-hint">${esc(t('settings.executionPrepareHint'))}</p>
-      ${data.proposal?.available ? `<p class="cr-hint">${esc(t('settings.executionProposalHint'))} <code>${esc(data.proposal.repoRoot || '')}</code></p>` : ''}
-      <h3 class="cr-section-title">${esc(t('settings.executionCleanupTitle'))}</h3>
-      <p class="cr-hint">${esc(t('settings.executionCleanupHint'))}</p>
-      <div class="cr-field">
-        <span class="cr-field-label">${esc(t('settings.executionCleanupMode'))}</span>
-        <cr-bar-select id="execution-cleanup-mode" value="${esc(CLEANUP_MODES.includes(cleanup.mode) ? cleanup.mode : 'apply')}"></cr-bar-select>
-      </div>
-      <label class="cr-field"><span class="cr-field-label">${esc(t('settings.executionCleanupInterval', limits.intervalMinutes))}</span><cr-bar-input id="execution-cleanup-interval" type="number" min="${limits.intervalMinutes.min}" max="${limits.intervalMinutes.max}" step="1" value="${esc(cleanup.intervalMinutes)}"></cr-bar-input></label>
-      <label class="cr-field"><span class="cr-field-label">${esc(t('settings.executionCleanupMaxRemovals', limits.maxRemovals))}</span><cr-bar-input id="execution-cleanup-max" type="number" min="${limits.maxRemovals.min}" max="${limits.maxRemovals.max}" step="1" value="${esc(cleanup.maxRemovals)}"></cr-bar-input></label>
-      <p class="cr-hint" id="execution-cleanup-env" hidden></p>
-      <p class="cr-hint" id="execution-cleanup-unsaved" hidden>${esc(t('settings.executionCleanupUnsaved'))}</p>
-      <p class="cr-hint" id="execution-cleanup-last"></p>
-      <ul class="cr-hint" id="execution-cleanup-candidates" hidden></ul>
-      <div class="cr-row">
-        <cr-bar-button id="execution-cleanup-preview">${esc(t('settings.executionCleanupPreview'))}</cr-bar-button>
-        <cr-bar-button id="execution-cleanup-run">${esc(t('settings.executionCleanupRunNow'))}</cr-bar-button>
-      </div>
-      <p class="cr-status" id="execution-status" data-tone=""></p>
     </div>`;
   /** @type {(HTMLElement & { options: Array<{ value: string, label: string }> }) | null} */
   const select = root.querySelector('#execution-dirty-policy');

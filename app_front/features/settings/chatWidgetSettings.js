@@ -4,6 +4,8 @@
  * - style of settled cards (consent answered or expired): compact result line or the expanded card;
  * - the "N pending actions" shortcut above the send bar.
  * The card is added to the Chat settings section once; a missing section makes this a no-op.
+ * The widget security card (chatWidgetSecuritySettings.js) and the custom widget packages card
+ * (customChatWidgetsSettings.js) are mounted right after it.
  */
 
 import { t } from '../../i18n/index.js';
@@ -16,6 +18,8 @@ import {
   setChatWidgetPendingBarEnabled,
   setChatWidgetResolvedStyle,
 } from '../chat/chatSettingsPrefs.js';
+import { initChatWidgetSecuritySettings } from './chatWidgetSecuritySettings.js';
+import { initCustomChatWidgetsSettings } from './customChatWidgetsSettings.js';
 
 const CARD_ID = 'chat-widget-settings-card';
 
@@ -24,7 +28,7 @@ const CARD_ID = 'chat-widget-settings-card';
  * @returns {HTMLElement | null} the mounted card
  */
 export function initChatWidgetSettings(root = document) {
-  const section = root.querySelector('section.settings-section[data-settings-tab="chat"]');
+  const section = root.querySelector('section.settings-section[data-settings-tab="chat-widgets"]');
   if (!section) return null;
   const existing = section.querySelector(`#${CARD_ID}`);
   if (existing instanceof HTMLElement) return existing;
@@ -84,5 +88,9 @@ export function initChatWidgetSettings(root = document) {
 
   card.append(styleLabel, styleSelect, crossLabel, crossSelect, barToggle, hint);
   section.append(title, card);
+  // Widget security (UI allowlist, revocable consents) follows the widget preferences, then the
+  // custom widget packages.
+  initChatWidgetSecuritySettings(root);
+  initCustomChatWidgetsSettings(root);
   return card;
 }

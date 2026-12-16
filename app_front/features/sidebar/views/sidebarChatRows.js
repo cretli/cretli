@@ -19,10 +19,16 @@ export function createSidebarChatRows(ctx) {
   /** Marker + workspace name under the title, only in the flat "all chats" view. */
   function resolveWorkspaceLineHtml(chat) {
     if (readViewMode() !== 'all') return '';
-    const workspace = findWorkspaceForFolder(getWorkspaces(), chat.workspaceFolder || '', getPreferredWorkspaceFolder);
-    const name = workspace?.name || String(chat.workspaceFolder || '').split('/').filter(Boolean).pop() || '';
-    if (!name) return '';
-    return renderWorkspaceMarkerHtml(workspace, escapeHtml) + '<span class="sidebar-chat-item-workspace-name">' + escapeHtml(name) + '</span>';
+    const folder = typeof chat?.workspaceFolder === 'string' ? chat.workspaceFolder : '';
+    const passCache = ctx.state?.renderPass?.workspaceLineByFolder;
+    if (passCache && passCache.has(folder)) return passCache.get(folder);
+    const workspace = findWorkspaceForFolder(getWorkspaces(), folder, getPreferredWorkspaceFolder);
+    const name = workspace?.name || String(folder).split('/').filter(Boolean).pop() || '';
+    const html = name
+      ? renderWorkspaceMarkerHtml(workspace, escapeHtml) + '<span class="sidebar-chat-item-workspace-name">' + escapeHtml(name) + '</span>'
+      : '';
+    if (passCache) passCache.set(folder, html);
+    return html;
   }
 
   function sidebarChatRowDeps() {

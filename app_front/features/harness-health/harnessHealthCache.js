@@ -20,18 +20,13 @@
 export const HARNESS_HEALTH_CACHE_TTL_MS = 60 * 1000;
 
 /**
- * @param {{
- *   fetchHealth: (query: { from: string, to: string, fresh?: boolean }) => Promise<object>,
- *   rangeQuery: (now: number) => { from: string, to: string },
- *   ttlMs?: number,
- *   now?: () => number,
- * }} options
+ * @param {any} [options]
  * @returns {{
- *   load: (force?: boolean) => Promise<object>,
+ *   load: (force?: boolean) => Promise<Record<string, any>|null>,
  *   invalidate: () => void,
  *   hasCache: () => boolean,
  *   isCacheFresh: () => boolean,
- *   getCached: () => object|null,
+ *   getCached: () => Record<string, any>|null,
  * }}
  */
 export function createHarnessHealthCache(options = {}) {
@@ -39,12 +34,13 @@ export function createHarnessHealthCache(options = {}) {
     ? Number(options.ttlMs)
     : HARNESS_HEALTH_CACHE_TTL_MS;
   const now = typeof options.now === 'function' ? options.now : Date.now;
+  const getScopeVersion = typeof options.getScopeVersion === 'function' ? options.getScopeVersion : () => 0;
   const fetchHealth = options.fetchHealth;
   const rangeQuery = options.rangeQuery;
   if (typeof fetchHealth !== 'function') throw new TypeError('fetchHealth must be a function');
   if (typeof rangeQuery !== 'function') throw new TypeError('rangeQuery must be a function');
 
-  /** @type {{ at: number, payload: object|null }} */
+  /** @type {{ at: number, payload: Record<string, any>|null }} */
   let cache = { at: 0, payload: null };
   /** @type {Promise<object>|null} */
   let inflight = null;
@@ -63,11 +59,15 @@ export function createHarnessHealthCache(options = {}) {
 
   /** @returns {boolean} */
   function isCacheFresh() {
-    return hasCache() && now() - cache.at < ttlMs;
+    if (!hasCache() || now() - cache.at >= ttlMs) return false;
+    // A payload of a superseded scope can never be rendered, so it must be re-read.
+    return !options.getPayloadScopeVersion || options.getPayloadScopeVersion(cache.payload) === getScopeVersion();
   }
 
   /** Drops the memoized payload; the next load must hit the network. */
   function invalidate() {
+    latestSeq += 1;
+    inflight = null;
     cache = { at: 0, payload: null };
   }
 
@@ -79,19 +79,24 @@ export function createHarnessHealthCache(options = {}) {
     if (!force && isCacheFresh()) return Promise.resolve(cache.payload);
     if (inflight && !force) return inflight;
     const seq = ++latestSeq;
+    const scopeVersion = getScopeVersion();
     const { from, to } = rangeQuery(now());
     const request = Promise.resolve()
       .then(() => fetchHealth(force ? { from, to, fresh: true } : { from, to }))
       .then((data) => {
+        if (seq !== latestSeq) return null;
+        if (!data) return null;
         if (!data?.ok) throw new Error(data?.error || 'health request failed');
         // Only the newest request may commit; older ones resolve but are inert.
-        if (seq !== latestSeq) return null;
+        if (seq !== latestSeq || (options.getPayloadScopeVersion ? options.getPayloadScopeVersion(data) : scopeVersion) !== getScopeVersion()) return null;
         cache = { at: now(), payload: data };
         return data;
       })
       .catch((error) => {
-        // A superseded request that failed must not surface as the card's error.
-        if (seq !== latestSeq) return null;
+        // A superseded request that failed must not surface as the card's error. The fetcher
+        // may move the scope itself, so it tags its errors with the scope it was reading.
+        const failedScope = error?.healthScopeVersion ?? scopeVersion;
+        if (seq !== latestSeq || failedScope !== getScopeVersion()) return null;
         throw error;
       });
     const tracked = request.finally(() => {

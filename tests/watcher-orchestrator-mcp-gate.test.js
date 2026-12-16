@@ -13,7 +13,7 @@ import {
   evaluateOrchestratorMcpToolNames,
   normalizeMcpBridgeGateStrategy,
 } from '../lib/mcp/watcher-orchestrator-mcp-gate.js';
-import { probeMcpBridgeCatalog } from '../lib/mcp/mcp-bridge-preflight.js';
+import { MCP_BRIDGE_PREFLIGHT_TIMEOUT_MS, probeMcpBridgeCatalog } from '../lib/mcp/mcp-bridge-preflight.js';
 import { createCodeBuddyLiveSession } from '../harnesses/codebuddy/codebuddy-live-session.js';
 import { removeIsolatedDataDir } from './helpers/isolated-data-dir.js';
 import { createMcpServer } from '../lib/mcp/mcp-service.js';
@@ -233,5 +233,35 @@ assert.throws(
   (err) => err?.code === 'mcp_not_ready',
   'orchestrator session without hook support is refused',
 );
+
+// Without an explicit bound the server-side probe gets the preflight budget,
+// not the short mark wait: under parallel Watcher load 5 s failed healthy runs.
+{
+  const budgets = [];
+  const probeSpy = async (_bridge, options) => {
+    budgets.push(options.timeoutMs);
+    return { at: Date.now(), toolNames: ORCHESTRATOR_MCP_CONTRACT_TOOLS };
+  };
+  const ok = await gate({
+    chat: ORCHESTRATOR_CHAT,
+    room: ORCHESTRATOR_ROOM('gate-probe-budget'),
+    mcpPrep: { bridge: BRIDGE },
+    sessionStartedAt: Date.now(),
+    bridgeStrategy: 'preflight',
+    bridgeCatalogProbe: probeSpy,
+  });
+  assert.equal(ok, null);
+  assert.deepEqual(budgets, [MCP_BRIDGE_PREFLIGHT_TIMEOUT_MS]);
+  await gate({
+    chat: ORCHESTRATOR_CHAT,
+    room: ORCHESTRATOR_ROOM('gate-probe-budget'),
+    mcpPrep: { bridge: BRIDGE },
+    sessionStartedAt: Date.now(),
+    bridgeStrategy: 'preflight',
+    bridgeCatalogProbe: probeSpy,
+    timeoutMs: 42,
+  });
+  assert.equal(budgets[1], 42, 'an explicit timeout still bounds the probe');
+}
 
 console.log('watcher-orchestrator-mcp-gate.test.js OK');

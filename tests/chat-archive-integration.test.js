@@ -153,7 +153,8 @@ test('quick replies: archive_chat signal, auto heuristic and action validation',
   assert.equal(pinned.taskCompleted, false);
 
   const ctx = { types: ['archive_chat'], skills: [] };
-  assert.deepEqual(validateQuickReplyAction({ type: 'archive_chat' }, ctx), { type: 'archive_chat', mode: 'verify' });
+  assert.deepEqual(validateQuickReplyAction({ type: 'archive_chat' }, ctx), { type: 'archive_chat', mode: 'archive' });
+  assert.deepEqual(validateQuickReplyAction({ type: 'archive_chat', mode: 'verify' }, ctx), { type: 'archive_chat', mode: 'verify' });
   assert.deepEqual(validateQuickReplyAction({ type: 'archive_chat', mode: 'archivist' }, ctx), { type: 'archive_chat', mode: 'archivist' });
 
   const parsed = parseQuickReplySuggestions(JSON.stringify([
@@ -173,6 +174,14 @@ test('quick replies: archive_chat signal, auto heuristic and action validation',
     },
   ]), { actions: ctx });
   assert.equal(parsed.length, 2);
+
+  // Without a mode the click archives the chat itself; the label stands in for the empty text.
+  const direct = parseQuickReplySuggestions(JSON.stringify([
+    { mode: 'action', label: 'Archiwizuj czat', text: '', basis: 'zadanie zintegrowane', action: { type: 'archive_chat' } },
+  ]), { actions: ctx });
+  assert.equal(direct.length, 1);
+  assert.deepEqual(direct[0].action, { type: 'archive_chat', mode: 'archive' });
+  assert.equal(direct[0].text, 'Archiwizuj czat');
   assert.deepEqual(parsed[0].action, { type: 'archive_chat', mode: 'verify' });
   assert.deepEqual(parsed[1].action, { type: 'archive_chat', mode: 'archivist' });
 });
@@ -186,4 +195,38 @@ test('chatArchiveNotice: renders optional check completion and archive now butto
   assert.match(html, /data-archive-notice-action="postpone"/);
   assert.match(html, /data-archive-notice-action="check"/);
   assert.match(html, /data-archive-notice-action="archive"/);
+});
+
+test('quick replies: restart_server signal, auto heuristic and label-only action', () => {
+  const ev = (text) => [{ seq: 1, rec: assistant(text) }];
+  const chat = { workspaceFolder: '/tmp/w' };
+  assert.equal(computeQuickReplyChangeSignals(ev('Funkcja zadziała po następnym restarcie serwera.'), chat).restartNeeded, true);
+  assert.equal(computeQuickReplyChangeSignals(ev('The change is live.'), chat).restartNeeded, false);
+  assert.deepEqual(resolveAutoQuickReplyActionTypes({ restartNeeded: true }), ['restart_server']);
+  const ctx = { types: ['restart_server'], skills: [] };
+  const parsed = parseQuickReplySuggestions(JSON.stringify([
+    { mode: 'action', label: 'Zrestartuj serwer', text: '', basis: 'zmiana w lib/', action: { type: 'restart_server' } },
+  ]), { actions: ctx });
+  assert.equal(parsed.length, 1);
+  assert.deepEqual(parsed[0].action, { type: 'restart_server' });
+  assert.equal(parsed[0].text, 'Zrestartuj serwer');
+});
+
+test('quick replies: integrate_todo needs a linked todo and a pending integration', () => {
+  const ev = (text) => [{ seq: 1, rec: assistant(text) }];
+  const linked = { workspaceFolder: '/tmp/w', todoId: 'todo-1' };
+  const pending = computeQuickReplyChangeSignals(ev('Wynik czeka na integrację z workspace.'), linked);
+  assert.equal(pending.integrationPending, true);
+  assert.deepEqual(resolveAutoQuickReplyActionTypes(pending), ['integrate_todo']);
+  assert.equal(computeQuickReplyChangeSignals(ev('Wynik czeka na integrację z workspace.'), { workspaceFolder: '/tmp/w' }).integrationPending, false);
+  assert.equal(computeQuickReplyChangeSignals(ev('Czy zintegrować wynik?'), linked).integrationPending, false);
+
+  const ctx = { types: ['integrate_todo'], skills: [] };
+  assert.deepEqual(validateQuickReplyAction({ type: 'integrate_todo' }, ctx), { type: 'integrate_todo', mode: 'smart_merge' });
+  assert.deepEqual(validateQuickReplyAction({ type: 'integrate_todo', mode: 'verify' }, ctx), { type: 'integrate_todo', mode: 'verify' });
+  const parsed = parseQuickReplySuggestions(JSON.stringify([
+    { mode: 'action', label: 'Zintegruj todo', text: '', basis: 'czeka na integrację', action: { type: 'integrate_todo' } },
+  ]), { actions: ctx });
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].text, 'Zintegruj todo');
 });

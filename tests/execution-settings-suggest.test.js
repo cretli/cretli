@@ -32,7 +32,8 @@ test('the suggestion derives an outside root, namespace and branch scheme', (t) 
   const suggestion = suggestExecutionSettings(dir);
   assert.equal(suggestion.available, true);
   assert.equal(suggestion.repoRoot, fs.realpathSync(dir));
-  assert.equal(suggestion.executionMode, 'project');
+  assert.equal(suggestion.executionMode, 'worktree');
+  assert.equal(suggestion.worktree.dirtyPolicy, 'head');
   assert.equal(suggestion.worktree.root, path.join(path.dirname(suggestion.repoRoot), '.cretli-worktrees'));
   assert.equal(suggestion.worktree.namespace, path.basename(suggestion.repoRoot));
   assert.equal(suggestion.worktree.branchPrefix, `${path.basename(suggestion.repoRoot)}/todo/`);

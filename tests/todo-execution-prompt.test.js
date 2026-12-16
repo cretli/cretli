@@ -23,6 +23,7 @@ assert.match(TODO_EXECUTION_WORKFLOW, /Follow-up todos .* never be created as lo
 assert.match(TODO_EXECUTION_WORKFLOW, /source_todo_id/);
 assert.match(TODO_EXECUTION_WORKFLOW, /slot_occupied=false/);
 assert.match(TODO_EXECUTION_WORKFLOW, /Keep the leaf doing until verification PASS/);
+assert.match(TODO_EXECUTION_WORKFLOW, /On review FAIL, delegate a fix before another review; do not start a review by a different model on unchanged material/);
 assert.match(TODO_EXECUTION_WORKFLOW, /server persists the review status/);
 assert.match(TODO_EXECUTION_WORKFLOW, /re-read it with `todo_show`/);
 assert.match(TODO_EXECUTION_WORKFLOW, /never try to set it with `todo_update`/);

@@ -22,7 +22,10 @@ test('sweep reads candidate chats without copying the whole chat list', async ()
     cycleChats: [{ id: 'orch-1', cycleId: 'c1', at, outcome: 'success' }],
     activeCycles: [],
   };
+  const { archiveIdleScoutChats } = await import('../lib/workspace-watcher-scout.js');
   const before = chats.getChatsReadStats().listCopies;
+  await archiveIdleScoutChats(dir);
+  assert.equal(chats.getChatsReadStats().listCopies, before, 'Scout must not copy the chat list');
   // Within the idle grace the gate refuses, so no archive write (and no full load) happens.
   const out = await sweepClosedWorkspaceWatcherCycles({
     now: Date.now(),

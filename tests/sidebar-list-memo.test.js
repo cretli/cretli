@@ -47,6 +47,8 @@ function makeEnv(overrides = {}) {
     normalizePath,
     isFavorite: (id) => env.favorites.has(id),
     readChatOrder: () => env.order,
+    getActiveWorkspaceFolder: env.getActiveWorkspaceFolder ?? (() => ''),
+    readSidebarOnlyActiveWorkspaceFlag: () => env.onlyActive === true,
   });
   env.ids = (ws) => env.service.visibleChatsForWorkspace(ws).map((c) => c.id);
   return env;
@@ -142,6 +144,25 @@ test('in-place todoId / onWorktree change with an unchanged filter id invalidate
   env.chats[0].onWorktree = false;
   assert.deepEqual(env.ids(ws), uncached(env)(ws));
   assert.deepEqual(env.ids(ws), ['a', 'b']);
+});
+
+test('the flat view is memoised and follows chat, scope and delegation changes', () => {
+  let activeFolder = '/w1';
+  const env = makeEnv({ onlyActive: true, getActiveWorkspaceFolder: () => activeFolder });
+  const flat = { sidebarKey: '*all', workspaceFile: '*all', name: 'All chats', isAllChats: true };
+  assert.deepEqual(env.ids(flat), ['a', 'b']);
+  const runs = env.service.stats.visibleChatsForWorkspace;
+  assert.deepEqual(env.ids(flat), ['a', 'b']);
+  assert.equal(env.service.stats.visibleChatsForWorkspace, runs, 'no resort without a change');
+  activeFolder = '/w2';
+  assert.deepEqual(env.ids(flat), ['c']);
+  env.chats = [...env.chats, { id: 'd', workspaceFile: '/w2', workspaceFolder: '/w2', createdAt: '2025-01-01T00:00:00Z', title: 'D' }];
+  assert.deepEqual(env.ids(flat), ['d', 'c']);
+  env.service.setQuery('gam');
+  assert.deepEqual(env.ids(flat), ['c']);
+  const searched = env.service.stats.visibleChatsForWorkspace;
+  env.ids(flat);
+  assert.equal(env.service.stats.visibleChatsForWorkspace, searched, 'search results are reused too');
 });
 
 test('archived counts object is parsed once per object', () => {
@@ -267,4 +288,49 @@ test('patchTransientVisualStates builds models only for workspaces with a group 
   patch.patchTransientVisualStates();
   assert.deepEqual(built, ['/w1']);
   assert.notEqual(attrs['data-group-summary'], '');
+});
+
+test('patchTransientVisualStates skips the group models when no changed chat can belong to a group on screen', () => {
+  const built = [];
+  const attrs = { 'data-sidebar-key': '/w1', 'data-parent-id': 'p', 'data-group-summary': '' };
+  const groupEl = {
+    getAttribute: (n) => attrs[n] ?? null,
+    setAttribute: (n, v) => { attrs[n] = v; },
+    querySelector: () => null,
+  };
+  const body = {
+    querySelector: () => null,
+    querySelectorAll: (sel) => (sel === '.sidebar-subchat-group' ? [groupEl] : []),
+  };
+  groupEl.forEach = undefined;
+  const list = [groupEl];
+  list.forEach = Array.prototype.forEach;
+  body.querySelectorAll = (sel) => (sel === '.sidebar-subchat-group' ? list : []);
+  const summary = { total: 2, completed: 0, failed: 2, interrupted: 0, idle: 0 };
+  const patch = createSidebarPatch({
+    liveFilterKey: () => '',
+    getWorkspaces: () => [
+      { sidebarKey: '/w1', workspaceFile: '/w1' }, { sidebarKey: '/w2', workspaceFile: '/w2' },
+    ],
+    getActiveWorkspaceFile: () => '', getActiveWorkspaceFolder: () => '', getActiveChatId: () => 'x',
+    getPreferredWorkspaceFolder: () => '',
+    getContainer: () => ({ hidden: false, querySelector: () => body }),
+    workspaceModel: (w) => {
+      built.push(w.sidebarKey);
+      return { grouped: { groups: [{ parentId: 'p', expanded: true, summary }] } };
+    },
+    cssEscape: (s) => s,
+    state: { renderPass: { activeChatId: 'x' } },
+  });
+  const chatById = new Map([
+    ['p', { id: 'p' }], ['kid', { id: 'kid', forkParentChatId: 'p' }],
+    ['grandkid', { id: 'grandkid', forkParentChatId: 'kid' }], ['other', { id: 'other' }],
+  ]);
+  patch.patchTransientVisualStates({ dirtyIds: new Set(['other']), chatById });
+  assert.deepEqual(built, [], 'an unrelated chat does not rebuild a model');
+  for (const id of ['p', 'kid', 'grandkid', '*']) {
+    built.length = 0;
+    patch.patchTransientVisualStates({ dirtyIds: new Set(['other', id]), chatById });
+    assert.deepEqual(built, ['/w1'], `change of ${id} rebuilds the model`);
+  }
 });

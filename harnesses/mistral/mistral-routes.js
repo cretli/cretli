@@ -31,15 +31,16 @@ export function registerMistralRoutes(app) {
     }
   });
 
-  app.get('/api/mistral/models', async (_req, res) => {
+  app.get('/api/mistral/models', async (req, res) => {
     try {
-      const listed = await listMistralModels();
+      const listed = await listMistralModels({ refresh: req.query?.refresh === '1' });
       return res.json({
         ok: true,
         models: listed.models,
         catalog: listed.catalog,
         chatEnabledModels: getMistralChatEnabledModels(),
         defaultModel: listed.defaultModel,
+        ...(req.query?.refresh === '1' ? { refreshRequested: true } : {}),
         modelsSource: listed.modelsSource,
       });
     } catch (err) {

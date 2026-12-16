@@ -12,15 +12,18 @@ import { readDecisionViewMode, saveDecisionViewMode } from './decisionDeckModel.
 import { DecisionCardHostMixin, LAST_ANSWERED_DECISION_KEY, decisionCardStyles } from './decisionCardHost.js';
 import '../../components/ui/cr-checkbox.js';
 
+/** How long a card answered here stays hidden when a refresh still lists it as pending. */
+const SETTLED_HIDE_MS = 60_000;
+
 /**
  * Decisions panel. The card itself (options, details, drafts, gestures and the resolve request)
  * comes from the shared decision card host, which the `decision` chat widget uses as well.
  */
 class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
   /** @type {import('lit').PropertyDeclarations} */
-  static properties = { reviewActive: { state: true }, review: { state: true }, reviewCount: { state: true }, cards: { state: true }, expanded: { state: true }, metrics: { state: true }, history: { state: true }, explainSettings: { state: true }, viewMode: { state: true }, searchQuery: { state: true }, sortMode: { state: true } };
+  static properties = { loaded: { state: true }, reviewActive: { state: true }, review: { state: true }, reviewCount: { state: true }, cards: { state: true }, expanded: { state: true }, metrics: { state: true }, history: { state: true }, explainSettings: { state: true }, viewMode: { state: true }, searchQuery: { state: true }, sortMode: { state: true }, newAbove: { state: true } };
   static styles = [decisionCardStyles, css`
-    :host { display:block; height:100%; overflow:auto; color:var(--cr-text); font-family:var(--cr-font-ui); }
+    :host { display:block; height:100%; overflow:auto; overflow-anchor:none; color:var(--cr-text); font-family:var(--cr-font-ui); }
     .wrap { max-width:45rem; margin:auto; padding:var(--cr-space-4); }
     .panel-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--cr-space-2); margin:0 0 var(--cr-space-3); }
     h2 { font-size:var(--cr-font-size-xl); margin:0; }
@@ -41,7 +44,8 @@ class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
     .search-clear:hover { background:var(--cr-surface); color:var(--cr-text); }
     .search-empty { display:flex; flex-direction:column; align-items:center; gap:var(--cr-space-3); text-align:center; padding:var(--cr-space-5) var(--cr-space-4); margin-bottom:var(--cr-space-3); background:var(--cr-surface); border:1px dashed var(--cr-border-strong); border-radius:var(--cr-radius-lg); color:var(--cr-text-muted); }
     .search-empty p { margin:0; font-size:var(--cr-font-size-sm); }
-    .notice-banner { display:flex; align-items:center; gap:var(--cr-space-2); padding:var(--cr-space-2) var(--cr-space-3); margin:0 0 var(--cr-space-3); background:var(--cr-surface); border:1px solid var(--cr-border-strong); border-inline-start:3px solid var(--cr-accent); border-radius:var(--cr-radius-md); font-size:var(--cr-font-size-sm); color:var(--cr-text); }
+    /* Notices float over the bottom of the panel instead of sitting above the cards, so they never push them down. */
+    .notice-banner { position:sticky; bottom:var(--cr-space-3); z-index:3; display:flex; align-items:center; gap:var(--cr-space-2); padding:var(--cr-space-2) var(--cr-space-3); margin:var(--cr-space-3) 0 0; box-shadow:0 4px 16px rgb(0 0 0 / 0.25); background:var(--cr-surface); border:1px solid var(--cr-border-strong); border-inline-start:3px solid var(--cr-accent); border-radius:var(--cr-radius-md); font-size:var(--cr-font-size-sm); color:var(--cr-text); }
     .notice-banner[data-tone="success"] { border-inline-start-color:var(--cr-success); }
     .notice-banner[data-tone="error"] { border-inline-start-color:var(--cr-error); }
     .notice-icon { flex:0 0 auto; display:inline-flex; align-items:center; color:var(--cr-accent); }
@@ -56,7 +60,8 @@ class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
     .explain-toggle { display:flex; flex-wrap:wrap; gap:var(--cr-space-2); align-items:center; }
     .sort-control { margin-inline-start:auto; display:inline-flex; align-items:center; gap:var(--cr-space-2); }
     .group { background:var(--cr-surface); border:1px solid var(--cr-border-strong); border-radius:var(--cr-radius-lg); padding:var(--cr-space-4); margin-bottom:var(--cr-space-3); }
-    .review-shortcut { display:flex; flex-wrap:wrap; align-items:center; gap:var(--cr-space-2); margin-bottom:var(--cr-space-3); }
+    .new-above { position:sticky; top:var(--cr-space-2); z-index:3; display:flex; justify-content:center; height:0; overflow:visible; }
+    .new-above cr-bar-button { box-shadow:0 4px 16px rgb(0 0 0 / 0.25); }
     .deck-footer-drawer { margin-top:var(--cr-space-4); border-top:1px solid var(--cr-border); padding-top:var(--cr-space-2); }
     .deck-footer-drawer > summary { cursor:pointer; font-size:var(--cr-font-size-sm); color:var(--cr-text-muted); list-style:none; display:flex; align-items:center; gap:var(--cr-space-2); }
     .deck-footer-drawer > summary::-webkit-details-marker { display:none; }
@@ -70,10 +75,21 @@ class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
   constructor() {
     super();
     this.cards = [];
+    /** False until the first server list arrives (or a scope change), so the empty state never shows before data. */
+    this.loaded = false;
     this.reviewActive = false;
     this.review = null;
     this.reviewCount = 0;
     this.expanded = new Set();
+    /** Pending cards that arrived above the card being read and were kept out of view. */
+    this.newAbove = 0;
+    /** @type {Set<string> | null} ids of the pending cards known before the latest refresh */
+    this.knownIds = null;
+    /** @type {Set<string>} ids that arrived in the latest refresh */
+    this.arrivedIds = new Set();
+    /** @type {{ id: string, top: number } | null} */
+    this.scrollAnchor = null;
+    this.onScroll = () => { if (this.newAbove && this.scrollTop < 8) this.newAbove = 0; };
     this.lastAnsweredId = '';
     this.searchQuery = '';
     /** @type {'priority' | 'newest' | 'oldest'} */
@@ -128,12 +144,14 @@ class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
     void this.loadExplainSettings();
     window.addEventListener('cr-title-provider-settings-changed', this._onExplainSettingsChanged);
     window.addEventListener('cr-decision-explain-settings-changed', this._onExplainSettingsChanged);
+    this.addEventListener('scroll', this.onScroll, { passive: true });
     try { this.lastAnsweredId = localStorage.getItem(LAST_ANSWERED_DECISION_KEY) || ''; } catch {}
     if (this.lastAnsweredId) void this.loadAnsweredDecision(this.lastAnsweredId);
   }
   disconnectedCallback() {
     window.removeEventListener('cr-title-provider-settings-changed', this._onExplainSettingsChanged);
     window.removeEventListener('cr-decision-explain-settings-changed', this._onExplainSettingsChanged);
+    this.removeEventListener('scroll', this.onScroll);
     super.disconnectedCallback();
   }
   async loadExplainSettings() {
@@ -171,7 +189,96 @@ class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
         <cr-bar-button data-decision-explain-configure @click=${() => this.openExplainSettings()}>${t('decisions.explain.configure')}</cr-bar-button>` : ''}
     </div>`;
   }
-  setCards(cards) { this.cards = Array.isArray(cards) ? cards : []; }
+  /**
+   * Applies a server list. A card answered here is dropped while the list still reports it pending
+   * (a refresh that started before the answer landed), so it does not flash back.
+   *
+   * @param {any[]} cards
+   */
+  setCards(cards) {
+    const list = Array.isArray(cards) ? cards : [];
+    const now = Date.now();
+    for (const [id, at] of this.settledIds) {
+      const incoming = list.find((card) => card?.id === id);
+      if (!incoming || incoming.status !== 'pending' || now - at > SETTLED_HIDE_MS) this.settledIds.delete(id);
+    }
+    const next = list.filter((card) => !(card?.status === 'pending' && this.settledIds.has(card.id)));
+    const pendingIds = new Set(next.filter((card) => card?.status === 'pending').map((card) => card.id));
+    this.arrivedIds = this.knownIds ? new Set([...pendingIds].filter((id) => !this.knownIds.has(id))) : new Set();
+    this.knownIds = pendingIds;
+    this.cards = next;
+    this.loaded = true;
+  }
+  /** Shows the loading state until the next `setCards` (first load or workspace scope change). */
+  markLoading() { this.loaded = false; }
+  /** Ends the loading state after a failed fetch; the error notice explains the empty panel. */
+  markLoadFailed() { this.loaded = true; }
+  /** List view only: the first card still visible at the top of the panel, as a scroll anchor. */
+  captureScrollAnchor() {
+    if (this.reviewActive || this.viewMode !== 'list') return null;
+    const top = this.getBoundingClientRect().top;
+    const rows = /** @type {NodeListOf<HTMLElement>} */ (this.renderRoot.querySelectorAll('[data-decision-list] [data-card-id]'));
+    for (const row of rows) {
+      const rect = row.getBoundingClientRect();
+      if (rect.bottom > top + 1) return { id: row.dataset.cardId || '', top: rect.top };
+    }
+    return null;
+  }
+  /** @param {Map<string, unknown>} changed */
+  willUpdate(changed) {
+    super.willUpdate?.(changed);
+    this.scrollAnchor = this.isConnected ? this.captureScrollAnchor() : null;
+  }
+  /**
+   * Keeps the card being read in place when cards are added or removed above it (refreshes, other
+   * devices). Done by hand because Safari has no CSS scroll anchoring. New cards that end up above the
+   * view are counted for the "new decisions above" button.
+   *
+   * @param {Map<string, unknown>} changed
+   */
+  updated(changed) {
+    super.updated?.(changed);
+    this.syncHeaderBadge();
+    const anchor = this.scrollAnchor;
+    this.scrollAnchor = null;
+    if (!anchor?.id) { this.arrivedIds = new Set(); return; }
+    const el = /** @type {HTMLElement | null} */ (this.renderRoot.querySelector(`[data-decision-list] [data-card-id="${CSS.escape(anchor.id)}"]`));
+    if (!el) { this.arrivedIds = new Set(); return; }
+    const anchorTop = el.getBoundingClientRect().top;
+    const delta = anchorTop - anchor.top;
+    if (Math.abs(delta) > 0.5) this.scrollTop += delta;
+    if (this.arrivedIds.size) {
+      let above = 0;
+      for (const id of this.arrivedIds) {
+        const row = this.renderRoot.querySelector(`[data-decision-list] [data-card-id="${CSS.escape(id)}"]`);
+        if (row && row.getBoundingClientRect().top < anchorTop) above += 1;
+      }
+      this.arrivedIds = new Set();
+      if (above && this.scrollTop > 8) this.newAbove += above;
+    }
+  }
+  /**
+   * Pending cards still waiting for an answer: the same set the list and the deck show, so the
+   * header badge never counts cards answered here (undo window, request in flight, settled).
+   */
+  get openCardCount() {
+    return (Array.isArray(this.cards) ? this.cards : [])
+      .filter((card) => card?.status === 'pending' && !this.isAnswerInProgress(card.id)).length;
+  }
+  /** Mirrors `openCardCount` into the header Decisions badge; runs after every render. */
+  syncHeaderBadge() {
+    if (!this.loaded) return;
+    const badge = document.getElementById('header-decisions-badge');
+    if (!badge) return;
+    const count = this.openCardCount;
+    const label = count > 99 ? '99+' : String(count);
+    if (badge.textContent !== label) badge.textContent = label;
+    badge.hidden = count === 0;
+  }
+  showNewAbove() {
+    this.newAbove = 0;
+    this.scrollTo?.({ top: 0, behavior: 'smooth' });
+  }
   onDecisionStale(card) { this.cards = this.cards.filter((item) => item.id !== card.id); }
   onDecisionResolved(card, decision) { this.cards = this.cards.map((item) => item.id === card.id ? { ...item, ...decision } : item); }
   async loadAnsweredDecision(id) {
@@ -228,7 +335,8 @@ class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
   /** @param {{ metrics?: any, history?: any }} [insights] */
   setInsights({ metrics, history } = {}) { this.metrics = metrics || null; this.history = Array.isArray(history) ? history : []; }
   async undoAuto(item) {
-    const response = await cretliApiFetch(`/api/decisions/${encodeURIComponent(item.id)}/undo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const body = item?.workspaceFolder ? { workspaceFolder: String(item.workspaceFolder) } : {};
+    const response = await cretliApiFetch(`/api/decisions/${encodeURIComponent(item.id)}/undo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     this.showNotice(response.ok ? t('decisions.autoUndone') : t('decisions.undoClosed'), response.ok ? 'success' : 'error', response.ok ? 4000 : 0);
     this.requestDecisionsRefresh();
   }
@@ -316,7 +424,31 @@ class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
     const groups = groupDecisions(filteredPending, Date.now(), this.sortMode);
     return html`<div class="wrap"><div class="panel-head"><h2>${t('decisions.title')}</h2>${this.renderViewToggle()}</div>
       ${this.renderSearchBar(filteredPending.length, pendingCards.length)}
-      <div class="controls-row">${this.renderExplainToggle()}${this.renderSortSelect()}</div>
+      <div class="controls-row">${this.renderExplainToggle()}${this.reviewCount > 0 ? html`<cr-bar-button variant="primary" data-testid="decisions-review-open"
+        title=${t('decisions.review.shortcutHint')}
+        @click=${() => this.openReview()}>${t('decisions.review.shortcut', { count: this.reviewCount })}</cr-bar-button>` : ''}${this.renderSortSelect()}</div>
+      ${this.newAbove > 0 && this.viewMode === 'list' ? html`<div class="new-above" data-decision-new-above>
+        <cr-bar-button variant="primary" @click=${() => this.showNewAbove()}>${t('decisions.newAbove', { count: this.newAbove })}</cr-bar-button>
+      </div>` : ''}
+      ${!this.loaded
+        ? html`<p class="empty" role="status" data-decision-loading>${t('decisions.loading')}</p>`
+        : this.viewMode === 'deck'
+        ? (hasSearch && !filteredPending.length
+          ? this.renderSearchEmpty()
+          : html`<cr-decision-deck .cards=${filteredPending} .host=${this} .pending=${this.pending} .sending=${this.sending} .explanations=${this.explanations} .sortMode=${this.sortMode}></cr-decision-deck>`)
+        : html`<div data-decision-list>${groups.length ? groups.map((group) => group.cards.length > 1 ? html`
+        <section class="group"><button @click=${() => { const next = new Set(this.expanded); next.has(group.key) ? next.delete(group.key) : next.add(group.key); this.expanded = next; }}
+          aria-expanded=${this.expanded.has(group.key)}>${t('decisions.integrationGroup', { count: group.cards.length, tree: group.treeId })}</button>
+          ${this.expanded.has(group.key) ? group.cards.map((card) => this.renderCard(card)) : this.renderCard(group.cards[0])}</section>` : this.renderCard(group.cards[0]))
+        : (hasSearch ? this.renderSearchEmpty() : html`<p class="empty">${t('decisions.empty')}</p>`)}</div>`}
+      ${this.autonomy?.nextIsControl ? html`<p class="meta">${t('decisions.controlCard')}</p>` : ''}
+      ${this.autonomy && this.autonomy.gesturesLeft <= 0 ? html`<p class="meta">${t('decisions.gestureLimit')}</p>` : ''}
+      ${this.viewMode === 'deck'
+        ? html`<details class="deck-footer-drawer" data-deck-footer-drawer>
+            <summary>${t('decisions.deck.historyDrawer')}</summary>
+            ${this.renderFooterSections()}
+          </details>`
+        : this.renderFooterSections()}
       ${this.notice ? html`<div class="notice-banner" role="status" data-tone=${this.noticeTone || 'info'} data-decision-notice>
         <span class="notice-icon" aria-hidden="true">${this.noticeTone === 'error'
           ? html`<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>`
@@ -327,26 +459,6 @@ class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
       </div>` : ''}
-      ${this.reviewCount > 0 ? html`<div class="review-shortcut"><cr-bar-button variant="primary" data-testid="decisions-review-open"
-        @click=${() => this.openReview()}>${t('decisions.review.shortcut', { count: this.reviewCount })}</cr-bar-button>
-        <span class="meta">${t('decisions.review.shortcutHint')}</span></div>` : ''}
-      ${this.autonomy?.nextIsControl ? html`<p class="meta">${t('decisions.controlCard')}</p>` : ''}
-      ${this.autonomy && this.autonomy.gesturesLeft <= 0 ? html`<p class="meta">${t('decisions.gestureLimit')}</p>` : ''}
-      ${this.viewMode === 'deck'
-        ? (hasSearch && !filteredPending.length
-          ? this.renderSearchEmpty()
-          : html`<cr-decision-deck .cards=${filteredPending} .host=${this} .pending=${this.pending} .explanations=${this.explanations} .sortMode=${this.sortMode}></cr-decision-deck>`)
-        : (groups.length ? groups.map((group) => group.cards.length > 1 ? html`
-        <section class="group"><button @click=${() => { const next = new Set(this.expanded); next.has(group.key) ? next.delete(group.key) : next.add(group.key); this.expanded = next; }}
-          aria-expanded=${this.expanded.has(group.key)}>${t('decisions.integrationGroup', { count: group.cards.length, tree: group.treeId })}</button>
-          ${this.expanded.has(group.key) ? group.cards.map((card) => this.renderCard(card)) : this.renderCard(group.cards[0])}</section>` : this.renderCard(group.cards[0]))
-        : (hasSearch ? this.renderSearchEmpty() : html`<p class="empty">${t('decisions.empty')}</p>`))}
-      ${this.viewMode === 'deck'
-        ? html`<details class="deck-footer-drawer" data-deck-footer-drawer>
-            <summary>${t('decisions.deck.historyDrawer')}</summary>
-            ${this.renderFooterSections()}
-          </details>`
-        : this.renderFooterSections()}
     </div>`;
   }
 }

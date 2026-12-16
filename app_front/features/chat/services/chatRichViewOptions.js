@@ -5,7 +5,6 @@ import { isRelatedChatLinkVisible } from '../../../../lib/chat-tree.js';
 import * as api from '../../../core/api/index.js';
 import { t } from '../../../i18n/index.js';
 import { showChoiceDialog } from '../../../lib/choiceDialog.js';
-import { appLogger } from '../../../core/logging/logger.js';
 import { resolveAcceptErrorKey } from '../../todo/todoReviewBadge.js';
 import { getChatSpeaker } from '../../voice/chatSpeaker.js';
 import {
@@ -16,7 +15,7 @@ import {
 import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 import { openNewChatModal } from '../views/newChatModal.js';
 import { syncSdkHistoryOnResume } from './chatHistorySync.js';
-import { loadChatsFromServer, selectChat } from './chatSelection.js';
+import { openChatById } from './chatSelection.js';
 import { patchChatTitle, processAgentOutput } from './chatTitlesOutput.js';
 import {
   enqueueSdkStructuredHistoryRecord,
@@ -31,6 +30,7 @@ import {
   hasPendingQueueSdkSteer,
   rememberPendingSdkSteer,
 } from './sdkPendingSteer.js';
+import { recallQueuedMessageToComposer } from './sdkQueueEdit.js';
 import { crAlert } from '../../../lib/crDialogs.js';
 
 const QUEUE_STEER_ACK_TIMEOUT_MS = 8000;
@@ -69,7 +69,9 @@ export function buildChatRichViewOptions(chat) {
       if (chat.id === chatRuntime.activeChatId) getChatSpeaker().endAnswer(chat.id);
     },
     onForceSendQueueItem: (text) => sendQueueControl(chat, 'queueForceSend', text),
+    onEditQueueItem: (text) => recallQueuedMessageToComposer(chat, text),
     onRemoveQueueItem: (text) => sendQueueControl(chat, 'queueRemove', text),
+    onHoldQueueItem: (text, held) => sendQueueControl(chat, 'queueHold', text, { held }),
     onMoveQueueItem: (text, direction) => sendQueueControl(chat, 'queueMove', text, { direction }),
     onSteerQueueItem: (text) => {
       if (!canSteerSdkChat(chat) || !chat?.ws || chat.ws.readyState !== WebSocket.OPEN) return;
@@ -152,14 +154,7 @@ export function buildChatRichViewOptions(chat) {
     onOpenCodePermissionReply: (payload) => sendOpenCodePermissionReply(chat, payload),
     onOpenDelegationChat: (childChatId) => {
       if (!childChatId) return;
-      void (async () => {
-        if (!chats.some((entry) => entry.id === childChatId)) {
-          await loadChatsFromServer({ skipAutoSelect: true, preferChatId: childChatId });
-        }
-        selectChat(childChatId, { byUser: true });
-      })().catch((error) => {
-        appLogger.log('delegation', 'open executor failed', { error: String(error) });
-      });
+      void openChatById(childChatId);
     },
     isRelatedChatVisible: (relatedChatId) => isRelatedChatLinkVisible(chats, relatedChatId),
     onCancelDelegation: (delegationId) => {

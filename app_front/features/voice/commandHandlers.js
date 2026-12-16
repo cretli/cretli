@@ -557,7 +557,8 @@ export function createCommandHandlers(deps = {}) {
         flow.cancel();
         return { ok: true, cancelled: true, message: t('car.cancelled') };
       }
-      const result = await flow.confirm();
+      // Spoken confirmation: human-only picks stay refused here, and the request is marked as voice.
+      const result = await flow.confirm({ source: 'voice' });
       if (!result.ok) return { ok: false, error: carErrorText(result.code || ''), code: result.code };
       return { ok: true, optionId: result.optionId, message: t('car.sent') };
     },

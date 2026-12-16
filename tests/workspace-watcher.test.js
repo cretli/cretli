@@ -3159,8 +3159,16 @@ runCase('delegation boot repairs a missing todo.review snapshot', async () => {
   resetDelegationLifecycleForTest();
   try {
     await bootDelegationRuntime({ intervalMs: 60 });
-    const row = loadTodosData(ISOLATED_DATA_DIR, workspace).items.find((entry) => entry.id === todo.id);
-    assert.equal(row.review.code.state, 'passed');
+    // `todo-review-repair` runs asynchronously on the deferred boot task queue
+    // once the runtime is ready; wait briefly for that pass to commit.
+    let row = null;
+    const deadline = Date.now() + 2000;
+    while (Date.now() < deadline) {
+      row = loadTodosData(ISOLATED_DATA_DIR, workspace).items.find((entry) => entry.id === todo.id);
+      if (row?.review?.code) break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(row?.review?.code?.state, 'passed');
     assert.equal(row.review.code.reviewers[0].attemptId, review.attemptId);
   } finally {
     await shutdownDelegationRuntime({ timeoutMs: 4000 });
@@ -5672,6 +5680,42 @@ runCase('deferred todos: next_ready/pick skip them and a deferred plan raises no
   const second = addTodo(dataDir, cwd, { title: 'second', status: 'ready', parentId: parent.id }).item;
   updateTodo(dataDir, cwd, first.id, { status: 'deferred' });
   assert.deepEqual(listReadyTodoLeaves(loadTodosData(dataDir, cwd).items).map((row) => row.id), [second.id]);
+});
+
+runCase('profile scope: real tick, guardrails and cycle recheck ignore independent A and block shared wallet', async () => {
+  const { noteHarnessUsageLimit } = await import('../lib/harness-usage-limits.js');
+  const { createLegacyProfile } = await import('../lib/integration-profiles/contract.js');
+  const { loadProfileRegistry, saveProfileRegistry } = await import('../lib/integration-profiles/registry.js');
+  const previousRegistry = loadProfileRegistry();
+  const dataDir = freshDataDir('profile-scope-flow');
+  const cwd = makeWorkspace('profile-scope-flow');
+  const todo = addReadyTodo(dataDir, cwd, 'profile scoped leaf');
+  const now = Date.now();
+  const b = { id: 'profile-b', identityGeneration: 1, authMethod: 'controlled-provider', accountId: 'account-b' };
+  const seededProfiles = [
+    ...previousRegistry.profiles.filter((row) => row.id !== b.id),
+    { ...createLegacyProfile('claude'), id: b.id, authMethod: b.authMethod, billingAccountId: b.accountId },
+  ];
+  saveProfileRegistry({ ...previousRegistry, profiles: seededProfiles });
+  try {
+    upsertWorkspaceWatcher(cwd, poolCycleWatcher({ allowedHarnesses: ['claude'], credentialProfiles: { claude: b } }), { dataDir });
+    noteHarnessUsageLimit({ harness: 'claude', source: 'rate-limit-event', status: 'rejected', rateLimitType: 'five_hour', resetAt: new Date(now + 3600000).toISOString(), credentialProfileId: 'profile-a', accountId: 'account-a', dataDir });
+    const tick = await tickWorkspaceWatcher({ workspaceFolder: cwd, dataDir, now, token: 'profile-tick', deps: { loadDelegations: () => [], listWorkspaceChatIds: () => [], probeChatRunLiveness: () => ({ known: true, busy: false }), notify: () => false } });
+    assert.equal(tick.decision.kind, 'start_cycle', JSON.stringify(tick.decision));
+    const rawLimit = { harness: 'claude', model: '', credentialProfileId: 'profile-a', accountId: 'account-a', resetAt: new Date(now + 3600000).toISOString() };
+    const watcher = getWorkspaceWatcher(cwd, { dataDir });
+    assert.equal(evaluateWorkspaceWatcherGuardrails({ watcher, pickedTodo: todo, now, activeUsageLimits: [rawLimit] }).allowed, true);
+    assert.equal(evaluateWorkspaceWatcherGuardrails({ watcher: { ...watcher, policy: { ...watcher.policy, credentialProfiles: { claude: { ...b, accountId: 'account-a' } } } }, pickedTodo: todo, now, activeUsageLimits: [rawLimit] }).allowed, false);
+    const chats = [];
+    let checked = false;
+    const deps = { ...poolStartDeps(chats), activeUsageLimits: [rawLimit], resolveWorkspaceWatcherOrchestrator: async (input) => { checked = true; assert.deepEqual(input.activeUsageLimits, []); return { ok: true, harness: 'claude', model: 'sonnet', source: 'policy' }; } };
+    const result = await startWorkspaceWatcherCycle({ workspaceFolder: cwd, dataDir, now: now + 1000, token: 'profile-tick', tick: poolTick(dataDir, cwd, todo.id), deps });
+    assert.equal(checked, true, JSON.stringify(result));
+    assert.equal(result.started, true, JSON.stringify(result));
+    assert.equal(chats.length, 1, 'passed reservation, start guard and recheck before creating the chat');
+  } finally {
+    saveProfileRegistry(previousRegistry);
+  }
 });
 
 for (const { name, fn } of cases) {

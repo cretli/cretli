@@ -211,6 +211,7 @@ const BUILTIN_HARNESS_BACKENDS: readonly HarnessBackend[] = Object.freeze(([
       refresh: true,
       runProbe: deps.runCodexProbe,
       homeDir: deps.codexHomeDir,
+      credentialProfile: deps.credentialProfile,
     }),
     refreshIsNetworkInference: true,
   },

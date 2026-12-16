@@ -16,6 +16,7 @@ class CrTodoSidebar extends ReactiveElement {
     this.refreshEpoch = 0;
     this.notify = () => this.dispatchEvent(new CustomEvent('cr-sidebar-resource-state-changed', { bubbles: true }));
     this.onContext = () => { if (this.active) void this.refresh(false); };
+    this.onScope = () => { if (this.active) void this.refresh(false); };
     this.onFocus = () => { if (this.active && !this.busy) void this.refresh(false); };
     this.onKeyDown = (event) => {
       if (event.key !== 'Escape' || !this.isSearchOpen() || !event.target?.closest?.('.todo-search')) return;
@@ -30,6 +31,7 @@ class CrTodoSidebar extends ReactiveElement {
     super.connectedCallback();
     document.addEventListener('cr-todo-state-changed', this.notify);
     window.addEventListener('cretli-view-context-changed', this.onContext);
+    window.addEventListener('cretli:sidebar-scope-changed', this.onScope);
     window.addEventListener('focus', this.onFocus);
     this.addEventListener('input', this.notify);
     this.addEventListener('keydown', this.onKeyDown);
@@ -39,6 +41,7 @@ class CrTodoSidebar extends ReactiveElement {
     this.refreshEpoch += 1;
     document.removeEventListener('cr-todo-state-changed', this.notify);
     window.removeEventListener('cretli-view-context-changed', this.onContext);
+    window.removeEventListener('cretli:sidebar-scope-changed', this.onScope);
     window.removeEventListener('focus', this.onFocus);
     this.removeEventListener('input', this.notify);
     this.removeEventListener('keydown', this.onKeyDown);

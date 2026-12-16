@@ -7,12 +7,13 @@ import { workspaceWatcherRuntimeRevision } from '../workspaceWatcherToggle.js';
 import { readChatOrder } from '../sidebarChatOrder.js';
 import { readSidebarFavoritesFirstFlag, readSidebarOnlyFavoritesFlag, readSidebarSortMode } from '../sidebarListSort.js';
 import { readSidebarHideArchiveFlag, readSidebarOnlyActiveWorkspaceFlag, readSidebarOnlyLiveChatsFlag } from '../sidebarOnlyActiveFilter.js';
-import { readSidebarHideWatcherChatsFlag } from '../sidebarWatcherChat.js';
+import { readSidebarHideWatcherChatsFlag, readSidebarOnlyManualChatsFlag } from '../sidebarWatcherChat.js';
 import { readSidebarHideDelegationSubchatsFlag, readSidebarHideSubagentsFlag } from '../sidebarHideSubagents.js';
 import { readWorkspaceOrder } from '../sidebarWorkspaceOrder.js';
 import { readViewMode, readHiddenWorkspacesSet, readPinActiveWorkspaceFlag, normalizePath } from '../state/sidebarPersistence.js';
 import { archiveWindowChatIds } from '../sidebarArchiveVirtualizer.js';
 import { localDayKey } from '../sidebarDateSeparators.js';
+import { getSidebarTitleHistoryRevision } from '../sidebarTitleHistoryIndex.js';
 
 /**
  * @param {Record<string, any>} ctx shared sidebar closure: deps, state and sibling modules
@@ -48,6 +49,12 @@ export function createSidebarSignature(ctx) {
     return localDayKey(Date.now()) + '>' + [...plan].map(([index, bucket]) => index + '=' + bucket).join(',');
   }
 
+  /** Also starts the (re)load of the day counts when the query or the archive changed. */
+  function archiveDaysSignature(workspace) {
+    const store = ctx.syncArchiveDays?.(workspace);
+    return store ? 'D' + store.getRevision() : '';
+  }
+
   /**
    * The chat ids the list currently renders (per-workspace cap + open archive
    * sections). Reused by the structural signature so membership changes — and
@@ -70,7 +77,7 @@ export function createSidebarSignature(ctx) {
       const capped = capSidebarVisibleTreeChats(grouped.items, {
         limit: SIDEBAR_VISIBLE_CHAT_LIMIT,
         activeChatId,
-        showAll: searching || showAllChatsBySidebarKey.has(sidebarKey),
+        showAll: showAllChatsBySidebarKey.has(sidebarKey),
       });
       for (const item of capped.items) {
         if (item?.chat?.id) ids.add(item.chat.id);
@@ -149,7 +156,7 @@ export function createSidebarSignature(ctx) {
       ? capSidebarVisibleTreeChats(grouped.items, {
         limit: SIDEBAR_VISIBLE_CHAT_LIMIT,
         activeChatId,
-        showAll: searching || showAllChatsBySidebarKey.has(sidebarKey),
+        showAll: showAllChatsBySidebarKey.has(sidebarKey),
       })
       : { items: [], hidden: 0 };
     const rows = serializeList
@@ -190,7 +197,7 @@ export function createSidebarSignature(ctx) {
       isActive ? 'A' : '',
       isCollapsed ? 'C' : 'O',
       serializeList ? 'S' : 'H',
-      searching ? 'Q' : '',
+      searching ? 'Q:' + String(state.searchQuery || '') + ':' + String(getSidebarTitleHistoryRevision()) : '',
       showAllChatsBySidebarKey.has(sidebarKey) ? '1' : '0',
       isArchiveSectionOpen(sidebarKey) ? '1' : '0',
       archiveCollapsedForChatId(sidebarKey),
@@ -212,6 +219,7 @@ export function createSidebarSignature(ctx) {
       rows,
       groups,
       serializeList ? dateSeparatorSignature(workspace, capped.items, live) : '',
+      workspace.isAllChats ? archiveDaysSignature(workspace) : '',
     ].join('#');
   }
 
@@ -266,6 +274,7 @@ export function createSidebarSignature(ctx) {
               )
               .join(','),
             String(archivedCountForWorkspace(workspace)),
+            workspace.isAllChats ? archiveDaysSignature(workspace) : '',
           ].join('#');
         })
         .join('||');
@@ -278,6 +287,8 @@ export function createSidebarSignature(ctx) {
         activeWs +
         '||' +
         String(state.searchQuery || '') +
+        '||' +
+        String(getSidebarTitleHistoryRevision()) +
         '||' +
         collapsedKey +
         '||' +
@@ -302,6 +313,7 @@ export function createSidebarSignature(ctx) {
         (readSidebarOnlyFavoritesFlag() ? '1' : '0') +
         '||' +
         (readSidebarHideWatcherChatsFlag() ? '1' : '0') +
+        (readSidebarOnlyManualChatsFlag() ? '1' : '0') +
         '||' +
         (readSidebarHideSubagentsFlag() ? '1' : '0') +
         (readSidebarHideDelegationSubchatsFlag() ? '1' : '0') +

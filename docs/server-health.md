@@ -27,3 +27,7 @@ Unchanged trigger (heartbeat / probe → CPU profile in a worker). Reporting cha
 - **Daily cap.** `maxNewTodosPerDay` (default 3, UTC day, in memory) limits new todos. Beyond it the outcome is `capped`, nothing is recorded as seen, and the cause may open a todo on a later day. `getState().capped` counts them.
 
 Benchmark: see [perf-bench.md](perf-bench.md).
+
+Continuous route histograms, loop block attribution and storage queue windows
+are documented in [Performance SLOs](perf-slo.md). These reporting targets do
+not change the Watcher safety valve.

@@ -10,8 +10,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createSshMatchService, createEndpointRateLimiter } from '../lib/projects/ssh-match.js';
 import { createSshKeyStore, cretliKeyFileName } from '../lib/projects/ssh-keys.js';
+import { assertSafeSshValue } from '../lib/projects/ssh-tmp-config.js';
 import { classifySshOutcome } from '../lib/projects/ssh-match-classify.js';
-import { ProjectStoreError } from '../lib/projects/validate.js';
+import { LIMITS, ProjectStoreError } from '../lib/projects/validate.js';
 import { fakeKey, fakeRunner, keygenListing, layout, stubProjectStore } from './projects-ssh-helpers.js';
 
 const INSTANCE = 'devbox';
@@ -165,11 +166,11 @@ test('temporary config is removed when the runner fails', async (t) => {
   assert.deepEqual(fs.readdirSync(env.tmpRoot), []);
 });
 
-test('values with a leading -, whitespace, a newline or % are rejected before anything runs', async () => {
+test('values with a leading -, whitespace, a newline, % or $ are rejected before anything runs', async () => {
   const key = fakeKey(50);
   const bad = [
     ['alias', '-oProxyCommand=touch'], ['hostname', '-oProxyCommand=x'], ['hostname', 'web example.com'],
-    ['hostname', 'web\nProxyCommand x'], ['user', 'de%ploy'], ['alias', 'web%h'], ['user', 'a\tb'],
+    ['hostname', 'web\nProxyCommand x'], ['user', 'de%ploy'], ['alias', 'web%h'], ['user', 'a\tb'], ['user', 'de$ploy'], ['alias', 'web${HOME}'],
   ];
   for (const [field, value] of bad) {
     const env = setup({ hosts: [{ ...web, [field]: value }], keys: [agentKey(key)] });
@@ -179,7 +180,7 @@ test('values with a leading -, whitespace, a newline or % are rejected before an
     env.cleanup();
   }
   // An unsafe key path is caught before any network call.
-  for (const file of ['/home/u/.ssh/my key', '/home/u/.ssh/id_%u', '-oProxyCommand=x']) {
+  for (const file of ['/home/u/.ssh/my key', '/home/u/.ssh/id_%u', '~/${HOME}/id', '$HOME/x', 'a$b', '-oProxyCommand=x']) {
     const env = setup({ keys: [fileKey(key, file)] });
     await assert.rejects(env.service.testMatch({ hostId: 'web', keyFingerprint: key.fingerprint }), (err) => err.code === 'sshUnsafeValue');
     assert.equal(env.networkCalls().length, 0);
@@ -361,3 +362,48 @@ test('cretli-keys file name has no "/" even when the fingerprint does', () => {
   assert.equal(name.includes('/'), false);
   assert.throws(() => cretliKeyFileName('SHA256:../../etc/passwd'), (err) => err.code === 'sshKeyUnknown');
 });
+
+
+test('SSH values reject every dollar sign and preserve supported literal paths', () => {
+  for (const value of ['~/${HOME}/id', '$HOME/x', 'a$b']) {
+    assert.throws(() => assertSafeSshValue(value, 'identityFile'),
+      (err) => err.code === 'sshUnsafeValue' && err.status === 400);
+  }
+  for (const value of ['~/.ssh/id_ed25519', '/home/u/.ssh/id-key', 'deploy@example.com', '::1', 22]) {
+    assert.equal(assertSafeSshValue(value, 'value'), String(value));
+  }
+});
+
+for (const fullHop of ['target', 'bastion']) {
+  for (const existing of [false, true]) {
+    test(`full ${fullHop} keyRefs: ${existing ? 'existing fingerprint connects' : 'new fingerprint stops before subprocesses or rate consumption'}`, async (t) => {
+      const targetKey = fakeKey(200);
+      const jumpKey = fakeKey(201);
+      const testedKey = fullHop === 'target' ? targetKey : jumpKey;
+      const refs = Array.from({ length: LIMITS.keyRefs }, (_, i) => fakeKey(i + 10).fingerprint);
+      if (existing) refs[0] = testedKey.fingerprint;
+      const hosts = [{ ...app, keyRefs: fullHop === 'target' ? refs : [] },
+        { ...bastion, keyRefs: fullHop === 'bastion' ? refs : [] }];
+      const keys = [targetKey, jumpKey];
+      const env = setup({ hosts, keys: keys.map((k) => agentKey(k)),
+        script: (cmd) => cmd === 'ssh-add' ? agentListing(keys) : {} });
+      t.after(env.cleanup);
+      const endpoints = ['10.0.0.5:22', 'jump.example.com:2200'];
+      // Preserve an existing hit too: rejection must neither consume nor reset the budget.
+      env.service.limiter.take(endpoints.map((endpoint) => ({ endpoint, hop: 'target' })));
+      const input = { hostId: 'app', keyFingerprint: targetKey.fingerprint, bastionKeyFingerprint: jumpKey.fingerprint };
+      if (existing) {
+        assert.equal((await env.service.testMatch(input)).result, 'matched');
+        assert.equal(env.networkCalls().length, 1);
+        assert.equal(env.networkCalls()[0].command, 'ssh');
+        assert.equal(env.projectStore.recorded.matches.length, 2);
+      } else {
+        await assert.rejects(env.service.testMatch(input),
+          (err) => err.code === 'sshKeyRefsFull' && err.status === 409 && err.field === `${fullHop}.keyFingerprint`);
+        assert.deepEqual(env.calls, []);
+        assert.deepEqual(env.projectStore.recorded.matches, []);
+      }
+      for (const endpoint of endpoints) assert.equal(env.service.limiter.count(endpoint), existing ? 2 : 1);
+    });
+  }
+}

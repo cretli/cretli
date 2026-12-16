@@ -2,7 +2,7 @@
 import '../../components/ui/cr-storage-donut.js';
 import * as api from '../../core/api/index.js';
 import { t } from '../../i18n/index.js';
-import { parseBrowserPolicyOrigins } from '../../features/settings/browserPolicyOrigins.js';
+import { state as siteState } from '../../features/settings/chromeExtModel.js';
 import {
   clearAppStorageData,
   clearCacheStorageAppData,
@@ -286,11 +286,10 @@ export function initBrowserSelfOriginSetting() {
   const externalBrowser = /** @type {HTMLInputElement | null} */ (document.getElementById('browser-policy-external-browser'));
   const claudeChrome = /** @type {HTMLInputElement | null} */ (document.getElementById('browser-policy-claude-chrome'));
   const cretliChromeExt = /** @type {HTMLInputElement | null} */ (document.getElementById('browser-policy-cretli-chrome-ext'));
-  const originsInput = /** @type {HTMLTextAreaElement | null} */ (document.getElementById('browser-policy-allowed-origins'));
   const saveBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('browser-policy-self-origin-save'));
   const status = document.getElementById('browser-policy-self-origin-status');
   const workspaceHint = document.getElementById('browser-policy-workspace');
-  if (!checkbox || !privateNetwork || !insecureTls || !externalBrowser || !claudeChrome || !cretliChromeExt || !originsInput || !saveBtn || !status) return;
+  if (!checkbox || !privateNetwork || !insecureTls || !externalBrowser || !claudeChrome || !cretliChromeExt || !saveBtn || !status) return;
 
   // The policy is per workspace; name the one being edited so it is never
   // mistaken for the policy of another tab or of the global selection.
@@ -347,9 +346,9 @@ export function initBrowserSelfOriginSetting() {
     externalBrowser.checked = result?.policy?.allowExternalBrowser === true;
     claudeChrome.checked = result?.policy?.allowClaudeChrome === true;
     cretliChromeExt.checked = result?.policy?.allowCretliChromeExtension === true;
-    originsInput.value = Array.isArray(result?.policy?.allowedOrigins)
-      ? result.policy.allowedOrigins.join('\n')
-      : '';
+    siteState.projectOrigins = result?.policy?.allowedOrigins || [];
+    siteState.sharingEnabled = cretliChromeExt.checked;
+    siteState.onChange();
   };
   const load = async () => {
     try {
@@ -360,12 +359,6 @@ export function initBrowserSelfOriginSetting() {
     }
   };
   saveBtn.addEventListener('click', async () => {
-    const { origins, invalid } = parseBrowserPolicyOrigins(originsInput.value);
-    if (invalid.length > 0) {
-      setStatus(t('settings.browserPolicyInvalidOrigins', { list: invalid.join(', ') }), true);
-      originsInput.focus();
-      return;
-    }
     saveBtn.disabled = true;
     setStatus(t('common.saving'));
     try {
@@ -376,7 +369,6 @@ export function initBrowserSelfOriginSetting() {
         allowExternalBrowser: externalBrowser.checked,
         allowClaudeChrome: claudeChrome.checked,
         allowCretliChromeExtension: cretliChromeExt.checked,
-        allowedOrigins: origins,
       });
       // Show what the server actually stored (normalized, deduplicated).
       if (result?.policy) render(result);
@@ -388,7 +380,12 @@ export function initBrowserSelfOriginSetting() {
     }
   });
   // Switching the tab to another workspace switches the policy being edited.
-  window.addEventListener('cretli-view-context-changed', () => void load());
+  window.addEventListener('cretli-view-context-changed', () => {
+    siteState.projectOrigins = [];
+    siteState.domainDraft = '';
+    siteState.onChange();
+    void load();
+  });
   void load();
   initBrowserCdpSetting();
 }

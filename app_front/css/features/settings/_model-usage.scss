@@ -1,0 +1,102 @@
+/* --- Settings → Model selection: read-only usage overview ---------------- */
+
+.model-usage-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--cr-font-size-sm);
+
+  th,
+  td {
+    padding: var(--cr-space-2) var(--cr-space-2) var(--cr-space-2) 0;
+    border-bottom: 1px solid var(--cr-border);
+    text-align: left;
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+
+  thead th {
+    color: var(--cr-text-muted);
+    font-weight: 400;
+  }
+
+  td a {
+    display: inline-block;
+  }
+}
+
+#model-usage-overview a {
+  color: var(--cr-link);
+}
+
+.model-usage-scope {
+  display: inline-block;
+  padding: 0 var(--cr-space-2);
+  border: 1px solid var(--cr-border);
+  border-radius: var(--cr-radius-sm);
+  color: var(--cr-text-muted);
+  background: var(--cr-surface);
+}
+
+.model-usage-exceptions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    padding: var(--cr-space-1) 0;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* On a phone each row becomes a card and every cell carries its column name. */
+@media (max-width: 767px) {
+  .model-usage-table {
+    display: block;
+
+    thead {
+      display: none;
+    }
+
+    tbody,
+    tr,
+    th,
+    td {
+      display: block;
+    }
+
+    tr {
+      padding: var(--cr-space-2) 0;
+      border-bottom: 1px solid var(--cr-border);
+    }
+
+    th,
+    td {
+      padding: var(--cr-space-1) 0;
+      border-bottom: 0;
+    }
+
+    td::before {
+      content: attr(data-label) ': ';
+      color: var(--cr-text-muted);
+    }
+  }
+}
+
+.model-editor-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: var(--cr-space-2);
+  margin-block: var(--cr-space-3);
+
+  a {
+    display: grid;
+    place-items: center;
+    text-align: center;
+    padding: var(--cr-space-2);
+    border: 1px solid var(--cr-border);
+    border-radius: var(--cr-radius-md);
+    background: var(--cr-surface);
+    color: var(--cr-text);
+    &:hover { border-color: var(--cr-accent); }
+  }
+}

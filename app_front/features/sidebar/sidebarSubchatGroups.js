@@ -177,14 +177,19 @@ export function summarizeGroup(chats) {
  * @param {{ chat?: { id?: string }, parentId?: string, level?: number, isLastChild?: boolean }[]} treeItems
  * @returns {number[]}
  */
-export function getAncestorContinuationLevels(item, treeItems) {
-  const byId = new Map();
-  for (const treeItem of Array.isArray(treeItems) ? treeItems : []) {
-    const id = readId(treeItem?.chat?.id);
-    if (id) byId.set(id, treeItem);
+export function getAncestorContinuationLevels(item, treeItems, prebuiltById = null) {
+  const startParentId = readId(item?.parentId);
+  if (!startParentId) return [];
+  let byId = prebuiltById;
+  if (!byId) {
+    byId = new Map();
+    for (const treeItem of Array.isArray(treeItems) ? treeItems : []) {
+      const id = readId(treeItem?.chat?.id);
+      if (id) byId.set(id, treeItem);
+    }
   }
   const levels = [];
-  let parent = byId.get(readId(item?.parentId));
+  let parent = byId.get(startParentId);
   const seen = new Set();
   while (parent) {
     const id = readId(parent?.chat?.id);

@@ -218,6 +218,8 @@ export function syncChatSdkModeUi(chat) {
   const mode = normalizeSdkMode(chat?.sdkMode);
   bar.mode = mode;
   bar.showBuild = mode === 'plan';
+  const modeSwitch = /** @type {(HTMLElement & { value?: string }) | null} */ (document.getElementById('chat-toolbar-mode-switch'));
+  if (modeSwitch) modeSwitch.value = mode;
   if (isPendingHarnessSwitch(bar, chat)) {
     loadModelsForPendingHarness(bar, bar.pendingHarness, false);
     return;

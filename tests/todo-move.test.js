@@ -99,6 +99,26 @@ test('refuses a tree with run history or a stale revision', async () => {
   assert.equal(getTodoById(dataDir, target, root.id), null);
 });
 
+test('moves a tree whose only delegation is a finished plan run', async () => {
+  const source = createWorkspace('todo-move-plan-src-');
+  const target = createWorkspace('todo-move-plan-dst-');
+  const { chat, handlers } = await createHandlers(source);
+  const { root } = seedTree(source);
+  createDelegationRecord({
+    parentChatId: chat.id,
+    workspaceFolder: source,
+    leafId: root.id,
+    planRevision: 1,
+    planMarkdown: 'plan',
+    status: 'completed',
+    executionMode: 'plan',
+    executor: { transport: 'opencode', model: 'opencode/test' },
+  });
+  const actual = await handlers.todo_move({ todo_id: root.id, expected_updated_at: root.updatedAt, target_workspace_folder: target });
+  assert.notEqual(actual.isError, true);
+  assert.ok(getTodoById(dataDir, target, root.id));
+});
+
 test('refuses a doing leaf and a relative target', async () => {
   const source = createWorkspace('todo-move-doing-src-');
   const target = createWorkspace('todo-move-doing-dst-');

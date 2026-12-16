@@ -94,20 +94,20 @@ export function createChatSendHandlers(chat) {
     if (isOperatorChat(chat)) {
       // The operator thread is a view: the owner message goes to the human-only route, never to an agent run.
       void handleOperatorOwnerSend(chat, trimmed || rawText);
-      chatHost.writeChatDraft(chat.id, '');
+      if (meta.preserveDraft !== true) chatHost.writeChatDraft(chat.id, '');
       return true;
     }
     if (isWatcherPinnedChat(chat)) {
       // Pinned workspace chat is a command shell over the watcher APIs, not a
       // model conversation. Never start an agent run from it.
       void handleWatcherPinnedCommandSend(chat, trimmed || rawText);
-      chatHost.writeChatDraft(chat.id, '');
+      if (meta.preserveDraft !== true) chatHost.writeChatDraft(chat.id, '');
       return true;
     }
     const executeCommand = parseDelegationCommand(rawText);
     if (executeCommand) {
       void handleExecuteDelegationCommand(chat, executeCommand.extraInstructions);
-      chatHost.writeChatDraft(chat.id, '');
+      if (meta.preserveDraft !== true) chatHost.writeChatDraft(chat.id, '');
       return true;
     }
     if (!chat.ws || chat.ws.readyState !== WebSocket.OPEN) {
@@ -175,7 +175,7 @@ export function createChatSendHandlers(chat) {
       issueTurn: (turn) => getChatSpeaker().issueVoiceTurn(chat.id, turn),
     }));
     sendTextToAgent(chat, payloadText, { displayText, selectedSkillIds, skillMentions, steer: meta.steer === true, ...(voiceTurn ? { voiceTurn } : {}) });
-    chatHost.writeChatDraft(chat.id, '');
+    if (meta.preserveDraft !== true) chatHost.writeChatDraft(chat.id, '');
     return true;
   }
   return { chatOnSend };

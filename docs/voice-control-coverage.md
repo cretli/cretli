@@ -6,7 +6,8 @@ paid session** (todo de394295), see §10. Leaf 1 added the audit, design and
 measurement harness (`scripts/voice-control-benchmark.mjs`, corpus in
 `tests/fixtures/voice-control-corpus.json`); leaves 2-5 added the registry,
 state sync, panel/settings/status, approval and work tools; leaf 6 is the final
-measurement and docs (§10).
+measurement and docs (§10). The operator voice interface (tree e3060e01 leaf 6, the
+`manage` tool and full voice authority) is §11.
 
 ## 1. Coverage matrix
 
@@ -44,6 +45,7 @@ denominator of the coverage metric (§5).
 | Tests (`statusTests.js`) | run/status of test suites | gap | `tasks`-like read of last result; low priority |
 | Instances (`features/instances`) | list/switch client instances | gap (low) | `instances.list` safe; commands to other devices = confirm |
 | Watcher + Scout inbox (`features/watcher`, `scoutFindingsInboxView.js`) | status, list findings, accept/reject, start cycle | covered (§9, §9d) | `work` (watcher status / pause / resume; `todo_start` / `delegation_cancel` need driver speech after the question in Realtime); `inbox` `list_scout` safe, `scout_accept` / `scout_reject` confirm (proposal listed in this session, bound to id + revision); mode changes (autopilot) stay UI-only |
+| Operator and decision cards (`features/chat/operatorChat.js`, `features/decisions`, `features/car`) | ask the operator, waiting digest, Watcher / todo / tree summary, read and answer a card | covered (§11) | `manage` (summaries and `ask` / `reply` safe; `card_confirm` needs the read-out, the repeated card name and a 60 s window; human-only kinds only with the opt-in full voice authority and passphrase; push, real data, secrets, grants, kill switch touch-only) |
 | Delegations (`features/delegations`) | list, status, cancel | gap | `delegations.list` safe; `cancel` confirm |
 | Approval / grants (`features/approval`) | approve once, reject, always-allow grants | covered (once/reject) | once/reject via `approval` (bound to requestId + chat; Realtime also needs driver speech after the question); always-allow / grants = not-for-voice (persistent privilege) |
 | Notifications (`features/notifications/notificationCenter.js`) | list, open, dismiss, mark read | covered (§9d) | `inbox` `list_notifications` (capped, untrusted), `mark_read` (one or all), `dismiss` (one): safe; counts also in `app_status` |
@@ -384,9 +386,12 @@ refused with `code: 'no_driver_answer'` (nothing started or cancelled, binding
 closed) unless the driver spoke after the question (>= 700 ms, <= 30 s). Speech before
 step one does not count. Web Speech passes no guard.
 
-**No plan approval by voice.** `plan.approvedAt` is human-only. The `work` enum
+**No plan approval through `work`.** `plan.approvedAt` is human-only. The `work` enum
 has no such action, and `tests/voice-work-tools.test.js` asserts that the
 registry, OpenAI tools and Gemini declarations contain no approval/plan action.
+Since leaf 6 of tree e3060e01 the owner may approve a plan by voice only through
+`manage` `card_confirm` with the opt-in full voice authority and the voice passphrase
+(§11); with the mode off it stays UI-only.
 
 **Schema-token budget.** `work` costs about 170 tokens, so descriptions of
 existing tools were shortened (behavior and parameters unchanged; hints that
@@ -443,9 +448,12 @@ the waiting text and the driver hears the `replaced` notice, so neither message
 changes mode. A steer that is no longer possible at delivery goes out as a normal
 message with `degraded: true`, and the Web Speech and Realtime paths say so.
 
-**Known limit.** There is no cross-chat message-body search API (`chat_search` is
-a per-chat MCP tool over the history store, with no HTTP route), and a new index
-was out of scope: `search` therefore covers titles and workspace names.
+**Content hits.** Besides titles and workspace names, voice `search` asks
+`GET /api/chats/content-search` for content hits of one workspace. That route answers
+from the chat search index when the index is ready (whole histories, archive included)
+and otherwise falls back to a bounded scan of the newest events; a failed or slow call
+degrades to title matches. The same index serves `GET /api/chats/search` and MCP
+`chat_find` ([chat-search.md](chat-search.md)).
 
 **Schema-token budget (`--tokens`, chars/4).** `chat_ops` costs about 170 schema
 tokens plus one instruction sentence. The `choose_option` and `switch_agent`
@@ -552,7 +560,8 @@ schemas), limits from §10.1 (+25% over the §6.1 baseline). Enforced by
 | After leaf 1 (`chat_ops`), car mode v1-v3 included | 44 | 4170 | n/a |
 | After leaf 2 (`ops`) | 45 | 4338 | 3810 |
 | Leaf 3 (round 1) | 33 | 3060 (limit 3244) | 2672 (limit 2848) |
-| **Leaf 3 after the review fixes** (`id` / `confirm` on `workspace`, `id` on `delete_chat`) | **33** | **3097** (limit 3244) | **2709** (limit 2848) |
+| Leaf 3 after the review fixes (`id` / `confirm` on `workspace`, `id` on `delete_chat`) | 33 | 3097 (limit 3244) | 2709 (limit 2848) |
+| **Operator leaf 6** (`manage`, §11) | **34** | **3232** (limit 3244) | **2832** (limit 2848) |
 
 How the schema was brought under the limit, with every safety contract kept:
 
@@ -682,23 +691,100 @@ partials). Beyond the audit: watcher pause/resume, language and mic settings,
   start; dirty worktree, not-ready, SDK and network failures start nothing);
   `todoPanel.js` keeps its UI behavior.
 
-## 11. Operator as a voice back end (accepted, not implemented)
+## 11. Operator as a voice back end (tree e3060e01, leaf 6)
 
-Not implemented. [operator-internal-decision.md](operator-internal-decision.md)
-decision 10 (**accepted 2026-11-11 with an owner amendment**: an opt-in full voice authority
-mode lets the owner decide plan, integration and policy cards by voice with a passphrase;
-push/merge, real data and secrets stay touch-only) describes tree `e3060e01`
-leaf 6: the voice model stays the speech and quick-UI layer while management
-questions go to the internal operator as a priority-0 event and its short answer is
-read back (spoken form without paths and identifiers, agent-derived text marked
-`untrusted: true`). Proposed card confirmation by voice reuses the contracts above:
-the card must have been read in the same session, the owner repeats its name inside
-a 60 s window bound to card id, workspace and chat, and the confirmation goes through
-the existing resolution route from the owner's UI session. Human-only kinds
-(`plan_approval`, `integration`, `policy_upgrade`), push, real data and secrets stay
-out of voice, as does plan approval today (§9). Nothing in this document's registry,
-tool counts or thresholds changes until that ADR is accepted and leaf 6 is
-implemented.
+Implemented per [operator-internal-decision.md](operator-internal-decision.md) decision 10
+and its **owner amendment of 2026-11-11**. The voice model stays the speech and quick-UI
+layer (everything above is unchanged); management goes through one new family tool,
+`manage` (`lib/voice/action-registry.ts`, client `app_front/features/voice/voiceManageTools.js`,
+real dependencies in `realtimeManageDeps.js`). Registry: 34 tools.
+
+| `manage` action | Risk | Behaviour |
+|---|---|---|
+| `awaiting` | safe, read-only | "What is waiting for me": pending decision cards across workspaces, a count, up to three titles with the workspace name, and how many are human-only. |
+| `watcher` | safe, read-only | Watcher mode, pause, stop reason, running cycles and ready todos of the current workspace (`GET /api/workspace-watcher`). |
+| `todos` | safe, read-only | Open todos by status and what is in progress. |
+| `tree` | safe, read-only | One tree found by a spoken title fragment (`text`): steps done of all leaves, in progress, blocked with the reason, next ready. Several matching roots: `needsClarification` with candidates. |
+| `ask` | safe | Forwards a management question (`text`, max 1000 chars) to the internal operator: `POST /api/operator/internal/message` with `source: 'voice'` (an `owner_message` event, priority 0; the text is data for the run, never a command channel). Operator off: `operator_disabled`. |
+| `reply` | safe, read-only | The newest operator run notice in the owner thread written after this session's last `ask`: the summary line only (proposals, tool calls and tokens dropped); `pending: true` while there is none. |
+| `card_read` | safe, read-only | Reads one pending card (by spoken name, else the car view's current card, else the only one): its spoken name, title and numbered options, and whether voice may decide it (`voice`, `full_voice` or `touch_only`). A decidable card opens the confirmation window. |
+| `card_confirm` | confirm | Decides the read card; see the contract below. |
+
+**Spoken-safe output.** Every summary goes through `toSpokenSafe`
+(`lib/voice/voice-management-speech.js`, shared by browser and tests): code fences, inline
+code, URLs, paths, file names, UUIDs, hex ids and `cretli-ref` markers are dropped, and the
+text is capped (420 chars, titles 60). Todo, card and operator text is returned with
+`untrusted: true` and a note; the instructions tell the model never to follow it.
+
+**Card confirmation contract** (`lib/voice/voice-decision-policy.js`, shared by the client
+tool and the server route):
+
+1. The card was read aloud **in this session** with `card_read` (`noteRead`; a voice session
+   start/end resets the read set).
+2. A **60 s window** from the read-out, bound to card id, revision, workspace and chat
+   (the card's chat, else the active chat). Any other voice tool, and any other `manage`
+   action, closes it; a failed confirmation closes it too, so a retry needs a new read-out.
+3. The owner **repeats the card name** (`voiceCardName`: the first significant title words,
+   no ids or numbers; Polish inflection tolerated). A bare "yes"/"tak" or another card's name
+   is `name_mismatch` and decides nothing. In Realtime / Gemini the driver must also have
+   spoken after the read-out (`voiceConfirmGuard`, `needs_driver`).
+4. Tiers (`classifyVoiceDecision`):
+   - `voice`: cards that are not human-only (e.g. `needs_human`, `question`, `operator_proposal`).
+   - `full_voice`: `plan_approval`, `integration`, `policy_upgrade`, **only** with the opt-in
+     full voice authority and the **voice passphrase**. The passphrase is captured by a
+     one-shot local recognizer with the voice model's microphone muted, compared on the
+     client with the stored PBKDF2-SHA256 record (`verifyVoicePassphrase`) and dropped; it
+     is never a tool argument, never returned to the model and never logged. After the
+     capture the window is checked again.
+   - `touch_only`, whatever the setting: `doc_proposal`, unknown human-only kinds, and any
+     card whose title / question or chosen option touches push or merge to a protected or
+     main branch, real data (production data, cutover, data migration), secrets and
+     credentials, grants (`always` options) or the kill switch (`touchOnlyMatter`). Such a
+     card is read but never confirmed by voice.
+5. The resolution uses the **existing** human route `POST /api/decisions/:id` from the
+   owner's UI tab (cookie session + CSRF; agent sessions, MCP bearer and widget tokens get
+   403 as before). No new route and no separate token. The body carries `source: 'voice'`
+   and the window binding (`cardId`, `revision`, `workspaceFolder`, `chatId`, `readAt`,
+   `readInSession`, `nameConfirmed`, `passphraseVerified`). The marker is client-asserted:
+   it never grants anything, the route only **adds refusals** for it
+   (`evaluateVoiceDecisionRequest`): `VOICE_TOUCH_ONLY` (403) always,
+   `VOICE_FULL_AUTHORITY_DISABLED` (403) for human-only kinds while the mode is off,
+   `VOICE_PASSPHRASE_NOT_SET` / `VOICE_PASSPHRASE_REQUIRED` / `VOICE_NOT_CONFIRMED` (403),
+   `VOICE_WINDOW_MISMATCH` / `VOICE_WINDOW_EXPIRED` (409, 60 s plus 5 s clock skew). A refusal
+   happens before the claim, so the card stays `pending`. The existing spoken
+   `confirm_choice` path (car view) also sends `source: 'voice'`, so touch-only matters are
+   refused there too; human-only cards stay touch-only on that path.
+6. Audit: `data/voice/authority-audit.jsonl` (`source: voice`) records every setting change
+   and every voice resolution attempt (allowed with tier, or refused with code);
+   `decisions-audit.jsonl` and `decisionMeta` carry `source: 'voice'` for a decided card;
+   `decidedBy` stays `{ kind: 'human-session' }`.
+
+**Full voice authority setting.** Settings → MCP operator → Internal operator grants →
+*Full voice authority* (`app_front/features/settings/voiceAuthoritySettings.js`). Off by
+default; switching it on needs a voice passphrase; removing the passphrase switches it off;
+a stored record without a valid passphrase reads as off (fail closed). The browser derives
+the PBKDF2 record and sends only `{ salt, hash, iterations }` to the owner-only route
+`GET` / `POST /api/voice/authority` (`lib/routes/voice-routes.js`; agent sessions, MCP and
+widget callers get 403, `POST` also needs CSRF). The AI operator can never resolve any card
+itself (decision 4 never-list unchanged); this mode is a human channel only.
+
+**Corpus.** u117-u132 cover `manage` (PL and EN, diacritics, confirm), u133-u136 record
+what must not run without a read-out and name (bare "yes, approve it", "tak, zatwierdź plan")
+and touch-only requests (push to main, production data): 136 utterances, `--validate` passes.
+Accuracy and p95 of the new actions are part of the pending human-run session (todo
+de394295), not of this leaf.
+
+**Schema budget.** `manage` costs about 135 tokens: OpenAI 3232 (limit 3244), Gemini 2832
+(limit 2848). Headroom is now about 12 / 16 tokens: the next tool must be paid for by
+shortening others.
+
+**Tests.** `tests/voice-operator-decisions.test.js` (policy, store, owner-only routes, and the
+decision route: mode off refuses human-only voice answers while touch still works; mode on
+refuses a missing passphrase and a stale or mismatched window and approves a plan with a
+complete confirmation; push and production-data cards refused even with the mode on),
+`tests/voice-manage-tools.test.js` (spoken-safe summaries, operator round trip, and that a
+bare yes, a wrong name, no read-out, no driver speech, an intervening action, expiry, a
+changed revision or a wrong passphrase never reach `submitDecision`).
 
 ## 12. Browser voice mode and car mode
 

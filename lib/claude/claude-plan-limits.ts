@@ -1,9 +1,11 @@
+import { isIntegrationProfilesEnabled } from '../integration-profiles/contract.js';
 /**
  * Claude subscription plan quotas in the same payload shape as Codex plan limits.
  * A live session is asked through the SDK usage request; otherwise the stored
  * rate-limit snapshots (from `rate_limit_event`) are returned.
  */
 import { getClaudeAuthMode } from './claude-auth-mode.ts';
+import { resolveClaudeProfileContext, type ClaudeProfileRef } from './claude-profile.ts';
 import { loadClaudeSdk } from './claude-sdk.ts';
 import { noteHarnessPlanLimit, readHarnessPlanLimits } from '../usage/harness-health.ts';
 
@@ -190,8 +192,18 @@ async function runEphemeralUsageRead(): Promise<{ limits: ClaudeUsageLimits | nu
 }
 
 export async function getClaudePlanLimits(
-  { dataDir, query, allowEphemeral = false }: { dataDir?: string; query?: ClaudeUsageQuery | null; allowEphemeral?: boolean } = {},
+  { dataDir, query, allowEphemeral = false, credentialProfile }: { dataDir?: string; query?: ClaudeUsageQuery | null; allowEphemeral?: boolean; credentialProfile?: ClaudeProfileRef | null } = {},
 ) {
+  const explicitProfileId = String(credentialProfile?.credentialProfileId || '').trim();
+  if (explicitProfileId && !explicitProfileId.startsWith('legacy:') && !isIntegrationProfilesEnabled()) {
+    return { available: false, reason: 'profile-limits-unavailable' };
+  }
+  if (!resolveClaudeProfileContext(credentialProfile).legacy) {
+    // Only the profile's own live session may answer: the ephemeral read and the stored snapshots
+    // are process-wide and would report the host account's quota.
+    const { limits } = await readQueryUsageLimits(query);
+    return limits ? { ...limits, liveStatus: 'ok' } : { available: false, reason: 'profile-no-live-session' };
+  }
   if (getClaudeAuthMode() !== 'subscription') return { available: false, reason: 'api-key' };
   let { limits, reason } = await readQueryUsageLimits(query);
   if (!limits && !query && allowEphemeral) ({ limits, reason } = await readEphemeralUsageLimits());

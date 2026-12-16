@@ -29,7 +29,7 @@ test('sqlite chat index: shared rows, rebuild on write, bounded cost', () => {
       status: i % 7 === 0 ? 'running' : 'completed',
     });
   }
-  const ids = [...Array.from({ length: 50 }, (_, i) => `p-${i}`), 'c-1', 'c-2'];
+  const ids = [...Array.from({ length: 150 }, (_, i) => `p-${i}`), 'c-1', 'c-2'];
   const first = listDelegationsForChatIds(ids);
   // Every row matched once, even when both ends (p-1 and c-1) are requested.
   assert.equal(first.length, N);
@@ -44,6 +44,7 @@ test('sqlite chat index: shared rows, rebuild on write, bounded cost', () => {
 
   const target = first.find((r) => r.childChatId === 'c-2');
   updateDelegationRecord(target.id, { childChatId: 'moved-child', status: 'failed' });
+  assert.equal(listDelegationsForChatIds(ids).find((row) => row.id === target.id).childChatId, 'moved-child');
   const moved = listDelegationsForChatIds(['moved-child']);
   assert.deepEqual(moved.map((r) => r.id), [target.id]);
   assert.equal(moved[0].status, 'failed');

@@ -25,6 +25,10 @@ export const S = /** @type {Record<string, any>} */ ({
   /** Server revision (`rev`) of the list that is currently painted. */
   latestListRev: '',
   latestWorkspaceFolder: '',
+  /** Scope of `latestItems`: `'workspace'` (active only) or `'all'` (every workspace). */
+  latestScope: 'workspace',
+  /** Explicit workspace override when creating a task from a workspace group or cross-workspace parent. */
+  pendingWorkspaceContext: null,
   todoTab: 'list',
   refreshGeneration: 0,
   /** True until a workspace without a stored collapse preference got its defaults. */
@@ -105,8 +109,6 @@ export const S = /** @type {Record<string, any>} */ ({
   usageDialog: null,
   usageSection: null,
   todoPaintContinuation: 0,
-  /** Row count already painted by earlier chunks; only set while a continuation frame runs. */
-  todoPaintResumeFrom: 0,
   /** Key of the last fully painted list; a matching key lets a repaint be skipped. */
   lastPaintSkipKey: '',
   /** Collapsed by default; a search opens it so matches inside are reachable. */
@@ -174,9 +176,11 @@ export const detailInFlight = new Map();
 export const TODO_PAINT_CHUNK = 60;
 /** Signature last painted into each row element. */
 export const paintedRowSignatures = new WeakMap();
+/** Tree position each row element was last painted with, for repaints without a list rebuild. */
+export const paintedRowDescriptors = new WeakMap();
 /** How long the UI waits for a 202 worktree prepare before giving up. */
 export const TODO_START_POLL_TIMEOUT_MS = 11 * 60 * 1000;
-export const TODO_START_POLL_INTERVAL_MS = 2000;
+export const TODO_START_POLL_INTERVAL_MS = 600;
 export const SAVE_SLOW_MS = 1500;
 export const LIST_SKELETON_ROWS = 7;
 export const listModel = createTodoListModel();

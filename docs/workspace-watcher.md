@@ -1,7 +1,9 @@
-# Workspace Watcher
+# Workspace Watcher (Project Watcher)
 
-The Workspace Watcher is a **deterministic, server-side guard** that runs one
-per workspace (keyed by the normalized workspace folder). It watches ready
+The Project Watcher (internal name: Workspace Watcher; identifiers, API paths and
+file names keep `workspace*`, see [terminology-project.md](./terminology-project.md))
+is a **deterministic, server-side guard** that runs one
+per project (keyed by the normalized workspace folder). It watches ready
 todos, live chats and delegations and, when autopilot is enabled, starts the
 next piece of work through the multi-harness loop. The guard itself contains
 **no LLM**: it only snapshots, decides and applies guardrails. The LLM runs in a
@@ -549,6 +551,7 @@ after the pair was resolved also writes an entry (`closeReason: start_failed`).
 | run cancelled | `cancelled` | ignored | +1 |
 | no run-end snapshot | `unknown` | ignored | +1 |
 | `blocked`, restart-interrupted | `blocked` / `interrupted` | ignored | unchanged rules |
+| `failure` whose every failed child start / `delegation_ack` since the last successful call is a storage queue expiry | `blocked` (`closeReason: storage_queue_expired`) | ignored | unchanged |
 
 A run increments a streak at most once (`runIds` dedupe). Closes are applied
 serially inside the row mutation, so with `maxParallel > 1` the result is the
@@ -572,6 +575,56 @@ a todo. It arms `infraBackoffUntil` (`backoffBaseMs * 2^(streak-1)`, capped by
 `max(backoffUntil, infraBackoffUntil)` (`failure_backoff`). Start errors after the
 pair was resolved are infra failures too: history entry, streak and
 `infraBackoffUntil`, no todo failure.
+
+**Storage queue expiry inside a cycle.** Under storage pressure a `normal`
+storage request can expire in the queue (`Storage request expired in queue`,
+code `busy`, `retryable: true`, `commitState: not_committed`; see
+`lib/storage/receipts.md`). The writes of `delegation_start` and
+`delegation_ack` (child chat, history, todo link) use the `normal` class, which
+the storage host does not re-queue. Two layers keep such an expiry from costing
+the leaf a cycle:
+
+- The MCP tools `delegation_start` and `delegation_ack` repeat a refused call
+  at most **3** times in total (waits 250 ms and 1 s, +up to 50% jitter), only
+  for `busy` + `not_committed` + `retryable`. A `commitState: unknown`
+  (`unknown_commit`) is never repeated; it stays on the receipt reconciliation
+  path (`lib/storage/command-receipts.js`). Repeating is safe because a start
+  replays by `idempotency_key` and an ack stamps the same fields. When every
+  attempt expired the tool fails with `code: storage_queue_expired` and a
+  message containing `Storage request expired in queue`, which the delegation
+  cycle metrics classify as infra. The executor chat write inside the start
+  (`createAndStart`) has the same 3-attempt retry of its own, because a failure
+  there is turned into a `child_create_failed` result instead of an error; the
+  job then fails with the storage text in `error` and the result error reads
+  `Could not create the executor chat (Storage request expired in queue).`
+- When a cycle closes as `failure` and every failed or interrupted child
+  delegation of the cycle's orchestrator chat, and every `delegation_start` /
+  `delegation_ack` call of that chat that finally failed (process-local log),
+  names `Storage request expired in queue`, the close becomes `blocked` with
+  `closeReason: storage_queue_expired` and `lastBlocked.reason_code: env_infra`.
+  It does not change `failures[todo]`, `backoffUntil`, `blockedReasonStreak`
+  (no step, no reset, no escalation), `infraStreaks`, `infraBackoffUntil` or the
+  orchestrator cooldowns; it only arms the ordinary `blockedBackoff` of the
+  leaf. A cycle with at least one failure of another cause, or with no recorded
+  failure at all, keeps the normal `failure` path.
+- The process-local log holds every finally failed `delegation_start` /
+  `delegation_ack` call, ordinary refusals included (a gate refusal or an
+  `unknown_commit` is a non-expiry entry and therefore keeps the `failure`
+  path). A later **successful** `delegation_start` / `delegation_ack` of the
+  same chat clears the log: the orchestrator recovered and kept working, so a
+  `failure` closed after that is judged only by what failed since. Without
+  the reset, one recovered expiry plus a later genuine failure with no failed
+  child would close as `blocked`.
+- The close builder reports the effective close (`onEffectiveClose`): the
+  cycle metric stores `closeOutcome: blocked`,
+  `closeReason`/`blockedReasonCode: storage_queue_expired` (with the model's
+  `reportedOutcome: failure` kept beside it), the pinned-chat notice is
+  `cycle_blocked` (warn) on the report path and `cycle_stop` (info) on the
+  reconcile path, and no "Failures increased" notification is sent.
+- A plan-only cycle closed this way releases its unused plan request (as the
+  failure would have) and, like every plan-only block, arms no
+  `blockedBackoff`, so a plan approval can restart the leaf at once. A request
+  whose draft still waits for a human is kept.
 
 **State and reset.** `infraBackoffUntil`, `infraStreaks` and
 `orchestratorCooldowns` are persisted on the watcher row, so they survive a
@@ -1409,6 +1462,66 @@ queues work instead of rejecting it:
 
 Tests: `tests/workspace-watcher-scheduler.test.js`.
 
+### Tick cost: start jitter and chunked decision work
+
+One process serves every workspace's Watcher, so a tick must not hold the
+event loop. Two mechanisms change only *when* the work runs, never what the
+decision is:
+
+- **Start jitter** — real-time heartbeat passes (the coalesced runtime-worker
+  path) call `runWorkspaceWatcherHeartbeat` with `tickSpread: true`. After a
+  process start each `observe` row takes its first tick only once
+  `now >= start + workspaceWatcherTickOffsetMs(folder, spreadMs)`: a stable
+  FNV-1a offset of the folder inside `CRETLI_WATCHER_TICK_SPREAD_MS` (default
+  20 s). Rows held back are counted in the result's `deferred`. From then on a
+  row ticks on every pass, so lease renewal and the unknown-liveness
+  observation count keep their cadence. Calls with an explicit clock (tests,
+  boot, MCP) pass no option and tick every row. Autopilot rows are driven by
+  the cycle pass and are not jittered.
+- **Chunked decision work** — on large todo lists the per-leaf helpers the
+  decision calls (plan-gate wait, phase scope, worktree ancestor, pool, tree
+  owner) walk the whole list for each ready leaf, and the tick decides twice
+  (once inside the synchronous write lock). `tickWorkspaceWatcher` now fills a
+  per-tick memo (`createWorkspaceWatcherDecisionMemo`) for every ready leaf in
+  slices of at most `WORKSPACE_WATCHER_TICK_SLICE_BUDGET_MS` (20 ms); both
+  decisions then only read cached results. Slices wait for a process-wide turn
+  (one shared `setImmediate` pump releases one slice per loop turn), so
+  concurrent ticks of several Watchers hold the loop for one budget at a time,
+  not one budget per Watcher. The memo is bound to the snapshot's `items` array
+  and keys the policy by content, so a decision with or without it is
+  identical. Snapshot readiness for 200+ todos already runs in the background
+  worker. `tickWorkspaceWatcher({ chunkDecision: false })` restores the
+  unchunked path; only the bench uses it.
+
+Bench (opt-in, in `tests/workspace-watcher-tick-offload.test.js`): 12 observe
+Watchers × 2000 todos, the 12 ticks of a pass started concurrently (worst case,
+no jitter), loop blocks recorded by the production ring
+(`lib/server-health/loop-blocks.js`) with every tick in a `watcher-tick:<n>`
+performance context; a block counts as Watcher-attributed when the ring names
+that context or its span overlaps a tick window.
+
+```bash
+CRETLI_WATCHER_TICK_BENCH=1 CRETLI_WATCHER_TICK_BENCH_MODE=legacy node --test --test-name-pattern=bench tests/workspace-watcher-tick-offload.test.js
+CRETLI_WATCHER_TICK_BENCH=1 node --test --test-name-pattern=bench tests/workspace-watcher-tick-offload.test.js
+```
+
+One run on the development host (rounds 1–2, after warm-up; round 0 includes
+lazy imports):
+
+| | legacy (unchunked) | chunked |
+|---|---|---|
+| blocks > 200 ms in the ring per pass | 12 | 0 |
+| of which attributed to a Watcher tick | 12 | 0 |
+| longest loop turn (`setImmediate` probe) | 357–360 ms | 20.8–21.1 ms |
+| tick overlap (concurrent start) | 66/66 pairs | 66/66 pairs |
+| pass wall time | 4.0–4.3 s | 2.0–2.1 s |
+
+The ring's `durationMs` for legacy rows (2.9–3.8 s) is the ring's own merged
+gap accounting and spans most of the pass; the probe column is the actual
+longest stretch without an event-loop turn. Tests:
+`tests/workspace-watcher-tick-jitter.test.js`,
+`tests/workspace-watcher-tick-offload.test.js`.
+
 ## Control surfaces
 
 REST (`lib/routes/workspace-watcher-routes.js`):
@@ -1580,7 +1693,7 @@ full cycle slot still uses `slotChats` (`cycle_active`).
 | `off` | Mode is off (no write) |
 | `paused` | Global pause; state is preserved |
 | `stopped` | `stopReason` set; clear it to resume |
-| `snapshot_error` | A store could not be read; the watcher waits |
+| `snapshot_error` | A store could not be read (`reason: snapshot_unavailable`). The next tick of that workspace runs after **5 s** instead of the next regular pass, at most **3** such accelerated ticks in a row; after that the regular cadence applies until a tick reads its snapshot again (which resets the count) |
 | `wait_active` | `maxParallel` reached (`slotHolders` names the chats / `delegation:<id>` tokens), or a chat has unknown liveness (adapter error, or a cold room a todo claim / delegation slot still traces) |
 | `idle_no_work` | No ready work (`no_ready_work`), or every candidate was rejected: `reason` is the dominant filter and `rejections[]` lists each one (see Scheduler) |
 | `observe_ready` | Observe saw work; no cycle started |
@@ -1708,10 +1821,25 @@ right branch visible.
   settings**, stored in `data/execution-settings.json` independently of the
   watcher row (they exist even if the watcher was never enabled). Both the
   Watcher cycle and the manual "Run todo" start read them. Precedence per field:
-  saved record > legacy `policy.executionMode` / `policy.worktree` > server
-  proposal (repository root, `<parent>/.cretli-worktrees`, sanitized folder name
-  as namespace, `<namespace>/todo/`, `t-`, prepare command detected from the
-  lockfile, mode `project`). An explicitly cleared `prepareCommand` stays empty.
+  saved record > explicit legacy `policy.executionMode` /
+  `policy.worktree.dirtyPolicy` > server proposal (repository root,
+  `<parent>/.cretli-worktrees`, sanitized folder name as namespace,
+  `<namespace>/todo/`, `t-`, prepare command detected from the lockfile).
+  An explicitly cleared `prepareCommand` stays empty.
+- **Defaults for a Git workspace: `executionMode: worktree` and
+  `worktree.dirtyPolicy: head`**, so agents work in an isolated worktree cut
+  from `HEAD` and never block on the user's local changes. A workspace that is
+  not a Git repository stays `project` / `block` (fail-closed, no path is
+  guessed). The legacy watcher row always persisted `project` / `block` as
+  placeholders, so those values count as an explicit choice only when marked
+  (`policy.executionModeExplicit` / `policy.worktree.dirtyPolicyExplicit`).
+  For unmarked rows, read-time migration treats legacy `worktree`, `head` and
+  `snapshot` as explicit (they were never defaults) and legacy `project` /
+  `block` as defaults that do not override the proposal. Nothing is rewritten on
+  read. A choice saved in Settings → Execution is always explicit (a saved
+  `project` / `block` wins). One resolver (`resolveExecutionChoice` in
+  `lib/execution-settings.js`) serves both the settings view and
+  `applyExecutionSettingsToPolicy`, so the UI and the Watcher start agree.
 - The layout is edited in **Settings → Execution**: the default mode, an
   absolute root outside the repository, a single-segment namespace, the branch
   and directory prefixes, and the prepare argv (one argument per line — a shell
@@ -1721,8 +1849,8 @@ right branch visible.
   `watcher_update` and `PATCH /api/workspace-watcher` remain accepted as an alias
   and are written through to the execution settings store.
 - **Uncommitted changes at worktree start** in Settings → Execution stores
-  `worktree.dirtyPolicy` (execution settings): `block` (default) requires a clean repository;
-  `head` starts from the last commit and skips local changes; `snapshot` includes
+  `worktree.dirtyPolicy` (execution settings): `head` (default for a Git workspace; `block` for a non-Git one) starts from the last commit and skips local changes; `block` requires a clean repository;
+  `snapshot` includes
   tracked changes and non-ignored untracked files through a temporary Git index.
   The project branch and index stay unchanged. This applies to new worktrees;
   existing worktrees keep their frozen base. Manual starts can override this
@@ -2118,6 +2246,35 @@ action. The decision is a pure function (`lib/todo-blocked-view.js`, input rows 
 Ready/Defer patch the todo status (which also clears `blockedReason`); Open
 report opens the todo. Grouping nodes are never listed, only leaves.
 
+### Caching and freshness
+
+`GET /api/workspace-watcher`, `/blocked` and `/decisions` read one per-workspace
+cache entry in `lib/workspace-watcher-control.js` (`viewCache`). The key is the
+watcher row, the saved execution settings and the todos revision; the blocked
+groups are stored in the same entry under the same key, computed with the
+current clock when they are filled.
+
+- A todo or watcher-row change changes the key, so it is visible on the next read.
+- Inputs the key cannot see (an expiring `blockedBackoff`, the global start
+  gate, chat/delegation liveness, usage limits) become visible at the latest
+  after the safety TTL `WORKSPACE_WATCHER_VIEW_CACHE_TTL_MS` (2 s, never more).
+  The TTL counts from the start of the recomputation.
+- Concurrent misses for one workspace share a single recomputation
+  (single-flight), for the view and for the blocked groups.
+- HTTP reads share one deep-frozen copy per cache window instead of cloning per
+  request (`getWorkspaceWatcherSharedView`, `getWorkspaceWatcherBlockedView`);
+  in-process callers of `getWorkspaceWatcherView` still get a mutable copy.
+- There is no ETag/304: a revision-based validator could not see the inputs above.
+
+The browser coalesces the same reads (`app_front/features/watcher/watcherGetCoalesce.js`):
+one request in flight per path and workspace for the view and `/blocked`, one
+server-wide request for `/runtime-control`, a 2 s reuse window cleared by any
+API write. Timer-driven polls run only while `document.visibilityState` is
+`visible`; a hidden tab defers its live-signal read until it is visible again.
+
+`tests/workspace-watcher-view-perf.test.js` benchmarks both handlers and each
+view component on 2000 synthetic todos (p95 < 100 ms warm, < 400 ms cold).
+
 ## Heartbeat persistence
 
 An idle tick by the lease owner (same token, no decision, park, notify or state
@@ -2257,3 +2414,23 @@ The execution prompt uses the effective inherited track. Sensitive leaves requir
 two independent code reviews from different models, both PASS, before completion
 (or a worktree success report), followed by a final root code review when all
 subtree leaves are done. Quick and standard leaves keep the ordinary review loop.
+
+### Effect in saved plans
+
+“Save as a todo” means saving the body and a draft in
+`todo_update` `patch.plan.markdown`. Planner and Scout drafts start with:
+
+```markdown
+## Effect
+Area: affected area and files
+Change: concrete user-facing effect (for a pure refactor: behavior unchanged)
+Risk: specific things that could break
+```
+
+Use the communication language and about 200 characters per line. Polish
+`## Efekt` and labels `Dotyczy:`, `Zmieni:`, `Może zepsuć:` are accepted.
+Plan approval cards read this block without AI. Older drafts use file hints,
+the first body paragraph and a step count. Revision, length, review state and
+a plan excerpt live in Details. On-demand Explain uses the linked body and
+plan (masked, up to 3000 characters each), focusing on area, change, risk and
+options; freshness remains a server check.

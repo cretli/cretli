@@ -602,4 +602,10 @@ export const modeBarStyles = css`
     :host-context(.chat-fullscreen-bar) .mode {
       border-color: var(--cr-border-subtle);
     }
+
+    /* Agent is the default, so its switcher lives only in the toolbar "more" menu.
+       Plan and Ask keep the trigger visible: those modes must not go unnoticed. */
+    .mode.mode--agent {
+      display: none;
+    }
   `;

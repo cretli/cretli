@@ -23,6 +23,19 @@ test('needs-human card UI exposes the self-contained question, durable draft, co
   assert.match(component, /taskNotCompleted/);
 });
 
+test('a terminal post-effects failure offers a human "Retry effects" action', () => {
+  assert.match(component, /postEffects\?\.status === 'failed' && card\.postEffects\.terminal === true/);
+  assert.match(component, /effects\/retry/);
+  assert.match(component, /host\.retryEffects\(card\)/);
+  assert.match(component, /t\('decisions\.retryEffectsError'\)/);
+  for (const dictionary of [en, pl]) {
+    for (const key of ['effects', 'effectsFailed', 'retryEffects', 'retryEffectsSent', 'retryEffectsError']) assert.ok(dictionary.decisions[key], key);
+    assert.ok(dictionary.decisions.event.post_effect_failed);
+    assert.ok(dictionary.decisions.event.post_effect_retry);
+  }
+  assert.equal(pl.decisions.retryEffects, 'Ponów skutki');
+});
+
 test('decision journey UI strings are present in both supported dictionaries', () => {
   for (const dictionary of [en, pl]) {
     assert.ok(dictionary.decisions.journey);

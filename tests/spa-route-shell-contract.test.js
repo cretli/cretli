@@ -52,9 +52,13 @@ test('the worker route set equals the shared contract', () => {
   );
 });
 
-test('the worker knows /git/worktrees and rejects an unknown git sub-view', () => {
+test('the worker knows /git/worktrees and /git/github and rejects an unknown git sub-view', () => {
   assert.equal(swRoutes.isSpaViewPath('/git/worktrees'), true);
   assert.equal(swRoutes.isSpaViewPath('/git/worktrees/'), true);
+  assert.equal(swRoutes.isSpaViewPath('/git/github'), true);
+  assert.equal(swRoutes.isSpaViewPath('/git/github/'), true);
+  assert.equal(swRoutes.isSpaViewPath('/github'), true);
+  assert.equal(swRoutes.isSpaViewPath('/github/nope'), false);
   assert.equal(swRoutes.isSpaViewPath('/git'), true);
   assert.equal(swRoutes.isSpaViewPath('/git/nope'), false);
   assert.equal(swRoutes.isSpaViewPath('/git/main'), false);
@@ -76,6 +80,9 @@ test('parser and worker agree on every shell route they are given', () => {
     ['/terminal/extra', false],
     ['/git', true],
     ['/git/worktrees', true],
+    ['/git/github', true],
+    ['/github', true],
+    ['/github/nope', false],
     ['/git/nope', false],
     ['/nope', false],
     ['//evil.example.com', false],
@@ -90,6 +97,12 @@ test('parser and worker agree on every shell route they are given', () => {
   }
   cases.push(['/settings/nope', false]);
   cases.push(['/settings/browser', true]);
+  cases.push(['/settings/interface-browser', true]);
+  cases.push(['/settings/interface-storage', true]);
+  cases.push(['/settings/chat-uploads', true]);
+  cases.push(['/settings/integrations', true]);
+  cases.push(['/settings/maintenance', true]);
+  cases.push(['/settings/diagnostics', true]);
   for (const [pathname, expected] of cases) {
     assert.equal(isSpaShellPath(pathname), expected, `lib ${pathname}`);
     assert.equal(swRoutes.isSpaViewPath(pathname), expected, `sw ${pathname}`);
@@ -158,15 +171,16 @@ async function startShellServer(options) {
   };
 }
 
-test('an authenticated refresh of /git/worktrees gets the SPA shell', async () => {
+test('an authenticated refresh of /git/worktrees, /projects and /settings/chat-uploads gets the SPA shell', async () => {
   const { base, shells, close } = await startShellServer({ authenticated: true });
   try {
-    for (const pathname of ['/git/worktrees', '/git/worktrees/', '/git', '/settings/workspace', '/widget']) {
+    const paths = ['/git/worktrees', '/git/worktrees/', '/git/github', '/github', '/git', '/projects', '/logs', '/instances', '/fleet', '/tests', '/tasks', '/devices', '/plans', '/settings/workspace', '/settings/chat-uploads', '/widget'];
+    for (const pathname of paths) {
       const res = await fetch(`${base}${pathname}?ws=cretli:ws:abc&folder=def`);
       assert.equal(res.status, 200, pathname);
       assert.match(await res.text(), /shell/, pathname);
     }
-    assert.equal(shells.length, 5);
+    assert.equal(shells.length, paths.length);
     assert.ok(shells.every((file) => file.endsWith('index.html')));
   } finally {
     await close();

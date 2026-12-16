@@ -1,12 +1,15 @@
+import './helpers/isolated-data-dir.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   FAVORITES_BUCKET,
   formatDateSeparatorLabel,
   localDayKey,
+  createSortTimeReader,
   planDateSeparators,
   sortModeHasDateSeparators,
 } from '../app_front/features/sidebar/sidebarDateSeparators.js';
+import { sortChatsForSidebar } from '../app_front/features/sidebar/sidebarListSort.js';
 
 const t = (key) => ({
   'sidebar.dateSeparatorToday': 'Today',
@@ -52,4 +55,29 @@ test('labels are relative for today and yesterday, dated otherwise', () => {
   assert.equal(formatDateSeparatorLabel(FAVORITES_BUCKET, { now, t }), 'Favorites');
   assert.match(formatDateSeparatorLabel('2026-12-01', { now, t, lang: 'en' }), /Tuesday/);
   assert.match(formatDateSeparatorLabel('2025-06-10', { now, t, lang: 'en' }), /2025/);
+});
+
+test('"updated" separators follow the sort even when the bumping subchat is filtered out', () => {
+  const at = (d, h) => new Date(2026, 11, d, h).toISOString();
+  const all = [
+    { id: 'old-parent', createdAt: at(4, 20), updatedAt: at(4, 20) },
+    { id: 'hidden-kid', createdAt: at(5, 21), updatedAt: at(5, 21), forkParentChatId: 'old-parent', forkKind: 'delegation' },
+    { id: 'today', createdAt: at(5, 10), updatedAt: at(5, 10) },
+  ];
+  const sorted = sortChatsForSidebar(all, 'updated').filter((chat) => chat.id !== 'hidden-kid');
+  assert.deepEqual(sorted.map((chat) => chat.id), ['old-parent', 'today']);
+  const items = sorted.map((chat) => ({ chat, level: 0 }));
+  const plan = planDateSeparators(items, { readTime: createSortTimeReader('updated', all) });
+  assert.deepEqual([...plan.values()], [localDayKey(new Date(2026, 11, 5).getTime())]);
+});
+
+test('"updated" separators reflect lastPromptAt and lastFinishedAt', () => {
+  const at = (d, h) => new Date(2026, 11, d, h).toISOString();
+  const chats = [
+    { id: 'a', createdAt: at(1, 10), updatedAt: at(1, 10), lastPromptAt: at(5, 12) },
+    { id: 'b', createdAt: at(2, 10), updatedAt: at(2, 10), lastFinishedAt: at(4, 15) },
+  ];
+  const readTime = createSortTimeReader('updated', chats);
+  assert.equal(localDayKey(readTime(chats[0])), localDayKey(new Date(2026, 11, 5).getTime()));
+  assert.equal(localDayKey(readTime(chats[1])), localDayKey(new Date(2026, 11, 4).getTime()));
 });

@@ -1,5 +1,6 @@
 /** Persisted Files panel preferences (localStorage, with legacy key aliases). */
 import { readStorageValueWithAlias, writeStorageValueWithAlias } from '../../../lib/storageKeyAlias.js';
+import { publishSidebarPref } from '../../sidebar/sidebarPrefsSync.js';
 
 const LS_PREVIEW_H = 'cretli-files-preview-height';
 const LS_SHOW_HIDDEN_FILES = 'cretli-files-show-hidden';
@@ -56,4 +57,5 @@ export function setShowHiddenFilesEnabled(enabled) {
   try {
     writeStorageValueWithAlias(localStorage, LS_SHOW_HIDDEN_FILES, enabled ? '1' : '0');
   } catch (_) {}
+  publishSidebarPref('filesShowHidden');
 }

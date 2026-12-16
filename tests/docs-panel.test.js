@@ -16,10 +16,13 @@ test('Docs registers in the shell, routes, offline allowlist, lazy router, setti
   assert.equal(parseSpaRoute('/docs').panel, 'docs');
   assert.equal(buildSpaPath({ panel: 'docs' }), '/docs');
   assert.match(read('public/sw-routes.js'), /'docs'/);
-  assert.match(read('public/index.html'), /class="tab" data-panel="docs"/);
-  assert.match(read('public/index.html'), /id="docs-panel" class="panel"><cr-docs-panel>/);
+  const indexHtml = read('public/index.html');
+  const tabsBar = indexHtml.split('<div class="tabs">')[1].split('</div>')[0];
+  assert.doesNotMatch(tabsBar, /data-panel="docs"/);
+  assert.match(indexHtml, /data-sidebar-content="docs"/);
+  assert.match(indexHtml, /id="docs-panel" class="panel"><cr-docs-panel>/);
   assert.match(read('app_front/app/appShell/panelRouter.js'), /docsPanel\.js/);
-  assert.match(read('app_front/app/appShell/settingsTabs.js'), /tabId === 'workspace'[\s\S]*docsSettings\.js/);
+  assert.match(read('app_front/app/appShell/settingsTabs.js'), /tabId === 'workspace-docs'[\s\S]*docsSettings\.js/);
   assert.match(read('app_front/css/app.scss'), /@use '\.\/features\/docs\/docs-panel'/);
 });
 

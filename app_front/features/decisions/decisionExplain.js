@@ -29,7 +29,9 @@ export async function requestDecisionExplanation(host, card) {
   host.explanations = { ...(host.explanations || {}), [card.id]: { loading: true } };
   host.requestUpdate();
   try {
-    const response = await cretliApiFetch(`/api/decisions/${encodeURIComponent(card.id)}/explain${todoWorkspaceQuery()}`, {
+    // A card from another project (all-workspaces view) is explained in its own workspace.
+    const scope = card.workspaceFolder ? `?workspaceFolder=${encodeURIComponent(String(card.workspaceFolder))}` : todoWorkspaceQuery();
+    const response = await cretliApiFetch(`/api/decisions/${encodeURIComponent(card.id)}/explain${scope}`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lang: getCurrentLang() }),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);

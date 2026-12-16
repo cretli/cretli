@@ -6,9 +6,12 @@ import {
   getWatcherChatKind,
   isWatcherOriginChat,
   filterChatsExcludingWatcher,
+  filterChatsToManual,
+  isTodoStartedChat,
 } from '../app_front/features/sidebar/sidebarWatcherChat.js';
 import { buildSidebarChatRowHtml } from '../app_front/features/sidebar/sidebarChatRowModel.js';
 import { isTechnicalChat } from '../lib/chat-retention.js';
+import { createRuntimeChatFromServerRow, mergeExistingChatFromServerRow } from '../app_front/features/chat/chatListServerReconcile.js';
 
 const escapeHtml = (v) => String(v ?? '')
   .replace(/&/g, '&amp;')
@@ -125,4 +128,50 @@ test('chat retention recognizes unprefixed watcher-orchestrator and scout chats 
   assert.equal(isTechnicalChat({ id: 'w1', title: 'Stage 6', pickPurpose: 'watcher-orchestrator' }), true);
   assert.equal(isTechnicalChat({ id: 's1', title: 'cretli', pickPurpose: 'scout' }), true);
   assert.equal(isTechnicalChat({ id: 'm1', title: 'Stage 6' }), false);
+});
+
+test('filterChatsToManual drops Watcher and todo-started trees but keeps manual chats with their delegations', () => {
+  const chats = [
+    { id: 'manual', title: 'Manual' },
+    { id: 'manual-child', forkKind: 'delegation', delegationParentChatId: 'manual', forkParentChatId: 'manual' },
+    { id: 'manual-fork', forkParentChatId: 'manual', forkKind: 'fork' },
+    { id: 'watcher', pickPurpose: 'watcher-orchestrator', todoId: 't1' },
+    { id: 'watcher-child', forkKind: 'delegation', delegationParentChatId: 'watcher', forkParentChatId: 'watcher', todoId: 't1' },
+    { id: 'todo-start', title: '[Todo] Task', todoId: 't2' },
+    { id: 'todo-child', forkKind: 'delegation', delegationParentChatId: 'todo-start', delegationRootChatId: 'todo-start', todoId: 't2' },
+    { id: 'plan', todoPlanCoordinator: true, todoId: 't3' },
+  ];
+  assert.deepEqual(filterChatsToManual(chats).map((c) => c.id), ['manual', 'manual-child', 'manual-fork']);
+  // The Watcher-only filter keeps chats started from a todo.
+  assert.deepEqual(
+    filterChatsExcludingWatcher(chats).map((c) => c.id),
+    ['manual', 'manual-child', 'manual-fork', 'todo-start', 'todo-child'],
+  );
+  assert.deepEqual(filterChatsToManual(chats, { activeChatId: 'todo-child' }).map((c) => c.id).includes('todo-child'), true);
+  assert.equal(isTodoStartedChat({ id: 'x', todoId: 't', forkParentChatId: 'p' }), false);
+});
+
+test('server reconcile keeps the origin fields the sidebar filters read', () => {
+  const ctx = {
+    readChatBufferForChatRestore: () => null,
+    chatBufferMax: 10,
+    hydratePresenceChat: () => false,
+    presenceDirtyIds: [],
+    blockedTransitions: [],
+    restoredTransitions: [],
+  };
+  const row = {
+    id: 'w', title: 'Stage', pickPurpose: 'watcher-orchestrator', todoPlanCoordinator: true,
+    delegationId: 'd', delegationParentChatId: 'p', delegationRootChatId: 'r', delegationDepth: 1,
+    delegationAssignment: 'implement',
+  };
+  const created = createRuntimeChatFromServerRow(row, ctx);
+  assert.equal(created.pickPurpose, 'watcher-orchestrator');
+  assert.equal(created.todoPlanCoordinator, true);
+  assert.equal(created.delegationParentChatId, 'p');
+  assert.equal(created.delegationDepth, 1);
+  assert.equal(getWatcherChatKind(created), 'watcher');
+  const merged = mergeExistingChatFromServerRow(created, { id: 'w', title: 'Stage' }, ctx);
+  assert.equal('pickPurpose' in merged, false);
+  assert.equal('delegationId' in merged, false);
 });

@@ -160,6 +160,7 @@ function resetBus() {
   const BOUNDED = new Map([
     ['storage/schema/0004-chat-history-metadata.js', 2],
     ['storage/history-sidecar.js', 1],
+    ['storage/todos-rows.js', 1],
     ['storage/chat-history-store.js', 1],
     ['persist/delegation-mailbox-persist.js', 1],
     ['persist/delegation-sqlite.js', 1],

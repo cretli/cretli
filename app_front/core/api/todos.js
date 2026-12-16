@@ -21,20 +21,26 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 }
 
 /**
- * Todos for the current workspace, stored server-side in data/todos.
+ * Todos for the current workspace (or every registered workspace when
+ * `options.scope === 'all'`), stored server-side in data/todos.
  *
  * `slim` requests the lean list (no bodies, plans or changelogs; see
  * `GET /api/todos?slim=1`) and shares in-flight and very recent reads between
  * callers such as a tab switch and a review refresh.
  *
  * @param {string} [workspaceFolder]
- * @param {{ slim?: boolean }} [options]
+ * @param {{ slim?: boolean, scope?: 'all' | 'workspace' }} [options]
  */
 export async function getTodos(workspaceFolder, options = {}) {
+  if (options.scope === 'all') {
+    const path = options.slim ? '/api/todos?scope=all&slim=1' : '/api/todos?scope=all';
+    const load = () => dedupeGetJson(path, `getTodos:${path.slice(path.indexOf('?') + 1)}`, { conditional: true });
+    return options.slim ? sharedStartupGet(path, load, TODO_LIST_TTL_MS) : load();
+  }
   const base = `/api/todos${todoWorkspaceQuery(workspaceFolder)}`;
   const withSlim = options.slim ? `${base}${base.includes('?') ? '&' : '?'}slim=1` : base;
   const path = withViewContextQuery(withSlim);
-  const load = () => dedupeGetJson(path, path.includes('?') ? `getTodos:${path.slice(path.indexOf('?') + 1)}` : 'getTodos');
+  const load = () => dedupeGetJson(path, path.includes('?') ? `getTodos:${path.slice(path.indexOf('?') + 1)}` : 'getTodos', { conditional: true });
   return options.slim ? sharedStartupGet(path, load, TODO_LIST_TTL_MS) : load();
 }
 
@@ -56,18 +62,27 @@ export async function getTodo(id, workspaceFolder, options = {}) {
 }
 
 /** Detailed TODO timeline; fetched only when its History tab is open. */
-export async function getTodoHistory(id, workspaceFolder) {
+export async function getTodoHistory(id, workspaceFolder, options = {}) {
+  if (options?.explicitWorkspace && workspaceFolder) {
+    const params = new URLSearchParams({ workspaceFolder });
+    if (options.workspaceId) params.set('workspaceId', String(options.workspaceId));
+    const path = `/api/todos/${encodeURIComponent(id)}/history?${params.toString()}`;
+    return dedupeGetJson(path, `getTodoHistory:${path}`);
+  }
   const path = withViewContextQuery(`/api/todos/${encodeURIComponent(id)}/history${todoWorkspaceQuery(workspaceFolder)}`);
   return dedupeGetJson(path, `getTodoHistory:${path}`);
 }
 
-export async function postTodo(payload) {
+export async function postTodo(payload, options = {}) {
+  const body = options?.explicitWorkspace && payload?.workspaceFolder
+    ? { ...payload }
+    : scopeTodoPayload(payload || {});
   return apiFetchJson(
     '/api/todos',
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(scopeTodoPayload(payload || {})),
+      body: JSON.stringify(body),
     },
     'postTodo'
   );
@@ -539,8 +554,13 @@ export async function cleanupWorktree(todoId, workspaceFolder, options = {}) {
   );
 }
 
-export async function deleteTodo(id, workspaceFolder) {
+export async function deleteTodo(id, workspaceFolder, options = {}) {
   if (!id) return { ok: false, error: 'Missing id' };
+  if (options?.explicitWorkspace && workspaceFolder) {
+    const params = new URLSearchParams({ workspaceFolder });
+    if (options.workspaceId) params.set('workspaceId', String(options.workspaceId));
+    return apiFetchJson(`/api/todos/${encodeURIComponent(id)}?${params.toString()}`, { method: 'DELETE' }, 'deleteTodo');
+  }
   return apiFetchJson(`/api/todos/${encodeURIComponent(id)}${todoWorkspaceQuery(workspaceFolder)}`, { method: 'DELETE' }, 'deleteTodo');
 }
 
@@ -590,14 +610,17 @@ export async function deleteTodoAttachment(id, attachmentId, workspaceFolder) {
  * `payload` is forwarded as-is; pass `{ forceNew: true }` to always create a
  * fresh chat instead of reusing the linked one.
  */
-export async function postTodoStartAgent(id, payload = {}) {
+export async function postTodoStartAgent(id, payload = {}, options = {}) {
   if (!id) return { ok: false, error: 'Missing id' };
+  const body = options?.explicitWorkspace && payload?.workspaceFolder
+    ? { ...payload }
+    : scopeTodoPayload(payload || {});
   return apiFetchJson(
     `/api/todos/${encodeURIComponent(id)}/start-agent`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(scopeTodoPayload(payload || {})),
+      body: JSON.stringify(body),
     },
     'postTodoStartAgent'
   );
@@ -633,9 +656,28 @@ export async function getTodoSuggestedWorkspace(id, workspaceFolder = '') {
   );
 }
 
-/** Read-only warm-chat choices for continuing a todo. */
-export async function getTodoReuseCandidates(id, workspaceFolder = '') {
+/** Default run folder of a todo start (project or worktree) in one workspace. */
+export async function getTodoExecutionTarget(id, workspaceFolder = '') {
   if (!id) return { ok: false, error: 'Missing id' };
+  return apiFetchJson(
+    `/api/todos/${encodeURIComponent(id)}/execution-target${todoWorkspaceQuery(workspaceFolder)}`,
+    { cache: 'no-store' },
+    'getTodoExecutionTarget'
+  );
+}
+
+/** Read-only warm-chat choices for continuing a todo. */
+export async function getTodoReuseCandidates(id, workspaceFolder = '', options = {}) {
+  if (!id) return { ok: false, error: 'Missing id' };
+  if (options?.explicitWorkspace && workspaceFolder) {
+    const params = new URLSearchParams({ workspaceFolder });
+    if (options.workspaceId) params.set('workspaceId', String(options.workspaceId));
+    return apiFetchJson(
+      `/api/todos/${encodeURIComponent(id)}/reuse-candidates?${params.toString()}`,
+      undefined,
+      'getTodoReuseCandidates'
+    );
+  }
   return apiFetchJson(
     `/api/todos/${encodeURIComponent(id)}/reuse-candidates${todoWorkspaceQuery(workspaceFolder)}`,
     undefined,

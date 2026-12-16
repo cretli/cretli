@@ -132,6 +132,7 @@
 }
 
 .chat-tab-pane {
+  --chat-stream-inset-x: 0.55rem;
   display: none;
   position: absolute;
   top: 0;
@@ -713,6 +714,12 @@
     &.is-reply-missing {
       border-color: var(--cr-accent);
       color: var(--cr-accent);
+    }
+
+    // Reading is switched on from the chat toolbar menu; here the button only shows
+    // up while it is on (or has a speech error to report).
+    &[aria-pressed='false']:not(.is-error) {
+      display: none;
     }
   }
 

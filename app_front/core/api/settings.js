@@ -52,11 +52,16 @@ export async function patchSidebarLayout(payload) {
 }
 
 export async function patchSettings(payload) {
-  return apiFetchJson('/api/settings', {
+  const data = await apiFetchJson('/api/settings', {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload || {}),
   }, 'patchSettings');
+  // Harness pages show readiness; a saved key must not leave it stale.
+  if (data?.harnessStatus && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('cretli-harness-status', { detail: data.harnessStatus }));
+  }
+  return data;
 }
 
 /**
@@ -71,6 +76,19 @@ export async function putLanguageSettings(payload) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload || {}),
   }, 'putLanguageSettings');
+}
+
+/**
+ * Toggles the global voice dictation hint sent in agent prompts.
+ *
+ * @param {boolean} enabled
+ */
+export async function putVoiceDictationSettings(enabled) {
+  return apiFetchJson('/api/settings/voice-dictation', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: Boolean(enabled) }),
+  }, 'putVoiceDictationSettings');
 }
 
 /** Updates only the LAN host; other settings are left untouched. */

@@ -43,7 +43,7 @@ export function getCsrfToken() {
 /**
  * Stores a session CSRF token from `/api/auth-status` or login. Clears memory
  * when the payload shows no session token.
- * @param {object|null|undefined} payload
+ * @param {{csrfToken?: unknown}|null|undefined} payload
  * @returns {void}
  */
 export function applyCsrfFromAuthPayload(payload) {
@@ -170,7 +170,9 @@ function refreshCsrfTokenShared(options = {}) {
   return csrfRefreshPromise;
 }
 
-/** @typedef {{ url: string, method: string, phase: 'start' | 'settled' }} CretliApiWrite */
+/** @typedef {{ id: number, url: string, method: string, phase: 'start' | 'settled', ok?: boolean }} CretliApiWrite */
+
+let writeSeq = 0;
 
 /** @type {Set<(write: CretliApiWrite) => void>} */
 const apiWriteListeners = new Set();
@@ -179,7 +181,8 @@ const apiWriteListeners = new Set();
  * Subscribe to API writes (any non-GET/HEAD request to the Cretli API). Fired
  * before the request leaves and again when it settles, so read caches never
  * serve data older than a write. The listener receives the request URL, method
- * and phase, so it can react only to the writes it cares about.
+ * and phase, so it can react only to the writes it cares about. Both events of
+ * one request carry the same `id`; the settled one says whether it succeeded (`ok`).
  *
  * @param {(write: CretliApiWrite) => void} listener
  * @returns {() => void} unsubscribe
@@ -211,11 +214,15 @@ export async function cretliApiFetch(url, init = {}, options = {}) {
   const isApi = isCretliApiUrl(url, options.pageOrigin);
   const method = String(init.method || 'GET').toUpperCase();
   if (isApi && method !== 'GET' && method !== 'HEAD' && !options.skipWriteNotify) {
-    notifyApiWrite({ url: String(url), method, phase: 'start' });
+    const id = ++writeSeq;
+    notifyApiWrite({ id, url: String(url), method, phase: 'start' });
+    let ok = false;
     try {
-      return await cretliApiFetchOnce(url, init, { ...options, skipWriteNotify: true }, next, isApi);
+      const response = await cretliApiFetchOnce(url, init, { ...options, skipWriteNotify: true }, next, isApi);
+      ok = response.ok === true;
+      return response;
     } finally {
-      notifyApiWrite({ url: String(url), method, phase: 'settled' });
+      notifyApiWrite({ id, url: String(url), method, phase: 'settled', ok });
     }
   }
   return cretliApiFetchOnce(url, init, options, next, isApi);

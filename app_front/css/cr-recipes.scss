@@ -44,6 +44,8 @@
    active tab); every other .cr-page-footer stays hidden unless the page opts in. */
 .cr-page-footer[data-settings-footer-for]:not([hidden]) {
   display: flex;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 
 .cr-field,
@@ -162,9 +164,105 @@
   }
 }
 
-// Keep all inputs, selects and searchable selects uniform inside Settings without
+// Keep all inputs, selects, cards and collapsibles uniform inside Settings without
 // altering compact toolbar or modal controls elsewhere in the app.
 #settings-panel {
+  .settings-section {
+    color: var(--cr-text);
+    font-size: var(--cr-font-size-sm);
+
+    .cr-card {
+      gap: var(--cr-space-3);
+      padding: var(--cr-space-3);
+      border-radius: var(--cr-radius-md);
+      margin-bottom: var(--cr-space-3);
+
+      &:last-child {
+        margin-bottom: 0;
+      }
+
+      .settings-section-title,
+      .cr-section-title,
+      .cr-hint,
+      .cr-status,
+      .settings-hint {
+        margin: 0;
+      }
+
+      > cr-bar-button {
+        align-self: flex-start;
+      }
+
+      .cr-card {
+        gap: var(--cr-space-2);
+        padding: var(--cr-space-2) var(--cr-space-3);
+        border-radius: var(--cr-radius-sm);
+        background: var(--cr-surface-inset);
+        margin-bottom: 0;
+      }
+
+      &.is-collapsible-card {
+        padding: 0;
+        overflow: hidden;
+
+        > cr-collapsible {
+          border: 0;
+          border-radius: 0;
+          background: transparent;
+        }
+      }
+    }
+
+    cr-collapsible {
+      border-color: var(--cr-border);
+      border-radius: var(--cr-radius-sm);
+      background: var(--cr-surface-translucent);
+      font-size: var(--cr-font-size-sm);
+
+      [slot='heading'] {
+        font-size: var(--cr-font-size-sm);
+        font-weight: 500;
+        color: var(--cr-text-strong);
+      }
+
+      [slot='meta'] {
+        display: inline-block;
+        padding: 0.1rem var(--cr-space-2);
+        border: 1px solid var(--cr-border-strong);
+        border-radius: var(--cr-radius-sm);
+        background: var(--cr-surface);
+        color: var(--cr-text-muted);
+        font-size: var(--cr-font-size-xs);
+        line-height: 1.35;
+        white-space: nowrap;
+
+        &[data-tone='success'] {
+          border-color: var(--cr-success-border);
+          background: var(--cr-success-bg);
+          color: var(--cr-success);
+        }
+
+        &[data-tone='warn'] {
+          border-color: var(--cr-warn-border);
+          background: var(--cr-warn-bg);
+          color: var(--cr-warn);
+        }
+
+        &[data-tone='info'] {
+          border-color: var(--cr-info-border);
+          background: var(--cr-info-bg);
+          color: var(--cr-info);
+        }
+
+        &[data-tone='error'] {
+          border-color: var(--cr-error-border);
+          background: var(--cr-error-bg);
+          color: var(--cr-error);
+        }
+      }
+    }
+  }
+
   cr-searchable-select {
     --cr-searchable-select-font-size: var(--cr-font-size-legacy-08);
     --cr-searchable-select-height: var(--cr-toolbar-control-height);
@@ -186,6 +284,206 @@
     .cr-form input[type='time'] {
       font-size: var(--cr-font-size-legacy-0875);
     }
+  }
+
+  @media (max-width: 600px) {
+    .settings-section cr-collapsible [slot='meta'] {
+      max-width: 100%;
+      white-space: normal;
+      text-align: right;
+    }
+  }
+}
+
+// Card header row pairing a section heading with right-aligned compact actions.
+.cr-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cr-space-2);
+
+  > .cr-section-title,
+  > .settings-section-title {
+    margin: 0;
+  }
+
+  > cr-bar-button {
+    width: auto;
+    flex: 0 0 auto;
+  }
+
+  > .cr-row {
+    flex: 0 1 auto;
+
+    > cr-bar-select {
+      flex: 0 0 auto;
+      width: auto;
+      min-width: 4.5rem;
+    }
+  }
+}
+
+// Inset status strip with a semantic indicator dot.
+.cr-status-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  margin: 0;
+  padding: var(--cr-space-2) var(--cr-space-3);
+  border: 1px solid var(--cr-border);
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-surface-inset);
+  color: var(--cr-text);
+  font-size: var(--cr-font-size-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+
+  &::before {
+    content: '';
+    flex: 0 0 auto;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--cr-text-muted);
+  }
+
+  &[data-status-tone='success']::before {
+    background: var(--cr-success);
+  }
+
+  &[data-status-tone='warn']::before {
+    background: var(--cr-warn);
+  }
+
+  &[data-status-tone='error']::before {
+    background: var(--cr-error);
+  }
+}
+
+// Consistent vertical rhythm inside <cr-collapsible> bodies.
+.cr-collapsible-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-2);
+  padding-top: var(--cr-space-2);
+  border-top: 1px solid var(--cr-border);
+
+  > cr-bar-button {
+    align-self: flex-start;
+  }
+
+  > .cr-check {
+    padding-block: var(--cr-space-1);
+  }
+}
+
+// Subtle section divider inside multi-part Settings cards.
+.cr-divider {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-2);
+  padding-top: var(--cr-space-3);
+  border-top: 1px solid var(--cr-border);
+}
+
+// Compact monospace metadata (IDs, URLs, SHA-256 fingerprints).
+.cr-meta-text {
+  margin: 0;
+  font-family: var(--cr-font-mono);
+  font-size: var(--cr-font-size-xs);
+  line-height: 1.45;
+  color: var(--cr-text-muted);
+  overflow-wrap: anywhere;
+}
+
+// Bordered list rows for domain allowlists, paired devices, audit trails.
+.cr-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-2);
+}
+
+.cr-list-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cr-space-2);
+  padding: var(--cr-space-2) var(--cr-space-3);
+  border: 1px solid var(--cr-border);
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-surface-inset);
+  font-size: var(--cr-font-size-sm);
+  overflow-wrap: anywhere;
+
+  > cr-bar-button {
+    width: auto;
+    flex: 0 0 auto;
+  }
+
+  > .cr-row {
+    flex: 0 1 auto;
+
+    > cr-bar-select {
+      flex: 0 0 auto;
+      width: auto;
+      min-width: 4.5rem;
+    }
+  }
+}
+
+.cr-list-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+  flex: 1 1 10rem;
+}
+
+// Scrollable diagnostic/audit table inside Settings cards.
+.cr-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--cr-border);
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-surface-inset);
+
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: var(--cr-font-size-xs);
+  }
+
+  th,
+  td {
+    padding: var(--cr-space-2) var(--cr-space-3);
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 1px solid var(--cr-border);
+    overflow-wrap: anywhere;
+  }
+
+  td:first-child {
+    min-width: 9rem;
+  }
+
+  td:not(:first-child) {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  th {
+    color: var(--cr-text-muted);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  tbody tr:last-child td {
+    border-bottom: 0;
   }
 }
 
@@ -249,6 +547,15 @@ cr-bar-textarea + .cr-row {
   cr-icon-button {
     width: auto;
     flex: 0 0 auto;
+  }
+}
+
+// Full-width controls need a preferred size before flex chooses line breaks.
+:is(.settings-section, .devices-root) .cr-row {
+  flex-wrap: wrap;
+
+  > :is(cr-bar-input, cr-bar-select, cr-bar-textarea) {
+    flex-basis: 9rem;
   }
 }
 
@@ -445,6 +752,32 @@ cr-bar-textarea + .cr-row {
       color: var(--cr-text);
       border-bottom-color: var(--cr-accent);
     }
+  }
+}
+
+// Inline navigation stays reachable when a phone cannot fit the full row.
+@media (max-width: 768px) {
+  :is(.settings-sections, .devices-root) .cr-tabs {
+    flex-wrap: wrap;
+    align-items: stretch;
+    padding-inline: 0;
+
+    > .cr-tab {
+      flex: 1 1 auto;
+      min-width: 0;
+      padding-inline: var(--cr-space-2);
+      min-height: 2.5rem;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      font-size: var(--cr-font-size-sm);
+    }
+  }
+
+  :is(.settings-section, .devices-root, [data-settings-footer-for]) cr-bar-button::part(control) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+    padding-block: var(--cr-space-1);
   }
 }
 

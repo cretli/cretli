@@ -24,6 +24,18 @@ const workspaceB = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-exec-ws-b-'));
 const executionA = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-exec-run-a-'));
 const executionB = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-exec-run-b-'));
 
+// --- Dangling execution folder (worktree removed) falls back to the workspace
+{
+  const gone = path.join(os.tmpdir(), 'cretli-exec-gone-' + crypto.randomUUID());
+  const dangling = addChat(crypto.randomUUID(), 'dangling', null, workspaceA, 'opencode/test', {
+    agentTransport: 'opencode',
+    sdkMode: 'agent',
+    executionFolder: gone,
+  });
+  assert.equal(resolveExecutionFolderForChat(dangling), normalizeExecutionFolder(workspaceA));
+  assert.equal(resolveExecutionFolderForChat({ ...dangling, executionFolder: executionA }), normalizeExecutionFolder(executionA));
+}
+
 // --- Resolver compatibility fallback -------------------------------------
 {
   const legacy = addChat(crypto.randomUUID(), 'legacy', null, workspaceA, 'opencode/test', {

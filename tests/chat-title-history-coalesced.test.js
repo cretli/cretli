@@ -111,8 +111,9 @@ test('server.js wires flushCoalescedWrites into the exit hook and the SIGINT/SIG
   assert.ok(exitAt > flushAt, 'the flush must run before the final process.exit()');
 
   // Both signals must route into that function.
-  assert.match(source, /process\.on\('SIGTERM', \(\) => \{\s*void shutdownDelegationAndExit\('SIGTERM'\)/);
-  assert.match(source, /process\.on\('SIGINT', \(\) => \{\s*void shutdownDelegationAndExit\('SIGINT'\)/);
+  assert.match(source, /process\.on\('SIGTERM', \(\) => \{\s*void handleExternalStopSignal\('SIGTERM'\)/);
+  assert.match(source, /process\.on\('SIGINT', \(\) => \{\s*void handleExternalStopSignal\('SIGINT'\)/);
+  assert.match(source, /async function handleExternalStopSignal\(signal\)[\s\S]*?shutdownDelegationAndExit\(signal, \{\s*externalStopPrepared: prepared,/);
 });
 
 test.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));

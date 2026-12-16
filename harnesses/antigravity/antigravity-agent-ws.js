@@ -30,7 +30,7 @@ import {
 import { buildSdkSteerAckPayload, STEER_ACK_DELIVERED, STEER_ACK_REVERT } from '../../lib/sdk/sdk-run-steer.ts';
 import { recordSteerManifest } from '../../lib/context/context-send-manifest.ts';
 import { drainOnePendingPrompt } from '../../lib/agent-harness/pending-prompt-drain.ts';
-import { handleQueueControlMessage } from '../../lib/agent-harness/queue-controls.ts';
+import { handleQueueControlMessage, listHeldPromptTexts } from '../../lib/agent-harness/queue-controls.ts';
 import { isAntigravityChat } from '../../lib/agent-transport.js';
 import { decorateHarnessPrompt } from '../../lib/sdk/harness-plan-prompt.ts';
 import { bindHarnessPlanSync } from '../../lib/sdk/harness-plan-sync.ts';
@@ -297,8 +297,11 @@ async function runAntigravityPrompt(room, chat, text, modeOverride, displayText 
     const prompt = command ? trimmed : await decorateHarnessPrompt(room, trimmed, 'antigravity');
     const mcpContext = buildMcpRuntimeContext({ chat, room, harness: 'antigravity', mode });
     const mcpPrep = prepareHarnessMcp(mcpContext);
+    // runAntigravityAcp spawns the ACP CLI together with the prompt, so its
+    // bridge mark cannot exist before the gate: probe the managed catalog.
     const mcpBlock = await enforceWatcherOrchestratorMcpGate({
       chat, room, mcpPrep, mcpContext, sessionStartedAt: room.currentRun.startedAt,
+      bridgeStrategy: 'preflight',
     });
     if (mcpBlock) throw new Error(mcpBlock.message);
     const turnStartedAt = room.currentRun.startedAt;
@@ -439,6 +442,7 @@ export async function handleAntigravityAgentWebSocket(ws, sessionKey, deps) {
     eventStreamId: room.eventStreamId,
     busy: !!room.busy,
     queuedPrompts: room.pendingPrompts.map((item) => resolveQueuedPromptUiText(item)),
+    heldPrompts: listHeldPromptTexts(room),
   });
   if (ws.readyState === 1) ws.send(JSON.stringify(hello));
   kernel.sendRoomState(room);

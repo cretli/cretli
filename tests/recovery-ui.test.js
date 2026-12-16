@@ -57,7 +57,7 @@ function seedRunForChat(store, chatId) {
 
 test('describeRecoveryRun maps lifecycle states to status keys and actions', () => {
   assert.deepEqual(describeRecoveryRun({ state: 'interrupted', reason: 'server_restart' }),
-    { status: 'interrupted_restart', canResume: true, canKeepStopped: true, needsConfirm: false });
+    { status: 'interrupted_restart', canResume: true, canKeepStopped: true, needsConfirm: false, resumeUnsupported: false });
   assert.equal(describeRecoveryRun({ state: 'interrupted', reason: 'process_gone' }).status, 'interrupted');
   assert.equal(describeRecoveryRun({ state: 'recovering' }).status, 'resuming');
   assert.equal(describeRecoveryRun({ state: 'recovering' }).canResume, false);
@@ -66,6 +66,37 @@ test('describeRecoveryRun maps lifecycle states to status keys and actions', () 
   assert.equal(unknown.status, 'unknown');
   assert.equal(unknown.needsConfirm, true);
   assert.equal(describeRecoveryRun({ state: 'completed' }).status, '');
+});
+
+test('describeRecoveryRun hides Resume when the harness cannot resume the run', () => {
+  const none = { canReattach: false, canResumeSession: false };
+  const noResume = describeRecoveryRun({ state: 'interrupted', sessionId: 's-1' }, none);
+  assert.equal(noResume.canResume, false);
+  assert.equal(noResume.canKeepStopped, true);
+  assert.equal(noResume.resumeUnsupported, true);
+  const unknown = describeRecoveryRun({ state: 'unknown', sessionId: 's-1' }, none);
+  assert.equal(unknown.canResume, false);
+  assert.equal(unknown.needsConfirm, false);
+  // A resumable harness without a persisted session would answer no_persisted_session.
+  assert.equal(describeRecoveryRun({ state: 'interrupted' }, { canResumeSession: true }).canResume, false);
+  assert.equal(describeRecoveryRun({ state: 'interrupted', sessionId: 's-1' }, { canResumeSession: true }).canResume, true);
+  assert.equal(describeRecoveryRun({ state: 'interrupted' }, { canReattach: true }).canResume, true);
+  // Without capabilities the server stays the judge.
+  assert.equal(describeRecoveryRun({ state: 'interrupted' }).canResume, true);
+});
+
+test('listChatRecoveryViews applies the capabilities of the run harness', () => {
+  const { store } = setup();
+  const seen = [];
+  const [view] = listChatRecoveryViews('chat-1', store, (harness) => {
+    seen.push(harness);
+    return { canReattach: false, canResumeSession: false };
+  });
+  assert.equal(seen.length, 1);
+  assert.equal(view.canResume, false);
+  assert.equal(view.resumeUnsupported, true);
+  const [fallback] = listChatRecoveryViews('chat-1', store, () => { throw new Error('boom'); });
+  assert.equal(fallback.canResume, true);
 });
 
 test('keepRunStopped persists, is idempotent and survives listing', () => {

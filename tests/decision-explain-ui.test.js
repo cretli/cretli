@@ -44,7 +44,7 @@ test('freshness view maps server reason codes to i18n keys with todo titles', ()
 test('every reason, section and AI notice has a string in both languages', () => {
   for (const dict of [en, pl]) {
     const explain = dict.decisions.explain;
-    for (const code of ['card_closed', 'todo_missing', 'scope_changed', 'todo_done', 'todo_status_changed', 'integration_changed', 'blocker_cleared', 'unknown']) {
+    for (const code of ['card_closed', 'todo_missing', 'scope_changed', 'todo_done', 'todo_status_changed', 'integration_changed', 'blocker_cleared', 'plan_approved', 'unknown']) {
       assert.equal(typeof explain.reason[code], 'string', code);
     }
     for (const key of EXPLAIN_SECTION_KEYS) assert.equal(typeof explain.section[key], 'string', key);
@@ -65,4 +65,14 @@ test('shared card renders Explain for the panel and the widget; AI text is bound
   assert.match(stack, /\/api\/decisions\/explain\/settings/);
   assert.match(stack, /settingsTab:\s*'chat-aux-ai'/);
   assert.match(stack, /data-decision-explain-configure/);
+});
+
+test('plan explanation displays content sections with PL and EN labels', async () => {
+  const { PLAN_EXPLAIN_SECTION_KEYS } = await import('../app_front/features/decisions/decisionExplainModel.js');
+  const { PLAN_EXPLAIN_SECTIONS } = await import('../lib/decisions/decision-explain.js');
+  assert.deepEqual(PLAN_EXPLAIN_SECTION_KEYS, PLAN_EXPLAIN_SECTIONS);
+  const sections = { about: 'Files', change: 'Effect', risk: 'Regression', options: 'Approve/reject' };
+  const view = explainStateView({ data: { ok: true, ai: { enabled: true, status: 'generated', sections } } });
+  assert.deepEqual(view.sections.map((s) => s.key), PLAN_EXPLAIN_SECTION_KEYS);
+  for (const lang of [pl, en]) for (const key of PLAN_EXPLAIN_SECTION_KEYS) assert.ok(lang.decisions.explain.section[key]);
 });

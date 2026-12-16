@@ -23,6 +23,7 @@
     "store.initiatives",
     "store.chats",
     "store.chat-history",
+    "store.chat-search",
     "store.chat-title-history",
     "store.delegation-mailbox",
     "store.delegation-workflows",
@@ -49,6 +50,7 @@
     "store.deviceRuns",
     "store.esp32-ota",
     "store.esp32-project-history-archive",
+    "store.androidTestRuns",
     "store.port-exposures",
     "store.browser-policy",
     "store.docs-state"
@@ -70,7 +72,7 @@
     },
     {
       "id": "gap.harness-provider-homes",
-      "paths": ["claude-home/", "codex-home/", "codebuddy-home/", "dsh-home/", "qwen-home/", "sdk-agent-store/", "npm-cache/_npx/"],
+      "paths": ["claude-home/", "codex-home/", "codex-profiles/", "codebuddy-home/", "dsh-home/", "qwen-home/", "sdk-agent-store/", "npm-cache/_npx/"],
       "writers": ["harness CLI installers", "lib/claude/*", "lib/codex/*", "lib/sdk/*"],
       "blocksConsistentSnapshot": false,
       "note": "Retained harness homes per BACKUP-03; excluded from application-state consolidation."
@@ -404,6 +406,23 @@
         ],
         "unknownGaps": []
       }
+    },
+    {
+      "id": "store.chat-search",
+      "domainOwner": "lib/persist/chat-search-runtime.js",
+      "backend": { "kind": "sqlite-wal-full", "schemaVersion": 3, "file": "storage/chat-search.sqlite" },
+      "bootstrapMarker": { "path": "storage/chat-search.sqlite", "detect": "file-exists" },
+      "managedPaths": ["storage/chat-search.sqlite", "storage/chat-search.sqlite-wal", "storage/chat-search.sqlite-shm"],
+      "retainedPaths": [],
+      "lockOrderRank": 66,
+      "locks": ["chat search worker transaction; rank-66 derived index owner (lib/chat-search/sqlite-worker.js)"],
+      "buffers": { "inMemoryCache": false, "flushStrategy": "worker transaction per index operation" },
+      "secrets": { "classification": "derived-chat-content", "exportBoundary": "chat-history-retention" },
+      "rawValidator": "chat_doc unique (chat_id, seq, role); contentless FTS5 projections (chat_fts, chat_tri) rebuild from chat_doc; index_meta.dataset_generation binding",
+      "adapters": { "export": "none-derived-index", "snapshot": "online maintenance participant (close, drain) then sqlite copy, or clean-close-immutable-read", "flush": "worker-transaction", "restore": "snapshot-file-replace; expected dataset declared in the control dir (chat-search-dataset.json)", "migration": "bootstrapped-by-runtime; in-place user_version migrations on open (lib/chat-search/schema.js)" },
+      "durability": { "mode": "synchronous=FULL", "wal": true },
+      "ackClasses": [],
+      "writers": { "known": [{ "channel": "background", "module": "lib/persist/chat-search-runtime.js" }], "unknownGaps": [] }
     },
     {
       "id": "store.chat-title-history",
@@ -1108,7 +1127,7 @@
     {
       "id": "store.devices",
       "domainOwner": "lib/devices/store.js",
-      "backend": { "kind": "json-document", "schemaVersion": 1, "file": "devices.json" },
+      "backend": { "kind": "json-document", "schemaVersion": 2, "file": "devices.json" },
       "bootstrapMarker": { "path": "devices.json", "detect": "file-exists" },
       "managedPaths": ["devices.json"],
       "retainedPaths": [],
@@ -1116,13 +1135,13 @@
       "locks": ["in-process"],
       "buffers": { "inMemoryCache": true, "flushStrategy": "atomic rename" },
       "secrets": { "classification": "operational", "exportBoundary": "include" },
-      "rawValidator": "devices array of registered test devices, including boolean separateProfile (default false)",
+      "rawValidator": "schemaVersion 2; devices array of registered test devices, including boolean separateProfile (default false); android entries add formFactor (phone|tablet|auto, default auto), testPool (default false), personal (default true) and sanitized androidFacts (model, androidVersion, sdk, abis, width, height, density, smallestWidthDp, battery, refreshedAt)",
       "adapters": {
         "export": "logical-json",
         "snapshot": "stop-server-copy",
         "flush": "atomic-rename",
         "restore": "atomic-replace",
-        "migration": "none"
+        "migration": "in-place on load: schemaVersion 1 entries keep every field and gain the android fleet defaults; the next write stores schemaVersion 2"
       },
       "durability": { "mode": "atomic-rename" },
       "ackClasses": ["post-commit"],
@@ -1157,6 +1176,35 @@
       "writers": {
         "known": [
           { "channel": "http", "module": "device runs service (lib/devices/runs.js)" }
+        ],
+        "unknownGaps": []
+      }
+    },
+    {
+      "id": "store.androidTestRuns",
+      "domainOwner": "lib/android/test-history.js",
+      "backend": { "kind": "json-document", "schemaVersion": 1, "file": "android-test-runs/index.json" },
+      "bootstrapMarker": { "path": "android-test-runs/index.json", "detect": "file-exists" },
+      "managedPaths": ["android-test-runs/"],
+      "retainedPaths": [],
+      "lockOrderRank": 279,
+      "locks": ["in-process"],
+      "buffers": { "inMemoryCache": true, "flushStrategy": "atomic rename" },
+      "secrets": { "classification": "operational", "exportBoundary": "include" },
+      "rawValidator": "runs array with workspace, suite, config hash, build tail, apk metadata and per-device results; artifacts in <runId>/<deviceKey>/ (result.json, logcat.txt, logcat-package.txt, instrumentation.txt, screenshots/*.png, video.mp4); at most 50 runs and 1 GiB, oldest finished runs evicted with their directory; active runs become interrupted on load",
+      "adapters": {
+        "export": "logical-json",
+        "snapshot": "stop-server-copy",
+        "flush": "atomic-rename",
+        "restore": "atomic-replace",
+        "migration": "none"
+      },
+      "durability": { "mode": "atomic-rename" },
+      "ackClasses": ["post-commit"],
+      "writers": {
+        "known": [
+          { "channel": "mcp", "module": "android test runner (lib/android/test-runner.js)" },
+          { "channel": "http", "module": "android test runner (lib/android/test-runner.js)" }
         ],
         "unknownGaps": []
       }
