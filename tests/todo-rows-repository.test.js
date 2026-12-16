@@ -140,6 +140,19 @@ describe('FTS5 search', () => {
   });
 });
 
+it('front and end inserts preserve the order of archived siblings after restore', async () => {
+  const { repo } = await start();
+  for (const id of ['left', 'middle', 'right']) await repo.create(WS, { id, title: id, status: 'done' });
+  await repo.archive(WS, 'left');
+  await repo.archive(WS, 'right');
+  await repo.create(WS, { id: 'first', title: 'First', position: { first: true } });
+  await repo.create(WS, { id: 'last', title: 'Last' });
+  await repo.restore(WS, 'left');
+  await repo.restore(WS, 'right');
+  const list = await repo.listChildren(WS, '', { limit: 10 });
+  assert.deepEqual(list.items.map((row) => row.id), ['first', 'left', 'middle', 'right', 'last']);
+});
+
 describe('order_key at 100 000 siblings', () => {
   /** Build a store with a 100 000-child parent and a 100 000-root workspace offline (importer path), then start the worker. */
   async function seedWide() {

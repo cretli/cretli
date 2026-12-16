@@ -27,6 +27,8 @@ jobs:
       - name: Run tests
         env:
           CRETLI_REQUIRE_BROWSER_LIVE: "1"
+          # Isolate the synthetic JSON benchmark from shared runner disk throttling.
+          CRETLI_PERF_TMPDIR: /dev/shm
         run: npm test
       - name: Build frontend (prod)
         run: npm run prod -w cretli-front

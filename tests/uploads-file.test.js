@@ -56,7 +56,6 @@ test('rejects unsafe names, encoded traversal, empty files and inappropriate bod
   assert.equal((await upload('safe.txt', 'sample', { 'x-cretli-file-name': '%2e%2e%2fsecret' })).status, 400);
   assert.equal((await upload('empty.txt', '')).status, 400);
   assert.equal((await upload('safe.txt', '{}', { 'content-type': 'application/json' })).status, 415);
-  await new Promise(setImmediate);
   assert.deepEqual(await readdir(root), before);
 });
 

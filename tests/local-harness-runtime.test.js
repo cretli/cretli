@@ -139,22 +139,6 @@ function fakeWs() {
   };
 }
 
-/**
- * Poll a predicate across macrotasks. Used only to deterministically observe
- * that an in-flight async dispatch has reached its awaited importer.
- *
- * @param {() => boolean} predicate
- * @param {string} label
- * @returns {Promise<void>}
- */
-async function waitFor(predicate, label) {
-  for (let i = 0; i < 200; i += 1) {
-    if (predicate()) return;
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-  assert.fail(`timed out waiting for ${label}`);
-}
-
 test('raw transport classification keeps builtins/cursor and flags local candidates', () => {
   for (const id of ['sdk', 'openrouter', 'opencode', 'codebuddy', 'deepseek', 'codex', 'qwen', 'claude']) {
     assert.equal(rawHarnessTransportKind(id), 'builtin', id);
@@ -945,9 +929,9 @@ test('a socket that closes while the plugin import awaits is never handled and i
   const importGate = new Promise((resolve) => {
     releaseImport = resolve;
   });
-  let importStarted = false;
+  const importStarted = Promise.withResolvers();
   const importer = async () => {
-    importStarted = true;
+    importStarted.resolve();
     await importGate;
     return module;
   };
@@ -965,7 +949,10 @@ test('a socket that closes while the plugin import awaits is never handled and i
     },
   );
 
-  await waitFor(() => importStarted, 'the plugin importer to start');
+  await Promise.race([
+    importStarted.promise,
+    pending.then(() => assert.fail('dispatch finished before the importer started')),
+  ]);
   // The close event has already fired before the runtime attached its
   // listener, so that listener can never observe it. Force the numeric CLOSED
   // fallback by removing the instance constant.

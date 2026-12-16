@@ -46,15 +46,20 @@ process.on('exit', () => rmSync(testGitConfigDir, { recursive: true, force: true
  * tests run with it off unless the caller sets CRETLI_WORKTREE_MIN_FREE_GB.
  * Git always reads the neutral test config above (see testGitConfigPath).
  *
+ * @param {string} name
  * @param {Record<string, string>} extra
  * @returns {NodeJS.ProcessEnv}
  */
-function testEnv(extra) {
+function testEnv(name, extra) {
   return {
     CRETLI_WORKTREE_MIN_FREE_GB: '0',
     ...process.env,
     GIT_CONFIG_GLOBAL: testGitConfigPath,
     GIT_CONFIG_NOSYSTEM: '1',
+    // Only the synthetic 50k-chat benchmark uses the optional memory-backed
+    // scratch volume. Functional storage and recovery tests stay on disk.
+    ...(name === 'perf-budget-chats-baseline.test.js' && process.env.CRETLI_PERF_TMPDIR
+      ? { TMPDIR: process.env.CRETLI_PERF_TMPDIR } : {}),
     ...extra,
   };
 }
@@ -82,6 +87,7 @@ const SERIAL_ONLY_TEST_FILES = new Set([
   'sidebar-workspace-lit.test.js',
   // Wall-clock benchmark: contention from parallel files would skew its timings.
   'storage-chat-history-bench.test.js',
+  'todo-rows-repository.test.js',
   // Performance budgets: wall-clock thresholds against docs/perf-budgets-baseline.json.
   'perf-budget-chats-baseline.test.js',
   'perf-budget-presence.test.js',
@@ -209,7 +215,7 @@ async function runFileBuffered(name) {
       const child = spawn(process.execPath, args, {
         cwd: projectRoot,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: testEnv({ CRETLI_DATA_DIR: fileDataDir }),
+        env: testEnv(name, { CRETLI_DATA_DIR: fileDataDir }),
       });
       child.stdout.on('data', (chunk) => chunks.push(chunk));
       child.stderr.on('data', (chunk) => chunks.push(chunk));
@@ -282,7 +288,7 @@ if (jobs > 1) {
       const child = spawn(process.execPath, args, {
         cwd: projectRoot,
         stdio: 'inherit',
-        env: testEnv({ CRETLI_DATA_DIR: dataDir }),
+        env: testEnv(name, { CRETLI_DATA_DIR: dataDir }),
       });
       let killTimer = null;
       const timeoutTimer = setTimeout(() => {

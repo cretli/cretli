@@ -43,6 +43,8 @@ jobs:
           # Turn the graceful "browser-unavailable" skip into a hard failure: CI
           # must never go green while this test skipped. Local runs leave it unset.
           CRETLI_REQUIRE_BROWSER_LIVE: "1"
+          # Isolate the synthetic JSON benchmark from shared runner disk throttling.
+          CRETLI_PERF_TMPDIR: /dev/shm
         run: npm run test:core
       - name: Build frontend (prod)
         run: npm run prod -w cretli-front
