@@ -34,28 +34,8 @@ jobs:
       # Fails when any file has more type errors than docs/typecheck-baseline.json.
       - name: Typecheck (ratchet)
         run: npm run typecheck
-      # tests/browser-live.test.js runs only when detectBrowserRuntime() finds a
-      # Chromium binary. Install at the DEFAULT cache path (~/.cache/ms-playwright),
-      # no PLAYWRIGHT_BROWSERS_PATH override, so the plain `npm test` step below
-      # resolves playwright.chromium.executablePath() to this same install. Use the
-      # playwright-core CLI (the runtime dependency), NOT the `playwright` CLI:
-      # @playwright/test pins 1.62.1, whose installer fetches a Chromium revision
-      # that playwright-core 1.63.0 never looks for, and the test would keep
-      # silently skipping on a green CI.
-      - name: Install Chromium for the live browser test
-        run: npx playwright-core install --with-deps chromium
-      # Ubuntu restricts unprivileged user namespaces. Keep Chromium's sandbox
-      # enabled and grant namespace creation only to Playwright's headless shell.
-      - name: Enable the Chromium sandbox on Ubuntu
-        run: |
-          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ]; then
-            sudo apparmor_parser -r <<'PROFILE'
-          abi <abi/4.0>,
-          profile cretli-playwright /home/*/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell flags=(unconfined) {
-            userns,
-          }
-          PROFILE
-          fi
+      - name: Prepare browser tests
+        uses: ./.github/actions/browser-tests
       - name: Run core tests (no optional plugins)
         env:
           # Core boots without any optional harness plugin.

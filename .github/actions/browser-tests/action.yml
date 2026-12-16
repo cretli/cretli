@@ -1,0 +1,21 @@
+name: Prepare browser tests
+description: Install the Chromium revision used by playwright-core and enable sandboxed launches.
+runs:
+  using: composite
+  steps:
+    - name: Install Chromium for the live browser test
+      shell: bash
+      run: npx playwright-core install --with-deps chromium
+    # Ubuntu restricts unprivileged user namespaces. Keep Chromium's sandbox
+    # enabled and grant namespace creation only to Playwright's headless shell.
+    - name: Enable the Chromium sandbox on Ubuntu
+      shell: bash
+      run: |
+        if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = 1 ]; then
+          sudo apparmor_parser -r <<'PROFILE'
+        abi <abi/4.0>,
+        profile cretli-playwright /home/*/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell flags=(unconfined) {
+          userns,
+        }
+        PROFILE
+        fi
