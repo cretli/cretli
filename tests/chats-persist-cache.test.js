@@ -1,9 +1,10 @@
 import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ISOLATED_DATA_DIR } from './helpers/isolated-data-dir.js';
-import { getChatByCursorSessionId, getChatById, getChatsReadStats, loadChats, saveChats } from '../lib/persist/chats-legacy-store.js';
+import { getChatByCursorSessionId, getChatById, getChatsReadStats, loadChats, loadChatsSnapshot, saveChats, updateChat } from '../lib/persist/chats-legacy-store.js';
 
 const originalRead = fs.readFileSync;
 let chatFileReads = 0;
@@ -62,6 +63,18 @@ try {
   chatFileReads = 0;
   assert.equal(loadChats()[0].title, 'External edit');
   assert.equal(chatFileReads, 1);
+  // Check both sides of full blocks, the tail and revisions after consecutive edits.
+  saveChats(Array.from({ length: 513 }, (_, i) => ({ ...row, id: String(i) })));
+  const expected = loadChats().map((entry) => ({ ...entry }));
+  for (const index of [0, 255, 256, 511, 512, 255]) {
+    const changed = updateChat(String(index), { title: `Edit ${index} – ✓` });
+    expected[index] = changed;
+    const raw = originalRead(file, 'utf8');
+    assert.equal(raw, JSON.stringify({ chats: expected }, null, 2));
+  }
+  const digest = createHash('sha1').update(originalRead(file)).digest('hex');
+  assert.equal(loadChatsSnapshot().revision, digest);
+  assert.equal(loadChatsSnapshot().revision, digest);
   console.log('chats-persist-cache.test.js ok');
 } finally {
   fs.readFileSync = originalRead;

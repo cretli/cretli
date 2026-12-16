@@ -123,13 +123,17 @@ for (const mode of ['abort', 'timeout']) test(`F5: ${mode} stops its own real lo
   const tasks = [{ label: 'prep', type: 'process', command: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'] },
     { label: 'serve', type: 'process', command: process.execPath, args: ['-e', 'setInterval(()=>{},1000)'], dependsOn: 'prep' }];
   const f = runtime(t, [{ ...definition('worker'), start: { taskLabel: 'serve' } }, definition('shared')], {
+    // Neither task binds a port. A host-wide socket scan can outlast the synthetic deadline.
+    snapshot: async () => ({ ok: true, listeners: [] }),
     deps: { loadTasksForWorkspace: () => ({ tasks }) }, onLaunch: (spec, result, runs) => { if (spec.label === 'prep') entered.resolve({ ...result, run: runs.get(result.runId) }); },
   });
   const shared = await f.apps.start('shared', { dir: f.dir });
   const controller = new AbortController();
   const service = createProjectScenarioService({ modules: scenario(f.dir, ['worker']), apps: f.apps, timeoutMs: mode === 'timeout' ? 250 : 5000 });
   const pending = service.run('project', 'trial', { signal: controller.signal });
-  const dependency = await entered.promise;
+  const dependency = await Promise.race([entered.promise, pending.then((result) => {
+    throw new Error(`Scenario ended before the dependency launched: ${result.error}`);
+  })]);
   if (mode === 'abort') controller.abort();
   const result = await pending;
   assert.equal(result.ok, false); assert.equal(result.error, mode === 'abort' ? 'app-start-cancelled' : 'app-start-timeout');

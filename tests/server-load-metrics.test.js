@@ -95,7 +95,9 @@ const configuredHost = configuredProvider.get({ worktreeDir: configuredWorktreeD
 assert.ok(diskReads.includes(configuredWorktreeDir), 'configured root is sampled even while the default root is refreshing');
 assert.equal(configuredHost.worktreeDisk.configuredPath, configuredWorktreeDir);
 assert.equal(configuredHost.worktreeDisk.freeMb, 30 * 1024);
-assert.equal(evaluateWorkspaceWatcherHostResources({ maxParallel: 8, hostResources: configuredHost, worktreeDir: configuredWorktreeDir }).allowed, true);
+// Exercise only disk selection: the runner's live CPU load and memory can independently veto a start.
+const diskFixture = { ...configuredHost, loadPerCpu: [0.1], memory: { availableBytes: 16 * 1024 ** 3 } };
+assert.equal(evaluateWorkspaceWatcherHostResources({ maxParallel: 8, hostResources: diskFixture, worktreeDir: configuredWorktreeDir }).allowed, true);
 assert.equal(configuredProvider.get().hostResources.worktreeDisk.freeMb, 10, 'default metric reads retain their own filesystem sample');
 
 // Long-poll routes (MCP bridge calls wait up to minutes) stay listed but do not

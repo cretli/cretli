@@ -134,8 +134,7 @@ test('chunked upload retries after WebSocket disconnect, aborts stale uploadId, 
         // Reconnect the same paired installation.
         const client2 = fx.client();
         await client2.open();
-        client2.json({ type: 'auth', installId: client1.paired.installId, token: client1.paired.token });
-        await client2.next('authed');
+        // The server can send upload_abort in the same frame batch as authed.
         client2.respondWith((cmd2) => {
           if (cmd2.name === 'upload_abort') {
             abortedIds.push(cmd2.args.uploadId);
@@ -154,6 +153,8 @@ test('chunked upload retries after WebSocket disconnect, aborts stale uploadId, 
           }
           return null;
         });
+        client2.json({ type: 'auth', installId: client1.paired.installId, token: client1.paired.token });
+        await client2.next('authed');
         return null;
       }
       return null;

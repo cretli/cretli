@@ -262,8 +262,9 @@ test('(b)(c) a card raised after approval and a card of another todo stay pendin
 test('periodic worker archives a pre-approval card with plan_approved when approval bypassed the helper', async () => {
   const { workspaceFolder, todo } = await fixture();
   const question = await watcherCard(workspaceFolder, [todo.id], `plan_draft:${todo.id}`);
-  await new Promise((resolve) => setTimeout(resolve, 5));
-  await updateTodo(dataDir, workspaceFolder, todo.id, { plan: { approvedAt: new Date().toISOString() } });
+  // Compare logical timestamps even when the host clock has coarse resolution.
+  const approvedAt = new Date(Date.parse(question.createdAt) + 1000).toISOString();
+  await updateTodo(dataDir, workspaceFolder, todo.id, { plan: { approvedAt } });
   const { freshness } = await loadDecisionFreshness(dataDir, question);
   assert.equal(freshness.reason, 'plan_approved');
   assert.deepEqual(freshness.reasons[0], { code: 'plan_approved', todoId: todo.id });
