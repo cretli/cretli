@@ -1,3 +1,4 @@
+import { refreshApiKeyCosts } from './apiKeyCosts.js';
 import { getViewContextRuntimeScope } from '../../app/appShell/viewContextBridge.js';
 /**
  * Settings → Usage: KPI tiles, stacked chart, sortable model/harness table.
@@ -595,6 +596,8 @@ export async function refreshUsageSettings() {
   if (!getUsageSection()) return;
   const view = activeUsageView;
   applyUsageView(view);
+  if (view === 'keys') return refreshApiKeyCosts(byId('usage-api-key-costs'));
+  if (view === 'overview') void refreshApiKeyCosts(byId('usage-api-key-costs'), true);
   if (view === 'billing') {
     await refreshBillingPanel();
     return;

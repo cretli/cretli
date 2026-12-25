@@ -1,6 +1,5 @@
 /**
- * Settings → Chat → Titles is the only UI owner of `autoTitle`: saving and resetting go through the
- * real PATCH /api/settings, and the Archiving / Auxiliary AI cards only show the value and link here.
+ * The global provider and title preferences share a single PATCH path.
  */
 import './helpers/isolated-data-dir.js';
 import './helpers/default-optional-harnesses.js';
@@ -52,13 +51,14 @@ function element(id) {
   const listeners = new Map();
   return {
     id, value: '', textContent: '', hidden: false, disabled: false, options: [],
-    classList: { toggle() {} },
+    append() {}, replaceChildren() {}, classList: { toggle() {} },
     addEventListener(type, fn) { listeners.set(type, fn); },
     emit(type) { listeners.get(type)?.({}); },
   };
 }
 const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
 globalThis.document = {
+  createElement: element,
   getElementById(id) {
     if (!elements.has(id)) {
       if (!html.includes(`id="${id}"`)) return null;
@@ -77,6 +77,10 @@ try {
   initAutoTitleSettings();
   await settle();
   assert.equal(el('auto-title-provider').value, 'auto');
+  for (let i = 0; i < 100 && el('ollama-diag-refresh').disabled; i++) await settle();
+  const { t } = await import('../app_front/i18n/index.js');
+  assert.equal(el('ollama-diag-status').textContent, t('settings.ollamaDiagOffline'));
+  assert.equal(el('ollama-diag-last').textContent, '—');
 
   // --- save from the editor ---
   el('auto-title-provider').value = 'deepseek';
@@ -120,6 +124,14 @@ try {
   assert.equal(src.match(/body: \{ autoTitle:/g)?.length, 1, 'a single autoTitle save call');
   assert.match(src, /settingsTab: 'chat-titles'/);
 
+  assert.ok(html.indexOf('id="auto-title-provider"') < html.indexOf('id="auto-title-settings"'));
+  assert.equal(el('admin-ai-enabled').checked, true);
+  el('admin-ai-enabled').checked = false;
+  el('admin-ai-enabled').emit('cr-change');
+  el('admin-ai-save').emit('click');
+  await settle();
+  assert.equal(loadSettings().adminAi.enabled, false);
+  assert.deepEqual(loadSettings().autoTitle, { mode: 'continuous' });
   console.log('auto-title-settings-ui: ok');
 } finally {
   removeIsolatedDataDir();

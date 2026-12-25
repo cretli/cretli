@@ -729,3 +729,166 @@ cr-todo-card.todo-card {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* Shared layout and interactive target card for Todo confirmation/form dialogs. */
+.todo-dialog-body,
+.todo-defer-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-3);
+  min-width: 0;
+}
+
+.todo-dialog-body > p,
+.todo-defer-form > p {
+  margin: 0;
+}
+
+.todo-dialog-lead {
+  margin: 0;
+  color: var(--cr-text);
+  font-size: var(--cr-font-size-md);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.todo-dialog-code {
+  margin: var(--cr-space-1) 0 0;
+  padding: var(--cr-space-2) var(--cr-space-3);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--cr-font-mono);
+  font-size: var(--cr-font-size-xs);
+  line-height: 1.45;
+  color: var(--cr-code-text);
+  background: var(--cr-surface-code);
+  border: 1px solid var(--cr-border-subtle);
+  border-radius: var(--cr-radius-sm);
+}
+
+.todo-active-chat-card {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-3);
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--cr-space-2) var(--cr-space-3);
+  text-align: left;
+  font: inherit;
+  color: var(--cr-text);
+  background: var(--cr-control-idle-bg);
+  border: 1px solid var(--cr-border-subtle);
+  border-radius: var(--cr-radius-md);
+  cursor: pointer;
+  transition:
+    background var(--cr-transition),
+    border-color var(--cr-transition),
+    transform 80ms ease;
+}
+
+.todo-active-chat-card:hover {
+  background: var(--cr-hover);
+  border-color: var(--cr-border-strong);
+}
+
+.todo-active-chat-card:focus-visible {
+  outline: none;
+  border-color: var(--cr-field-focus-border);
+  box-shadow: 0 0 0 2px var(--cr-focus-ring);
+}
+
+.todo-active-chat-card:active {
+  transform: scale(0.99);
+}
+
+.todo-active-chat-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--cr-radius-sm);
+  background: var(--cr-info-bg);
+  color: var(--cr-info);
+  font-size: var(--cr-font-size-lg);
+  line-height: 1;
+}
+
+.todo-active-chat-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+}
+
+.todo-active-chat-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--cr-font-size-sm);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--cr-text-strong);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.todo-active-chat-sub {
+  font-size: var(--cr-font-size-xs);
+  color: var(--cr-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-active-chat-badge {
+  flex: 0 0 auto;
+}
+
+.todo-active-chat-chevron {
+  flex: 0 0 auto;
+  color: var(--cr-text-muted);
+  font-size: var(--cr-font-size-lg);
+  line-height: 1;
+  transition:
+    color var(--cr-transition),
+    transform var(--cr-transition);
+}
+
+.todo-active-chat-card:hover .todo-active-chat-chevron {
+  color: var(--cr-text);
+  transform: translateX(2px);
+}
+
+.todo-dialog-actions > .todo-dialog-action-cancel {
+  margin-inline-end: auto;
+}
+
+@media (max-width: 540px) {
+  .todo-dialog-actions {
+    align-items: stretch;
+  }
+
+  .todo-dialog-actions > .todo-dialog-action-cancel {
+    margin-inline-end: 0;
+  }
+
+  .todo-dialog-actions > cr-bar-button {
+    display: flex;
+    flex: 1 0 auto;
+  }
+
+  .todo-dialog-actions > cr-bar-button::part(control) {
+    height: 100%;
+    padding-block: var(--cr-space-1);
+  }
+
+  .todo-dialog-actions > cr-bar-button[variant='primary'] {
+    flex: 1 1 100%;
+  }
+}

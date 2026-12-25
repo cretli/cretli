@@ -21,6 +21,14 @@ test('operator status and logged-in REST share performance fields; anonymous acc
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   try {
+    const resources = `http://127.0.0.1:${server.address().port}/api/diagnostics/resources`;
+    assert.equal((await fetch(resources)).status, 401);
+    const summary = await (await fetch(resources, { headers: { cookie } })).json();
+    assert.ok([0, 1, 2, 3].includes(summary.level));
+    assert.equal('groups' in summary, false);
+    assert.equal('runningIds' in summary, false);
+    const details = await (await fetch(resources + '?details=1', { headers: { cookie } })).json();
+    assert.ok(Array.isArray(details.groups) && details.groups.length <= 5);
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api/diagnostics/performance`);
     assert.equal(response.status, 401);
     const authenticated = await fetch(`http://127.0.0.1:${server.address().port}/api/diagnostics/performance`, { headers: { cookie } });

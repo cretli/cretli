@@ -1,3 +1,5 @@
+import { projectChatStats } from '../../features/sidebar/projectChatStats.js';
+import { setProjectPickerLookup } from '../../features/sidebar/projectPickerLookup.js';
 import '../../features/approval/cr-permission-grants.js';
 /**
  * Application shell orchestrator: builds the panel router, workspace context,
@@ -237,6 +239,8 @@ setWorkspaceCloneFolderLookup((workspaceFile) =>
   ),
 );
 setWorkspacePreferredFolderLookup(getSidebarWorkspaceFolder, getWorkspacesListFromCtx);
+setProjectPickerLookup(getWorkspacesListFromCtx, getSidebarWorkspaceFolder, () =>
+  projectChatStats(getWorkspacesListFromCtx().filter(isSidebarSelectableWorkspace), getSidebarWorkspaceFolder, getChatsList()));
 setTodoWorkspacesLookup(getWorkspacesListFromCtx, getSidebarWorkspaceFolder);
 setNewChatWorkspaceLookup(() => getWorkspacesListFromCtx().filter((row) => !row.isClone && isSidebarSelectableWorkspace(row)));
 setNewChatCloneLookup(() => getWorkspacesListFromCtx()
@@ -292,6 +296,7 @@ const bootApp = createBootApp({
   switchWorkspace,
   seedWorkspacesListFromBootCache,
   ensureWorkspacesListLoaded,
+  getWorkspacesList: getWorkspacesListFromCtx,
 });
 const { onDomReady } = createAuthBoot({ bootApp, embedBridge });
 

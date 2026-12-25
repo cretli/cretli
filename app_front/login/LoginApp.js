@@ -1,5 +1,10 @@
 import { LitElement, html, svg } from 'lit';
-import '../components/ui/index.js';
+import '../components/ui/cr-dialog.js';
+import '../components/ui/cr-bar-button.js';
+import '../components/ui/cr-bar-input.js';
+import '../components/ui/cr-icon-button.js';
+import '../components/ui/cr-checkbox.js';
+import '../components/ui/cr-searchable-select.js';
 import { readBarInputLiveValue } from '../components/ui/read-bar-input-live-value.js';
 import { initTheme } from '../core/theme/theme.js';
 import { t, getCurrentLang, initI18n, setLang, AVAILABLE_LANGS } from '../i18n/index.js';
@@ -222,7 +227,7 @@ class CrLoginApp extends LitElement {
 
   /** Enter in the field = submit (better than waiting for a tap on mobile). */
   _onFieldKeyDown(e) {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.isComposing && !e.repeat && !e.defaultPrevented) {
       e.preventDefault();
       this._submit();
     }
@@ -233,7 +238,7 @@ class CrLoginApp extends LitElement {
     super.updated?.(changed);
     if (this._focused) return;
     if (this.mode !== 'login' && this.mode !== 'setup') return;
-    const el = this.querySelector('#cr-login-password');
+    const el = /** @type {HTMLElement | null} */ (this.querySelector('#cr-login-password'));
     if (el && typeof el.focus === 'function') {
       this._focused = true;
       setTimeout(() => el.focus(), 0);
@@ -255,14 +260,17 @@ class CrLoginApp extends LitElement {
     this._setupToken = setupToken;
     if (!password || password.length < 8) {
       this.error = t('login.passwordTooShort');
+      /** @type {HTMLElement | null} */ (this.querySelector('#cr-login-password'))?.focus();
       return;
     }
     if (this.mode === 'setup' && password !== confirm) {
       this.error = t('login.passwordMismatch');
+      /** @type {HTMLElement | null} */ (this.querySelector('#cr-login-confirm'))?.focus();
       return;
     }
     if (this.mode === 'setup' && this._setupTokenRequired && !setupToken) {
       this.error = t('login.setupTokenHint');
+      /** @type {HTMLElement | null} */ (this.querySelector('#cr-login-setup-token'))?.focus();
       return;
     }
     this.submitting = true;
@@ -339,9 +347,9 @@ class CrLoginApp extends LitElement {
   render() {
     const message =
       this.error
-        ? html`<div class="message" data-tone="error">${this.error}</div>`
+        ? html`<div class="message" role="alert" data-tone="error">${this.error}</div>`
         : this.info
-          ? html`<div class="message" data-tone="success">${this.info}</div>`
+          ? html`<div class="message" role="status" data-tone="success">${this.info}</div>`
           : null;
 
     return html`

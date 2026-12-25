@@ -34,7 +34,7 @@ Allowlist of scalar fields (`CHAT_LIST_DTO_FIELDS`): `id, title, titleSource, ti
 workspaceFile, model, agentTransport, sdkMode, sdkUiMode, createdAt, updatedAt, archivedAt, forkParentChatId,
 forkKind, todoId, delegationParentChatId, delegationId, delegationDepth, delegationRootChatId,
 delegationAssignment, pickPurpose, lastFinishedAt, lastSeenAt, autoArchivePostponedAt, widgetInstallationId, widgetPageSessionId,
-widgetPinnedUrl, watcherPinned, isTemporary`, plus derived `onWorktree: true` (only when true).
+widgetPinnedUrl, watcherPinned, isTemporary, appPointerLabel`, plus derived `onWorktree: true` (only when true).
 
 Deliberately absent: history, `summaries`, provider session ids (`cursorSessionId`, `claudeSessionId`,
 `sdkAgentId`, ...), `executionFolder` (a local path), and `harnessState` (environment-derived; it stays on the

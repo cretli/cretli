@@ -9,7 +9,7 @@ Cretli starts registry apps as its own task runs and opens ports to the LAN with
 ledger, a TTL and owner consent. Use the builtin MCP tools (names may carry an MCP
 prefix; search your tool list for `port_expose`). Never run `netsh`, firewall
 cmdlets or `scripts/wsl-port-forward.ps1` yourself. Full reference:
-[docs/apps-and-ports.md](../../../docs/apps-and-ports.md).
+`docs/apps-and-ports.md` in the Cretli repository.
 
 ## Workflow
 
@@ -45,3 +45,19 @@ cmdlets or `scripts/wsl-port-forward.ps1` yourself. Full reference:
 6. **`port_close { port }`** when done (or let the TTL expire). You can close only
    exposures your chat (or your operator session) created; `app_stop { id }` also
    closes the app's exposures.
+
+## Chat controls
+
+When sharing a temporary registry app, also call
+`widget_show { type: "app", props: { app_id: "<registry id>", view: "status" } }`.
+Include the returned `cretli-widget id=` line verbatim on its own line so the user
+can open an active LAN share and stop the app from chat. Keep the verified direct
+link for the requested subpage alongside the card. Starting the app again does
+not renew a LAN exposure.
+
+For a phone on a VPN, an active LAN exposure is not proof of client reachability.
+When the app supports relative URLs, offer an app widget with `view: "embed"`
+through the existing authenticated Cretli connection. Declare its HTTP port and
+entry path with no tool permissions. For this project's static site, use
+`node scripts/package-site.mjs --preview` and serve only the printed directory.
+Do not widen firewall sources based on a client address alone.

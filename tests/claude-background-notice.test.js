@@ -26,4 +26,12 @@ view.appendSdkRunProgress(notice, { silent: true });
 assert.equal(lines.length, 2, 'history replay renders the notice');
 assert.equal(records.length, 1, 'replay does not persist a duplicate');
 assert.equal(plain.length, 1);
+
+// A model switch is saved by the server when the event is sequenced; only an older server needs the client copy.
+const fallback = { phase: 'notice', transport: 'claude', noticeType: 'model_fallback', message: 'Now on model B' };
+view.appendSdkRunProgress({ ...fallback, roomEventSeq: 7 });
+assert.equal(lines.length, 3, 'the switch is visible');
+assert.equal(records.length, 1, 'the server copy is the only one');
+view.appendSdkRunProgress(fallback);
+assert.equal(records.length, 2);
 console.log('claude-background-notice.test.js OK');

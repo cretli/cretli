@@ -24,6 +24,8 @@ function flatten(value) {
   }
   // Directive results (e.g. unsafeHTML of the rendered plan) carry their arguments in `values`.
   if (typeof value === 'object' && value._$litDirective$ && Array.isArray(value.values)) return value.values.map(flatten).join('');
+  // Rows of the "More" menu are data of the shared cr-dropdown-menu, not markup.
+  if (typeof value === 'object' && value.action && value.label) return `<row data-action="${value.value}" ?disabled="${value.disabled}">${value.label}</row>`;
   if (typeof value === 'object') return '';
   return String(value);
 }
@@ -122,7 +124,8 @@ const ctx = { formatTime: (/** @type {string} */ iso) => `T(${iso})` };
   const markup = flatten(renderTodoCard(buildTodoWidgetCard(items, id), { ...ctx, busyId: id, busyAction: 'approve', errorById: { [id]: 'Conflict' }, planById: { [id]: { markdown: 'FULL PLAN' } } }));
   assert.match(markup, /role="alert">Conflict/);
   assert.match(markup, /data-action="approve"[^>]*\?data-loading="true" aria-busy="true"[^>]*><span class="btn-spinner"/, 'clicked action shows spinner and aria-busy immediately');
-  assert.match(markup, /class="menu-item" role="menuitem" data-action="ready" \?disabled="true"/, 'other actions stay disabled without a spinner');
+  assert.match(markup, /<cr-bar-button data-action="more" data-more-menu/);
+  assert.match(markup, /<row data-action="ready" \?disabled="true"/, 'other actions stay disabled without a spinner');
   assert.doesNotMatch(markup, /data-action="ready"[^>]*><span class="btn-spinner"/);
   assert.ok(markup.includes(en.chatWidgets.todo.hidePlan));
   // The open plan defaults to the formatted Markdown view with a switch to the raw source.

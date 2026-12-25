@@ -39,7 +39,7 @@ export function sendTextToAgent(chat, text, opts = {}) {
   // A busy chat queues by default; steering is an explicit choice (send menu or
   // the Steer button on a queued message). Without a running turn it is a send.
   const sdkOutboundType = opts.steer === true && canSteerSdkChat(chat) ? 'steer' : 'send';
-  sendTextWithEnterToTerminalState(chat, payloadText, {
+  return sendTextWithEnterToTerminalState(chat, payloadText, {
     sendEnterDelayMs: chatHost.SEND_ENTER_DELAY_MS,
     enterFocusDelayMs: chatHost.ENTER_FOCUS_DELAY_MS,
     sdkMode,

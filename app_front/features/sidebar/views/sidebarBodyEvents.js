@@ -14,7 +14,7 @@ import { getSharedSpaNavigation } from '../../../app/appShell/spaNavigationBridg
  * @param {Record<string, any>} ctx shared sidebar closure: deps, state and sibling modules
  */
 export function createSidebarBodyEvents(ctx) {
-  const { getWorkspaces, getChats, getActiveWorkspaceFile, getActiveWorkspaceFolder, selectChat, switchWorkspace, getPreferredWorkspaceFolder, chatFavorites, requestArchiveChat, requestRestoreChat, requestDeleteChat, requestNewChat, requestLoadArchivedChats, switchWorkspaceForChat, toggleChatUrlPinById, isMobileViewport, escapeHtml, state, showAllChatsBySidebarKey, updateScheduler } = ctx;
+  const { getWorkspaces, getChats, getActiveWorkspaceFile, getActiveWorkspaceFolder, selectChat, switchWorkspace, getPreferredWorkspaceFolder, chatFavorites, requestArchiveChat, requestRestoreChat, requestDeleteChat, requestNewChat, switchWorkspaceForChat, toggleChatUrlPinById, isMobileViewport, escapeHtml, state, showAllChatsBySidebarKey, updateScheduler } = ctx;
   const getContainer = (...args) => ctx.getContainer(...args);
   const closeSidebar = (...args) => ctx.closeSidebar(...args);
   const setWorkspaceCollapsed = (...args) => ctx.setWorkspaceCollapsed(...args);
@@ -182,12 +182,12 @@ export function createSidebarBodyEvents(ctx) {
     setArchiveSectionOpen(key, nextOpen);
     ctx.setArchiveCollapsedForChatId(key, nextOpen ? '' : getActiveChatId());
     if (nextOpen) {
-      // Load this file's archive plus chats assigned only to the group's folder.
+      // First page of this file's archive plus chats assigned only to the group's folder.
       // Clones share a file, so resolve it from the sidebar key.
-      const scopeWorkspaceFile = getWorkspaces().find(
-        (workspace) => (workspace.sidebarKey || workspace.workspaceFile || '') === key,
-      )?.workspaceFile || key;
-      Promise.resolve(requestLoadArchivedChats(scopeWorkspaceFile, getPreferredWorkspaceFolder(key))).catch(() => {});
+      const workspace = getWorkspaces().find(
+        (entry) => (entry.sidebarKey || entry.workspaceFile || '') === key,
+      );
+      void ctx.archivePaging?.open(key, ctx.archivePageScope(key, workspace));
     }
     render();
   }

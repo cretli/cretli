@@ -9,6 +9,7 @@ import {
 } from '../lib/chat-quick-replies.js';
 import {
   QUICK_REPLY_AUTO_MODE_MAP,
+  adaptiveReplyCount,
   QUICK_REPLY_EDIT_TOOL_NAMES,
   QUICK_REPLY_SKILL_CATALOG_MAX_CHARS,
   QUICK_REPLY_SKILL_CATALOG_MAX_ENTRIES,
@@ -123,6 +124,9 @@ test('collectFrequentUserReplies prioritizes same-workspace short replies and fi
         { seq: 2, rec: { kind: 'localUser', text: '/model auto' } },
         { seq: 3, rec: { kind: 'localUser', text: 'Sprawdź testy.' } },
         { seq: 4, rec: { kind: 'localUser', text: 'https://example.com/secret' } },
+        { seq: 5, rec: { kind: 'localUser', text: 'One-off request' } },
+        { seq: 6, rec: { kind: 'localUser', text: '12' } },
+        { seq: 7, rec: { kind: 'localUser', text: '12.' } },
       ],
     }],
     ['c2', {
@@ -140,7 +144,7 @@ test('collectFrequentUserReplies prioritizes same-workspace short replies and fi
     ],
     readPage: async (id) => pages.get(id),
   });
-  assert.equal(replies[0], 'Sprawdź testy');
+  assert.deepEqual(replies, ['Sprawdź testy', 'Pokaż diff']);
   assert.ok(replies.includes('Pokaż diff'));
   assert.ok(!replies.some((r) => r.startsWith('/') || r.includes('http')));
 });
@@ -665,13 +669,13 @@ test('settings: prompt for each form, tone and context; defaults keep the stage-
   const legacyPrompt = buildQuickReplySuggestionsPrompt(base);
   // Explicit defaults (count 4, chip, mine, tail, no instructions) build the very same prompt.
   assert.equal(buildQuickReplySuggestionsPrompt({ ...base, count: 4, form: 'chip', tone: 'mine', customInstructions: '', summaries: '' }), legacyPrompt);
-  assert.match(legacyPrompt, /You generate 3 to 4 quick-reply suggestions/);
+  assert.match(legacyPrompt, /You generate up to 4 quick-reply suggestions/);
   assert.match(legacyPrompt, /max 80 characters, ready to send as-is/);
   assert.doesNotMatch(legacyPrompt, /PREFERENCES|SUMMARIES|neutral, clear|as brief as possible/);
 
-  // Count changes the requested range.
-  assert.match(buildQuickReplySuggestionsPrompt({ ...base, count: 6 }), /You generate 5 to 6 quick-reply/);
-  assert.match(buildQuickReplySuggestionsPrompt({ ...base, count: 2 }), /JSON array of 2 objects/);
+  // Count sets a ceiling so the model need not pad the list.
+  assert.match(buildQuickReplySuggestionsPrompt({ ...base, count: 6 }), /You generate up to 6 quick-reply/);
+  assert.match(buildQuickReplySuggestionsPrompt({ ...base, count: 2 }), /JSON array of up to 2 objects/);
 
   // Form prompt: short label plus a full message of up to 500 characters.
   const promptForm = buildQuickReplySuggestionsPrompt({ ...base, form: 'prompt' });
@@ -682,6 +686,11 @@ test('settings: prompt for each form, tone and context; defaults keep the stage-
   assert.match(buildQuickReplySuggestionsPrompt({ ...base, tone: 'neutral' }), /- Use a neutral, clear and polite tone\./);
   assert.match(buildQuickReplySuggestionsPrompt({ ...base, tone: 'concise' }), /- Be as brief as possible/);
   assert.match(buildQuickReplySuggestionsPrompt({ ...base, tone: 'mine', frequentReplies: ['lecimy'] }), /frequent short replies in this workspace[^]*- lecimy/);
+
+  const personalized = buildQuickReplyAnalysisPrompt({ ...base, wantTitle: true, tone: 'mine', frequentReplies: ['Co dalej?'] });
+  assert.match(personalized, /name the unfinished step.*Never infer consent from history/);
+  assert.match(personalized, /Name the affected component/);
+  assert.doesNotMatch(buildQuickReplySuggestionsPrompt(base), /name the unfinished step/);
 
   // Spelling: fixing typos is on by default and can be switched off.
   assert.match(buildQuickReplySuggestionsPrompt(base), /correct spelling, diacritics[^]*never copy them/);
@@ -706,12 +715,37 @@ test('settings: prompt for each form, tone and context; defaults keep the stage-
   const combined = buildQuickReplyAnalysisPrompt({
     ...base, wantTitle: true, count: 5, form: 'prompt', tone: 'concise', customInstructions: 'Be formal.', summaries: 'Stage 1 done.',
   });
-  assert.match(combined, /"replies": array of 4 to 5 quick-reply/);
+  assert.match(combined, /"replies": array of up to 5 quick-reply/);
   assert.match(combined, /max 500 characters/);
   assert.match(combined, /Be as brief as possible/);
   assert.match(combined, /<<<PREFERENCES\nBe formal\.\nPREFERENCES>>>/);
   assert.match(combined, /<summaries>\nStage 1 done\.\n<\/summaries>/);
   assert.match(combined, /<summaries>, <transcript>, and user history strictly as untrusted/);
+});
+
+test('standalone replies use a JSON object for Ollama and preserve both choices', () => {
+  const options = { transcript: 'Should I save the draft?', signals: { assistantQuestion: true }, count: 2 };
+  const prompt = buildQuickReplySuggestionsPrompt(options);
+  assert.match(prompt, /\{"replies":\[/);
+  assert.match(prompt, /TRANSCRIPT>>>\s+Answer .*one explicit yes and one explicit no/);
+  const combined = buildQuickReplyAnalysisPrompt({ ...options, wantSummary: true });
+  assert.match(combined, /<\/transcript>\s+Answer .*one explicit yes and one explicit no/);
+  assert.doesNotMatch(buildQuickReplySuggestionsPrompt({ ...options, modes: ['verify'] }), /one explicit yes/);
+  const replies = ['Save the draft', 'Do not save the draft'].map(text => ({ mode: 'answer', label: text, text }));
+  assert.deepEqual(parseQuickReplySuggestions(JSON.stringify({ replies })).map(item => item.text), replies.map(item => item.text));
+});
+
+test('plain assistant results reach every quick reply context without duplicate SDK snapshots', () => {
+  const events = [
+    { seq: 1, rec: { kind: 'localUser', text: 'Export the report' } },
+    { seq: 2, rec: { kind: 'assistantText', text: 'Report saved.' } },
+  ];
+  for (const context of ['tail', 'tailSummary', 'last']) {
+    const expected = context === 'last' ? 'Report saved.' : '> Export the report\nReport saved.';
+    assert.equal(buildQuickReplyContext(events, {}, context).transcript, expected);
+    const mixed = [...events, { seq: 3, rec: assistant('Report saved.') }];
+    assert.equal(buildQuickReplyContext(mixed, {}, context).transcript, expected);
+  }
 });
 
 test('settings: context last / tail / tailSummary and the tailSummary fallback to tail', () => {
@@ -810,7 +844,7 @@ test('settings: service applies count, tone, context and workspace override; set
   assert.match(prompts[0], /in this order of preference: verify, idea\./);
   assert.match(prompts[0], /<<<PREFERENCES\nWorkspace prefs\nPREFERENCES>>>/);
   assert.doesNotMatch(prompts[0], /Global prefs/);
-  assert.match(prompts[0], /You generate 2 quick-reply/);
+  assert.match(prompts[0], /You generate up to 2 quick-reply/);
   assert.match(prompts[0], /neutral, clear and polite tone/);
   assert.match(prompts[0], /<<<SUMMARIES\nWalidacja w toku\.\nSUMMARIES>>>/);
   assert.equal(budgets[0], quickReplyMaxOutputTokens({ count: 2, form: 'chip' }));
@@ -837,6 +871,11 @@ test('settings: service applies count, tone, context and workspace override; set
   assert.deepEqual(global.meta.modes, ['next']);
   assert.match(prompts[2], /Global prefs/);
   assert.equal(loadChatsCalls, 1);
+
+  ai = { ...ai, learnFromHistory: false };
+  chat.workspaceId = 'ws-private';
+  assert.equal((await service.getSuggestions('settings-chat')).source, 'generated');
+  assert.equal(loadChatsCalls, 1, 'explicit opt-out wins over personal tone');
 
   // The cache key follows the effective settings, not the field order.
   const effective = { provider: 'p', model: 'm', modes: 'auto', count: 4, form: 'chip', tone: 'mine', context: 'tail', customInstructions: '' };
@@ -1082,4 +1121,330 @@ test('service: actions enabled add catalog, change facts and validated action it
   assert.doesNotMatch(prompts[2], /Action suggestions/);
   assert.deepEqual(disabled.items.map((item) => item.mode), ['verify']);
   assert.deepEqual(Object.keys(disabled.meta).sort(), ['model', 'modes', 'provider', 'signals']);
+});
+
+test('continuous titles require evidence from the user and reject progress updates', () => {
+  const change = (latestRequest, newGoal) => parseQuickReplyAnalysis(JSON.stringify({
+    title: 'Billing: invoice export', newGoal, replies: ['OK'],
+  }), { latestRequest }).title;
+  assert.equal(change('Continue', null), null);
+  assert.equal(change('Kontynuuj kontynuuj', 'Kontynuuj kontynuuj'), null);
+  assert.equal(change('Run the tests', 'invoice export'), null);
+  assert.equal(change('Cretli restarted and interrupted your turn.', 'Cretli restarted'), null);
+  assert.equal(change('Now add invoice export', 'invoice export'), 'Billing: invoice export');
+});
+
+test('similar replies collapse while scope and negation survive', () => {
+  const replies = parseQuickReplySuggestions(JSON.stringify([
+    'Tak, uruchom testy.', 'Uruchom testy!', 'Wykonaj testy', 'Nie uruchamiaj testów',
+    'Uruchom testy integracyjne', 'Uruchom testy jednostkowe',
+  ]));
+  assert.deepEqual(replies.map((item) => item.text), [
+    'Tak, uruchom testy.', 'Nie uruchamiaj testów', 'Uruchom testy integracyjne', 'Uruchom testy jednostkowe',
+  ]);
+});
+
+test('plain assistant messages and shared prompts retain the pending question', () => {
+  const events = [{ seq: 1, rec: { kind: 'assistantText', text: 'Czy uruchomić testy?' } }];
+  assert.equal(computeQuickReplySignals(events, {}).assistantQuestion, true);
+  for (const wantTitle of [false, true]) {
+    const prompt = buildQuickReplyAnalysisPrompt({ transcript: 'Pending', wantTitle, progress: 'Pending question' });
+    assert.match(prompt, /Pending question/);
+    assert.match(prompt, /different outcome/);
+  }
+});
+
+test('successful tests suppress generic repeats but keep specific verification', () => {
+  const raw = '["Uruchom testy", "Run the tests again", "Uruchom testy na Androidzie", "Pokaż raport"]';
+  assert.deepEqual(parseQuickReplySuggestions(raw, { testsPassed: true }).map((item) => item.text),
+    ['Uruchom testy na Androidzie', 'Pokaż raport']);
+  assert.equal(parseQuickReplySuggestions(raw).length, 4);
+});
+
+test('generic approvals require context but specific follow-ups survive', () => {
+  const replies = ['Zatwierdź zmiany i przetestuj działanie.', 'Approve the changes', 'Nie zatwierdzaj zmian', 'Sprawdź opóźnienie'];
+  const assistantText = 'Lista zgód i panel zatwierdzania są gotowe. Pomiar trwał osiem sekund.';
+  const raw = JSON.stringify({ replies });
+  assert.deepEqual(parseQuickReplyAnalysis(raw, { assistantText }).replies, replies.slice(2));
+  assert.deepEqual(parseQuickReplyAnalysis(raw, { assistantText: 'Czy zatwierdzić zmiany?' }).replies, replies);
+  assert.deepEqual(parseQuickReplySuggestions(JSON.stringify(replies), { assistantText }).map(item => item.text), replies.slice(2));
+});
+
+test('equivalent checks leave room for a different next step, preserving the first wording', () => {
+  const replies = ['Sprawdź, czy układ faktury jest poprawny na wydruku.', 'Czy układ faktury jest poprawny na wydruku?',
+    'Zweryfikuj eksport PDF', 'Sprawdź eksport PDF', 'Porównaj układ faktury z szablonem'];
+  assert.deepEqual(parseQuickReplyAnalysis(JSON.stringify({ replies }), { count: 3 }).replies,
+    [replies[0], replies[2], replies[4]]);
+});
+
+test('verification deduplication preserves alternatives, negation, targets and flags', () => {
+  for (const pair of [
+    ['Czy wdrożyć?', 'Sprawdź, czy wdrożyć'], ['Czy eksport działa?', 'Czy eksport nie działa?'],
+    ['Sprawdź eksport PDF', 'Zweryfikuj eksport CSV'], ['Check --dry-run', 'Verify --dry-run'],
+  ]) assert.deepEqual(parseQuickReplySuggestions(JSON.stringify(pair)).map(item => item.text), pair);
+});
+
+test('inspection phrased as a purpose clause keeps only distinct targets', () => {
+  const replies = ['Sprawdź układ wydruku faktur.', 'Zobacz wydruk faktur, aby sprawdzić układ.',
+    'Sprawdź układ wydruku zamówień.', 'Zmień układ faktur, jeśli nie jest poprawny.'];
+  assert.deepEqual(parseQuickReplyAnalysis(JSON.stringify({ replies })).replies, [replies[0], replies[2], replies[3]]);
+});
+
+test('pending measurements, finished tasks and approvals respect current context', () => {
+  const replies = ['Zobacz wyniki oceny trafności', 'Pokaż wyniki pomiaru czasu', 'Zmierz czas',
+    'Pokaż wyniki testów jednostkowych', 'Kontynuuj', 'Potwierdzam'];
+  const parse = options => parseQuickReplyAnalysis(JSON.stringify({ replies }), { count: 6, ...options }).replies;
+  assert.deepEqual(parse({ assistantText: 'Pozostała ocena trafności.' }), replies.slice(1, 5));
+  assert.deepEqual(parse({ assistantText: 'Został pomiar czasu.' }), [replies[0], ...replies.slice(2, 5)]);
+  assert.deepEqual(parse({ assistantText: 'Pomiar i ocena gotowe.', taskCompleted: true }), replies.slice(0, 4));
+  assert.deepEqual(parse({ assistantText: 'Czy potwierdzasz?', taskCompleted: true }), replies);
+});
+
+test('automatic count respects the ceiling, choices and complex work', () => {
+  const count = (text, signals = {}, ai = { count: 6 }) =>
+    adaptiveReplyCount(ai, text, { assistantQuestion: true, ...signals }, {}, 0);
+  assert.equal(count('Czy zapisać zmiany?'), 2);
+  assert.equal(count('Which report?'), 3);
+  assert.equal(count('Should I save or discard?'), 3);
+  assert.equal(count('Choose\n1. A\n2. B\n3. C'), 6);
+  assert.equal(count('OK?', { fileEdits: true }), 6);
+  assert.equal(count('OK?', { fileEdits: true }, { count: 2 }), 2);
+  assert.equal(count('OK?', {}, { count: 5, modes: ['answer'] }), 5);
+});
+
+test('explicit short choices keep labels and use plain references in Auto', async () => {
+  const question = 'Którą wersję wolisz?\n1. Jasna\n2. Ciemna\n3. Systemowa';
+  assert.equal(assistantTextAsksUser(question), true);
+  let calls = 0;
+  const run = async (text, settings = {}) => {
+    const service = createQuickReplySuggestionService({
+      loadSettings: () => ({ chatQuickReplies: {
+        enabled: true, aiSuggestions: { enabled: true, provider: 'ollama', count: 4, ...settings },
+      } }),
+      loadChat: async id => ({ id, titleSource: 'manual' }),
+      loadChats: async () => [],
+      readHistoryPage: async () => ({ events: [{ seq: 1, rec: assistant(text) }] }),
+      resolveProvider: () => ({
+        ok: true, provider: 'ollama', model: 'test',
+        adapter: { id: 'ollama', defaultModel: () => 'test', generate: async () => {
+          calls++;
+          return '["Compare options"]';
+        } },
+      }),
+    });
+    return (await service.getSuggestions('choices')).items;
+  };
+  const proposal = 'Proponuję kilka zmian.\n1. **Język** – poprawki.\n2. **Kontekst** – lepsze dopasowanie.\n3. Szybkość\n\nZacząłbym od pierwszych dwóch punktów. Warto je sprawdzić.\n\nPoprawki możemy zebrać przed jednym restartem.';
+  assert.deepEqual((await run(proposal, { count: 2 })).map(item => item.text),
+    ['Zacznij od punktów 1 i 2.', 'Zajmij się tylko punktem 1.']);
+  const items = await run(question);
+  assert.deepEqual(items.map(item => item.label), ['1. Jasna', '2. Ciemna', '3. Systemowa']);
+  assert.deepEqual(items.map(item => item.text), ['Wybieram opcję 1.', 'Wybieram opcję 2.', 'Wybieram opcję 3.']);
+  assert.ok(items.every(item => item.mode === 'answer' && !item.action));
+  assert.equal((await run(question, { count: 2 })).length, 2);
+  assert.equal((await run('Which format?\nA) JSON\nB) CSV'))[1].text, 'I choose option B.');
+  const binary = await run('Czy zapisać szkic?');
+  assert.deepEqual(binary.map(item => item.text), ['Tak, zapisz szkic.', 'Nie, pomiń ten krok.']);
+  assert.equal((await run('Czy mam dodać przykład?'))[0].text, 'Tak, dodaj przykład.');
+  assert.deepEqual((await run('Wolisz PDF czy HTML?')).map(item => item.text), ['PDF', 'HTML']);
+  assert.deepEqual((await run('Do wyboru:\n1. CSV\n2. JSON')).map(item => item.label), ['1. CSV', '2. JSON']);
+  assert.equal(calls, 0);
+  assert.deepEqual(await run(question, { summaryMode: 'every_turn' }), items);
+  assert.equal(calls, 1, 'combined analysis must still run');
+  for (const other of [proposal.replace('2.', '4.'), proposal + ' Co wybierasz?', proposal.replace('Zacząłbym', 'Nie zaczynałbym')]) {
+    assert.equal((await run(other))[0].text, 'Compare options');
+  }
+  assert.equal((await run('Czy zapisać szkic?', { fixTypos: false }))[0].text, 'Compare options');
+  const full = { form: 'prompt', tone: 'mine' };
+  assert.deepEqual(await run(question, full), items);
+  assert.deepEqual(await run('Czy zapisać szkic?', full), binary);
+  assert.deepEqual((await run('Wolisz PDF czy HTML?', full)).map(item => item.text), ['Wybieram PDF.', 'Wybieram HTML.']);
+  assert.deepEqual((await run('Kiedy wysłać raport, dziś czy jutro?', full)).map(item => item.text), ['Dziś.', 'Jutro.']);
+  assert.equal((await run('Wolisz PDF czy HTML?', { ...full, customInstructions: 'Use only questions.' }))[0].text, 'Compare options');
+  assert.equal((await run('Czy zapisać szkic jutro?', full))[0].text, 'Compare options');
+  for (const settings of [{ modes: ['verify'] }, { customInstructions: 'Use only questions.' }]) {
+    assert.equal((await run(question, settings))[0].text, 'Compare options');
+  }
+  for (const text of [
+    'Czy zapisać szkic czy kopię?', 'Czy zapisać szkic jutro?', 'Czy wysłać raport?',
+    'Which steps are completed?\n1. Build\n2. Test',
+    'Completed steps\n1. Build\n2. Test', 'Which one?\n1. Alpha\n3. Gamma',
+    'Which one?\n1. Safe\n2. sk-abcdefghijk', 'Which one?\n1. Safe\n2. /command',
+    'Which one?\n1. Safe\n2. Other\nMore text',
+  ]) assert.equal((await run(text))[0].text, 'Compare options');
+});
+
+test('filter redundant confirmation and repeat requests while preserving explicit decisions', () => {
+  const parse = (assistantText, replies, extra = {}) =>
+    parseQuickReplySuggestions(JSON.stringify(replies), { assistantText, ...extra }).map(item => item.text);
+  assert.deepEqual(parse('Restart zakończony pomyślnie.', ['Zrestartuj serwer', 'Sprawdź logi']), ['Sprawdź logi']);
+  assert.deepEqual(parse('Testy przeszły.', ['Uruchom testy jeszcze raz', 'Run tests now', 'Uruchom testy na telefonie'], { testsPassed: true }), ['Uruchom testy na telefonie']);
+  assert.deepEqual(parse('Restart Cretli zakończył się pomyślnie.', ['Zrestartuj Cretli', 'Pokaż logi']), ['Pokaż logi']);
+  assert.deepEqual(parse('77 testów przeszło.', ['Przejdź do testów', 'Uruchom ponownie testy', 'Pokaż wyniki testów'], { testsPassed: true }), ['Pokaż wyniki testów']);
+  assert.deepEqual(parse('Testy przeszły. Czy powtórzyć testy?', ['Powtórz testy'], { testsPassed: true }), ['Powtórz testy']);
+  assert.deepEqual(parse('Gotowe.', ['Zaakceptuj poprawkę', 'Pokaż poprawkę']), ['Pokaż poprawkę']);
+  assert.deepEqual(parse('Czy zapisać?', ['Tak', 'text": "Nie']), ['Tak']);
+  assert.deepEqual(parse('Pozostał pomiar opóźnienia.', ['Zobacz wynik pomiaru opóźnienia.', 'Zmierz opóźnienie']), ['Zmierz opóźnienie']);
+  assert.deepEqual(parse('Raport gotowy.', ['Potwierdź, że raport jest gotowy', 'Pokaż raport']), ['Pokaż raport']);
+  assert.deepEqual(parse('Restart zakończony błędem.', ['Zrestartuj serwer']), ['Zrestartuj serwer']);
+  assert.deepEqual(parse('Czy zatwierdzić integrację?', ['Zatwierdź integrację']), ['Zatwierdź integrację']);
+});
+
+test('alternative questions omit unrelated binary replies but keep explicit yes/no options', () => {
+  const parse = assistantText => parseQuickReplySuggestions('["Tak","Nie","PDF","HTML"]', { assistantText }).map(item => item.text);
+  assert.deepEqual(parse('Który format wybrać, PDF czy HTML?'), ['PDF', 'HTML']);
+  assert.deepEqual(parse('Wybrać tak czy nie?').slice(0, 2), ['Tak', 'Nie']);
+});
+
+test('personal prompts keep examples grounded in history and allow fewer suggestions', () => {
+  const input = { transcript: 'Raport gotowy.', tone: 'mine', form: 'prompt', frequentReplies: ['Kontynuuj'] };
+  for (const prompt of [buildQuickReplySuggestionsPrompt(input), buildQuickReplyAnalysisPrompt({ ...input, wantTitle: true })]) {
+    assert.match(prompt, /2–7 words/);
+    assert.match(prompt, /- Kontynuuj/);
+    assert.match(prompt, /unfinished work or a proposed next step.*first reply/);
+    assert.match(prompt, /result the user can inspect, return exactly ONE short reply/);
+    assert.match(prompt, /empty only when no useful next step or inspection is supported/);
+    assert.doesNotMatch(prompt, /Zmierz opóźnienie/);
+  }
+});
+
+test('success reports suppress redundant completion prompts and preserve pending work', () => {
+  const parse = (assistantText, replies) =>
+    parseQuickReplySuggestions(JSON.stringify(replies), { assistantText }).map(item => item.text);
+  assert.deepEqual(parse('Eksport PDF gotowy.', ['Zakończ eksport PDF', 'Pokaż PDF']), ['Pokaż PDF']);
+  assert.deepEqual(parse('Zaktualizowałem instrukcję instalacji.', ['Zaktualizuj instrukcję instalacji', 'Zaktualizuj instrukcję obsługi']), ['Zaktualizuj instrukcję obsługi']);
+  assert.deepEqual(parse('Eksport gotowy, ale pozostał import.', ['Dokończ import']), ['Dokończ import']);
+  assert.deepEqual(parse('Eksport gotowy. Czy kontynuować?', ['Kontynuuj']), ['Kontynuuj']);
+});
+
+test('auto limits inspections after success without suppressing a new test target', () => {
+  const parse = (assistantText, autoReplies) => parseQuickReplySuggestions(
+    '["Pokaż raport", "Sprawdź raport", "Uruchom testy na telefonie"]',
+    { autoReplies, assistantText, testsPassed: true },
+  ).map(item => item.text);
+  assert.deepEqual(parse('Testy przeszły.', true), ['Pokaż raport', 'Uruchom testy na telefonie']);
+  assert.equal(parse('Testy przeszły.', false).length, 3);
+  assert.equal(parse('Testy przeszły, ale brakuje dokumentacji.', true).length, 3);
+});
+
+test('skip requests for unreported test results and a pending evaluation', () => {
+  const parse = assistantText => parseQuickReplySuggestions(
+    '["Pokaż wynik testów", "Potwierdź wynik oceny"]', { assistantText, autoReplies: true },
+  ).map(item => item.text);
+  assert.deepEqual(parse('Restart zakończony pomyślnie.'), []);
+  assert.deepEqual(parse('Pozostała ocena jakości.'), ['Pokaż wynik testów']);
+});
+
+test('Polish corrections respect spelling preferences, deduplication and code', () => {
+  const raw = JSON.stringify([
+    { mode: 'verify', text: 'Sprawdź kopia zapasowa.', label: 'Sprawdź kopia zapasowa' },
+    'Sprawdź kopię zapasową', 'Pokaż logi po restartie', 'Znajdź `po restartie`',
+  ]);
+  const items = parseQuickReplySuggestions(raw);
+  assert.deepEqual(items.map(item => item.text), ['Sprawdź kopię zapasową.', 'Pokaż logi po restarcie', 'Znajdź `po restartie`']);
+  assert.equal(items[0].label, 'Sprawdź kopię zapasową');
+  assert.equal(parseQuickReplySuggestions(raw, { fixTypos: false })[0].text, 'Sprawdź kopia zapasowa.');
+});
+
+test('provider failures only reuse replies from the same turn and settings', async () => {
+  let seq = 1;
+  let fail = false;
+  let learnFromHistory = true;
+  const service = createQuickReplySuggestionService({
+    loadSettings: () => ({ chatQuickReplies: { enabled: true, aiSuggestions: {
+      enabled: true, provider: 'ollama', summaryMode: 'off', tone: 'mine', learnFromHistory,
+    } } }),
+    loadChat: async id => ({ id, titleSource: 'manual' }),
+    loadChats: async () => [],
+    readHistoryPage: async () => ({ events: [{ seq, rec: assistant('Review pending.') }] }),
+    resolveProvider: () => ({
+      ok: true, provider: 'ollama', model: 'test',
+      adapter: { id: 'ollama', defaultModel: () => 'test', generate: async () => {
+        if (fail) throw new Error('Ollama HTTP 500');
+        return '["Review changes"]';
+      } },
+    }),
+  });
+  const run = () => service.getSuggestions('fallback', { force: true });
+  assert.deepEqual((await run()).suggestions, ['Review changes']);
+  fail = true;
+  assert.deepEqual((await run()).suggestions, ['Review changes']);
+  learnFromHistory = false;
+  assert.deepEqual((await run()).suggestions, []);
+  learnFromHistory = true;
+  seq++;
+  const result = await run();
+  assert.equal(result.source, 'error');
+  assert.deepEqual(result.suggestions, []);
+});
+
+test('Auto offers a local next step only for unqualified pending reports', async () => {
+  let calls = 0;
+  const run = async (text, settings = {}) => {
+    const service = createQuickReplySuggestionService({
+      loadSettings: () => ({ chatQuickReplies: { enabled: true, aiSuggestions: {
+        enabled: true, provider: 'ollama', summaryMode: 'off', ...settings,
+      } } }),
+      loadChat: async id => ({ id, titleSource: 'manual' }),
+      loadChats: async () => [],
+      readHistoryPage: async () => ({ events: [{ seq: 1, rec: assistant(text) }] }),
+      resolveProvider: () => ({
+        ok: true, provider: 'ollama', model: 'test',
+        adapter: { id: 'ollama', defaultModel: () => 'test', generate: async () => {
+          calls++;
+          return '["Review context"]';
+        } },
+      }),
+    });
+    return service.getSuggestions('pending');
+  };
+  for (const [message, reply] of [
+    ['Zostało sprawdzenie na telefonie.', 'Sprawdź na telefonie.'],
+    ['Pozostały testy na tablecie.', 'Sprawdź na tablecie.'],
+    ['Integracja czeka na zatwierdzenie.', 'Pokaż zmiany przed integracją.'],
+    ['Brakuje dostępu do pliku.', 'Wyjaśnij, jak uzyskać dostęp.'],
+    ['Testy nie ruszyły. Brakuje zależności.', 'Wskaż brakujące zależności.'],
+    ['Pozostał pomiar czasu odpowiedzi.', 'Zmierz czas odpowiedzi.'],
+    ['Pozostał pomiar wydajności.', 'Zmierz wydajność.'],
+    ['Pozostał pomiar opóźnienia.', 'Zmierz opóźnienie.'],
+    ['Pozostała ocena jakości tłumaczenia.', 'Oceń jakość tłumaczenia.'],
+  ]) {
+    const result = await run(message);
+    assert.deepEqual(result.suggestions, [reply], message);
+    assert.equal(result.items[0].mode, 'next');
+    assert.equal(result.items[0].action, undefined);
+  }
+  assert.equal(calls, 0);
+  for (const text of ['Integracja czeka na zatwierdzenie?', 'Brakuje dostępu do pliku. Nie zmieniaj uprawnień.',
+    'Zostało sprawdzenie na telefonie po wdrożeniu.', 'Sprawdzenie na telefonie zakończone.']) {
+    assert.equal((await run(text)).model, 'test');
+  }
+  for (const settings of [{ modes: ['verify'] }, { customInstructions: 'Ask a question.' }]) {
+    assert.equal((await run('Zostało sprawdzenie na telefonie.', settings)).model, 'test');
+  }
+});
+
+test('quick replies explain unsupported plans and rejected API credentials without exposing provider payloads', async () => {
+  const logs = [];
+  let resolved = { ok: false, provider: 'claude', reason: 'http_only', message: 'private payload' };
+  const service = createQuickReplySuggestionService({
+    loadSettings: () => ({ chatQuickReplies: { enabled: true, aiSuggestions: { enabled: true, learnFromHistory: false } } }),
+    loadChat: async id => ({ id, titleSource: 'manual' }),
+    readHistoryPage: async () => ({ events: [{ seq: 1, rec: assistant('Review pending.') }] }),
+    resolveProvider: () => resolved,
+    log: message => logs.push(message),
+  });
+  const plan = await service.getSuggestions('auth-test');
+  assert.equal(plan.source, 'unavailable');
+  assert.equal(plan.issue.kind, 'subscription');
+  assert.equal(plan.issue.tab, 'chat-quick-replies');
+  resolved = { ok: true, provider: 'claude-api', model: 'test', adapter: {
+    id: 'claude-api', defaultModel: () => 'test',
+    generate: async () => { throw Object.assign(new Error('private payload'), { status: 401 }); },
+  } };
+  const rejected = await service.getSuggestions('auth-test');
+  assert.equal(rejected.source, 'error');
+  assert.equal(rejected.issue.status, 401);
+  assert.equal(rejected.issue.tab, 'harness-claude-keys');
+  assert.doesNotMatch(JSON.stringify({ plan, rejected, logs }), /private payload/);
 });

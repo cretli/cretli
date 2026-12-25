@@ -52,9 +52,7 @@ class CrDocPicker extends LitElement {
   }
   render() {
     return html`<cr-dialog ?open=${this.opened} closable .closeLabel=${t('docs.cancel')} .heading=${t('docs.pickerTitle')}
-      @keydown=${(event) => {
-        if (event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); /** @type {any} */ (this.renderRoot.querySelector('cr-dialog')).hide(); }
-      }} @cr-dialog-close=${(event) => {
+      @cr-dialog-close=${(event) => {
       event.stopPropagation(); this.hide(); this.dispatchEvent(new CustomEvent('cr-doc-picker-close'));
     }}>
       <cr-bar-input type="search" .value=${this.query} .placeholder=${t('docs.search')} aria-label=${t('docs.search')}

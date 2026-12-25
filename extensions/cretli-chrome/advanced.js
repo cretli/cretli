@@ -4,6 +4,8 @@ import { consoleCapture, perfCapture, startNetworkCapture } from './diagnostics.
 
 const MAX_MS = 120_000;
 const MAX_BYTES = 18 * 1024 * 1024;
+// Longer than the longest wait_for (60 s), so a page keeps rendering for the whole command.
+const RENDER_IDLE_MS = 90_000;
 const fail = (code) => ({ error: code });
 const errorCode = (error) => /^E_[A-Z_]+$/.test(error?.message || '') ? error.message : 'E_INTERNAL';
 
@@ -48,10 +50,63 @@ export function createAdvancedController({ chromeApi: chrome, validate, inDocume
   }
   async function release(tabId) {
     const entry = attached.get(tabId);
-    if (!entry || entry.mobile || [...sessions.values()].some((s) => s.tabId === tabId && s.state === 'recording')) return;
+    if (!entry || entry.mobile || entry.renderTimer || [...sessions.values()].some((s) => s.tabId === tabId && s.state === 'recording')) return;
     attached.delete(tabId);
     await persist();
     await chrome.debugger.detach({ tabId }).catch(() => {});
+  }
+  function stopRendering(entry) {
+    clearTimeout(entry.renderTimer);
+    entry.renderTimer = null;
+  }
+  // A background or occluded tab produces no frames, so pages that render on
+  // requestAnimationFrame (dialogs, overlays) never build their content. Focus
+  // emulation makes Chrome render the tab as if the user were looking at it.
+  async function keepRendering(tabId, recover = false) {
+    try {
+      const entry = await attach(tabId, false);
+      if (recover) {
+        // Focus emulation alone may survive display sleep while frame delivery stops.
+        await send(tabId, 'Page.setWebLifecycleState', { state: 'active' }).catch(() => {});
+        await send(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: false });
+      }
+      await send(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true });
+      stopRendering(entry);
+      entry.renderTimer = setTimeout(() => { entry.renderTimer = null; void release(tabId); }, RENDER_IDLE_MS);
+      return true;
+    } catch {
+      await release(tabId);
+      return false;
+    }
+  }
+  const isKeptRendering = (tabId) => !!attached.get(tabId)?.renderTimer;
+  async function canKeepRendering() {
+    return !!chrome.debugger && await advancedAllowed();
+  }
+  async function clickButton(doc, prepare, signal) {
+    const { tabId } = doc;
+    try {
+      await attach(tabId, true);
+      const current = await access(tabId, doc.domain, true);
+      if (current.documentId !== doc.documentId) return fail('E_STALE_REF');
+      // Attaching can resize the viewport. Hover first and measure again after layout.
+      const hover = await prepare(true);
+      if (hover?.error) return hover;
+      if (!Number.isFinite(hover?.point?.x) || !Number.isFinite(hover?.point?.y)) return fail('E_NOT_CLICKABLE');
+      if (signal?.aborted) return fail('E_CANCELLED');
+      await send(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x: hover.point.x, y: hover.point.y, buttons: 0 });
+      const result = await prepare(false, hover.hoverRef);
+      if (result?.error) return result;
+      const { point, ...where } = result;
+      if (!Number.isFinite(point?.x) || !Number.isFinite(point?.y)) return fail('E_NOT_CLICKABLE');
+      if (signal?.aborted) return fail('E_CANCELLED');
+      const params = { x: point.x, y: point.y, button: 'left', clickCount: 1 };
+      await send(tabId, 'Input.dispatchMouseEvent', { ...params, type: 'mousePressed', buttons: 1 });
+      // Always finish a dispatched press. Never replay a possibly completed action.
+      await send(tabId, 'Input.dispatchMouseEvent', { ...params, type: 'mouseReleased', buttons: 0 });
+      return { ...where, clicked: true };
+    } catch (error) { return fail(errorCode(error)); }
+    finally { await release(tabId); }
   }
   async function ensureOffscreen() {
     if (!chrome.offscreen) throw new Error('E_OPTIONAL_PERMISSION');
@@ -80,7 +135,7 @@ export function createAdvancedController({ chromeApi: chrome, validate, inDocume
   }
   async function cancelTab(tabId, code) {
     const entry = attached.get(tabId);
-    if (entry) entry.mobile = false;
+    if (entry) { entry.mobile = false; stopRendering(entry); }
     // Mark every capture failed before awaiting encoder or debugger cleanup.
     await Promise.all([...sessions.values()].filter((s) => s.tabId === tabId).map((s) => discard(s, code)));
     // Detaching clears device metrics and touch overrides without running on a new document.
@@ -88,6 +143,7 @@ export function createAdvancedController({ chromeApi: chrome, validate, inDocume
   }
   chrome.debugger?.onDetach.addListener(({ tabId }, reason) => {
     if (!attached.has(tabId)) return;
+    stopRendering(attached.get(tabId));
     attached.delete(tabId); void persist();
     void cancelTab(tabId, 'E_CANCELLED');
     if (reason === 'canceled_by_user') onUserDetach();
@@ -280,6 +336,8 @@ export function createAdvancedController({ chromeApi: chrome, validate, inDocume
             const height = Math.max(2, Math.round(vh * scale / 2) * 2);
             await recordMessage(s.id, 'start', { width, height });
             await send(s.tabId, 'Page.enable');
+            // Without this a background tab yields no screencast frames at all.
+            await send(s.tabId, 'Emulation.setFocusEmulationEnabled', { enabled: true });
             await send(s.tabId, 'Page.startScreencast', { format: 'jpeg', quality: 75, maxWidth: width, maxHeight: height, everyNthFrame: 1 });
           } else if (s.kind === 'performance') {
             await attach(s.tabId, false);
@@ -355,5 +413,5 @@ export function createAdvancedController({ chromeApi: chrome, validate, inDocume
     for (const s of sessions.values()) await discard(s, code);
     sessions.clear();
   }
-  return { emulate, session, busy: () => attached.size > 0 || [...sessions.values()].some((s) => !s.consumed && s.state !== 'failed'), cancelAll };
+  return { clickButton, emulate, session, keepRendering, isKeptRendering, canKeepRendering, busy: () => attached.size > 0 || [...sessions.values()].some((s) => !s.consumed && s.state !== 'failed'), cancelAll };
 }

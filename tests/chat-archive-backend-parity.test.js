@@ -1,7 +1,7 @@
 import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadChatsAsync } from '../lib/persist/chats-persist.js';
+import { loadChatsAsync, updateChatAsync } from '../lib/persist/chats-persist.js';
 import { archiveChatFamily, isChatAlreadyArchived } from '../lib/chat-archive-policy.js';
 import { sweepIdleChats } from '../lib/chat-auto-archive.js';
 import { applyChatRetention } from '../lib/chat-retention.js';
@@ -46,3 +46,19 @@ async function verifyBothAdapters(action, title = 'ordinary') {
 test('archive policy writes through both chat adapters', () => verifyBothAdapters('archive'));
 test('automatic archive writes through both chat adapters', () => verifyBothAdapters('auto-archive'));
 test('retention writes through both chat adapters', () => verifyBothAdapters('retention', '[Watcher] old run'));
+
+test('local archive and undo preserve older child archives and reject stale branches', async () => {
+  await runOnChatsBackends(async () => {
+    const stamp = '2026-01-01T00:00:00.000Z';
+    await seedChatRows([{ id: 'root', updatedAt: stamp },
+      { id: 'child', forkParentChatId: 'root', updatedAt: stamp, archivedAt: stamp }]);
+    const savedStamp = (await loadChatsAsync()).find(chat => chat.id === 'child').archivedAt;
+    await assert.rejects(updateChatAsync('root', { archived: true, archivedDescendants: [] }), { code: 'chat_changed' });
+    for (const archived of [true, false]) {
+      await updateChatAsync('root', { archived, archivedDescendants: [['child', savedStamp]] });
+      const chats = await loadChatsAsync();
+      assert.equal(isChatAlreadyArchived(chats.find(chat => chat.id === 'root')), archived);
+      assert.equal(chats.find(chat => chat.id === 'child').archivedAt, savedStamp);
+    }
+  });
+});

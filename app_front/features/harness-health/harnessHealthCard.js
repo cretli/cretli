@@ -256,7 +256,8 @@ function renderExpandedCards() {
       ? (model.activeLimit.resetConfirmed === false
         ? t('harnessHealth.rowBlockedUnconfirmed')
         : t('harnessHealth.rowBlocked', { time: model.activeLimit.resetTime }))
-        + (model.activeLimit.model ? ` · ${t('harnessHealth.activeLimitModel', { model: model.activeLimit.model })}` : '')
+        + (model.activeLimit.model || model.activeLimit.quotaPool
+          ? ` · ${t('harnessHealth.activeLimitModel', { model: model.activeLimit.model || model.activeLimit.quotaPool })}` : '')
       : '';
     if (model.activeLimit) nextReset = Math.min(nextReset, Date.parse(model.activeLimit.resetAt));
   }

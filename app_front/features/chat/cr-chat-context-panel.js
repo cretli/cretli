@@ -52,9 +52,6 @@ class CrChatContextPanel extends LitElement {
     .send-title { font-weight: 600; }
     .send-size { font-size: var(--cr-font-size-xl, 1.125rem); font-weight: 600; margin: var(--cr-space-1, 0.25rem) 0; }
     .ids { font-family: var(--cr-font-mono); color: var(--cr-text-muted); font-size: var(--cr-font-size-xs, 0.72rem); overflow-wrap: anywhere; }
-    .badge { border-radius: 999px; padding: 0 var(--cr-space-2, 0.5rem); font-size: var(--cr-font-size-xs, 0.72rem); border: 1px solid var(--cr-border-strong); color: var(--cr-text-muted); white-space: nowrap; }
-    .badge[data-tone="changed"] { color: var(--cr-warn); border-color: var(--cr-warn-border); background: var(--cr-warn-bg); }
-    .badge[data-tone="same"] { color: var(--cr-success); }
     .notice { border: 1px solid var(--cr-warn-border); background: var(--cr-warn-bg); color: var(--cr-warn); border-radius: var(--cr-radius-sm, 4px); padding: var(--cr-space-2, 0.5rem) var(--cr-space-3, 0.75rem); margin: var(--cr-space-2, 0.5rem) 0; }
     .notice p { margin: 0; }
     .notice .detail { color: var(--cr-text-muted); font-size: var(--cr-font-size-xs, 0.72rem); margin-top: var(--cr-space-1, 0.25rem); }
@@ -260,7 +257,7 @@ class CrChatContextPanel extends LitElement {
   render() {
     const verdict = compareSendWithPreview(this._latest, this._preview);
     const badge = verdict === 'no_send' ? nothing
-      : html`<span class="badge" data-tone=${verdict}>${t(verdict === 'same' ? 'chat.ctxPanelSameAsLast' : 'chat.ctxPanelChangedBadge')}</span>`;
+      : html`<cr-badge pill tone=${verdict === 'same' ? 'success' : 'warn'} data-tone=${verdict}>${t(verdict === 'same' ? 'chat.ctxPanelSameAsLast' : 'chat.ctxPanelChangedBadge')}</cr-badge>`;
     return html`
       <div class="toolbar">
         <cr-bar-button @click=${() => this.refresh()} ?disabled=${this._loading}>${t('chat.ctxPanelRefresh')}</cr-bar-button>

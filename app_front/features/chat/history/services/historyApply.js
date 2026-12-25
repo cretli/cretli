@@ -1,4 +1,5 @@
 import { ensureChatWidget } from '../../widgets/ensureChatWidget.js';
+import { noteOutboxProof } from '../../chatOutboxProof.js';
 import { probeSync } from '../../../../lib/perfProbe.js';
 import { presentSdkActivityTrayStatus } from '../../../../../lib/sdk/sdk-run-outcome.ts';
 import { parseExplicitSdkMode, shouldRenderModeChange } from '../../../../../lib/sdk/sdk-mode.ts';
@@ -293,10 +294,17 @@ export function installHistoryApply(rv) {
         ? /** @type {Record<string, unknown>} */ (rec.origin) : null;
       const nonHumanOrigin = ['operator', 'delegation', 'mailbox', 'watcher', 'system'].includes(String(origin?.kind || ''));
       const requestId = typeof rec.requestId === 'string' ? rec.requestId : '';
+      noteOutboxProof(requestId);
+      // The next SDK user event can confirm this record even when it reuses a
+      // queued or live block. Arm suppression before any of those early returns.
+      chat._sdkLastLocalUserEcho = parsed.hasSeed || inherited.wrapped ? '' : raw;
       const liveMatch = requestId
         ? Array.from(rv.stream.children).find((node) => node?.originRequestId === requestId)
         : null;
       if (liveMatch) {
+        if (historySeq && !(Number(liveMatch.historySeq) > 0)) liveMatch.historySeq = historySeq;
+        if (createdAt) liveMatch.createdAt = createdAt;
+        rv.stampElementOrderKey(liveMatch);
         rv.applyMessageSourceActions(liveMatch);
         rv.scrollToBottom();
         return;
@@ -345,12 +353,8 @@ export function installHistoryApply(rv) {
         rv.scrollToBottom();
         return;
       }
-      // A human turn must always render; drop any stale echo so renderUserTurn does not skip it.
-      if (!origin) chat._sdkLastLocalUserEcho = '';
       // The request id lets a replayed `sdkPromptStarted` recognise this turn instead of adding a copy.
       rv.renderUserTurn(rec.text, createdAt, origin, requestId);
-      // Arm echo suppression so the persisted SDK user event for this prompt does not render twice.
-      if (!origin && !parsed.hasSeed && !inherited.wrapped) chat._sdkLastLocalUserEcho = raw;
       rv.scrollToBottom();
       return;
     }
@@ -395,7 +399,7 @@ export function installHistoryApply(rv) {
       rv.connectedBannerShown = true;
       rv.lineMeta(
         'sdk-rich-line--ok',
-        `<span class="sdk-rich-badge sdk-rich-badge--ok">SDK</span> ${escapeHtml(t('sdkView.connected'))}`,
+        `<cr-badge tone="success">SDK</cr-badge> ${escapeHtml(t('sdkView.connected'))}`,
         createdAt
       );
     } else if (variant === 'runFinished') {
@@ -411,7 +415,7 @@ export function installHistoryApply(rv) {
       );
     } else if (variant === 'busy') {
       const busyText = payload == null ? '' : String(payload).trim();
-      const busyBadge = `<span class="sdk-rich-badge sdk-rich-badge--warn">${escapeHtml(t('sdkView.busy'))}</span>`;
+      const busyBadge = `<cr-badge tone="warn">${escapeHtml(t('sdkView.busy'))}</cr-badge>`;
       const busyLine = busyText ? `${busyBadge} ${escapeHtml(busyText)}` : busyBadge;
       rv.lineMeta('sdk-rich-line--warn', busyLine, createdAt);
     } else if (variant === 'queued') {
@@ -443,7 +447,7 @@ export function installHistoryApply(rv) {
         rv.lastRenderedMode = renderedMode;
         rv.lineMeta(
           'sdk-rich-line--notice',
-          `<span class="sdk-rich-badge sdk-rich-badge--status">${escapeHtml(t('sdkView.modeBadge'))}</span> ${escapeHtml(modeLabel)}`,
+          `<cr-badge tone="status">${escapeHtml(t('sdkView.modeBadge'))}</cr-badge> ${escapeHtml(modeLabel)}`,
           createdAt
         );
       }
@@ -451,7 +455,7 @@ export function installHistoryApply(rv) {
       rv.lastHistoryErrorText = payload.trim();
       rv.lineMeta(
         'sdk-rich-line--err',
-        `<span class="sdk-rich-badge sdk-rich-badge--err">${escapeHtml(t('sdkView.error'))}</span> ${escapeHtml(payload)}`,
+        `<cr-badge tone="error">${escapeHtml(t('sdkView.error'))}</cr-badge> ${escapeHtml(payload)}`,
         createdAt
       );
     } else if (variant === 'notice') {

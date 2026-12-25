@@ -19,6 +19,7 @@ import {
 } from '../app_front/features/chat/chatPersistenceQueue.js';
 import { applyChatAuthSessionBoundary } from '../app_front/features/chat/chatSessionBoundary.js';
 import { __resetChatMetadataIdbForTest } from '../app_front/features/chat/chatMetadataIdb.js';
+import { registerLiveOutbox } from '../app_front/features/chat/chatOutboxDb.js';
 import {
   readChatLocalBootSync,
   writeChatLocalBootSync,
@@ -107,5 +108,16 @@ test('auth session boundary clears sync bootstrap and cancels boot hydration (HT
   assert.equal(hydration.isGuardFresh(bootGuard), false);
   assert.equal(isRunActive(), false);
   __resetChatBootListHydrationControllerForTest();
+  __resetChatMetadataIdbForTest();
+});
+
+test('auth session boundary locks a live chat outbox before its first await', async () => {
+  __resetChatMetadataIdbForTest();
+  const reasons = [];
+  const unregister = registerLiveOutbox({ lock: (reason) => reasons.push(reason) });
+  const pending = applyChatAuthSessionBoundary({ reason: 'logout', storage: null, idb: () => null });
+  assert.deepEqual(reasons, ['logout']);
+  await pending;
+  unregister();
   __resetChatMetadataIdbForTest();
 });

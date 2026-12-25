@@ -45,13 +45,16 @@ for (const width of [390, 1440]) {
         t: (key) => labels[key] || key, formatUsd: String, getHost: () => host,
         onReference: async () => ({ ok: true }),
       });
-      host.parentElement.scrollTop = host.parentElement.scrollHeight;
+      // The real chat view scrolls when the controller paints the notice.
+      const scrollToBottom = () => { host.parentElement.scrollTop = host.parentElement.scrollHeight; };
+      window.fixtureChat = { id: 'fixture', _sdkRichView: { scrollToBottom: () => requestAnimationFrame(scrollToBottom) } };
+      scrollToBottom();
     });
     const bar = page.locator('.chat-send-bar');
     const chip = page.locator('.send-keys-todo-chip');
     const beforeBar = await bar.boundingBox();
     const beforeChip = await chip.boundingBox();
-    await page.evaluate(() => window.adviceController.check({ id: 'fixture' }));
+    await page.evaluate(() => window.adviceController.check(window.fixtureChat));
     const notice = page.locator('[data-resume-advice]');
     await expect(notice).toBeVisible();
     await expect.poll(async () => {
@@ -72,7 +75,7 @@ for (const width of [390, 1440]) {
     await page.getByRole('button', { name: 'Dismiss notice' }).click();
     await expect(notice).toHaveCount(0);
     expect(await bar.boundingBox()).toEqual(beforeBar);
-    await page.evaluate(() => window.adviceController.check({ id: 'fixture' }));
+    await page.evaluate(() => window.adviceController.check(window.fixtureChat));
     await expect(notice).toHaveCount(0);
   });
 }

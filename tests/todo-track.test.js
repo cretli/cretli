@@ -81,3 +81,18 @@ for (const row of gateItems) {
 assert.equal(resolveTodoMode(gateItems, gateItems[1]).preset, 'quick');
 assert.equal(resolveTodoMode(gateItems, gateItems[3]).preset, 'sensitive');
 assert.equal(resolveTodoMode(gateItems, gateItems[5]).preset, 'standard');
+
+// The plan-review start never asks for implementation, status changes or approval on any track.
+{
+  const { buildTodoRefineInitialPrompt } = await import('../lib/todo-agent.js');
+  for (const track of ['quick', 'standard', 'sensitive']) {
+    const prompt = buildTodoRefineInitialPrompt({ id: 'r', track, plan: { markdown: 'P' } }, 'chat');
+    assert.match(prompt, /do not change the todo status, never set plan approval/);
+    assert.match(prompt, /do not start any leaf/);
+    assert.doesNotMatch(prompt, /code review/);
+  }
+  // Plan refinement and code review are separate phases of the same orchestrator.
+  const full = buildTodoFullOrchestratorPrompt({ id: 'sens', track: 'sensitive', plan: { markdown: 'P', approvedAt: 'now' } }, 'chat', {});
+  assert.doesNotMatch(full, /Run the skill @cretli-todo-refine-loop/);
+  assert.match(full, /two independent code reviews per leaf/);
+}

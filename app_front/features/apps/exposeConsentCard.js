@@ -41,22 +41,11 @@ class CrExposeConsent extends LitElement {
     .title { margin: 0 0 var(--cr-space-2); font-weight: 600; font-size: var(--cr-font-size-md); }
     .text { margin: 0 0 var(--cr-space-2); line-height: 1.45; overflow-wrap: anywhere; }
     .meta { display: flex; flex-wrap: wrap; gap: var(--cr-space-1); margin: 0 0 var(--cr-space-2); }
-    .pill {
-      display: inline-flex; align-items: center;
-      padding: 0.1rem var(--cr-space-2);
-      border: 1px solid var(--cr-border-strong);
-      border-radius: var(--cr-radius-sm);
-      background: var(--cr-bg);
-      color: var(--cr-text-muted);
-      font-size: var(--cr-font-size-xs);
-    }
-    .pill--mono { font-family: var(--cr-font-mono); color: var(--cr-text); }
     .reason-box {
       margin: 0 0 var(--cr-space-3);
       padding: var(--cr-space-2) var(--cr-space-3);
       border-radius: var(--cr-radius-sm);
       border: 1px solid var(--cr-border-strong);
-      border-left: 2px solid var(--cr-accent);
       background: var(--cr-bg);
       color: var(--cr-text-muted);
       overflow-wrap: anywhere;
@@ -129,8 +118,8 @@ class CrExposeConsent extends LitElement {
           ? t('chat.portExposeOperatorConsentText', { port: prompt.port, client: prompt.label || prompt.chatId.slice(OPERATOR_PREFIX.length) })
           : t('chat.portExposeConsentText', { port: prompt.port })}</p>
         <div class="meta">
-          ${prompt.port ? html`<span class="pill pill--mono">port ${prompt.port}</span>` : ''}
-          ${prompt.ttlMs ? html`<span class="pill">${t('chat.portExposeConsentTtl', { minutes: Math.max(1, Math.round(prompt.ttlMs / 60000)) })}</span>` : ''}
+          ${prompt.port ? html`<cr-badge outlined mono>port ${prompt.port}</cr-badge>` : ''}
+          ${prompt.ttlMs ? html`<cr-badge outlined>${t('chat.portExposeConsentTtl', { minutes: Math.max(1, Math.round(prompt.ttlMs / 60000)) })}</cr-badge>` : ''}
         </div>
         ${prompt.reason ? html`<p class="reason-box">${t('chat.portExposeConsentReason', { reason: prompt.reason })}</p>` : ''}
         <div class="actions">

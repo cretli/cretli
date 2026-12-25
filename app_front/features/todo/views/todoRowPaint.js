@@ -25,15 +25,27 @@ export function paintTodoStatusIcon(el, item, allItems) {
  * `aria-label`).
  */
 export function paintTodoReviewBadge(el, row, allItems) {
-  const badge = el.querySelector('.todo-row-review');
-  if (!(badge instanceof HTMLElement)) return;
   // A reviewed-but-open leaf shows the "Close" action instead: the PASS is
   // already implied by its status icon.
   const show = row.hasChildren
     ? !!resolveAggregateReviewBadge(row.item?.review)
     : shouldShowLeafReviewBadge(row.item) && !isTodoReviewedButOpen(row.item, allItems);
-  badge.hidden = !show;
-  if (!show) return;
+  let badge = el.querySelector('.todo-row-review');
+  if (!show) {
+    if (badge instanceof HTMLElement) badge.hidden = true;
+    return;
+  }
+  if (!(badge instanceof HTMLElement)) {
+    const main = el.querySelector('.todo-row-main');
+    if (!(main instanceof HTMLElement)) return;
+    badge = document.createElement('cr-todo-review-badge');
+    badge.className = 'todo-row-review';
+    badge.setAttribute('icon-only', '');
+    const anchor = main.querySelector('.todo-row-batch-badge');
+    if (anchor) main.insertBefore(badge, anchor);
+    else main.appendChild(badge);
+  }
+  badge.hidden = false;
   // Property assignment only: Lit diffs the object, so an identical snapshot
   // re-renders nothing and a live refresh does not flicker rows.
   const reviewBadge = /** @type {any} */ (badge);

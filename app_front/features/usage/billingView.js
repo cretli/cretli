@@ -484,7 +484,7 @@ export function renderBillingView(model, options = /** @type {any} */ ({})) {
       ? html`<ul class="billing-rows">${account.rows.map((r) => renderBalanceRow(r, account, t, lang))}</ul>`
       : html`<p class="cr-hint">${t('billing.noReading')}</p>`;
     const txs = account.transactions.length
-      ? html`<details class="billing-history"><summary>${t('billing.history', { count: account.transactions.length })}</summary><ul class="billing-txs">${account.transactions.map((tx) => renderTransactionRow(tx, t, lang))}</ul></details>`
+      ? html`<details class="billing-history cr-disclosure"><summary>${t('billing.history', { count: account.transactions.length })}</summary><ul class="billing-txs">${account.transactions.map((tx) => renderTransactionRow(tx, t, lang))}</ul></details>`
       : html`<p class="cr-hint">${t('billing.noTransactions')}</p>`;
     const attempt = account.harnesses.some((h) => h.harness === 'deepseek')
       ? renderAttemptLine(model.providerAttempt, t, lang)

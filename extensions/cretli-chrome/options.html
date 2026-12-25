@@ -26,12 +26,24 @@
 
     <section class="cr-card">
       <h2 class="cr-section-title">Pair with Cretli</h2>
-      <p class="cr-hint">In Cretli open Settings → Interface → Browser → Cretli Chrome extension and press Pair. Paste the 8-character code below within two minutes.</p>
+      <p class="cr-hint">Check the server address, then show a QR code here. Scan with your phone camera and open Cretli, or use Scan QR from computer in Cretli settings.</p>
 
       <label class="cr-field">
         <span class="cr-field-label">Server WebSocket URL</span>
         <input id="url" class="cr-input cr-input--mono" placeholder="ws://localhost:3012/ws-chrome-ext">
       </label>
+
+      <button id="phone" class="cr-btn cr-btn--primary" type="button">Show QR code for phone</button>
+      <p class="cr-hint" id="phone-status" role="status"></p>
+      <img hidden id="phone-qr" alt="Scan in Cretli on your phone">
+      <p class="cr-hint">Alternatively, choose Pair extension in Cretli and enter the 8-character code below within two minutes.</p>
+      <div class="cr-actions">
+        <button id="scan" class="cr-btn" type="button">Scan with webcam</button>
+        <button id="image" class="cr-btn" type="button">Open QR image</button>
+        <input hidden id="file" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+      </div>
+      <video hidden id="preview" muted playsinline width="320" style="max-width:100%"></video>
+      <p class="cr-hint" id="scan-status" role="status"></p>
 
       <label class="cr-field">
         <span class="cr-field-label">Pairing code</span>
@@ -52,5 +64,7 @@
     </section>
   </main>
   <script type="module" src="options.js"></script>
+  <script type="module" src="pair-qr.js"></script>
+  <script type="module" src="phone-pair.js"></script>
 </body>
 </html>

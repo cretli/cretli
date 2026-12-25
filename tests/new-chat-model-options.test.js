@@ -27,6 +27,10 @@ assert.equal(pending[0].disabled, false, 'a harness still being checked stays se
 const unknownSettled = buildNewChatModelOptions([{ id: 'claude', label: 'Claude', ready: null, checking: false,
   models: [{ value: 'opus', label: 'Opus' }] }], [], translate);
 assert.equal(unknownSettled[0].disabled, true);
+const checkFailed = buildNewChatModelOptions([{ id: 'claude', label: 'Claude', ready: null, checking: false, checkFailed: true,
+  error: 'Check failed', models: [{ value: 'opus', label: 'Opus' }] }], [], translate);
+assert.equal(checkFailed[0].disabled, false, 'a check that could not finish does not disable the model');
+assert.equal(checkFailed[0].description, 'Check failed');
 const settingsDisabled = buildNewChatModelOptions([{ id: 'codex', label: 'Codex', ready: true,
   models: [{ value: 'hidden-model', label: 'Hidden model', settingsDisabled: true }] }], [], translate);
 assert.equal(settingsDisabled.length, 1, 'all models must include entries disabled in settings');

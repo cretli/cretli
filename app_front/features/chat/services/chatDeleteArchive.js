@@ -1,13 +1,16 @@
 /** Chat delete/archive confirmation flows and restore. */
+import { isLocalChatId } from '../chatOutboxSend.js';
+import { discardLocalChat } from './chatLocalCreate.js';
 import { t, getCurrentLang } from '../../../i18n/index.js';
 import { chats, chatRuntime } from '../state/chatRuntimeState.js';
 import { hasActiveAgentRun, hasLiveHarnessWork } from '../chatStatusMeta.js';
 import { shouldSkipChatDeleteConfirm } from '../chatDeleteConfirm.js';
 import { closeChatSettingsModal } from '../views/chatSettingsModal.js';
 import { initModal } from '../../../lib/modal.js';
-import { findLastLiveSelectableChatId, markForkSubtreeArchived, resolveArchiveSwitchId as resolveArchiveSwitchTargetId, isChatArchived, isForkSubtreeBusy, collectForkSubtreeIds } from '../../../../lib/chat-tree.js';
+import { findRecentLiveSelectableChatId, isLiveSelectableChat, markForkSubtreeArchived, resolveArchiveSwitchId as resolveArchiveSwitchTargetId, isChatArchived, isForkSubtreeBusy, collectForkSubtreeIds } from '../../../../lib/chat-tree.js';
 import { completionCheckWaitMs } from './chatCompletionCheck.js';
 import { countArchiveSubtree, buildArchiveConfirmMessage } from '../chatArchiveConfirm.js';
+import { runChatArchiveCountdown } from '../chatArchiveCountdown.js';
 import * as api from '../../../core/api/index.js';
 import { refreshRelatedChatHistoryLinks } from './harnessSwitch.js';
 import { isReadOnlyOptionalPluginChat, resolvePersistedLocalChatUnavailableMessage } from '../persistedLocalChatState.js';
@@ -23,10 +26,21 @@ import { chatShell } from '../state/chatShellState.js';
 import { chatHost } from './chatHost.js';
 import { getChatsForCurrentWorkspace } from './chatWorkspaceContext.js';
 import { chatArchiveBatch } from '../chatArchiveBatch.js';
-import { crAlert } from '../../../lib/crDialogs.js';
-import { pickSidebarArchiveNeighbor, readSidebarVisibleRowIds } from '../../sidebar/sidebarArchiveNeighbor.js';
+import { chatArchivePaging } from './chatArchivePaging.js';
+import { crAlert, crConfirm } from '../../../lib/crDialogs.js';
+import { formatScheduledLong, scheduledWakeupForChat } from '../../wakeups/scheduledChats.js';
+import { findNextSidebarChatId } from '../../sidebar/sidebarArchiveNeighbor.js';
 
 const archiveReloadIds = new Set();
+
+/** Nearest scheduled wake-up in the subtree that archiving this chat would hide. */
+function scheduledWakeupInSubtree(chatId) {
+  return [...collectForkSubtreeIds(chats, chatId)]
+    .filter((id) => !isChatArchived(chats.find((entry) => entry.id === id)))
+    .map(scheduledWakeupForChat)
+    .filter(Boolean)
+    .sort((a, b) => (a.dueAt || '9999').localeCompare(b.dueAt || '9999'))[0] || null;
+}
 
 function scheduleArchiveReload(chatIds) {
   for (const id of chatIds) archiveReloadIds.add(id);
@@ -35,30 +49,13 @@ function scheduleArchiveReload(chatIds) {
     archiveReloadIds.clear();
     chatListExplicitReloadGuard.begin(ids);
     try {
-      await loadChatsFromServer({
-        includeArchived: true,
-        archiveWorkspace: archiveReloadWorkspace(ids),
-        forceRefresh: true,
-        skipAutoSelect: true,
-      });
+      // A live load: rows already marked archived stay in RAM, open sections re-read one page.
+      await loadChatsFromServer({ forceRefresh: true, skipAutoSelect: true });
+      await chatArchivePaging.refreshOpen();
     } finally {
       chatListExplicitReloadGuard.end(ids);
     }
   });
-}
-
-/**
- * An archive or restore reload only needs the workspace of the changed chats.
- *
- * @param {Iterable<string>} chatIds
- * @returns {string} empty when they span workspaces, which falls back to the full index
- */
-function archiveReloadWorkspace(chatIds) {
-  const files = new Set();
-  for (const id of chatIds) {
-    files.add(chats.find((entry) => entry.id === id)?.workspaceFile || '');
-  }
-  return files.size === 1 ? [...files][0] : '';
 }
 
 /**
@@ -80,6 +77,21 @@ function resolveArchiveFallbackId({ requestedId, archivedIds, activeChatId }) {
     local = [];
   }
   return (local.length ? resolve(local) : '') || resolve(chats);
+}
+
+/**
+ * The chat that follows `chatId` in the sidebar tree and can be opened now.
+ *
+ * @param {string} chatId
+ * @param {Set<string>} removedIds
+ * @returns {string}
+ */
+function nextSidebarChatId(chatId, removedIds) {
+  try {
+    return findNextSidebarChatId(chatId, removedIds, (id) => isLiveSelectableChat(chats.find((entry) => entry.id === id)));
+  } catch {
+    return '';
+  }
 }
 
 export function closeChatDeleteConfirmModal() {
@@ -109,6 +121,10 @@ export function syncChatDeleteConfirmModal(isAgentWorking) {
  */
 export function requestDeleteChat(chatId, options = {}) {
   if (!chatId) return;
+  if (isLocalChatId(chatId)) {
+    void discardLocalChat(chatId);
+    return;
+  }
   const chat = chats.find((c) => c.id === chatId);
   const isAgentWorking = hasActiveAgentRun(chat);
   const skipConfirm = shouldSkipChatDeleteConfirm({
@@ -162,8 +178,10 @@ export function confirmDeleteChat(skipNextPrompt) {
   closeChat(chatId);
 }
 
+/** Takes over when the open chat goes away: next in the sidebar tree, else the most recent one. */
 export function findLastVisibleChatId(excludeChatId = '') {
-  return findLastLiveSelectableChatId(chats, excludeChatId);
+  return nextSidebarChatId(excludeChatId, new Set([excludeChatId]))
+    || findRecentLiveSelectableChatId(chats, excludeChatId);
 }
 
 export function openChatArchiveConfirmModal() {
@@ -213,15 +231,33 @@ export function settleArchiveConfirm(confirmed) {
  * delegates to {@link requestArchiveChat}. Programmatic/internal callers keep
  * using `requestArchiveChat` directly so they never open a modal.
  *
+ * With `countdownPane` a cancellable countdown in that chat pane replaces both the
+ * confirm and the undo toast, regardless of the "don't ask again" preference.
+ *
  * @param {string} chatId
- * @param {{ switchToChatId?: string, preserveListOpen?: boolean, forceConfirm?: boolean }} [options]
+ * @param {{ switchToChatId?: string, preserveListOpen?: boolean, countdownPane?: HTMLElement }} [options]
  * @returns {Promise<boolean>}
  */
 export function requestArchiveChatConfirmed(chatId, options = {}) {
   const id = String(chatId || '').trim();
-  if (!id) return Promise.resolve(false);
+  if (!id || isLocalChatId(id)) return Promise.resolve(false);
   if (!operatorChatActions(chats.find((c) => c.id === id)).archive) return Promise.resolve(false);
-  if (options.forceConfirm !== true && chatHost.getSkipChatArchiveConfirm()) return requestArchiveChat(id, options);
+  const { countdownPane, ...archiveOptions } = options;
+  // requestArchiveChat asks about the wake-up itself; one question is enough.
+  if (scheduledWakeupInSubtree(id)) return requestArchiveChat(id, archiveOptions);
+  if (countdownPane) {
+    return runChatArchiveCountdown({
+      pane: countdownPane,
+      title: String(chats.find((c) => c.id === id)?.title || '').trim() || id,
+      subchats: countArchiveSubtree(chats, id).subchats,
+      t,
+    }).then((elapsed) => {
+      // The chat may have been deleted (here or on another device) while the bar was running.
+      if (!elapsed || !chats.some((c) => c.id === id)) return false;
+      return requestArchiveChat(id, { ...archiveOptions, undoToast: false });
+    });
+  }
+  if (chatHost.getSkipChatArchiveConfirm()) return requestArchiveChat(id, options);
   if (chatShell.pendingArchiveConfirm) {
     const previous = chatShell.pendingArchiveConfirm;
     chatShell.pendingArchiveConfirm = null;
@@ -241,10 +277,20 @@ export function requestArchiveChatConfirmed(chatId, options = {}) {
 }
 
 export async function requestArchiveChat(chatId, options = {}) {
-  if (!chatId) return false;
+  if (!chatId || isLocalChatId(chatId)) return false;
   // The operator thread is pinned: no archive from any entry point (the server answers 409 as well).
   if (!operatorChatActions(chats.find((c) => c.id === chatId)).archive) return false;
   if (isChatArchived(chats.find((c) => c.id === chatId))) return false;
+  const wakeup = scheduledWakeupInSubtree(chatId);
+  if (wakeup) {
+    const when = formatScheduledLong(wakeup.dueAt, getCurrentLang()) || t('scheduled.onCondition');
+    const confirmed = await crConfirm(t('scheduled.archiveWarning', { when, title: wakeup.title }), {
+      heading: t('scheduled.archiveWarningHeading'),
+      confirmLabel: t('scheduled.archiveAnyway'),
+      danger: true,
+    });
+    if (!confirmed) return false;
+  }
   const settleBatch = chatArchiveBatch.begin();
   const suppressListReloadChatId = String(chatId).trim();
   chatListExplicitReloadGuard.begin([suppressListReloadChatId]);
@@ -274,12 +320,7 @@ export async function requestArchiveChatInner(chatId, options) {
   const optimisticIds = markForkSubtreeArchived(chats, chatId, optimisticStamp);
   // Read the sidebar before the row disappears: the next chat to open is the
   // one the operator sees below it, with the current filters applied.
-  let sidebarNeighborId = '';
-  try {
-    sidebarNeighborId = pickSidebarArchiveNeighbor(readSidebarVisibleRowIds(chatId), chatId, new Set(optimisticIds));
-  } catch {
-    sidebarNeighborId = '';
-  }
+  const sidebarNeighborId = nextSidebarChatId(chatId, new Set(optimisticIds));
   renderChatList();
   const rollbackOptimistic = () => {
     for (const id of optimisticIds) {
@@ -310,7 +351,7 @@ export async function requestArchiveChatInner(chatId, options) {
     ? data.chat.archivedAt.trim() : optimisticStamp;
   const finished = finishArchivedChat(chatId, stamp, { ...options, optimistic: true, sidebarNeighborId }, relatedParentIds);
   // Offer a quick undo: an accidental archive (e.g. a swipe) must be reversible.
-  if (typeof window !== 'undefined') {
+  if (options.undoToast !== false && typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('cretli:toast', {
       detail: {
         message: t('chat.archivedToast', { title: String(archivedRow?.title || '').trim() || chatId }),
@@ -334,9 +375,14 @@ export function finishArchivedChat(chatId, stamp = new Date().toISOString(), opt
   archivedIds.add(String(chatId).trim());
   const activeWasArchived = archivedIds.has(chatRuntime.activeChatId);
   const explicitTarget = String(options.switchToChatId || '').trim();
+  // Callers that archived through another endpoint bring no neighbor, and the one read
+  // at click time may have been archived since.
+  const captured = String(options.sidebarNeighborId || '').trim();
+  const neighborId = captured && isLiveSelectableChat(chats.find((entry) => entry.id === captured))
+    ? captured : nextSidebarChatId(chatId, archivedIds);
   const switchToChatId = resolveArchiveFallbackId({
     // Without an explicit target the sidebar neighbor of the archived active chat wins.
-    requestedId: explicitTarget || (activeWasArchived ? String(options.sidebarNeighborId || '').trim() : ''),
+    requestedId: explicitTarget || (activeWasArchived ? neighborId : ''),
     archivedIds,
     activeChatId: chatRuntime.activeChatId,
   });
@@ -379,6 +425,8 @@ export async function requestArchiveSettledChats(chatIds, options = {}) {
     (Array.isArray(chatIds) ? chatIds : [])
       .map((id) => String(id || '').trim())
       .filter(Boolean)
+      // A bulk tidy-up keeps chats that a scheduled wake-up still has to reach.
+      .filter((id) => !scheduledWakeupInSubtree(id))
   )];
   if (!ids.length) return { ok: true, archived: 0, failed: 0 };
   const settleBatch = chatArchiveBatch.begin();
@@ -421,12 +469,13 @@ export async function requestArchiveSettledChatsInner(ids, options) {
   }
   // One local update for the whole successful group: fallback and lifecycle are
   // computed once, after every archived subtree is stamped.
+  const activeWasArchived = archivedIds.has(chatRuntime.activeChatId);
   const switchToChatId = resolveArchiveFallbackId({
-    requestedId: options.switchToChatId,
+    requestedId: options.switchToChatId
+      || (activeWasArchived ? nextSidebarChatId(chatRuntime.activeChatId, archivedIds) : ''),
     archivedIds,
     activeChatId: chatRuntime.activeChatId,
   });
-  const activeWasArchived = archivedIds.has(chatRuntime.activeChatId);
   for (const id of archivedIds) {
     closeChat(id, {
       skipApiDelete: true,
@@ -543,12 +592,11 @@ export async function requestRestoreChat(chatId) {
       return false;
     }
     await loadChatsFromServer({
-      includeArchived: true,
-      archiveWorkspace: archiveReloadWorkspace([chatId]),
       forceRefresh: true,
       preferChatId: chatId,
       skipAutoSelect: false,
     });
+    await chatArchivePaging.refreshOpen();
     if (chats.some((entry) => entry.id === chatId)) {
       selectChat(chatId, { byUser: true });
     }

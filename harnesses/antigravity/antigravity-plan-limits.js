@@ -160,7 +160,9 @@ export function getAntigravityPlanLimits({ dataDir, now = Date.now(), cliFound =
     .filter((row) => String(row?.harness || '').trim().toLowerCase() === 'antigravity');
   const windows = lockouts.map((row) => {
     const model = String(row.model || '').trim();
-    const rateLimitType = String(row.rateLimitType || '').trim() || 'quota';
+    const pool = String(row.quotaPool || '').trim();
+    const limitType = String(row.rateLimitType || '').trim() || 'quota';
+    const rateLimitType = pool ? `${pool}:${limitType}` : limitType;
     const resetMs = Date.parse(String(row.resetAt || ''));
     return {
       harness: 'antigravity',

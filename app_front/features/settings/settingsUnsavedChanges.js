@@ -210,17 +210,8 @@ function askDiscard() {
   document.body.append(dialog);
   return new Promise((resolve) => {
     let answer = false;
-    // Escape belongs to the dialog alone; the settings drawer also closes on it.
-    const onEscape = (event) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      dialog.hide();
-    };
-    globalThis.window.addEventListener('keydown', onEscape, true);
     // Escape and the backdrop close the dialog, which means "stay".
     dialog.addEventListener('cr-dialog-close', () => {
-      globalThis.window.removeEventListener('keydown', onEscape, true);
       resolve(answer);
       queueMicrotask(() => dialog.remove());
     }, { once: true });
@@ -329,6 +320,9 @@ export function initSettingsUnsavedChanges() {
   };
   for (const type of ['pointerdown', 'keydown', 'focusin']) panel.addEventListener(type, touch, true);
 
+  // A scoped footer saves just its named form, even inside a shared section.
+  const scopedFooters = new Map(Array.from(panel.querySelectorAll('[data-dirty-form]'),
+    (footer) => [footer.getAttribute('data-dirty-form'), footer]));
   const onEdit = (event) => {
     const element = /** @type {any} */ (event.target);
     const tab = tabOf(element);
@@ -340,6 +334,7 @@ export function initSettingsUnsavedChanges() {
         // Without a baseline the user never touched the form: a programmatic load.
         if (!form?.baseline.has(key)) return;
         form.changed.add(key);
+        scopedFooters.get(id)?.toggleAttribute('data-dirty', isFormDirty(form, controls));
         for (const click of [armed, ...pending.values()]) if (click?.id === id) click.edited.add(key);
         return;
       }
@@ -353,7 +348,7 @@ export function initSettingsUnsavedChanges() {
     const inFooter = !!button.closest('[data-settings-footer-for]');
     const tab = inFooter ? activeSectionTab(panel) : tabOf(button);
     if (!tab) return;
-    const inCard = inFooter ? null : inCardFormOfButton(button);
+    const inCard = !inFooter || scopedFooters.has(button.id) ? inCardFormOfButton(button) : null;
     const draft = inCard ? inCard.reset : DRAFT_BUTTON.test(button.id || '');
     const id = inCard?.id || ((inFooter || draft) && isFooterForm(tab) ? `footer:${tab}` : '');
     if (!id) return;
@@ -399,6 +394,7 @@ export function initSettingsUnsavedChanges() {
         form.baseline.set(key, element && isSecret(element) && !isToggle(element) ? '' : value);
         form.changed.delete(key);
       }
+      scopedFooters.get(click.id)?.toggleAttribute('data-dirty', isFormDirty(form, controls));
     });
   }
 

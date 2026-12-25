@@ -96,6 +96,25 @@ test('foreground app (busy) raises android_device_access consent card; approving
   assert.equal(fleet.isReleased(ids.pool), false);
 });
 
+for (const [decision, minutes] of Object.entries({ hours8: 480, hours24: 1440, permanent: 0 })) {
+  test(`personal phone: ${decision} resumes the waiting tool and respects the selected duration`, async () => {
+    let time = 2_000_000;
+    const { tools, fleet, ids, accessConsent } = makeFixture({ now: () => time });
+    const pending = invoke(tools.android_tap, { serial: PERSONAL, x: 10, y: 20 });
+    await new Promise((resolve) => setImmediate(resolve));
+    const [card] = accessConsent.list('chat-1');
+    assert.equal(accessConsent.resolve(card.id, decision, { chatId: 'other' }).status, 403);
+    const resolved = accessConsent.resolve(card.id, decision, { chatId: 'chat-1' });
+    assert.deepEqual(resolved, minutes ? { ok: true, minutes } : { ok: true });
+    await pending;
+    time += (minutes || 2880) * 60_000 - 1;
+    assert.equal(fleet.isReleased(ids.personal), true);
+    if (!minutes) fleet.closeRelease(ids.personal, { workspace: WS });
+    time += 1;
+    assert.equal(fleet.isReleased(ids.personal), false);
+  });
+}
+
 test('personal unreleased phone raises consent card; approving session opens 60 min release', async () => {
   let time = 2_000_000;
   const { tools, fleet, ids, accessConsent } = makeFixture({

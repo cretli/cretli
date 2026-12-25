@@ -20,22 +20,34 @@ class CrBarButton extends LitElement {
     .control {
       box-sizing: border-box;
       width: 100%;
-      min-height: var(--cr-toolbar-control-height);
+      min-height: var(--cr-dialog-control-height, var(--cr-toolbar-control-height));
       padding: 0 0.85rem;
       border: 1px solid var(--cr-border-subtle);
       border-radius: var(--cr-radius-sm, 4px);
       background: var(--cr-control-idle-bg);
       color: var(--cr-text);
-      font-size: 0.82rem;
-      line-height: 1;
+      font-size: var(--cr-dialog-button-size, var(--cr-font-size-legacy-082));
+      line-height: 1.2;
       font-family: inherit;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 0.3rem;
-      white-space: nowrap;
+      white-space: var(--cr-button-white-space, nowrap);
+      overflow-wrap: anywhere;
     }
+
+    :host([size='small']) { display: inline-flex; }
+
+    :host([size='small']) .control {
+      min-height: 1.5rem;
+      padding-inline: var(--cr-space-2);
+      font-size: var(--cr-font-size-xs);
+      gap: var(--cr-space-1);
+    }
+
+    :host([size='small']) ::slotted(.mdi) { font-size: var(--cr-font-size-md); }
 
     .control:hover {
       background: var(--cr-hover);
@@ -90,6 +102,12 @@ class CrBarButton extends LitElement {
 
   constructor() {
     super();
+    // Host clicks (including programmatic activation) bypass the native disabled button.
+    this.addEventListener('click', event => {
+      if (!this.disabled) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
     this.variant = 'secondary';
     this.disabled = false;
     this.ariaLabel = '';

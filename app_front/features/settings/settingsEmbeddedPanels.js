@@ -3,13 +3,12 @@ import { isMcpOperatorSettingsTab, isWatcherSettingsTab, remapSettingsTab } from
 /**
  * Settings tabs backed by full-stage ops/diagnostic panels.
  * Opening these tabs in Settings mounts the real panel inside Settings while
- * direct top-level routes (`/projects`, `/fleet`, `/devices`, `/logs`,
+ * direct top-level routes (`/projects`, `/fleet`, `/logs`,
  * `/instances`, `/tests`) continue to render the same panel standalone.
  */
 export const SETTINGS_EMBEDDED_PANELS = Object.freeze({
   'integrations-ssh': 'projects',
   'integrations-fleet': 'fleet',
-  'integrations-devices': 'devices',
   'diagnostics-logs': 'logs',
   'diagnostics-instances': 'instances',
   'diagnostics-tests': 'tests',
@@ -18,6 +17,7 @@ export const SETTINGS_EMBEDDED_PANELS = Object.freeze({
 /** Settings Usage tree tabs -> internal Usage sub-view id. */
 export const SETTINGS_USAGE_TAB_VIEWS = Object.freeze({
   usage: 'overview',
+  'usage-api-keys': 'keys',
   'usage-analytics': 'analysis',
   'usage-billing': 'billing',
   'usage-limits': 'limits',
@@ -30,6 +30,7 @@ export const SETTINGS_USAGE_TAB_VIEWS = Object.freeze({
  * Watcher and MCP Operator sub-tabs are handled by their route helpers.
  */
 export const SETTINGS_SECTION_FALLBACK_MAP = Object.freeze({
+  'usage-api-keys': 'usage',
   'usage-analytics': 'usage',
   'usage-billing': 'usage',
   'usage-limits': 'usage',

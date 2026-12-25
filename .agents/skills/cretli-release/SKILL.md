@@ -20,8 +20,12 @@ Run a read-only release review for the Cretli repository.
    private-environment exposure. Never read or print values from `config.json`,
    `.env` files, credential stores, or private keys. Report whether such files
    are staged or tracked using filenames and Git metadata only.
-5. Do not edit files, stage changes, commit, push, or deploy. Do not claim an
-   agent or external review ran unless its report is available.
+5. For changes to MCP tools, data migrations, configuration or skills, apply the
+   matching part of [references/release-checks.md](references/release-checks.md).
+6. Do not edit files, stage changes, commit, push, or deploy. Do not claim an
+   agent or external review ran unless its report is available. Read-only also
+   means: no mutating MCP tools, no server start or restart, no builds, and no
+   migration or settings writes against real data.
 
 ## Report
 

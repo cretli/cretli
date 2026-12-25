@@ -54,3 +54,9 @@ Thumbs.db
 
 # Generated Chrome extension releases (npm run package:chrome-extension)
 public/extensions/
+/site-output-*/
+/site-output-*.zip
+
+# Python bytecode embeds local source paths
+__pycache__/
+*.pyc

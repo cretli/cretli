@@ -21,6 +21,18 @@ export function installViewApiHead(rv) {
    * @param {string} requestId
    * @returns {any} the sent user block bound to this server request, if shown
    */
+  /**
+   * Stream content that only exists once a turn has run; a prompt followed by it is an earlier turn.
+   *
+   * @param {any} node
+   */
+  function isAgentOutput(node) {
+    if (node?.localName === 'cr-chat-widget') return true;
+    if (node?.classList?.contains('sdk-full-tool-block') || node?.classList?.contains('sdk-tool-tray')) return true;
+    if (node?.localName === 'cr-sdk-block') return ['assistant', 'thinking', 'error'].includes(node.variant);
+    return !!node?.querySelector?.('.sdk-tool-tray, .sdk-full-tool-block');
+  }
+
   function findUserBlockByRequestId(requestId) {
     if (!requestId) return null;
     return Array.from(rv.stream.children).find(
@@ -240,20 +252,28 @@ export function installViewApiHead(rv) {
      *
      * @param {string} text
      * @param {string} requestId
+     * @param {{ openTurnOnly?: boolean }} [options] `openTurnOnly`: match only the last sent prompt
+     *   while nothing from the agent follows it, so a new prompt that repeats an earlier one stays new
+     * @returns {boolean} true when an unbound echo now carries this request id
      */
-    bindUserPromptRequestId(text, requestId) {
+    bindUserPromptRequestId(text, requestId, { openTurnOnly = false } = {}) {
       const id = typeof requestId === 'string' ? requestId.trim() : '';
       const raw = rv.normalizeUserPromptText(text);
-      if (!id || !raw || findUserBlockByRequestId(id)) return;
+      if (!id || !raw || findUserBlockByRequestId(id)) return false;
       const blocks = Array.from(rv.stream.children);
       for (let i = blocks.length - 1; i >= 0; i -= 1) {
         const node = /** @type {any} */ (blocks[i]);
-        if (node?.localName !== 'cr-sdk-block' || node.variant !== 'user' || node.queued) continue;
-        if (node.originRequestId) continue;
-        if (rv.normalizeUserPromptText(node.copyText) !== raw) continue;
-        node.originRequestId = id;
-        return;
+        if (node?.localName !== 'cr-sdk-block' || node.variant !== 'user' || node.queued) {
+          if (openTurnOnly && !node?.queued && isAgentOutput(node)) return false;
+          continue;
+        }
+        if (!node.originRequestId && rv.normalizeUserPromptText(node.copyText) === raw) {
+          node.originRequestId = id;
+          return true;
+        }
+        if (openTurnOnly) return false;
       }
+      return false;
     },
 
     /** Whether a pending (still queued) block shows this prompt text. */
@@ -350,7 +370,7 @@ export function installViewApiHead(rv) {
       if (!silent) hooks.appendPlain(`\n[${label}] ${t('sdkView.connectedPlain')}\n`);
       rv.lineMeta(
         'sdk-rich-line--ok',
-        `<span class="sdk-rich-badge sdk-rich-badge--ok">${escapeHtml(label)}</span> ${escapeHtml(t('sdkView.connected'))}`
+        `<cr-badge tone="success">${escapeHtml(label)}</cr-badge> ${escapeHtml(t('sdkView.connected'))}`
       );
       // The banner is not persisted on purpose — otherwise every WS reconnect would pile up another "connected" line in history.
     },
@@ -570,7 +590,7 @@ export function installViewApiHead(rv) {
       rv.stopTimeoutProgressSeries();
       const silent = opts.silent === true;
       const m = message == null ? '' : String(message).trim();
-      const busyBadge = `<span class="sdk-rich-badge sdk-rich-badge--warn">${escapeHtml(t('sdkView.busy'))}</span>`;
+      const busyBadge = `<cr-badge tone="warn">${escapeHtml(t('sdkView.busy'))}</cr-badge>`;
       const busyLine = m ? `${busyBadge} ${escapeHtml(m)}` : busyBadge;
       if (!silent) hooks.appendPlain(`\n[SDK busy]${m ? ` ${m}` : ''}\n`);
       const createdAt = rv.lineMeta('sdk-rich-line--warn', busyLine);
@@ -591,7 +611,7 @@ export function installViewApiHead(rv) {
       if (!silent) hooks.appendPlain(`\n[SDK error] ${m}\n`);
       const createdAt = rv.lineMeta(
         'sdk-rich-line--err',
-        `<span class="sdk-rich-badge sdk-rich-badge--err">${escapeHtml(t('sdkView.error'))}</span> ${escapeHtml(m)}`
+        `<cr-badge tone="error">${escapeHtml(t('sdkView.error'))}</cr-badge> ${escapeHtml(m)}`
       );
       if (!silent && typeof hooks.onHistoryRecord === 'function' && !rv.suppressHistoryPersist) {
         hooks.onHistoryRecord({

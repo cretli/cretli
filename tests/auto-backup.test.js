@@ -66,6 +66,35 @@ test('SQLite snapshot uses the worker and excludes WAL, SHM, and journal sidecar
   copied.close();
 });
 
+test('SQLite snapshot finishes in one pass while another connection keeps writing', { timeout: 60_000 }, async () => {
+  const dbFile = path.join(ISOLATED_DATA_DIR, 'recovery.sqlite');
+  for (const suffix of ['', '-wal', '-shm', '-journal']) fs.rmSync(`${dbFile}${suffix}`, { force: true });
+  const db = new DatabaseSync(dbFile);
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = OFF; CREATE TABLE sample (id INTEGER PRIMARY KEY, body BLOB); CREATE TABLE ticks (id INTEGER PRIMARY KEY)');
+  const rows = 4000;
+  db.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${rows}) INSERT INTO sample SELECT i, randomblob(16000) FROM n`);
+  const writer = setInterval(() => db.exec('INSERT INTO ticks DEFAULT VALUES'), 1);
+  let result = null;
+  try {
+    // A backup that restarts on every write never gets through a file this size.
+    result = await Promise.race([
+      createAutoBackup({ dataDir: ISOLATED_DATA_DIR, includeSqlite: true }),
+      new Promise((resolve) => { setTimeout(resolve, 20_000, null).unref(); }),
+    ]);
+  } finally { clearInterval(writer); }
+  try {
+    assert.ok(result, 'the backup did not finish while the database was being written');
+    assert.ok(db.prepare('SELECT COUNT(*) AS n FROM ticks').get().n > 0);
+    const copied = new DatabaseSync(path.join(result.path, 'recovery.sqlite'), { readOnly: true });
+    assert.equal(copied.prepare('PRAGMA quick_check').get().quick_check, 'ok');
+    assert.equal(copied.prepare('SELECT COUNT(*) AS n FROM sample').get().n, rows);
+    copied.close();
+  } finally {
+    db.close();
+    for (const suffix of ['', '-wal', '-shm']) fs.rmSync(`${dbFile}${suffix}`, { force: true });
+  }
+});
+
 test('JSON snapshot is published when a SQLite backup fails and records the error', async () => {
   fs.writeFileSync(path.join(ISOLATED_DATA_DIR, 'chats.json'), JSON.stringify({ chats: [{ id: 'kept' }] }));
   fs.writeFileSync(path.join(ISOLATED_DATA_DIR, 'recovery.sqlite'), 'not a sqlite database');

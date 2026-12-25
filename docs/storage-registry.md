@@ -140,7 +140,9 @@ Done (bounded retention, no schema change):
   only the newest 3 manifests per chat keep `entries`/`blocks`/`warnings`/`selection`/
   `budget` (older rows are marked `compacted`, which the history list does not read);
   an ~8 MiB total cap evicts the oldest rows across chats first, never the newest 2 of
-  a chat. Orphan preview markers older than 7 days are dropped. A shrinking load of a
+  a chat; if those alone exceed the cap, the oldest of them lose the heavy fields. Snapshot
+  version 2 stores each distinct `entries`/`blocks` item and array once (rows refer to it by
+  number), because chats of one project send nearly the same lists. Orphan preview markers older than 7 days are dropped. A shrinking load of a
   snapshot >= 1 MiB first copies it to `context-send-manifests.json.pre-prune.bak` (once).
 - `store.model-pick-decisions`: open picks expire after 30 days, slotted picks after
   90 days, and at most 5000 picks are kept (oldest evicted); applied on load and on

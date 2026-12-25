@@ -7,7 +7,7 @@
  * header/sidebar chrome or the More menu rather than the fixed `.tabs` bar.
  */
 export const MAIN_PANELS = Object.freeze([
-  'chat', 'terminal', 'tasks', 'apps', 'devices', 'decisions', 'plans', 'docs', 'browser', 'files',
+  'chat', 'terminal', 'tasks', 'apps', 'devices', 'desktop', 'decisions', 'scheduled', 'plans', 'docs', 'browser', 'files',
   'git', 'logs', 'instances', 'fleet', 'projects', 'tests',
 ]);
 

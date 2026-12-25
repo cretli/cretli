@@ -17,13 +17,15 @@ export function createModuleToolCatalog(fetchApi, { now = Date.now, ttlMs = 30_0
     try { return await promise; } finally { pending.delete(url); }
   }
   return async (chatId) => {
-    const data = await metadata('/api/mcp/servers');
-    const rows = await Promise.all((data.servers || []).map(async (server) => {
+    const [data, availability] = await Promise.all([
+      metadata('/api/mcp/servers'),
+      fetchApi(`/api/mcp/chat-availability?chatId=${encodeURIComponent(chatId)}`),
+    ]);
+    if (!availability.ok) throw new Error('availability-unavailable');
+    const available = new Set((await availability.json()).serverIds || []);
+    const rows = await Promise.all((data.servers || []).filter((server) => available.has(server.id)).map(async (server) => {
       try {
-        const url = `/api/mcp/servers/${encodeURIComponent(server.id)}`;
-        const availability = await fetchApi(`${url}/availability?chatId=${encodeURIComponent(chatId)}`);
-        if (!availability.ok || !(await availability.json()).chat?.available) return [];
-        const body = await metadata(`${url}/tools`);
+        const body = await metadata(`/api/mcp/servers/${encodeURIComponent(server.id)}/tools`);
         return (body.tools || []).map((tool) => ({ ...tool, name: server.kind === 'builtin-cretli' ? `mcp__cretli_builtincretl__${tool.name}` : `${server.id}/${tool.name}` }));
       } catch { return []; }
     }));

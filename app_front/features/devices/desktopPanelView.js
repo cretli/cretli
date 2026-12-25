@@ -1,24 +1,11 @@
-/** Desktop panel view: Lit templates rendered from the panel state. */
+/** Desktop view: Lit templates rendered from the state of the tab or of the chat card. */
+import { popoverClasses, renderFullscreenButton, renderPageScrollButton, renderRemoteDock, renderRemoteViewport, renderSessionButtons, renderZoomControls } from './remoteDock.js';
 import { html, nothing } from 'lit';
 import { t } from '../../i18n/index.js';
-import { MODIFIER_KEYS, ACTION_KEYS, FPS_OPTIONS, QUALITY_PRESETS, BACKGROUND_OPTIONS, MAX_CLIPBOARD, FORMATS } from './desktopPanelConstants.js';
+import { AWAKE_STORAGE_KEY, loadSetting, saveSetting, MODIFIER_KEYS, ACTION_KEYS, FPS_OPTIONS, QUALITY_PRESETS, BACKGROUND_OPTIONS, MAX_CLIPBOARD, FORMATS } from './desktopPanelConstants.js';
 import { acceptDisplays, fitPhone, installSecure, installVirtual, loadDisplays, setDisplay, setSecureEnabled } from './desktopPanelSetup.js';
 
-/** @typedef {import('./desktopPanel.js').CrDesktopPanel} Panel */
-
-/**
- * @param {Panel} p
- */
-export function popoverClasses(p) {
-  const session = p.querySelector('.desktop-session');
-  const dock = p.querySelector('.desktop-fs-dock');
-  if (!session || !dock) return 'desktop-fs-popover';
-  const sRect = session.getBoundingClientRect();
-  const dRect = dock.getBoundingClientRect();
-  const above = (dRect.top - sRect.top) + dRect.height / 2 > sRect.height / 2;
-  const left = (dRect.left - sRect.left) + dRect.width / 2 < sRect.width / 2;
-  return `desktop-fs-popover${above ? ' open-above' : ''}${left ? ' align-left' : ''}`;
-}
+/** @typedef {import('./desktopPanel.js').CrDesktopPanel} Panel The tab; the chat card offers the same members that the session view reads. */
 
 /**
  * @param {Panel} p
@@ -38,14 +25,30 @@ export function renderModeControl(p) {
 
 /**
  * @param {Panel} p
+ * @param {ReadonlyArray<string | number>} [options]
  */
-export function renderFpsControl(p) {
+export function renderFpsControl(p, options = FPS_OPTIONS) {
   return html`<cr-bar-select class="desktop-fps-select"
     aria-label=${t('desktop.fps')}
     title=${t('desktop.fps')}
     .value=${String(p.fps)}
-    .options=${FPS_OPTIONS.map((fps) => ({ value: String(fps), label: fps === 'auto' ? t('desktop.fpsAuto') : t('desktop.fpsValue', { fps }) }))}
+    .options=${options.map((fps) => ({ value: String(fps), label: fps === 'auto' ? t('desktop.fpsAuto') : t('desktop.fpsValue', { fps }) }))}
     @cr-change=${(e) => p.setFps(e.detail.value)}></cr-bar-select>`;
+}
+
+/**
+ * Only for a shared workspace with several monitors.
+ * @param {Panel} p
+ */
+export function renderMonitorControl(p) {
+  if (p.monitors.length < 2) return nothing;
+  return html`<cr-bar-select class="desktop-monitor-select"
+    aria-label=${t('desktop.monitor')}
+    title=${t('desktop.monitor')}
+    ?disabled=${p.displayBusy}
+    .value=${p.monitor || 'all'}
+    .options=${[{ value: 'all', label: t('desktop.monitorAll') }, ...p.monitors.map((m, index) => ({ value: m.id, label: t('desktop.monitorItem', { number: index + 1, name: m.id }) }))]}
+    @cr-change=${(e) => p.setMonitor(e.detail.value === 'all' ? '' : e.detail.value)}></cr-bar-select>`;
 }
 
 /**
@@ -65,10 +68,14 @@ export function renderFormatControl(p) {
  */
 export function formatHint(p) {
   const video = p.status?.video;
+  const linux = p.status?.platform === 'linux';
   if (typeof window !== 'undefined' && typeof /** @type {any} */ (window).VideoDecoder !== 'function') return t('desktop.formatNoDecoder');
-  if (video?.available === false) return t(video.reason === 'ffmpeg-missing' ? 'desktop.formatNoFfmpeg' : 'desktop.formatNoEncoder');
+  if (video?.available === false) {
+    if (video.reason === 'ffmpeg-missing') return t(linux ? 'desktop.formatNoFfmpegLinux' : 'desktop.formatNoFfmpeg');
+    return t(linux ? 'desktop.formatLinux' : 'desktop.formatNoEncoder');
+  }
   if (p.videoActive) return t('desktop.formatActive', { encoder: p.videoEncoder || 'H.264' });
-  return t('desktop.formatHint');
+  return t(linux ? 'desktop.formatHintLinux' : 'desktop.formatHint');
 }
 
 /**
@@ -95,6 +102,26 @@ export function renderBackgroundControl(p) {
     @cr-change=${(e) => p.setBackground(e.detail.value)}></cr-bar-select>`;
 }
 
+/** On Linux "locked" also means that the portal stream ended; there are no UAC prompts. */
+function stateLabel(p, state = p.connState) {
+  return t(state === 'locked' && p.status?.platform === 'linux' ? 'desktop.state_lockedLinux' : `desktop.state_${state}`);
+}
+
+/**
+ * Linux only: an owner-signed Cretli Admin unlock of the locked local screen, with its card inline.
+ * The chat card (desktop widget) has no `requestUnlock` and shows nothing here.
+ * @param {Panel} p
+ */
+export function renderUnlock(p) {
+  if (p.connState !== 'locked' || p.status?.platform !== 'linux' || typeof p.requestUnlock !== 'function') return nothing;
+  return html`<div class="desktop-unlock">
+    ${p.unlock ? nothing : html`<cr-bar-button variant="primary" ?disabled=${p.unlockBusy} title=${t('desktop.ownerUnlockHint')}
+      @click=${() => p.requestUnlock()}><span class="mdi mdi-lock-open-variant-outline" aria-hidden="true"></span>${t(p.unlockBusy ? 'desktop.ownerUnlockBusy' : 'desktop.ownerUnlock')}</cr-bar-button>
+    <p class="cr-hint">${t('desktop.ownerUnlockHint')}</p>`}
+    ${p.unlock ? html`<cr-chat-widget .chatId=${p.unlock.chatId} .widgetId=${p.unlock.widgetId}></cr-chat-widget>` : nothing}
+  </div>`;
+}
+
 /**
  * @param {Panel} p
  */
@@ -103,7 +130,7 @@ export function renderStatus(p) {
   const stats = p.stats;
   return html`<div class="desktop-status" role="status" data-state=${state}>
     <span class="desktop-status-dot" aria-hidden="true"></span>
-    <span>${t(`desktop.state_${state}`)}</span>
+    <span>${stateLabel(p, state)}</span>
     ${p.secureDesktop && state === 'live' ? html`<span class="desktop-status-secure"><span class="mdi mdi-shield-lock-outline" aria-hidden="true"></span>${t('desktop.secureShown')}</span>` : nothing}
     ${state === 'live' && stats ? html`<span class="desktop-status-stats">${stats.idle
       ? t('desktop.statsIdle', { latency: stats.latency })
@@ -137,24 +164,6 @@ export function diagnosticsText(p) {
     parts.push(t(p.stream ? 'desktop.diagWaiting' : 'desktop.diagPolling'));
   }
   return parts.join(' · ');
-}
-
-/**
- * @param {Panel} p
- */
-export function renderZoomControls(p) {
-  return html`<div class="desktop-toolbar-group" role="group" aria-label=${t('desktop.navigation')}>
-    <cr-icon-button aria-label=${t('desktop.zoomOut')} title=${t('desktop.zoomOut')} @click=${() => p.gestures.zoom(p.gestures.scale / 1.3)}>
-      <span class="mdi mdi-magnify-minus-outline"></span>
-    </cr-icon-button>
-    <span class="desktop-zoom" role="status">${Math.round(p.gestures.scale * 100)}%</span>
-    <cr-icon-button aria-label=${t('desktop.zoomIn')} title=${t('desktop.zoomIn')} @click=${() => p.gestures.zoom(p.gestures.scale * 1.3)}>
-      <span class="mdi mdi-magnify-plus-outline"></span>
-    </cr-icon-button>
-    <cr-icon-button aria-label=${t('desktop.fit')} title=${t('desktop.fit')} @click=${() => p.gestures.fit()}>
-      <span class="mdi mdi-fit-to-screen-outline"></span>
-    </cr-icon-button>
-  </div>`;
 }
 
 /**
@@ -217,6 +226,11 @@ export function renderBottomDock(p) {
  * @param {Panel} p
  */
 export function renderTextRow(p) {
+  if (p.hasAttribute?.('secure-input')) return html`<div class="desktop-text-row">
+    <cr-bar-input class="desktop-text-input" type="password" autocomplete="off" aria-label=${t('handoff.masked')}
+      placeholder=${t('handoff.masked')} @keydown=${e => { if (e.key === 'Enter') p.sendTextInput(); }}></cr-bar-input>
+    <cr-bar-button @click=${() => p.sendTextInput()}>${t('handoff.type')}</cr-bar-button>
+  </div>`;
   const live = p.typingMode === 'live';
   return html`<div class="desktop-text-row">
     <cr-segmented-control .value=${p.typingMode} @cr-segmented-change=${(e) => p.setTypingMode(e.detail.value)} aria-label=${t('desktop.typingMode')}>
@@ -249,59 +263,19 @@ export function renderTextRow(p) {
  * @param {Panel} p
  */
 export function renderFullscreenDock(p) {
-  const style = p.dockPos ? `left:${p.dockPos.x}px;top:${p.dockPos.y}px;right:auto;` : '';
   const nextMode = p.gestures.mode === 'mouse' ? 'touchpad' : 'mouse';
-  return html`<div class=${`desktop-fs-dock${p.dockDragging ? ' dragging' : ''}${p.control ? ' control-on' : ''}`} style=${style}>
-    <button type="button" class="desktop-dock-handle"
-      aria-label=${t('desktop.dragBar')} title=${t('desktop.dragBar')}
-      @pointerdown=${(e) => p.onDockPointerDown(e)}
-      @pointermove=${(e) => p.onDockPointerMove(e)}
-      @pointerup=${(e) => p.onDockPointerEnd(e)}
-      @pointercancel=${(e) => p.onDockPointerEnd(e)}>
-      <span class="mdi mdi-drag-vertical"></span>
-    </button>
-    ${p.dockCollapsed ? html`
-      ${p.control ? html`<span class="desktop-dock-dot" aria-hidden="true"></span>` : nothing}
-      <cr-icon-button aria-label=${t('desktop.expandBar')} title=${t('desktop.expandBar')} @click=${() => p.toggleDockCollapsed()}>
-        <span class="mdi mdi-dots-horizontal"></span>
-      </cr-icon-button>
-    ` : html`
-      <cr-icon-button ?data-active=${p.control} ?disabled=${p.busy}
-        aria-label=${t(p.control ? 'desktop.controlOff' : 'desktop.controlOn')}
-        title=${t(p.control ? 'desktop.controlOff' : 'desktop.controlOn')}
-        @click=${() => p.toggleControl()}>
-        <span class=${`mdi ${p.control ? 'mdi-cursor-default-click' : 'mdi-cursor-default-outline'}`}></span>
-      </cr-icon-button>
-      <cr-icon-button aria-label=${t(p.gestures.mode === 'mouse' ? 'desktop.mouse' : 'desktop.touchpad')}
+  const pointer = html`<cr-icon-button aria-label=${t(p.gestures.mode === 'mouse' ? 'desktop.mouse' : 'desktop.touchpad')}
         title=${t(p.gestures.mode === 'mouse' ? 'desktop.mouse' : 'desktop.touchpad')}
         @click=${() => p.switchPointerMode(nextMode)}>
         <span class=${`mdi ${p.gestures.mode === 'mouse' ? 'mdi-mouse' : 'mdi-gesture-tap'}`}></span>
-      </cr-icon-button>
-      ${p.control ? html`<cr-icon-button ?data-active=${p.keyboard}
-        aria-label=${t(p.keyboard ? 'desktop.hideKeyboard' : 'desktop.keyboard')}
-        title=${t(p.keyboard ? 'desktop.hideKeyboard' : 'desktop.keyboard')}
-        @click=${() => p.toggleKeyboard()}>
-        <span class="mdi mdi-keyboard-outline"></span>
-      </cr-icon-button>` : nothing}
-      <cr-icon-button ?data-active=${p.toolsOpen} aria-expanded=${p.toolsOpen}
-        aria-label=${t('desktop.tools')} title=${t('desktop.tools')}
-        @click=${() => { p.toolsOpen = !p.toolsOpen; }}>
-        <span class="mdi mdi-tune-variant"></span>
-      </cr-icon-button>
-      <cr-icon-button aria-label=${t('desktop.collapseBar')} title=${t('desktop.collapseBar')} @click=${() => p.toggleDockCollapsed()}>
-        <span class="mdi mdi-chevron-right"></span>
-      </cr-icon-button>
-      <cr-icon-button aria-label=${t('desktop.exitFullscreen')} title=${t('desktop.exitFullscreen')} @click=${() => p.fullscreen()}>
-        <span class="mdi mdi-fullscreen-exit"></span>
-      </cr-icon-button>
-    `}
-    ${p.toolsOpen && !p.dockCollapsed ? html`<div class=${popoverClasses(p)}>
-      <div class="desktop-fs-popover-row">${renderModeControl(p)}</div>
-      <div class="desktop-fs-popover-row">${renderZoomControls(p)}${renderFpsControl(p)}${renderQualityControl(p)}${renderFormatControl(p)}</div>
+      </cr-icon-button>`;
+  const popover = html`${p.toolsOpen && !p.dockCollapsed ? html`<div class=${popoverClasses(p)}>
+      <div class="desktop-fs-popover-row">${renderModeControl(p)}${renderMonitorControl(p)}</div>
+      <div class="desktop-fs-popover-row">${renderZoomControls(p)}${renderFpsControl(p)}${renderQualityControl(p)}${p.format ? renderFormatControl(p) : nothing}</div>
       ${renderStatus(p)}
       ${p.control ? html`<div class="desktop-fs-popover-row">${renderMouseActions(p)}</div>` : nothing}
-    </div>` : nothing}
-  </div>`;
+    </div>` : nothing}`;
+  return renderRemoteDock(p, pointer, popover);
 }
 
 /**
@@ -310,7 +284,7 @@ export function renderFullscreenDock(p) {
  * @param {string} code
  */
 export function desktopErrorText(code) {
-  const known = ['session-replaced', 'video-unavailable', 'video-display-unsupported', 'video-failed', 'video-decoder-unsupported', 'video-decoder-failed', 'desktop-unavailable', 'helper-unavailable', 'helper-missing', 'helper-timeout', 'helper-exited', 'desktop-busy', 'network', 'session-expired', 'clipboard-failed', 'control-disabled', 'secure-not-installed'];
+  const known = ['session-replaced', 'video-unavailable', 'video-display-unsupported', 'video-failed', 'video-decoder-unsupported', 'video-decoder-failed', 'desktop-unavailable', 'helper-unavailable', 'helper-missing', 'helper-timeout', 'helper-exited', 'desktop-busy', 'network', 'session-expired', 'clipboard-failed', 'control-disabled', 'secure-not-installed', 'consent-required', 'desktop-unsupported', 'unlock-unavailable', 'unlock-chat-required', 'admin-unavailable'];
   return known.includes(code) ? t(`desktop.err_${code.replace(/-/g, '_')}`) : t('desktop.error', { code });
 }
 
@@ -325,6 +299,9 @@ export function connectionSettings(p) {
       <label class="desktop-setting"><span>${t('desktop.quality')}</span>${renderQualityControl(p)}</label>
       <label class="desktop-setting"><span>${t('desktop.background')}</span>${renderBackgroundControl(p)}</label>
     </div>
+    ${p.status?.platform === 'linux' ? html`<cr-checkbox ?disabled=${Boolean(p.session) || p.busy}
+      .checked=${loadSetting(AWAKE_STORAGE_KEY, ['on', 'off'], 'on') === 'on'}
+      @cr-change=${e => saveSetting(AWAKE_STORAGE_KEY, e.detail.checked ? 'on' : 'off')}>${t('desktop.preventIdle')}</cr-checkbox>` : nothing}
     <p class="cr-hint">${t('desktop.connectionHint')}</p>
     <p class="cr-hint">${formatHint(p)}</p>
   </cr-collapsible>`;
@@ -386,6 +363,50 @@ export function displaySettings(p) {
   </cr-collapsible>`;
 }
 
+/** The computer's own pointer can only be hidden on Linux. @param {Panel} p */
+function renderCursorButton(p) {
+  if (p.status?.platform !== 'linux') return nothing;
+  return html`<cr-icon-button ?data-active=${p.hideCursor} aria-pressed=${p.hideCursor} ?disabled=${p.busy}
+    aria-label=${t('desktop.hideCursor')} title=${t('desktop.hideCursorHint')} @click=${() => p.toggleCursor()}>
+    <span class="mdi mdi-mouse-off"></span>
+  </cr-icon-button>`;
+}
+
+/**
+ * Toolbar, picture, status and input of a running session: the same in the tab and in the chat card.
+ * @param {Panel} p
+ * @param {{ tools?: unknown, marks?: unknown }} [extra] Card-only tools (crop) and marks over the picture.
+ */
+export function renderDesktopSession(p, { tools = nothing, marks = nothing } = {}) {
+  const overlay = p.connState && p.connState !== 'live' ? html`<div class="desktop-overlay" data-state=${p.connState}>${stateLabel(p)}${p.connState === 'locked' && !p.secureActive ? html`<small>${t(p.status?.platform === 'linux' ? 'desktop.lockedHintLinux' : 'desktop.lockedHint')}</small>` : nothing}</div>` : nothing;
+  return html`<section class=${`desktop-session${p.filled ? ' filled' : ''}`} popover=${p.filled ? 'manual' : nothing}>
+    ${renderFullscreenDock(p)}
+    <div class="desktop-toolbar" role="group" aria-label=${t('desktop.navigation')}>
+      ${renderModeControl(p)}
+      <span class="desktop-divider" aria-hidden="true"></span>
+      ${renderZoomControls(p)}
+      <span class="desktop-divider" aria-hidden="true"></span>
+      ${renderFpsControl(p)}
+      ${renderMonitorControl(p)}
+      ${tools}
+      <span class="desktop-spacer"></span>
+      ${renderCursorButton(p)}
+      ${renderPageScrollButton(p)}
+      ${renderFullscreenButton(p)}
+    </div>
+    ${p.hasPicture ? renderRemoteViewport(p, {
+      label: t('desktop.screen'), aspect: p.aspect, overlay,
+      onKey: (e, down) => p.key(e, down), onFocusOut: () => p.releasePhysical(),
+      content: html`<canvas class="desktop-canvas" role="img" aria-label=${t('desktop.screen')}></canvas>
+        ${p.control ? html`<span class="desktop-cursor" style=${`left:${p.gestures.cursor.x * 100}%;top:${p.gestures.cursor.y * 100}%`}></span>` : nothing}${marks}`,
+    }) : nothing}
+    ${renderStatus(p)}
+    ${renderUnlock(p)}
+    ${renderBottomDock(p)}
+    <p class="cr-hint desktop-hint">${t(!p.control || p.pageScroll ? 'desktop.pageScrollHint' : p.gestures.mode === 'touchpad' ? 'desktop.touchpadHint' : 'desktop.mouseHint')}</p>
+  </section>`;
+}
+
 /**
  * @param {Panel} p
  */
@@ -394,57 +415,23 @@ export function renderDesktopPanel(p) {
     <div class="desktop-header">
       <h3 class="cr-section-title">${t('desktop.tab')}</h3>
       <span class="desktop-spacer"></span>
-      <cr-bar-button variant=${p.session ? 'danger' : 'primary'} ?disabled=${p.busy || !p.status?.enabled || !p.status?.supported}
-        @click=${() => (p.session ? p.stop() : p.start())}>
-        <span class=${`mdi ${p.session ? 'mdi-power-plug-off' : 'mdi-monitor'}`}></span>
-        ${t(p.session ? 'desktop.stop' : 'desktop.start')}
-      </cr-bar-button>
-      ${p.session ? html`<cr-bar-button variant=${p.control ? 'primary' : ''} ?disabled=${p.busy} @click=${() => p.toggleControl()}>
-        <span class=${`mdi ${p.control ? 'mdi-cursor-default-click' : 'mdi-cursor-default-outline'}`}></span>
-        ${t(p.control ? 'desktop.controlOff' : 'desktop.controlOn')}
-      </cr-bar-button>` : nothing}
+      ${renderSessionButtons({
+        connected: Boolean(p.session), control: p.control,
+        connectLabel: t(p.session ? 'desktop.stop' : 'desktop.start'),
+        connectDisabled: p.busy || !p.status?.enabled || !p.status?.supported,
+        onConnect: () => (p.session ? p.stop() : p.start()),
+        controlDisabled: p.busy, onControl: () => p.toggleControl(),
+      })}
     </div>
+    <cr-desktop-agent-banner></cr-desktop-agent-banner>
     <p class="cr-hint">${t('desktop.intro')}</p>
     ${p.status && (!p.status.enabled || !p.status.supported) ? html`<p class="cr-hint">${t(p.status.supported ? 'desktop.disabled' : 'desktop.unsupported')}</p>` : nothing}
     ${p.error ? html`<p role="alert" class="cr-status" data-tone="error">${desktopErrorText(p.error)}</p>` : nothing}
     ${p.notice ? html`<p role="status" class="cr-status" data-tone="success">${p.notice}</p>` : nothing}
-    ${!p.session && p.connState ? html`<p role="status" class="cr-hint">${t(`desktop.state_${p.connState}`)}</p>` : nothing}
-    ${p.session ? html`<section class="desktop-session">
-      ${renderFullscreenDock(p)}
-      <div class="desktop-toolbar" role="group" aria-label=${t('desktop.navigation')}>
-        ${renderModeControl(p)}
-        <span class="desktop-divider" aria-hidden="true"></span>
-        ${renderZoomControls(p)}
-        <span class="desktop-divider" aria-hidden="true"></span>
-        ${renderFpsControl(p)}
-        <span class="desktop-spacer"></span>
-        <cr-icon-button ?data-active=${p.pageScroll} aria-pressed=${p.pageScroll}
-          aria-label=${t('desktop.pageScroll')} title=${t('desktop.pageScroll')}
-          @click=${() => { p.onBlur(); p.pageScroll = !p.pageScroll; }}>
-          <span class="mdi mdi-gesture-swipe-vertical"></span>
-        </cr-icon-button>
-        ${document.fullscreenEnabled ? html`<cr-icon-button aria-label=${t('desktop.fullscreen')} title=${t('desktop.fullscreen')} @click=${() => p.fullscreen()}>
-          <span class="mdi mdi-fullscreen"></span>
-        </cr-icon-button>` : nothing}
-      </div>
-      ${p.hasPicture ? html`<div class="desktop-preview"><div class=${`desktop-viewport ${p.control ? 'control' : ''} ${!p.isFullscreen && (!p.control || p.pageScroll) ? 'page-scroll' : ''}`}
-        style=${`--desktop-aspect:${p.aspect}`} tabindex="0" aria-label=${t('desktop.screen')}
-        @pointerdown=${(e) => p.pointer(e, 'down')} @pointerup=${(e) => p.pointer(e, 'up')} @pointermove=${(e) => p.pointer(e, 'move')}
-        @pointercancel=${p.onBlur} @lostpointercapture=${(e) => { if (p.gestures.points.has(e.pointerId)) p.onBlur(); }}
-        @wheel=${(e) => { if (!p.isFullscreen && (!p.control || p.pageScroll)) return; e.preventDefault(); if (e.ctrlKey || !p.control) p.gestures.zoom(p.gestures.scale * (e.deltaY < 0 ? 1.1 : 1 / 1.1), e.clientX, e.clientY); else { p.gestures.cursor = p.gestures.normalize(e.clientX, e.clientY); p.gestures.emit('wheel', 0, -Math.sign(e.deltaY)); } }}
-        @contextmenu=${(e) => e.preventDefault()} @keydown=${(e) => p.key(e, true)} @keyup=${(e) => p.key(e, false)} @focusout=${() => p.releasePhysical()}>
-        <div class="desktop-screen" style=${`transform:translate(${p.gestures.panX}px,${p.gestures.panY}px) scale(${p.gestures.scale})`}>
-          <canvas class="desktop-canvas" role="img" aria-label=${t('desktop.screen')}></canvas>
-          ${p.control ? html`<span class="desktop-cursor" style=${`left:${p.gestures.cursor.x * 100}%;top:${p.gestures.cursor.y * 100}%`}></span>` : nothing}
-        </div>
-        ${p.connState && p.connState !== 'live' ? html`<div class="desktop-overlay" data-state=${p.connState}>${t(`desktop.state_${p.connState}`)}${p.connState === 'locked' && !p.secureActive ? html`<small>${t('desktop.lockedHint')}</small>` : nothing}</div>` : nothing}
-      </div></div>` : nothing}
-      ${renderStatus(p)}
-      ${renderBottomDock(p)}
-      <p class="cr-hint desktop-hint">${t(!p.control || p.pageScroll ? 'desktop.pageScrollHint' : p.gestures.mode === 'touchpad' ? 'desktop.touchpadHint' : 'desktop.mouseHint')}</p>
-    </section>` : nothing}
+    ${!p.session && p.connState ? html`<p role="status" class="cr-hint">${stateLabel(p)}</p>${renderUnlock(p)}` : nothing}
+    ${p.session ? renderDesktopSession(p) : nothing}
     ${connectionSettings(p)}
-    ${p.status?.enabled && p.status?.supported ? secureSettings(p) : nothing}
-    ${p.session ? displaySettings(p) : nothing}
+    ${p.status?.platform !== 'linux' && p.status?.enabled && p.status?.supported ? secureSettings(p) : nothing}
+    ${p.status?.platform !== 'linux' && p.session ? displaySettings(p) : nothing}
   </section>`;
 }

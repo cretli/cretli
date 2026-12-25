@@ -125,8 +125,8 @@ export async function runSdkHistoryConvergence(chat, context = {}) {
 
 // Recognizes the trailing archive/restore echo of a reload this client already applied:
 // the `chatsChanged` frame carries only `{ reason, chatId }`, so the current list is the
-// only way to tell it apart from an independent same-id change. The explicit reload runs
-// with `includeArchived: true` and the controller rebuilds `chats` in place, so by the
+// only way to tell it apart from an independent same-id change. The controller rebuilds
+// `chats` in place during the explicit reload, so by the
 // time requestArchiveChat/requestRestoreChat call guard.end() the row already reflects the
 // new state — the late echo is redundant. A frame whose state is NOT yet in the list falls
 // through to the in-flight TTL and reloads, so independent changes are never swallowed.

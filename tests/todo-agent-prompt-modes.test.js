@@ -111,3 +111,40 @@ assert.match(fullGated, /CURRENT PHASE: execution/);
 assert.match(fullGated, /todo_integration with action prepare/);
 assert.doesNotMatch(fullGated, /lib\/workspace-watcher-integration\.js/);
 assert.match(fullGated, /no_worktree/);
+
+// Refine prompt: session from the prompt, revision change, cooperation modes, extra round, status ban.
+{
+  const base = { id: 'refine-1', title: 'T', status: 'idea', plan: { markdown: 'P' } };
+  const withSession = buildTodoRefineInitialPrompt(base, 'chat', { planReviewerSession: { id: 'sess-1', cooperationMode: 'collaborative' } });
+  assert.match(withSession, /Cooperation mode: collaborative\./);
+  assert.match(withSession, /plan-reviewer session sess-1 for the current plan revision; pass it as plan_reviewer_session_id/);
+  assert.match(withSession, /After every plan rewrite call reviewer_session with this mode and use the session id it returns \(the revision changed\)/);
+  const noSession = buildTodoRefineInitialPrompt(base, 'chat');
+  assert.match(noSession, /Cooperation mode: independent\./);
+  assert.doesNotMatch(noSession, /already opened plan-reviewer session/);
+  assert.match(noSession, /After saving the plan and after every rewrite, call reviewer_session with this mode/);
+  for (const cooperationMode of ['independent', 'collaborative', 'exchange']) {
+    const prompt = buildTodoRefineInitialPrompt(base, 'chat', { planReviewerSession: { id: 's', cooperationMode } });
+    assert.ok(prompt.includes(`Cooperation mode: ${cooperationMode}.`));
+  }
+  // Exactly one additional round only on the explicit human resume.
+  const resumed = buildTodoRefineInitialPrompt(base, 'chat', { resumeRounds: true });
+  assert.match(resumed, /Run exactly one more review round on the current plan, then report/);
+  assert.doesNotMatch(noSession, /exactly one more/);
+  // The status ban, the approval ban and no implementation come from the prompt itself.
+  for (const prompt of [withSession, noSession, resumed]) {
+    assert.match(prompt, /do not start any leaf, do not change the todo status, never set plan approval/);
+    assert.match(prompt, /@cretli-todo-refine-loop/);
+    assert.match(prompt, /Do not implement it/);
+    assert.doesNotMatch(prompt, /status to ready|set status|approvedAt: /);
+  }
+  // Pair policy: a fixed pair reaches the refine prompt, the default policy does not.
+  const fixed = [{ subject: 'plan', selection: 'fixed_pair', session: 'fresh', known: [{ harness: 'claude', model: 'a' }, { harness: 'codex', model: 'b' }] }];
+  const pairPrompt = buildTodoRefineInitialPrompt(base, 'chat', { reviewerPolicies: fixed });
+  assert.match(pairPrompt, /EFFECTIVE REVIEWER POLICY/);
+  assert.match(pairPrompt, /fixed pair claude\/a, codex\/b/);
+  const auto = [{ subject: 'plan', selection: 'auto', session: 'fresh' }];
+  assert.equal(buildTodoRefineInitialPrompt(base, 'chat', { reviewerPolicies: auto }), noSession);
+  // Plan review and code review are separate subjects in the orchestrator prompts.
+  assert.match(TODO_EXECUTION_WORKFLOW, /review_subject=code for a code review, review_subject=plan for a plan review/);
+}

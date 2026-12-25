@@ -102,10 +102,11 @@ export function renderTodoBlockedHtml(view) {
         + `<div class="todo-blocked-actions">${buttons}</div>`
         + '</li>';
     }).join('');
+    const tone = ({ human: 'warn', review_fail: 'error', infra: 'error', stale_worktree: 'info' })[group.category] || 'neutral';
     return `<section class="todo-blocked-group" data-category="${esc(group.category)}">`
       + '<header class="todo-blocked-group-head">'
       + `<h3 class="todo-blocked-group-title">${esc(t(`todo.blockedCategory_${group.category}`))}`
-      + ` <span class="todo-blocked-count">${group.entries.length}</span></h3>`
+      + ` <cr-badge pill tone="${tone}" class="todo-blocked-count">${group.entries.length}</cr-badge></h3>`
       + `<p class="todo-blocked-hint">${esc(t(`todo.blockedHint_${group.category}`))}</p>`
       + `</header><ul class="todo-blocked-list">${items}</ul></section>`;
   }).join('');

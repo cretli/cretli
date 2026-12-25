@@ -504,7 +504,7 @@ function renderServerCard(server, statuses, workspaces = [], usage = []) {
   const groups = groupStatusLines(related);
   const statusBlock = groups.length === 0
     ? `<p class="cr-hint">${escapeHtml(t('settings.mcpStatusUnknown'))}</p>`
-    : `<details class="mcp-status-details">
+    : `<details class="mcp-status-details cr-disclosure">
         <summary>${escapeHtml(t('settings.mcpStatusSummary', { count: related.length }))}${groups.some((g) => g.bad) ? ' <span class="mdi mdi-alert-outline" aria-hidden="true"></span>' : ''}</summary>
         ${groups.map((g) => (
     `<p class="cr-hint"${g.bad ? ' data-tone="warning"' : ''}>${escapeHtml(g.line)}${g.count > 1 ? ` <span class="mcp-status-count">×${g.count}</span>` : ''}</p>`
@@ -538,7 +538,7 @@ function renderServerCard(server, statuses, workspaces = [], usage = []) {
         <span class="mcp-badge" data-tone="${enabled ? 'success' : 'muted'}">${escapeHtml(enabled ? t('settings.mcpBadgeEnabled') : t('settings.mcpBadgeDisabled'))}</span>
       </div>
       ${renderScopeChips(server, workspaces)}
-      <details class="mcp-availability-details" data-mcp-availability="${id}">
+      <details class="mcp-availability-details cr-disclosure" data-mcp-availability="${id}">
         <summary${available.warning ? ' data-tone="warning"' : ''}>${escapeHtml(available.text)}</summary>
         <div data-availability-body></div>
       </details>

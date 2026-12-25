@@ -125,3 +125,48 @@ test('Docs proposals never get push action tokens even with a forged low classif
   assert.equal(issueDecisionToken(card, 'docs-endpoint'), null);
   assert.equal(buildDecisionPushPayload(card, null).actions, undefined);
 });
+
+const contextRefs = [{ type: 'todo', id: 't1' }];
+const summaries = [
+  { type: 'todo', id: 't1', title: 'S'.repeat(200), lines: ['private line'], status: 'ready' },
+  { type: 'chat', id: 'c9', title: '', lines: [], status: 'unavailable' },
+];
+
+test('low-risk push carries a bounded context summary; actions stay unchanged', () => {
+  const card = lowCard({ context: contextRefs });
+  const payload = buildDecisionPushPayload(card, issueDecisionToken(card, 'ep'), null, summaries);
+  assert.ok(payload.body.length <= 140);
+  assert.ok(payload.body.startsWith('T — SSS'));
+  assert.deepEqual(payload.data.context, [{ type: 'todo', id: 't1', title: 'S'.repeat(60) }]);
+  assert.ok(!JSON.stringify(payload).includes('private line'));
+  assert.deepEqual(payload.actions.map((a) => a.action), ['yes', 'no']);
+  assert.equal(payload.tag, 'cretli-decision-c1');
+});
+
+test('human-only, high-risk and gate kinds push only the deep link', () => {
+  const blocked = [{ humanOnly: true }, { risk: 'high' }, { risk: 'medium' }, { reversible: false },
+    ...NEVER_TOKEN_KINDS.map((kind) => ({ kind }))];
+  for (const over of blocked) {
+    const payload = buildDecisionPushPayload(lowCard({ ...over, context: contextRefs }), null, null, summaries);
+    assert.equal(payload.body, 'T', JSON.stringify(over));
+    assert.equal(payload.data.context, undefined);
+    assert.equal(payload.data.url, '/?source=pwa&panel=decisions&decision=c1');
+  }
+});
+
+test('context is resolved once per card, only for low risk, and a read failure still sends', async () => {
+  const subs = { listSubscriptions: () => [{ endpoint: 'e1' }, { endpoint: 'e2' }], now: new Date(2026, 0, 1, 12, 0) };
+  const sent = [];
+  const send = async (_endpoint, payload) => { sent.push(payload); return { ok: true }; };
+  let reads = 0;
+  const resolveContext = async () => { reads++; return summaries; };
+  await notifyDecisionCard(lowCard({ context: contextRefs }), { ...subs, send, resolveContext });
+  assert.equal(reads, 1);
+  assert.ok(sent.every((payload) => payload.data.context));
+  await notifyDecisionCard(lowCard({ context: contextRefs, humanOnly: true }), { ...subs, send, resolveContext });
+  assert.equal(reads, 1);
+  sent.length = 0;
+  const res = await notifyDecisionCard(lowCard({ context: contextRefs }), { ...subs, send, resolveContext: async () => { throw new Error('read'); } });
+  assert.equal(res.sent, 2);
+  assert.equal(sent[0].body, 'T');
+});

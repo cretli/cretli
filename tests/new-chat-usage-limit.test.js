@@ -17,3 +17,11 @@ assert.equal(getNewChatLimitResetTime({ ...modelLimit, resetSource: 'ttl-fallbac
 assert.ok(getNewChatLimitResetTime({ ...modelLimit, resetSource: 'provider' }, 'en'));
 assert.ok(getNewChatLimitResetTime({ ...modelLimit, resetSource: 'provider-message' }, 'pl'));
 console.log('new-chat-usage-limit.test.js OK');
+
+// A quota pool blocks only its own models in the picker.
+const poolLimit = { harness: 'antigravity', model: '', quotaPool: 'gemini', resetAt: modelLimit.resetAt };
+assert.equal(resolveNewChatUsageLimit([poolLimit], 'antigravity', 'claude-opus-5-5::effort=medium', now), null);
+assert.equal(resolveNewChatUsageLimit([poolLimit], 'antigravity', 'gemini-4-neon', now), poolLimit);
+assert.equal(resolveNewChatUsageLimit([poolLimit], 'antigravity', 'default', now), poolLimit);
+assert.equal(resolveNewChatUsageLimit([poolLimit], 'antigravity', '', now), null);
+assert.ok(resolveNewChatUsageLimit([poolLimit, { ...poolLimit, quotaPool: 'claude_gpt' }], 'antigravity', '', now));

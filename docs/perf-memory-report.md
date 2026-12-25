@@ -67,9 +67,15 @@ on the event loop past the client's 10 s GET timeout and the tab showed
 - Eviction now drops the **oldest day** (by file name) instead of the least
   recently used entry, and a file older than every cached one is not cached
   when it does not fit; recent days stay hot whatever the window size.
-- The budget is 64 MB (`CRETLI_USAGE_DAY_CACHE_MB` overrides it), about two
+- The budget was 64 MB (`CRETLI_USAGE_DAY_CACHE_MB` overrides it), about two
   weeks here: 7-day reads drop to ~140 ms, the month read to ~750 ms, for
   ~60 MB of heap.
+- The budget is now 128 MB, because the cost and statistics panels read
+  30 days (~93 MB here) and kept reparsing the older half. The reports now share
+  the cached events (`readUsageEvents({ shared: true })`), so a month held by the
+  statistics takes ~63 MB of heap instead of ~133 MB with private copies.
+  `warmUsageEvents()` parses missing days one per event-loop turn, and an evicted
+  day whose bytes did not change skips its record checksums.
 - Supersede replacement lookups reuse the cached parse instead of reparsing
   the day file on every read.
 

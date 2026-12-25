@@ -124,7 +124,7 @@ export const SECRET_TOP_LEVEL = Object.freeze(new Set([
   'claude-home', 'codex-home', 'codex-profiles', 'opencode-home', 'cursor-home', 'codebuddy-home', 'qwen-home', 'dsh-home',
   'runtime-home', 'native-homes', 'sdk-agent-store', 'agent-transcripts', 'cursor-share', 'claude-api-home',
   'mcp-secrets.json', 'mcp-integration-secret.json', 'push-subscriptions.json', 'widget-installations.json', 'esp32-ota',
-  'fleet-instances.json', 'apk-releases.json', 'settings-recovery', 'settings-snapshots',
+  'fleet-instances.json', 'apk-releases.json', 'android-helper-key.json', 'settings-recovery', 'settings-snapshots',
 ]));
 
 /**

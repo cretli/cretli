@@ -913,7 +913,7 @@ body.theme-light .harness-setup-status-row[data-harness-id='codex'] .harness-set
   background: var(--cr-control-idle-bg);
   color: var(--cr-text);
   font-family: inherit;
-  font-size: var(--cr-font-size-legacy-082);
+  font-size: var(--cr-font-size-sm);
   line-height: 1;
   cursor: pointer;
 
@@ -986,14 +986,14 @@ body.theme-light .harness-setup-status-row[data-harness-id='codex'] .harness-set
 }
 
 .harness-version-row-install-btn {
-  min-height: 1.5rem;
+  min-height: var(--cr-toolbar-control-height);
   padding: 0 0.65rem;
   border-radius: var(--cr-radius-sm);
   border: 1px solid var(--cr-border-subtle);
   background: var(--cr-control-idle-bg);
   color: var(--cr-text);
   font-family: inherit;
-  font-size: var(--cr-font-size-xs);
+  font-size: var(--cr-font-size-sm);
   line-height: 1;
   cursor: pointer;
 
@@ -1164,19 +1164,21 @@ body.theme-light .harness-setup-status-row[data-harness-id='codex'] .harness-set
   }
 }
 
+.harness-model-role-alert,
 .harness-diagnostics-alert {
   margin: 0;
   padding: 0.4rem 0.6rem;
-  border-left: 3px solid var(--cr-border-strong);
   background: var(--cr-surface);
   border-radius: var(--cr-radius-sm);
 
   &[data-tone='warning'] {
-    border-left-color: var(--cr-warning, var(--cr-color-cca700));
+    background: var(--cr-warn-bg);
+    color: var(--cr-warn);
   }
 
   &[data-tone='error'] {
-    border-left-color: var(--cr-error);
+    background: var(--cr-error-bg);
+    color: var(--cr-error);
   }
 }
 
@@ -1405,18 +1407,6 @@ body.theme-light .harness-setup-status-row[data-harness-id='codex'] .harness-set
   &[data-tone='updated'] {
     border-color: var(--cr-accent);
     color: var(--cr-accent);
-  }
-}
-
-.harness-model-role-alert {
-  margin: 0;
-  padding: 0.4rem 0.6rem;
-  border-left: 3px solid var(--cr-border-strong);
-  background: var(--cr-surface);
-  border-radius: var(--cr-radius-sm);
-
-  &[data-tone='error'] {
-    border-left-color: var(--cr-error);
   }
 }
 

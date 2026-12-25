@@ -32,7 +32,9 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.webkit.JavaScriptReplyProxy;
+import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import com.getcapacitor.BridgeActivity;
@@ -65,10 +67,48 @@ public class MainActivity extends BridgeActivity {
     private MobileMedia media;
     private UsbAdbHelper usbAdb;
     private JSONObject notificationTarget;
+    private String chromeTicket;
+    private boolean scanningChrome;
+
+    private boolean receiveChromeLink(Intent intent) {
+        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) return false;
+        String ticket = ChromePairLink.parse(intent.getDataString());
+        if (ticket == null) return false;
+        chromeTicket = ticket;
+        intent.setData(null);
+        return true;
+    }
+
+    private void scanChromeCode() {
+        if (scanningChrome) return;
+        scanningChrome = true;
+        final long captured = generation;
+        com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(this).startScan()
+            .addOnCompleteListener(result -> {
+                scanningChrome = false;
+                if (generation != captured || result.isCanceled()) return;
+                String value = result.isSuccessful() ? result.getResult().getRawValue() : null;
+                String ticket = ChromePairLink.parse(value);
+                if (ticket == null) {
+                    android.widget.Toast.makeText(this, result.isSuccessful() ? R.string.chrome_qr_invalid
+                        : R.string.chrome_qr_unavailable, android.widget.Toast.LENGTH_LONG).show();
+                    return;
+                }
+                chromeTicket = ticket;
+                recover();
+            });
+    }
     private ActivityResultLauncher<String> notificationPermissionLauncher;
     private Runnable permissionReply;
     private ConnectivityManager connectivity;
     private ConnectivityManager.NetworkCallback networkCallback;
+    // QR pairing state. The one-time code lives only here, in memory, and is wiped on use, error or expiry.
+    private static final long PAIR_TTL_MS = 5 * 60 * 1000L;
+    private DevicePairPayload pairPayload;
+    private String pairFile = "";
+    private String pairStep = "";
+    private long pairToken = 0;
+    private final Runnable pairExpiry = () -> pairFail("pairExpired");
 
     @Override public void onCreate(Bundle savedInstanceState) {
         registerPlugin(CretliBootstrapPlugin.class);
@@ -85,6 +125,7 @@ public class MainActivity extends BridgeActivity {
             permissionReply = null;
             if (callback != null) callback.run();
         });
+        receiveChromeLink(getIntent());
         notificationTarget = notifications.target(getIntent(), preferences);
         bootstrap = bridge.getWebView();
         // Remote pages never enter the Capacitor WebView, including via redirects.
@@ -140,6 +181,8 @@ public class MainActivity extends BridgeActivity {
         value.put("server", server);
         value.put("status", status);
         value.put("canReturn", remote != null && status.isEmpty());
+        value.put("pair", pairStep);
+        value.put("pairFile", pairFile);
         return value;
     }
 
@@ -150,6 +193,8 @@ public class MainActivity extends BridgeActivity {
             bridge.triggerWindowJSEvent("cretli-mobile-state", event.toString());
         }
     }
+
+    UsbAdbHelper usbHelper() { return usbAdb; }
 
     JSObject usbAdbAction(String action) {
         if (usbAdb == null) return new JSObject();
@@ -194,7 +239,10 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    void connect(String input) {
+    void connect(String input) { connect(input, null); }
+
+    /** @param sessionCookies Set-Cookie headers to seed into the remote profile before the first load, or null. */
+    void connect(String input, java.util.List<String> sessionCookies) {
         final String next;
         try { next = ServerPolicy.serverOrigin(input); }
         catch (RuntimeException error) { showConfiguration("invalid"); return; }
@@ -217,6 +265,9 @@ public class MainActivity extends BridgeActivity {
         cookies = WebViewCompat.getProfile(remote).getCookieManager();
         cookies.setAcceptThirdPartyCookies(remote, false);
         WebSettings settings = remote.getSettings();
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
+            WebSettingsCompat.setWebAuthenticationSupport(settings, WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP);
+        }
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setUseWideViewPort(true);
@@ -257,9 +308,164 @@ public class MainActivity extends BridgeActivity {
                         || !ServerPolicy.trusted(view.getUrl(), server)) return;
                 handleMessage(message.getData(), sourceOrigin.toString(), reply);
             });
+        if (sessionCookies != null) {
+            for (String header : sessionCookies) cookies.setCookie(server, header);
+            cookies.flush();
+        }
         pages.addView(remote, new FrameLayout.LayoutParams(-1, -1));
         showConfiguration("connecting");
         remote.loadUrl(server + "/");
+    }
+
+
+    // ---- QR pairing -------------------------------------------------------------------------
+
+    /** While the code is being redeemed only the in-flight request decides the outcome. */
+    private boolean pairLocked() { return pairStep.equals("verify") || isFinishing() || isDestroyed(); }
+
+    void pairScan() {
+        if (pairLocked()) return;
+        // Scanner callbacks can arrive late: after a cancel, another pairing or onDestroy.
+        final long token = pairToken;
+        try {
+            com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions options =
+                new com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
+                    .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build();
+            com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(this, options).startScan()
+                .addOnSuccessListener(barcode -> { if (token == pairToken && !pairLocked()) pairSubmit(barcode.getRawValue()); })
+                // Closing the scanner is not an error; any failure (e.g. no Play Services) falls back to pasting.
+                .addOnFailureListener(error -> { if (token == pairToken && !pairLocked()) pairFail("pairScanUnavailable"); });
+        } catch (RuntimeException | LinkageError unavailable) { pairFail("pairScanUnavailable"); }
+    }
+
+    void pairSubmit(String raw) {
+        if (pairLocked()) return;
+        pairReset();
+        DevicePairPayload parsed = DevicePairPayload.parse(raw == null ? "" : raw.trim());
+        if (parsed == null) { pairFail("pairInvalid"); return; }
+        pairPayload = parsed;
+        pairStep = "download";
+        status = "pairDownloading";
+        main.postDelayed(pairExpiry, PAIR_TTL_MS);
+        notifyState();
+        final long token = ++pairToken;
+        final String origin = parsed.origin;
+        final String fingerprint = parsed.caFingerprint;
+        probes.execute(() -> {
+            byte[] der = null;
+            try { der = DevicePairClient.downloadCa(origin, fingerprint); }
+            catch (java.io.IOException | java.security.GeneralSecurityException | RuntimeException failure) { /* reported below */ }
+            final byte[] downloaded = der;
+            final String saved = der != null && android.os.Build.VERSION.SDK_INT >= 29
+                ? DevicePairCaFile.save(new DownloadsStore(), der) : null;
+            main.post(() -> {
+                if (token != pairToken || pairPayload == null) return;
+                if (downloaded == null) { pairFail("pairCaFailed"); return; }
+                // Android 11+ can only install the saved file; older versions get the certificate by intent.
+                if (saved == null && android.os.Build.VERSION.SDK_INT >= 30) { pairFail("pairSaveFailed"); return; }
+                pairFile = saved == null ? "" : saved;
+                pairStep = "install";
+                status = "pairInstall";
+                notifyState();
+                offerCaInstall(downloaded);
+            });
+        });
+    }
+
+    void pairContinue() {
+        if (pairLocked()) return;
+        if (pairPayload == null || pairPayload.wiped() || !pairStep.equals("install")) { pairFail("pairExpired"); return; }
+        pairStep = "verify";
+        main.removeCallbacks(pairExpiry);
+        status = "pairVerifying";
+        notifyState();
+        final long token = ++pairToken;
+        final String origin = pairPayload.origin;
+        final String code = pairPayload.code();
+        probes.execute(() -> {
+            DevicePairClient.Consumed consumed = null;
+            boolean untrusted = false;
+            try { consumed = DevicePairClient.consume(origin, code); }
+            catch (javax.net.ssl.SSLException tls) { untrusted = true; }
+            catch (java.io.IOException | RuntimeException failure) { /* reported below */ }
+            final DevicePairClient.Consumed result = consumed;
+            final boolean notTrusted = untrusted;
+            main.post(() -> {
+                if (token != pairToken || pairPayload == null) return;
+                // Every failure wipes the code; a retry needs a freshly generated QR code.
+                if (notTrusted) pairFail("pairCaUntrusted");
+                else if (result == null) pairFail("pairNetwork");
+                else if (result.status != 200 || result.setCookies.isEmpty()) pairFail("pairCodeRejected");
+                else {
+                    pairReset();
+                    connect(origin, result.setCookies);
+                }
+            });
+        });
+    }
+
+    void pairCancel() {
+        if (pairLocked()) return;
+        pairReset();
+        status = "";
+        notifyState();
+    }
+
+    private void pairFail(String reason) {
+        pairReset();
+        status = reason;
+        notifyState();
+    }
+
+    /** Wipes the code and every pairing artifact; safe to call repeatedly. */
+    private void pairReset() {
+        pairToken++;
+        main.removeCallbacks(pairExpiry);
+        if (pairPayload != null) pairPayload.wipe();
+        pairPayload = null;
+        pairFile = "";
+        pairStep = "";
+    }
+
+    /** The public Downloads collection, where Android's certificate installer can pick the file. */
+    @androidx.annotation.RequiresApi(29)
+    private final class DownloadsStore implements DevicePairCaFile.Store<Uri> {
+        @Override public Uri insert(String name) {
+            android.content.ContentValues values = new android.content.ContentValues();
+            values.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+            values.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "application/x-x509-ca-cert");
+            values.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS);
+            return getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+        }
+        @Override public java.io.OutputStream open(Uri entry) throws java.io.IOException {
+            return getContentResolver().openOutputStream(entry);
+        }
+        @Override public String displayName(Uri entry) {
+            String[] columns = { android.provider.MediaStore.MediaColumns.DISPLAY_NAME };
+            try (android.database.Cursor cursor = getContentResolver().query(entry, columns, null, null, null)) {
+                return cursor != null && cursor.moveToFirst() ? cursor.getString(0) : null;
+            }
+        }
+        @Override public void delete(Uri entry) { getContentResolver().delete(entry, null, null); }
+    }
+
+    /** Opens the system install path. {@link #pairFile} is empty when the CA was not saved (API 29 and older only). */
+    private void offerCaInstall(byte[] der) {
+        try {
+            Intent intent;
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                // Since Android 11 apps cannot install CAs directly; the user installs the saved file in Settings.
+                intent = new Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS);
+            } else {
+                intent = android.security.KeyChain.createInstallIntent();
+                intent.putExtra(android.security.KeyChain.EXTRA_CERTIFICATE, der);
+                intent.putExtra(android.security.KeyChain.EXTRA_NAME, getString(R.string.mobile_pair_native_ca_name));
+            }
+            startActivity(intent);
+        } catch (RuntimeException unavailable) { /* the instruction in the app still guides the user */ }
+        if (!pairFile.isEmpty()) {
+            android.widget.Toast.makeText(this, getString(R.string.mobile_pair_native_install_hint, pairFile), android.widget.Toast.LENGTH_LONG).show();
+        }
     }
 
     void retry() {
@@ -289,6 +495,15 @@ public class MainActivity extends BridgeActivity {
     private void openExternal(String target) {
         if (!ServerPolicy.external(target)) return;
         try {
+            if (target.matches("https://cretli-admin[.]local:9443/(?:#[0-9a-f]{64})?")) {
+                // Keep the chat visible where the browser supports partial Custom Tabs.
+                int height = Math.max(1, Math.round(getResources().getDisplayMetrics().heightPixels * 0.8f));
+                new CustomTabsIntent.Builder()
+                        .setShowTitle(true)
+                        .setInitialActivityHeightPx(height)
+                        .build().launchUrl(this, Uri.parse(target));
+                return;
+            }
             Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(target));
             intent.addCategory(Intent.CATEGORY_BROWSABLE);
             startActivity(intent);
@@ -296,19 +511,20 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void handleMessage(String raw, String source, JavaScriptReplyProxy reply) {
-        if (raw == null || raw.length() > 4096 || pending >= 4) return;
+        if (raw == null || raw.length() > 25000 || pending >= 4) return;
         try {
             JSONObject request = new JSONObject(raw);
             String id = request.getString("id");
             String command = request.getString("command");
+            if (raw.length() > 4096 && !command.equals("adminPhone")) return;
             if (!id.matches("[a-zA-Z0-9-]{1,64}")) return;
             if (request.optInt("protocol") != 1) { respond(reply, id, false, "incompatible"); return; }
-            if (!command.equals("activate") && !command.equals("configure")
+            if (!command.equals("adminPhone") && !command.equals("scanChromeCode") && !command.equals("activate") && !command.equals("configure")
                     && !command.equals("openExternal") && !command.equals("reconnect")
                     && !command.equals("notificationPermission") && !command.equals("requestNotificationPermission")
                     && !command.equals("showNotification") && !command.equals("notificationTarget")
                     && !command.matches("companion(Pair|Status|Forget|Bubble)")
-                    && !command.matches("usbAdb(Status|Start|Retry|Reset|OpenUsbSettings)")
+                    && !UsbInstallPlugin.accepts(command) && !command.matches("usbAdb(Status|Start|Retry|Reset|OpenUsbSettings)")
                     && !command.equals("mediaPrepare") && !command.equals("clipboardImage") && !command.matches("share(Pending|Confirm|Read|Validate|Complete|Cancel)")) {
                 respond(reply, id, false, "unsupported"); return;
             }
@@ -334,6 +550,33 @@ public class MainActivity extends BridgeActivity {
                     if (!java.util.Objects.equals(cookie, cookies.getCookie(origin + "/api/auth-status"))) {
                         shares.clear(); respond(reply, id, false, "unauthenticated"); return;
                     }
+                    if (command.equals("activate")) {
+                        JSObject capabilities = new JSObject();
+                        capabilities.put("adminProgress", true);
+                        capabilities.put("adminPhone", android.os.Build.VERSION.SDK_INT >= 30);
+                        respond(reply, id, true, "", capabilities);
+                        shares.session(origin, cookie);
+                        return;
+                    }
+                    if (command.equals("adminPhone")) {
+                        if (android.os.Build.VERSION.SDK_INT < 30 || !hasWindowFocus()) {
+                            respond(reply, id, false, "unavailable"); return;
+                        }
+                        Intent intent = new Intent(this, AdminActivity.class)
+                                .putExtra("theme", request.optString("theme"));
+                        if (!request.optBoolean("pair")) {
+                            String ticket = request.optString("token");
+                            if (!ticket.matches("[0-9a-f]{64}")) { respond(reply, id, false, "invalid"); return; }
+                            intent.putExtra("token", ticket).putExtra("chat", request.optString("chat"))
+                                    .putExtra("server", origin).putExtra("consentId", request.optString("consentId"))
+                                    .putExtra("expiresAt", request.optLong("expiresAt", 0))
+                                    .putExtra("review", request.optString("review", ""))
+                                    .putExtra("ref", request.optString("ref"));
+                        }
+                        startActivity(intent);
+                        respond(reply, id, true, "");
+                        return;
+                    }
                     shares.session(origin, cookie);
                     if (command.matches("companion(Pair|Status|Forget|Bubble)")) {
                         if (command.equals("companionBubble")) {
@@ -350,9 +593,10 @@ public class MainActivity extends BridgeActivity {
                         });
                         return;
                     }
-                    if (command.matches("usbAdb(Status|Start|Retry|Reset|OpenUsbSettings)")) {
+                    if (UsbInstallPlugin.accepts(command) || command.matches("usbAdb(Status|Start|Retry|Reset|OpenUsbSettings)")) {
                         String action = command.substring(6).toLowerCase(java.util.Locale.ROOT);
-                        respond(reply, id, true, "", usbAdbAction(action));
+                        respond(reply, id, true, "", UsbInstallPlugin.accepts(command)
+                                ? UsbInstallPlugin.installHelper(this, request.optString("workspaceFolder")) : usbAdbAction(action));
                         return;
                     }
                     if (command.startsWith("share")) {
@@ -381,6 +625,7 @@ public class MainActivity extends BridgeActivity {
                     }
                     respond(reply, id, true, "");
                     switch (command) {
+                        case "scanChromeCode": scanChromeCode(); break;
                         case "configure": showConfiguration(""); break;
                         case "openExternal": openExternal(target); break;
                         case "reconnect": recover(); break;
@@ -487,9 +732,13 @@ public class MainActivity extends BridgeActivity {
         extra.put("permission", notifications.permission());
         try {
             if (command.equals("showNotification")) extra.put("posted", notifications.show(server, request));
-            if (command.equals("notificationTarget") && notificationTarget != null
+            if (command.equals("notificationTarget") && chromeTicket != null) {
+                extra.put("chromeTicket", chromeTicket);
+                chromeTicket = null;
+            } else if (command.equals("notificationTarget") && notificationTarget != null
                     && server.equals(notificationTarget.optString("origin"))) {
                 extra.put("chatId", notificationTarget.optString("chatId"));
+                if (notificationTarget.has("adminConsent")) extra.put("adminConsent", notificationTarget.optString("adminConsent"));
                 notificationTarget = null;
                 setIntent(new Intent(this, MainActivity.class));
             }
@@ -500,6 +749,11 @@ public class MainActivity extends BridgeActivity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (notifications == null || preferences == null) { setIntent(intent); return; }
+        if (receiveChromeLink(intent)) {
+            returnToServer();
+            recover();
+            return;
+        }
         if (usbAdb != null) usbAdb.handleIntent(intent);
         if (shares.receive(intent)) return;
         JSONObject target = notifications.target(intent, preferences);
@@ -615,6 +869,7 @@ public class MainActivity extends BridgeActivity {
     @Override public void onDestroy() {
         if (usbAdb != null) usbAdb.destroy();
         if (connectivity != null && networkCallback != null) connectivity.unregisterNetworkCallback(networkCallback);
+        pairReset();
         destroyRemote();
         probes.shutdownNow();
         main.removeCallbacksAndMessages(null);

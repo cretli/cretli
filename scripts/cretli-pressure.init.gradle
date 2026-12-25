@@ -1,0 +1,69 @@
+// Optional Gradle user-home init script. Only top-level builds launched by Cretli participate.
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
+import org.gradle.api.services.BuildService
+import org.gradle.api.services.BuildServiceParameters
+
+abstract class CretliBuildSlot implements BuildService<BuildServiceParameters.None>, AutoCloseable {
+    private FileChannel slot
+
+    synchronized void acquire(File home, def logger) {
+        if (slot != null) return
+        def directory = new File(home, 'cretli-slots')
+        directory.mkdirs()
+        boolean announced = false
+        while (true) {
+            def values = [:]
+            new File('/proc/meminfo').eachLine { line ->
+                def match = line =~ /^(MemAvailable|MemTotal):\s+(\d+)/
+                if (match.find()) values[match.group(1)] = match.group(2).toLong()
+            }
+            def psi = 0d
+            def pressure = new File('/proc/pressure/memory')
+            if (pressure.canRead()) {
+                def match = pressure.text =~ /full avg10=([0-9.]+)/
+                if (match.find()) psi = match.group(1).toDouble()
+            }
+            def free = values.MemAvailable / Math.min(1048576d, values.MemTotal / 64d as double)
+            int limit = (free < 10 || psi >= 5) ? 0 : (free < 16 || psi >= 1) ? 1 : 2
+            // Serialize admission so a surviving second slot counts when the limit drops.
+            def gate = FileChannel.open(new File(directory, 'gate').toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+            try {
+                gate.lock()
+                def available = []
+                try {
+                    for (int i = 0; i < 2; i++) {
+                        def channel = FileChannel.open(new File(directory, "slot-$i").toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE)
+                        if (channel.tryLock()) available.add(channel)
+                        else channel.close()
+                    }
+                    if (2 - available.size() < limit) {
+                        slot = available.remove(0)
+                        return
+                    }
+                } finally { available.each { it.close() } }
+            } finally { gate.close() }
+            if (!announced) logger.lifecycle('Cretli: oczekiwanie na pamięć lub wolne miejsce w kolejce Gradle.')
+            announced = true
+            Thread.sleep(2000)
+        }
+    }
+
+    void close() { slot?.close() }
+}
+
+if (System.getenv('CRETLI_SUPERVISOR_PID') && !gradle.parent && new File('/proc/meminfo').canRead()) {
+    gradle.startParameter.maxWorkerCount = Math.min(4, gradle.startParameter.maxWorkerCount)
+    def home = gradle.gradleUserHomeDir
+    def permit = gradle.sharedServices.registerIfAbsent('cretliBuildSlot', CretliBuildSlot) {}
+    permit.get().acquire(home, logger)
+    // Configuration cache hits skip init scripts. Persist a guard with the task graph.
+    if (gradle.startParameter.configurationCacheRequested) {
+        gradle.allprojects { project ->
+            project.tasks.configureEach { task ->
+                task.usesService(permit)
+                task.onlyIf { running -> permit.get().acquire(home, running.logger); true }
+            }
+        }
+    }
+}

@@ -98,6 +98,11 @@ const chatTransport = createChatTransport({
   updateAwaitingInput: noop,
   setLaunchCommand: noop,
   scrollChatTerminalToBottom: noop,
+  // Mirrors appendSdkUserPromptLine: a started prompt the view does not show yet is echoed.
+  appendSdkUserPromptLine: (c, text, opts = {}) => {
+    c._sdkLastLocalUserEcho = String(text || '').trim();
+    c._sdkRichView?.appendUserPrompt(text, { ...opts, silent: true });
+  },
 });
 
 window.__chatSync = {

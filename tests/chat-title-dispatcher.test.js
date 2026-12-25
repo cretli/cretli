@@ -113,10 +113,11 @@ try {
   const autoRow = { ...autoChat, title: 'Auto title', titleSource: 'auto' };
   const manualRow = { ...manual, titleSource: 'manual' };
   const fallbackRequested = [];
-  const makeQr = (mode, qrEnabled, aiEnabled, row = autoRow) => createChatTitleDispatcher({
+  const makeQr = (mode, qrEnabled, aiEnabled, row = autoRow, provider = 'auto', sharedOk = true) => createChatTitleDispatcher({
+    resolveSharedProvider: () => ({ ok: sharedOk }),
     service: { requestTitle: async (id, o) => fallbackRequested.push([id, o]) },
     loadChat: async () => row,
-    getSettings: () => ({ mode, source: 'quick_replies' }),
+    getSettings: () => ({ mode, source: 'quick_replies', provider }),
     getQuickRepliesSettings: () => ({
       enabled: qrEnabled,
       sendImmediately: false,
@@ -131,8 +132,17 @@ try {
   assert.equal(await makeQr('continuous', true, false, autoRow).noteRunFinished(autoRow.id, { status: 'completed' }), true);
   assert.equal(await makeQr('continuous', false, true, autoRow).noteRunFinished(autoRow.id, { status: 'completed' }), true);
   assert.equal(await makeQr('continuous', true, false, manualRow).noteRunFinished(manualRow.id, { status: 'completed' }), false);
+  // A subscription title provider, or no HTTP provider at all, gets its own title call.
+  process.env.CRETLI_CLAUDE_AUTH_MODE = 'subscription';
+  saveSettings({ autoTitle: { mode: 'first' }, codexAuthMode: 'chatgpt' });
+  assert.equal(await makeQr('continuous', true, true, autoRow, 'codex').noteRunFinished(autoRow.id, { status: 'completed' }), true);
+  assert.equal(await makeQr('continuous', true, true, autoRow, 'claude').noteRunFinished(autoRow.id, { status: 'completed' }), true);
+  assert.equal(await makeQr('continuous', true, true, autoRow, 'auto', false).noteRunFinished(autoRow.id, { status: 'completed' }), true);
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual(fallbackRequested, [
+    [autoRow.id, { reason: 'continuous' }],
+    [autoRow.id, { reason: 'continuous' }],
+    [autoRow.id, { reason: 'continuous' }],
     [autoRow.id, { reason: 'continuous' }],
     [autoRow.id, { reason: 'continuous' }],
   ]);

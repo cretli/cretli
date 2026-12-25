@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { sanitizeError, sanitizeResult } from '../lib/browser/cretli-extension-bridge.js';
 import { createFixture, OWNER } from './helpers/chrome-ext-fixture.js';
 
 const PNG_BYTES = Buffer.concat([
@@ -99,8 +100,8 @@ test('interact capability: read-only host rejects fill/click/elements/upload, in
     const clickRefP = fx.bridge.execute(ctx, 'click', { tabId: 20, ref: 'e12345678-3' });
     const cmdClickRef = await ext.next('cmd');
     assert.deepEqual(cmdClickRef.args, { tabId: 20, ref: 'e12345678-3' });
-    ext.json({ type: 'result', id: cmdClickRef.id, ok: true, data: { clicked: true, ref: 'e12345678-3', cookie: 'BAD' } });
-    assert.deepEqual((await clickRefP).data, { clicked: true, ref: 'e12345678-3' });
+    ext.json({ type: 'result', id: cmdClickRef.id, ok: true, data: { clicked: true, input: 'synthetic', effect: 'none', ref: 'e12345678-3', cookie: 'BAD' } });
+    assert.deepEqual((await clickRefP).data, { clicked: true, input: 'synthetic', effect: 'none', ref: 'e12345678-3' });
 
     const staleP = fx.bridge.execute(ctx, 'fill', { tabId: 20, ref: 'e12345678-99', value: 'x' });
     const cmdStale = await ext.next('cmd');
@@ -174,6 +175,65 @@ test('interact capability: read-only host rejects fill/click/elements/upload, in
     fx.store.removeDomain(OWNER, 'www.vinted.pl');
     assert.equal(fx.store.isInteractAllowed(OWNER, 'www.vinted.pl'), false);
   } finally {
+    await fx.close();
+  }
+});
+
+test('choice states and click errors accept only typed fields and known diagnostics', () => {
+  const raw = { checked: 'secret', 'aria-checked': 'mixed', 'aria-disabled': 'invalid', 'aria-expanded': 'false',
+    selection_changed: false, value: 'secret', clicked: true, selector: '#choice' };
+  const click = sanitizeResult('click', raw);
+  assert.deepEqual(click, { clicked: true, selector: '#choice', 'aria-checked': 'mixed', 'aria-expanded': 'false', selection_changed: false });
+  const list = sanitizeResult('list_elements', { elements: [raw] });
+  assert.doesNotMatch(JSON.stringify(list), /secret|invalid/);
+  const error = sanitizeError({ code: 'E_NOT_CLICKABLE', reason: 'covered', hit_tag: 'secret', message: 'secret' });
+  assert.equal(error.reason, 'covered');
+  assert.doesNotMatch(JSON.stringify(error), /secret/);
+  assert.equal(sanitizeError({ code: 'E_NOT_CLICKABLE', reason: 'secret' }).reason, undefined);
+});
+
+test('stalled rendering is reported on reads and blocked clicks', () => {
+  for (const mode of ['text', 'wireframe']) {
+    assert.equal(sanitizeResult('page_read', { mode, rendering_stalled: true }).rendering_stalled, true);
+    assert.equal(sanitizeResult('page_read', { mode, rendering_stalled: 'true' }).rendering_stalled, undefined);
+  }
+  assert.equal(sanitizeError({ code: 'E_NOT_CLICKABLE', reason: 'rendering_stalled' }).reason, 'rendering_stalled');
+});
+
+test('login fill requires human handoff and a matching interactive HTTPS tab', async () => {
+  const { handoffAction, releaseChromeOwner } = await import('../lib/browser/handoff.js');
+  const fx = await createFixture();
+  const chatId = 'login-chat';
+  const ctx = { ownerSessionId: OWNER, chatId };
+  const origin = 'https://example.com';
+  const tabId = 42;
+  try {
+    const ext = await fx.pairedClient();
+    fx.store.approveDomain(OWNER, 'example.com', { interact: true });
+    assert.equal((await fx.bridge.execute(ctx, 'human_login', { tabId })).ok, false);
+    for (const name of ['open_url', 'focus_tab']) {
+      const result = fx.bridge.execute(ctx, name, name === 'open_url' ? { url: origin } : { tabId });
+      const cmd = await ext.next('cmd');
+      ext.json({ type: 'result', id: cmd.id, ok: true, data: { tabId, url: origin, focused: true } });
+      assert.equal((await result).ok, true);
+    }
+    const item = { id: 'login', type: 'browser_handoff', state: 'live', chatId, props: { tabId } };
+    const act = body => handoffAction({ owner: OWNER, item, body,
+      chromeTarget: (...args) => fx.bridge.handoffOrigin(OWNER, ...args),
+      chromeLogin: (...args) => fx.bridge.fillHandoff(OWNER, ...args) });
+    const input = { action: 'login', origin, event: { username: 'test', password: 'fixture' } };
+    await assert.rejects(act(input));
+    assert.deepEqual(await act({ action: 'start' }), { origin });
+    await assert.rejects(act({ ...input, origin: 'https://other.example.com' }));
+    const result = act(input);
+    const cmd = await ext.next('cmd');
+    assert.equal(cmd.name, 'human_login');
+    assert.deepEqual(cmd.args, { tabId, origin, ...input.event });
+    await assert.rejects(act({ action: 'finish' }), /busy/);
+    ext.json({ type: 'result', id: cmd.id, ok: true, data: { filled: true, value: 'discard' } });
+    assert.deepEqual(await result, { filled: true });
+  } finally {
+    releaseChromeOwner(OWNER);
     await fx.close();
   }
 });

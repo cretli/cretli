@@ -1,5 +1,5 @@
 import * as api from '../../../core/api/index.js';
-import { openTodoAgentChat, openTodoAgentStartModal } from '../../chat/index.js';
+import { getChatsList, openTodoAgentChat, openTodoAgentStartModal } from '../../chat/index.js';
 import { startTodoForVoice } from '../todoVoiceStart.js';
 import { t } from '../../../i18n/index.js';
 import { getTodoWorkspacesList, normalizeTodoWorkspaceFolder, resolveTodoItemWorkspace } from '../todoWorkspaceScope.js';
@@ -122,6 +122,7 @@ export async function openTodoStartPicker(item) {
     workspaceFile: picked.workspaceFile,
     workspaceFolder: picked.workspaceFolder,
     allowBackground: true,
+    allowWorkspacePick: true,
     executionTodoId: String(item.id),
     onStart: ({ harness: selectedHarness, model, workspaceFile, workspaceFolder, background, executionMode }) => startTodoAgent(String(item.id), {
       forceNew: true,
@@ -155,6 +156,7 @@ export async function openTodoFullPicker(item, options = {}) {
     workspaceFile: picked.workspaceFile,
     workspaceFolder: picked.workspaceFolder,
     allowBackground: true,
+    allowWorkspacePick: true,
     executionTodoId: String(item.id),
     onStart: ({ harness, model, workspaceFile, workspaceFolder, background, executionMode }) => notifyStarted(options, () => startTodoAgent(String(item.id), {
       mode: 'full',
@@ -185,8 +187,10 @@ export async function openTodoPlanPicker(item, options = {}) {
     workspaceFile: picked.workspaceFile,
     workspaceFolder: picked.workspaceFolder,
     allowBackground: true,
+    allowWorkspacePick: true,
     executionTodoId: String(item.id),
     executionPlanStart: true,
+    heading: t('todo.cardActions.buildPlan'),
     onStart: ({ harness, model, workspaceFile, workspaceFolder, background, executionMode }) => notifyStarted(options, () => startTodoAgent(String(item.id), {
       mode: 'plan',
       forceNew: true,
@@ -247,9 +251,12 @@ export function openTodoRefinePicker(item, options = {}) {
   openTodoAgentStartModal({
     harness: resolveTodoStartHarness(item),
     planReviewerCooperationMode: true,
+    allowBackground: true,
+    heading: t('todo.reviewStartPlan'),
+    submitLabel: t('chat.passMessageCreate'),
     workspaceFile: options.sourceWorkspaceFile || own.workspaceFile || own.workspaceId || '',
     workspaceFolder: options.sourceWorkspaceFolder || own.workspaceFolder || '',
-    onStart: ({ harness, model, planReviewerCooperationMode }) => notifyStarted(options, () => startTodoAgent(String(item.id), {
+    onStart: ({ harness, model, background, planReviewerCooperationMode }) => notifyStarted(options, () => startTodoAgent(String(item.id), {
       mode: 'refine',
       forceNew: true,
       agentTransport: harness,
@@ -257,6 +264,7 @@ export function openTodoRefinePicker(item, options = {}) {
       item,
       sourceWorkspaceFolder: options.sourceWorkspaceFolder,
       sourceWorkspaceFile: options.sourceWorkspaceFile,
+      background,
       planReviewerCooperationMode,
       ...(options?.resumeRounds === true ? { resumeRounds: true } : {}),
     })),
@@ -276,6 +284,8 @@ export function onReviewStart(e) {
   }
   openTodoAgentStartModal({
     harness: resolveTodoStartHarness(item),
+    heading: t(subject === 'plan' ? 'todo.reviewStartPlan' : 'todo.reviewStartCode'),
+    submitLabel: t('chat.passMessageCreate'),
     onStart: ({ harness, model }) => startTodoReview(item, subject, harness, model),
   });
 }
@@ -448,7 +458,10 @@ export async function startTodoAgentOnce(todoId, options = {}) {
     }
     if (!data?.ok || !data.chat) {
       if (data?.code === 'TODO_START_ACTIVE' && data.chatId) {
-        const choice = await chooseActiveTodoStart(String(data.chatId));
+        const choice = await chooseActiveTodoStart(
+          String(data.chatId),
+          describeActiveTodoStartChat(String(data.chatId), item, data.mode || options.mode),
+        );
         if (choice === 'force') return startTodoAgentOnce(todoId, { ...options, force: true });
         if (choice === 'open') {
           openTodoAgentChat({ id: String(data.chatId) }, { reused: true });
@@ -466,7 +479,12 @@ export async function startTodoAgentOnce(todoId, options = {}) {
         return { ok: false };
       }
       setStatus(data?.error || t('todo.startAgentFailed'), true,
-        data?.code === 'WORKTREE_PREPARE_FAILED' ? data.details || {} : null);
+        data?.code === 'WORKTREE_PREPARE_FAILED' ? data.details || {} : null,
+        // The move has already completed. Recheck active runs and dirty files on retry.
+        () => startTodoAgent(todoId, {
+          ...options, item, agentTransport: harness, sourceWorkspaceFolder: runFolder,
+          sourceWorkspaceFile: runFile, targetWorkspaceFolder: '', force: false, dirtyPolicy: undefined,
+        }));
       return { ok: false };
     }
   } catch {
@@ -495,11 +513,29 @@ export async function startTodoAgentOnce(todoId, options = {}) {
   return { ok: true, chatId, chatTitle };
 }
 
+/** Resolve optional chat title and start mode for the active-start dialog. */
+function describeActiveTodoStartChat(chatId, item, mode = '') {
+  const id = String(chatId || '').trim();
+  const linked = Array.isArray(item?.chats)
+    ? item.chats.find((entry) => String(entry?.id || '').trim() === id)
+    : null;
+  const known = typeof getChatsList === 'function'
+    ? (getChatsList() || []).find((entry) => String(entry?.id || '').trim() === id)
+    : null;
+  return {
+    mode: ['plan', 'refine', 'full'].includes(String(mode || '')) ? String(mode) : '',
+    chatTitle: String(known?.title || linked?.title || '').trim(),
+  };
+}
+
 /** Apply the explicit human choice when a todo already has an active start. */
 async function handleActiveTodoStart(item) {
   const active = item?.activeStart;
   if (!active?.chatId) return false;
-  const choice = await chooseActiveTodoStart(String(active.chatId));
+  const choice = await chooseActiveTodoStart(
+    String(active.chatId),
+    describeActiveTodoStartChat(String(active.chatId), item, active.mode),
+  );
   if (choice === 'force') return startTodoAgentOnce(String(item.id), {
     item, mode: active.mode, forceNew: true, force: true,
     ...(active.mode === 'plan' ? { targetWorkspaceFolder: getWorkspaceContext().workspaceFolder, targetWorkspaceFile: getWorkspaceContext().workspaceFile } : {}),

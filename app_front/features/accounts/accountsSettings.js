@@ -12,6 +12,7 @@ import {
 } from '../../core/api/index.js';
 import { t } from '../../i18n/index.js';
 import { markHarnessHealthContextUnavailable, syncHarnessHealthProfiles, beginHealthProfileTransaction, isCurrentHealthProfileTransaction } from './healthProfileSync.js';
+import { isBalanceAccountsEnabled, isSplitAccountsEnabled, onAccountPrefsChange, setBalanceAccountsEnabled, setSplitAccountsEnabled } from './splitAccountsPreference.js';
 import { crConfirm } from '../../lib/crDialogs.js';
 import { getSharedSpaNavigation } from '../../app/appShell/spaNavigationBridge.js';
 import {
@@ -195,6 +196,17 @@ function harnessCard(harness) {
   </div>`;
 }
 
+function splitPickerCard() {
+  return html`<div class="cr-card accounts-card" data-role="split-picker">
+    <cr-checkbox id="accounts-split-picker" .checked=${isSplitAccountsEnabled()}
+      @cr-change=${(/** @type {CustomEvent} */ event) => { setSplitAccountsEnabled(event.detail?.checked === true); }}>${t('accounts.splitPicker')}</cr-checkbox>
+    <p class="cr-hint">${t('accounts.splitPickerHint')}</p>
+    <cr-checkbox id="accounts-balance-picker" .checked=${isBalanceAccountsEnabled()}
+      @cr-change=${(/** @type {CustomEvent} */ event) => { setBalanceAccountsEnabled(event.detail?.checked === true); }}>${t('accounts.balancePicker')}</cr-checkbox>
+    <p class="cr-hint">${t('accounts.balancePickerHint')}</p>
+  </div>`;
+}
+
 function keyAgentsCard() {
   return html`<div class="cr-card accounts-card" data-role="key-agents">
     <h4 class="cr-section-title">${t('accounts.keyAgentsTitle')}</h4>
@@ -214,11 +226,11 @@ function createDialog() {
     const data = await act(() => createIntegrationProfile({ harness: c.harness, label, authMethod }), 'accounts.created');
     if (data?.ok) close();
   };
-  return html`<cr-dialog .open=${!!c} .heading=${t('accounts.addTitle')} @cr-dialog-close=${close}>
-    ${c ? html`<div class="cr-field"><label class="cr-field-label" for="accounts-create-label">${t('accounts.labelField')}</label>
-      <cr-bar-input id="accounts-create-label" maxlength="80" placeholder=${t('accounts.labelPlaceholder')}></cr-bar-input></div>
-      ${c.methods.length > 1 ? html`<div class="cr-field"><label class="cr-field-label" for="accounts-create-method">${t('accounts.methodField')}</label>
-        <cr-bar-select id="accounts-create-method" .value=${c.methods[0]} .options=${c.methods.map((m) => ({ value: m, label: t(`accounts.method.${m}`) }))}></cr-bar-select></div>` : nothing}` : nothing}
+  return html`<cr-dialog size="form" .open=${!!c} .heading=${t('accounts.addTitle')} @cr-dialog-close=${close}>
+    ${c ? html`<cr-form-field><label slot="label" for="accounts-create-label">${t('accounts.labelField')}</label>
+      <cr-bar-input id="accounts-create-label" aria-label=${t('accounts.labelField')} maxlength="80" placeholder=${t('accounts.labelPlaceholder')}></cr-bar-input></cr-form-field>
+      ${c.methods.length > 1 ? html`<cr-form-field><label slot="label" for="accounts-create-method">${t('accounts.methodField')}</label>
+        <cr-bar-select id="accounts-create-method" aria-label=${t('accounts.methodField')} .value=${c.methods[0]} .options=${c.methods.map((m) => ({ value: m, label: t(`accounts.method.${m}`) }))}></cr-bar-select></cr-form-field>` : nothing}` : nothing}
     <cr-bar-button slot="actions" @click=${close}>${t('common.cancel')}</cr-bar-button>
     <cr-bar-button slot="actions" variant="primary" @click=${submit}>${t('accounts.create')}</cr-bar-button>
   </cr-dialog>`;
@@ -231,9 +243,9 @@ function renameDialog() {
     const data = await act(() => renameIntegrationProfile(r.profile.id, String(field('accounts-rename-label')?.value || '').trim()), 'accounts.renamed');
     if (data?.ok) close();
   };
-  return html`<cr-dialog .open=${!!r} .heading=${t('accounts.renameTitle')} @cr-dialog-close=${close}>
-    ${r ? html`<div class="cr-field"><label class="cr-field-label" for="accounts-rename-label">${t('accounts.labelField')}</label>
-      <cr-bar-input id="accounts-rename-label" maxlength="80" .value=${r.profile.label}></cr-bar-input></div>` : nothing}
+  return html`<cr-dialog size="form" .open=${!!r} .heading=${t('accounts.renameTitle')} @cr-dialog-close=${close}>
+    ${r ? html`<cr-form-field><label slot="label" for="accounts-rename-label">${t('accounts.labelField')}</label>
+      <cr-bar-input id="accounts-rename-label" aria-label=${t('accounts.labelField')} maxlength="80" .value=${r.profile.label}></cr-bar-input></cr-form-field>` : nothing}
     <cr-bar-button slot="actions" @click=${close}>${t('common.cancel')}</cr-bar-button>
     <cr-bar-button slot="actions" variant="primary" @click=${submit}>${t('accounts.save')}</cr-bar-button>
   </cr-dialog>`;
@@ -258,15 +270,15 @@ function loginDialog() {
     state.login = null;
     await startLogin(profile, { apiKey });
   };
-  return html`<cr-dialog .open=${!!l} .heading=${t('accounts.login.title', { name: l ? accountDisplayName(l.profile) : '' })} @cr-dialog-close=${close}>
-    ${l && l.apiKeyMethod ? html`<div class="cr-field"><label class="cr-field-label" for="accounts-login-key">${t('accounts.login.apiKey')}</label>
-        <cr-bar-input id="accounts-login-key" type="password" autocomplete="off"></cr-bar-input>
-        <p class="cr-hint">${t('accounts.login.apiKeyHint')}</p></div>` : nothing}
+  return html`<cr-dialog size="form" .open=${!!l} .heading=${t('accounts.login.title', { name: l ? accountDisplayName(l.profile) : '' })} @cr-dialog-close=${close}>
+    ${l && l.apiKeyMethod ? html`<cr-form-field><label slot="label" for="accounts-login-key">${t('accounts.login.apiKey')}</label>
+        <cr-bar-input id="accounts-login-key" aria-label=${t('accounts.login.apiKey')} type="password" autocomplete="off"></cr-bar-input>
+        <p slot="hint">${t('accounts.login.apiKeyHint')}</p></cr-form-field>` : nothing}
     ${l && !l.apiKeyMethod ? html`<p>${t('accounts.login.openLink')}</p>
       ${l.url ? html`<p><a href=${l.url} target="_blank" rel="noopener noreferrer">${t('accounts.login.linkText')}</a></p>` : html`<p class="cr-hint">${t('accounts.login.waiting')}</p>`}
       ${l.userCode ? html`<p>${t('accounts.login.deviceCode')} <code>${l.userCode}</code></p>` : nothing}
-      ${l.profile.harness === 'claude' ? html`<div class="cr-field"><label class="cr-field-label" for="accounts-login-code">${t('accounts.login.code')}</label>
-        <cr-bar-input id="accounts-login-code" autocomplete="off"></cr-bar-input></div>` : nothing}` : nothing}
+      ${l.profile.harness === 'claude' ? html`<cr-form-field><label slot="label" for="accounts-login-code">${t('accounts.login.code')}</label>
+        <cr-bar-input id="accounts-login-code" aria-label=${t('accounts.login.code')} autocomplete="off"></cr-bar-input></cr-form-field>` : nothing}` : nothing}
     ${l?.error ? html`<p class="cr-alert" data-tone="error" role="alert">${l.error}</p>` : nothing}
     <cr-bar-button slot="actions" @click=${close}>${t('common.cancel')}</cr-bar-button>
     ${l && l.apiKeyMethod ? html`<cr-bar-button slot="actions" variant="primary" @click=${submitKey}>${t('accounts.signIn')}</cr-bar-button>` : nothing}
@@ -282,6 +294,7 @@ function paint() {
     ${state.message ? html`<p class="cr-status accounts-status" role="status" aria-live="polite" data-tone=${state.error ? 'error' : 'ok'}>${state.message}</p>` : nothing}
     ${!listing ? html`<p class="cr-hint">${state.loading ? t('accounts.loading') : t('accounts.error.generic')}</p>` : html`
       ${listing.enabled ? nothing : html`<p class="cr-alert" data-tone="warn" data-role="disabled">${t('accounts.disabled')}</p>`}
+      ${listing.enabled ? splitPickerCard() : nothing}
       ${ACCOUNT_HARNESSES.map((harness) => harnessCard(harness))}
       ${keyAgentsCard()}`}
     ${createDialog()}${renameDialog()}${loginDialog()}`, el);
@@ -292,5 +305,6 @@ let wired = false;
 export function initAccountsSettings() {
   if (wired) return;
   wired = true;
+  onAccountPrefsChange(paint);
   document.getElementById('accounts-refresh')?.addEventListener('click', () => { void refreshAccountsSettings(); });
 }

@@ -3,7 +3,13 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   VOICE_DICTATION_MARKER,
+  VOICE_INSERT_MARKER,
+  hasVoiceInsertMarker,
   parseVoiceTranscriptMarker,
+  stripVoiceDictationMarker,
+  stripVoiceInsertMarkers,
+  toDictationDraft,
+  withVoiceDictationMarker,
 } from '../lib/voice-dictation-marker.js';
 import {
   buildVoiceDictationStaticBlock,
@@ -120,5 +126,29 @@ describe('voice dictation prompt blocks', () => {
     assert.ok(!turn2.includes('[VOICE DICTATION]')); // deduped static block
     assert.ok(turn2.includes('[VOICE TRANSCRIPT]')); // per-turn transcript block still sent
     assert.ok(turn2.endsWith('\n\ndruga'));
+  });
+});
+
+describe('composer dictation markers', () => {
+  it('removes invisible insert markers anywhere but keeps a typed emoji', () => {
+    const draft = `typed ${VOICE_INSERT_MARKER}spoken ${VOICE_INSERT_MARKER}twice, icon 🎙 stays`;
+    assert.equal(hasVoiceInsertMarker(draft), true);
+    assert.equal(stripVoiceInsertMarkers(draft), 'typed spoken twice, icon 🎙 stays');
+    assert.equal(hasVoiceInsertMarker('icon 🎙 only'), false);
+  });
+
+  it('prefixes a transcript once and leaves commands and blank text alone', () => {
+    assert.equal(withVoiceDictationMarker('fix it'), '🎙 fix it');
+    assert.equal(withVoiceDictationMarker('🎙 fix it'), '🎙 fix it');
+    assert.equal(withVoiceDictationMarker('/loop 5m'), '/loop 5m');
+    assert.equal(withVoiceDictationMarker('  '), '  ');
+    assert.deepEqual(parseVoiceTranscriptMarker(withVoiceDictationMarker('fix it')), { isVoice: true, text: 'fix it' });
+  });
+
+  it('hides the marker in previews and keeps the dictated state of a recalled message', () => {
+    assert.equal(stripVoiceDictationMarker('🎙 fix it'), 'fix it');
+    assert.equal(stripVoiceDictationMarker('typed'), 'typed');
+    assert.equal(toDictationDraft('🎙 fix it'), `fix it${VOICE_INSERT_MARKER}`);
+    assert.equal(toDictationDraft('typed'), 'typed');
   });
 });

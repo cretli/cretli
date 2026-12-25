@@ -1,12 +1,21 @@
 # Cretli Chrome extension bridge
 
-## Cretli's own page: navigation-only access (0.2.23)
+## Cretli page access (0.2.28)
 
-The extension only opens https hosts on the default port, so Cretli itself
-(`https://localhost:3011`, a LAN address) is out of reach by default. A human can
-allow **one exact https origin** in the popup (**Cretli page**); Chrome host access
-is requested from the same click. It is off by default, and only the popup can set
-or clear it.
+For a local HTTPS address, the chat card shows the exact origin and a link
+without credentials, query or fragment. Only an interactive owner can request
+access for a pending card in its original chat. The server checks its configured
+Cretli origins and sends the stored origin to the paired extension.
+
+**Allow for this connection** activates read and navigation access for one
+exact origin until the extension disconnects, provided Chrome already grants
+host access. Other local services and existing popup settings are excluded.
+If Chrome needs a new permission, the popup prefills the address. Check it
+and click **Allow navigation** to request permission and save the setting
+until **Turn off**. Older extensions require manual entry.
+
+The card checks the extension every four seconds and offers **Allow retry**
+after a match. The server checks again before waking the chat.
 
 That tab runs with the human's signed-in session, so an agent click could approve a
 plan or a consent card. On this origin the agent may therefore only open, read,
@@ -18,6 +27,33 @@ enforce this. Add `data-agent-nav` only to controls that change nothing.
 
 Not covered: a Cretli published on a public host on port 443 and approved as an
 ordinary domain gets the ordinary `interact` rules.
+
+## Dialogs and screenshots (0.2.26)
+
+Page reads traverse up to 96 DOM levels. Only elements included in the
+wireframe count toward its separate depth limit of 20. After resuming a tab
+with focus emulation, the extension waits up to 500 ms for two animation
+frames so a dialog can populate its controls.
+
+The screenshot shortcut uses the tab supplied with the Chrome command.
+The popup resolves the active tab in its own window before requesting status.
+A gesture on another tab does not authorize capture. Navigation still clears
+the gesture.
+
+## Rendering in background tabs (0.2.25)
+
+A background or covered Chrome tab produces no animation frames, so pages that
+build content on `requestAnimationFrame` (dialogs and overlays, for example in
+Play Console) stay empty. With the popup's advanced access enabled, `read`,
+`elems`, `click`, `fill`, `type`, `scroll` and `wait` commands first check
+whether the tab renders; if it does not, the extension attaches the debugger and
+enables `Emulation.setFocusEmulationEnabled` until 90 s of inactivity.
+Retained sessions also check frame delivery. If frames stop arriving, the extension requests an active page lifecycle and refreshes
+focus emulation once, allowing 2.3 s for two frames. If frames still stall, reads carry `rendering_stalled: true`
+and clicks fail with `E_NOT_CLICKABLE` and reason `rendering_stalled`. This
+does not wake the display or prevent OS sleep. Without
+advanced access nothing changes: the agent has to use `chrome_ext_focus` and the
+window has to be visible.
 
 ## Mobile emulation, video, CPU profiles and background diagnostics (0.2.22)
 
@@ -137,6 +173,36 @@ Rationale:
   cookies) but returns bytes over the socket instead of the model context.
 
 ## 2. Pairing and transport
+
+### Scan the computer screen with a phone (0.2.30)
+
+In Chrome extension Options, verify the server address and choose Show QR code
+for phone. On the phone, sign in to the same Cretli server over HTTPS and open
+Settings → Interface → Browser → Scan QR from computer. Compare the six
+characters with the computer screen before approving the replacement.
+
+The extension opens a temporary socket with a first frame of type `qr-wait`.
+The server returns a random ticket, valid for two minutes on that socket.
+Since 0.2.31 the QR contains `cretli://pair-chrome/<ticket>`. Android app 1.2
+handles the link from a phone camera or the native scanner in Settings.
+The scanner also accepts legacy `CRETLI:PHONE:1:<ticket>` codes. Links cannot
+change the configured server. Compare both displays before approving.
+An interactive owner approves it through POST `/api/browser/chrome-ext/pairing/approve`.
+Only the waiting socket receives the single-use code for the standard worker
+pairing flow. The server drops the ticket on approval, disconnect or timeout.
+
+### Scan with a webcam (0.2.29)
+
+Choose Pair in Cretli Settings → Interface → Browser. In extension Options,
+choose Scan QR code to show the code from another screen to the webcam, or
+Open QR image to select a saved image. Verify the server address and click Pair.
+The same one-time code can be typed manually. Treat the image as a secret
+until the code expires (two minutes) or is redeemed.
+
+The settings panel renders the QR locally. The extension decodes it locally
+using jsQR 1.4.0 (Apache-2.0, bundled with its license). The payload
+`CRETLI:CHROME:1:<code>` only fills the code field. The camera stops on
+scan, cancellation, timeout or leaving the page.
 
 ### Transport: WebSocket on `/ws-chrome-ext` (chosen), not Native Messaging
 
@@ -328,11 +394,11 @@ server (default 30 s, `download` and `click` with `expect_download` 120 s,
 | `close_tab` (`chrome_ext_close`) | `{ tabId }` (agent tab only — foreign tab → `E_NO_TAB`, left untouched; does not require an approved page domain; requires `confirm: true`) | `{ closed, tabId }` |
 | `page_state` (`chrome_ext_state`) | `{ tabId }` | `{ tabId, url, title }` |
 | `capture_tab` (`chrome_ext_shot`) | `{ tabId, quality?: 30..90 }` (default 60; only active agent tabs on an approved domain; requires a fresh activeTab gesture from the Cretli icon or Alt+Shift+C) | `{ path, width, height }` (visible viewport JPEG; image ≤ 700 KiB; server writes it to private chat media and never returns base64) |
-| `page_read` (`chrome_ext_read`) | `{ tabId, mode?: "text"\|"wireframe", selector?: string, viewport_only?: boolean, offset?: number, max_chars?: 1..60000, max_nodes?: 1..500 }` (default `mode: "text"`, `max_chars: 20000`, `max_nodes: 250`; requires approved domain, does not require `interact` or `confirm`) | `text`: `{ mode: "text", url, title, text, offset, next_offset, total_chars, truncated }` (headings/lists/tables as Markdown, paginated); `wireframe`: `{ mode: "wireframe", url, title, viewport: { w, h }, nodes: [{ tag, role?, type?, name?, label?, placeholder?, text?, ref?, disabled?, x, y, w, h, children? }], node_count, truncated }` (node text ≤ 120 chars, `tag` ≤ 32 chars; interactive controls get document-scoped refs `e<gen>-<n>` where `<gen>` is an 8-hex per-document generation nonce; serialized result is budgeted below the 1 MiB text frame limit). Skips password fields, input/textarea/select/option/optgroup/datalist/contenteditable subtrees, hidden elements and their descendants (`display:none`, `visibility:hidden\|collapse`, `aria-hidden`, `hidden`), scripts and styles. |
+| `page_read` (`chrome_ext_read`) | `{ tabId, mode?: "text"\|"wireframe", selector?: string, viewport_only?: boolean, offset?: number, max_chars?: 1..60000, max_nodes?: 1..500 }` (default `mode: "text"`, `max_chars: 20000`, `max_nodes: 250`; requires approved domain, does not require `interact` or `confirm`) | `text`: `{ mode: "text", url, title, text, offset, next_offset, total_chars, truncated }` (headings/lists/tables as Markdown, paginated); `wireframe`: `{ mode: "wireframe", url, title, viewport: { w, h }, nodes: [{ tag, role?, type?, name?, label?, placeholder?, text?, ref?, disabled?, x, y, w, h, children? }], node_count, truncated }` (node text ≤ 120 chars, `tag` ≤ 32 chars; interactive controls get document-scoped refs `e<gen>-<n>` where `<gen>` is an 8-hex per-document generation nonce; serialized result is budgeted below the 1 MiB text frame limit). Both modes report `tables_pending: true` if a visible virtual table host still lacks readable text after three delayed reads. This does not establish that the dataset is empty. Skips password fields, input/textarea/select/option/optgroup/datalist/contenteditable subtrees, hidden elements and their descendants (`display:none`, `visibility:hidden\|collapse`, `aria-hidden`, `hidden`), scripts and styles. |
 | `list_documents` (`chrome_ext_docs`) | `{ tabId, selector?: string, match?: { hrefPattern?, textPattern? }, limit?: 1..200 }` | `{ items: [{ selector, href, text, mimeHint }] }` (text trimmed to 200 chars) |
-| `list_elements` (`chrome_ext_elems`) | `{ tabId, selector?: string, ref?: string, limit?: 1..200 }` (at most one of `selector` or `ref`; requires per-host `interact`) | `{ elements: [{ ref?, selector, tag, type, role, name, label, placeholder, text, disabled }] }` (never returns input/textarea/select values) |
+| `list_elements` (`chrome_ext_elems`) | `{ tabId, selector?: string, ref?: string, limit?: 1..200 }` (at most one of `selector` or `ref`; requires per-host `interact`) | `{ elements: [{ ref?, selector, tag, type, role, name, label, placeholder, text, disabled, checked?, aria-checked?, aria-disabled?, aria-expanded?, aria-selected? }] }` (never returns input/textarea/select values) |
 | `fill` (`chrome_ext_fill`) | `{ tabId, selector?: string, ref?: string, value: string }` (exactly one of `selector` or `ref`; requires per-host `interact` and `confirm: true`) | `{ filled, selector?, ref? }` |
-| `click` (`chrome_ext_click`) | `{ tabId, selector?: string, ref?: string, expect_download?: boolean, download_timeout_ms?: 1000..60000 }` (exactly one of `selector` or `ref`; requires per-host `interact` and `confirm: true`; `download_timeout_ms` only with `expect_download: true`, default 30000) | `{ clicked, selector?, ref? }`; with `expect_download: true`: `{ clicked, selector?, ref?, files: [{ path, name, size, sha256, mime, sourceHost }] }` (exactly one PDF/CSV captured from a `blob:` link, section 5). No capture within `download_timeout_ms` → `E_TIMEOUT` with `clicked: true`; user interaction in the agent tab during the command → `E_DOWNLOAD_AMBIGUOUS` |
+| `click` (`chrome_ext_click`) | `{ tabId, selector?: string, ref?: string, expect_download?: boolean, download_timeout_ms?: 1000..60000 }` (exactly one of `selector` or `ref`; requires per-host `interact` and `confirm: true`; `download_timeout_ms` only with `expect_download: true`, default 30000) | `{ clicked, selector?, ref?, input?, effect?, target_received? }`. Debugger input rechecks the target after hover. When available, `target_received` indicates whether a trusted click was observed at the target. A false result does not rule out side effects elsewhere. Ordinary clicks use synthetic pointer and mouse events or, with advanced access, debugger input on buttons, radios, checkboxes and options. Hidden choice inputs can use a visible Material host or associated label. When comparable, `selection_changed` reports a change in `aria-checked`, `aria-selected` or native `checked` (in that priority order). Inspect the returned state for the intended value. `E_NOT_CLICKABLE` can include `reason` (disabled, aria_disabled, zero_box, covered or rendering_stalled) and a safe `hit_tag`. The worker chooses once and never repeats a click. After 300 ms, `effect` reports `dom`, `navigation`, `none` or `unknown`. Changes may be unrelated or delayed. Verify the intended outcome before retrying or reporting success. With `expect_download: true`: `{ clicked, selector?, ref?, files: [{ path, name, size, sha256, mime, sourceHost }] }` (exactly one PDF/CSV captured from a `blob:` link, section 5). No capture within `download_timeout_ms` → `E_TIMEOUT` with `clicked: true`; user interaction in the agent tab during the command → `E_DOWNLOAD_AMBIGUOUS` |
 | `type_text` (`chrome_ext_type`) | `{ tabId, selector?: string, ref?: string, text?: string, keys?: string[] }` (exactly one of `selector` or `ref`; `text` ≤ 2000 characters, no control characters except newline (= Enter); `keys` ≤ 50 of `Enter`, `Tab`, `Escape`, `Backspace`, `ArrowLeft`, `ArrowUp`, `ArrowRight`, `ArrowDown`, pressed after the text; at least one of them; requires per-host `interact` and `confirm: true`) | `{ typed, keys, selector?, ref? }` (counts only, never the value). Password fields → `E_FIELD_FORBIDDEN` (see "Typing" below) |
 | `scroll` (`chrome_ext_scroll`) | `{ tabId, selector?: string, ref?: string, to?: "top"\|"bottom", delta_y?: -100000..100000 }` (at most one of `selector`/`ref` and one of `to`/`delta_y`; a target alone is scrolled into view; `to`/`delta_y` scroll the page, or the target's own content when a target is given, e.g. a lazy-loaded invoice list in a scroll container; requires per-host `interact`, no `confirm`) | `{ scrolled, target: "page"\|"element", x, y, height, viewport_height, at_end, selector?, ref? }` |
 | `wait_for` (`chrome_ext_wait`) | `{ tabId, selector?: string, text?: string (≤ 200), navigation?: true, gone?: boolean, timeout_ms?: 1000..60000 }` (exactly one of `selector`, `text`, `navigation: true`; `gone: true` waits for a selector/text to disappear, e.g. a spinner; default `timeout_ms` 10000; approved domain only, no `interact` or `confirm`) | selector/text: `{ met, condition, gone, elapsed_ms, matches? }`; navigation: `{ met, condition: "navigation", navigated, elapsed_ms, url, title }` (needs an observed navigation start, see below). Never returns page text. Not met within `timeout_ms` → `E_TIMEOUT` |
@@ -470,6 +536,7 @@ disabled or read-only fields are not changed. Special keys: `Backspace` deletes
 backward, `ArrowLeft`/`ArrowRight` move the caret, `Enter` inserts a line break
 in a `<textarea>`/`contenteditable` and never submits a form implicitly, `Tab`
 does not move focus, `Escape`/`ArrowUp`/`ArrowDown` only fire their events.
+On buttons, `Enter` sends key events without implicit activation. Use `chrome_ext_click` to activate a button.
 All these events have `isTrusted: false`, so a typed `Escape` never triggers the
 user stop (section 5). The agent cursor shows "Wpisuję" before typing. Typing
 runs synchronously in one injection (at most 2000 characters), so a stop takes
@@ -677,6 +744,10 @@ the measurement; cancellation and user stop remove hooks/listeners.
   extension then calls `chrome.permissions.request` for that origin, which Chrome
   shows to the user. `manifest.json` lists `activeTab` plus only `optional_host_permissions`
   (`https://*/*`), never `<all_urls>` or host patterns in `host_permissions`.
+- **Tab groups:** Since 0.2.32, new agent tabs and their children join a blue
+  Cretli group in their own window by default. The `tabGroups` permission lets
+  the worker name and find groups. Pinned and already grouped tabs stay in place.
+  Group membership alone never grants access to a tab.
 - **Agent tab isolation (no `tabs` permission):** the extension keeps a
   session-scoped registry of agent-owned tabs in `chrome.storage.session`
   (`extensions/cretli-chrome/agent-tabs.js`): tabs opened by `open_url` plus

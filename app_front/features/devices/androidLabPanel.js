@@ -1,3 +1,4 @@
+import { renderAndroidPermanentConfirm } from './androidPermanentConfirm.js';
 import { LitElement, html, nothing } from 'lit';
 import { t } from '../../i18n/index.js';
 import { navigateSpa } from '../../app/appShell/spaNavigationBridge.js';
@@ -45,7 +46,7 @@ class CrAndroidLab extends LitElement {
   willUpdate(changed) {
     if (changed.has('workspace')) { this.preview = null; this.pendingPermanentRelease = null; this.compareIds = { before: '', after: '' }; void this.state.setWorkspace(this.workspace); }
   }
-  /** Device management lives in Settings → Connection → Devices. */
+  /** Device management lives in Settings → Devices → Android. */
   openSettings() {
     navigateSpa({ panel: 'settings', settingsTab: 'connection-devices' }, { explicit: true });
   }
@@ -83,7 +84,7 @@ class CrAndroidLab extends LitElement {
       </div>
       ${tile.state === 'unregistered' ? html`<p class="cr-hint" data-android-lab-other-workspace=${tile.otherWorkspace || nothing}>${tile.otherWorkspace ? t('androidLab.otherWorkspaceHint', { name: tile.otherWorkspace }) : t(tile.registerable ? 'androidLab.registerHint' : 'androidLab.unregisteredHint')}</p>` : nothing}
       ${tile.registered && tile.liveAlias ? html`<p class="cr-hint" data-android-lab-live-alias>${t(tile.liveAlias.rebindable ? 'androidLab.liveAliasHint' : 'androidLab.liveAliasUsbHint')}</p>` : nothing}
-      ${tile.registered && tile.personal ? (tile.release ? html`<div class="android-lab-row" data-android-lab-release-active data-release-permanent=${tile.release.permanent ? 'true' : 'false'}>
+      ${tile.registered && (tile.personal || tile.release) ? (tile.release ? html`<div class="android-lab-row" data-android-lab-release-active data-release-permanent=${tile.release.permanent ? 'true' : 'false'}>
           ${tile.release.permanent
             ? html`<span class="android-lab-pill" data-tone="warning" data-android-lab-release-permanent>${t('androidLab.releasedPermanent')}</span>`
             : html`<span role="timer">${t('androidLab.releasedFor', { time: tile.release.label })}</span>`}
@@ -108,17 +109,15 @@ class CrAndroidLab extends LitElement {
   }
   renderPermanentConfirm() {
     const target = this.pendingPermanentRelease;
-    const busy = Boolean(this.state.busyDevice);
-    return html`<cr-dialog class="android-lab-permanent-confirm" ?open=${Boolean(target)} .heading=${t('androidLab.permanentConfirmTitle')} @cr-dialog-close=${() => { if (this.pendingPermanentRelease) { this.pendingPermanentRelease = null; this.requestUpdate(); } }}>
-      ${target ? html`<div class="android-lab-consent-body" data-android-lab-permanent-confirm-dialog>
-        <p>${t('androidLab.permanentConfirmText', { name: target.name })}</p>
-        <p class="cr-status" data-tone="warning">${t('androidLab.permanentRiskHint')}</p>
-      </div>
-      <div slot="actions">
-        <cr-bar-button @click=${() => { this.pendingPermanentRelease = null; this.requestUpdate(); }}>${t('androidLab.permanentCancel')}</cr-bar-button>
-        <cr-bar-button data-android-lab-permanent-confirm variant="primary" ?disabled=${busy} @click=${() => { const id = target.id; this.pendingPermanentRelease = null; this.requestUpdate(); void this.state.releasePermanent(id); }}>${t('androidLab.permanentConfirmAllow')}</cr-bar-button>
-      </div>` : nothing}
-    </cr-dialog>`;
+    if (!target) return nothing;
+    const cancel = () => { this.pendingPermanentRelease = null; this.requestUpdate(); };
+    return renderAndroidPermanentConfirm({
+      name: target.name,
+      hint: t('androidLab.permanentRiskHint'),
+      busy: Boolean(this.state.busyDevice),
+      cancel,
+      confirm: () => { cancel(); void this.state.releasePermanent(target.id); },
+    });
   }
   renderConsent() {
     const consent = this.state.consent?.presentation;
@@ -163,7 +162,7 @@ class CrAndroidLab extends LitElement {
           <span class="cr-hint">${t('androidLab.selectedCount', { count: s.selected.length })}</span>
           <cr-bar-button data-android-lab-start variant="primary" ?disabled=${s.runBusy || !s.selected.length || !s.suite} @click=${() => s.start()}>${t(s.runBusy ? 'androidLab.starting' : 'androidLab.start')}</cr-bar-button>
         </div>` : nothing}
-        ${s.runError ? html`<p class="cr-status" data-tone="error" role="alert">${t(s.runError === 'devices-required' ? 'androidLab.devicesRequired' : s.runError === 'module-selection-required' || s.runError === 'module-target-unavailable' ? 'androidLab.operationTargetUnavailable' : s.runError === 'device-selection-required' ? 'androidLab.deviceSelectionRequired' : 'androidLab.error')}</p>` : nothing}
+        ${s.runError ? html`<p class="cr-status" data-tone="error" role="alert">${t(s.runError === 'devices-required' ? 'androidLab.devicesRequired' : s.runError === 'module-selection-required' || s.runError === 'module-target-unavailable' ? 'androidLab.operationTargetUnavailable' : s.runError === 'device-selection-required' ? 'androidLab.deviceSelectionRequired' : 'androidLab.error', { code: s.runError })}</p>` : nothing}
       </section>
       ${renderRun(s, { openShot: (columnKey, rowKey) => this.setPreview({ columnKey, rowKey }) })}
       ${renderHistory(s, { ...this.compareIds, setCompare: (side, id) => this.setCompare(side, id) })}

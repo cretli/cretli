@@ -60,8 +60,8 @@ test('R1A1-F7: metadata requests deduplicate while availability follows each cha
   let available = true;
   const fetchApi = async (url) => {
     calls.push(url);
-    const body = url === '/api/mcp/servers' ? { servers: [{ id: 'builtin', kind: 'builtin-cretli' }] }
-      : url.includes('/availability') ? { chat: { available: available && url.endsWith('chatId=a') } }
+    const body = url === '/api/mcp/servers' ? { servers: [{ id: 'builtin', kind: 'builtin-cretli' }, { id: 'other', kind: 'external' }] }
+      : url.includes('/chat-availability') ? { serverIds: available && url.endsWith('chatId=a') ? ['builtin'] : [] }
       : { tools: [{ name: 'android_test_run' }] };
     return { ok: true, json: async () => body };
   };
@@ -71,6 +71,7 @@ test('R1A1-F7: metadata requests deduplicate while availability follows each cha
   assert.equal(b.length, 0);
   assert.equal(calls.filter((url) => url === '/api/mcp/servers').length, 1);
   assert.equal(calls.filter((url) => url.endsWith('/tools')).length, 1);
+  assert.equal(calls.filter((url) => url.includes('availability')).length, 2, 'one availability request per chat, not per server');
   available = false;
   assert.deepEqual(await catalog('a'), []);
   assert.equal(calls.filter((url) => url.endsWith('chatId=a')).length, 2);

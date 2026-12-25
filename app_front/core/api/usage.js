@@ -210,9 +210,12 @@ export async function refreshDeepSeekBalanceReading() {
   return apiFetchJson('/api/credit-ledger/deepseek-balance/refresh', { method: 'POST' }, 'refreshDeepSeekBalanceReading', { timeoutMs: 20000 });
 }
 
-export async function getUsagePlanLimits({ lockoutsOnly = false, profile = null } = {}) {
+export async function getUsagePlanLimits({ lockoutsOnly = false, profile = null, scope = '', force = false, harness = '' } = {}) {
   const params = new URLSearchParams();
   if (lockoutsOnly) params.set('scope', 'lockouts');
+  else if (scope) params.set('scope', scope);
+  if (force) params.set('force', '1');
+  if (harness) params.set('harness', harness);
   // A profile selector scopes the answer to that account; the server never answers it with host data.
   if (profile?.credentialProfileId) {
     params.set('credentialProfileId', profile.credentialProfileId);
@@ -245,6 +248,40 @@ export async function saveUsageSettings(patch = {}) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   }, 'saveUsageSettings', { timeoutMs: 15000 });
+}
+
+/**
+ * Offers with a deadline, the last feed read and the finished weeks of unused quota.
+ *
+ * @returns {Promise<{ ok: boolean, offers?: object[], feed?: object|null, unusedWeeks?: object[], error?: string }>}
+ */
+export async function getUsageLimitOffers() {
+  return dedupeGetJson('/api/usage/limit-offers', 'getUsageLimitOffers');
+}
+
+/**
+ * @param {{ name: string, provider: string, endsAt: string, startsAt?: string, account?: string, url?: string }} offer
+ * @returns {Promise<{ ok: boolean, offer?: object, created?: boolean, error?: string }>}
+ */
+export async function addUsageLimitOffer(offer) {
+  return apiFetchJson('/api/usage/limit-offers', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(offer),
+  }, 'addUsageLimitOffer', { timeoutMs: 15000 });
+}
+
+/**
+ * @param {string} id
+ * @param {string} status `active`, `used` or `skipped`
+ * @returns {Promise<{ ok: boolean, offer?: object, error?: string }>}
+ */
+export async function setUsageLimitOfferStatus(id, status) {
+  return apiFetchJson('/api/usage/limit-offers/status', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, status }),
+  }, 'setUsageLimitOfferStatus', { timeoutMs: 15000 });
 }
 
 /**
@@ -845,3 +882,7 @@ export async function refreshHarnessModelsCatalog(harness) {
 import { fileToOptimizedBase64 } from './voice.js';
 // TypeScript checks the legacy API contract separately; this split preserves its runtime implementation.
 // @ts-nocheck
+
+export function getApiKeyCosts() {
+  return dedupeGetJson('/api/usage/api-key-costs', 'getApiKeyCosts', USAGE_READ_OPTIONS);
+}

@@ -6,6 +6,199 @@ All notable changes to this project are documented here. The format is based on
 
 ## [Unreleased]
 
+### Added
+
+- An Android device can belong to several projects or to all of them, also ones added later. Choose under **Projects** on the device in Settings → Android or in the chat card. “Use in this project too” now adds only that project, and connecting the same device from a second project no longer creates a duplicate that blocked the device helper.
+- Connect an Android phone or tablet without leaving the chat: an agent can show a card that installs the device helper over USB (in the Crejt Cretli app) or pairs over Wi-Fi, then adds the device to the test pool.
+- The Cretli device helper keeps the screen of an unlocked Android device on, by default while it is charging. Choose off, while charging or always in the helper app. It works without a connection to the server.
+- Unused weekly plan limits no longer expire silently: an optional alert (Settings → Usage, off by default) comes 48 h and 12 h before the reset when at least 20% is expected to go unused, separately for each account. Usage → Limits keeps the unused share of the last 8 weeks.
+- Offers with a deadline (a one-time limit reset, a promotion) on Usage → Limits, with reminders on adding, 48 h and 6 h before the end. Agents can add one with `usage_offer_add`, an optional JSON feed on the same computer can supply them, and only you mark them used or skipped.
+- Android test devices running the Cretli device helper come back after a restart without a cable: the server sends the helper a signed request before `adb connect` and retries offline pool devices with growing pauses. It sends nothing while a device is leased. Adds owner endpoints for the installer (server public key, helper APK with SHA-256, marking a device); see [docs/android-device-helper.md](docs/android-device-helper.md). The installer in the phone app is not there yet.
+- Android live view shows who works on the phone and where: a green frame while an agent or a test acts (blue for you, yellow while waiting, red after an error), with markers for taps, holds and swipes. Demo mode slows the markers down for presentations.
+- Phone companion API: an image upload can carry an `attachmentKey`, so sending it again after a lost response does not add a second copy. A device revoked while its request is being processed can no longer write a report or image.
+- The panel adapts to Android apps that implement only part of the native bridge: with a `features` list in the activation reply it starts and offers only those functions, and an unsupported command no longer switches the bridge off (see [docs/companion.md](docs/companion.md)).
+- The new Crejt Cretli Android app keeps the panel's system functions: file and camera pickers, microphone, sharing text and images into a chat, local notifications that open their chat, and clipboard images (see [docs/companion.md](docs/companion.md)).
+- The Crejt Cretli Android app has a floating bubble: from any app, write or dictate a note, add screenshots and send it as an idea to a project, also when the server is unreachable (see [docs/companion.md](docs/companion.md)).
+- The Crejt Cretli bubble can show the icon of the project whose app or site is open, and start a new chat in it: the chat opens in the panel with the note and screenshots in its message box, and you send it. Needs the next version of the app (see [docs/companion.md](docs/companion.md)).
+- A changed project icon, name, colour or folder shows up in windows that are already open, without a reload. The Scheduled view shows project icons.
+- **Scheduled** in the More menu lists everything postponed for later in all projects: grouped by day, with change time (including quick choices), cancel, open chat and a folded history. A chat with a scheduled wake-up shows a clock and date in the chat list, and archiving it asks first.
+- Agents can read Google Play install statistics with the read-only `play_install_stats` tool, once the owner has connected statistics in Settings → Google Play.
+- Agents can read the Google Play store listing (`play_listing`) and propose new texts, screenshots, icon or feature graphic (`play_request` action `listing`); it is sent for Google review only after the owner approves the card, without using a browser.
+- Dictated messages are marked automatically: text from the composer microphone (browser, server transcription or Crejt Voice) and from voice mode shows a **Dictated** chip, and the agent is told to expect recognition errors. Remove the chip to send the text as typed. Also in the new chat dialog. Crejt Voice can mark text dictated from its bubble too.
+- Phone: pull the chat list or the project list down past its top to bring the first rows within reach of your thumb. The list stays there until you push it back up.
+- Phone: the swipe that opens the chat list, and then the project list, now also starts a little further from the left edge, so Android's Back gesture no longer takes it over.
+- Cretli Chrome 0.2.28 lets the owner approve navigation to a recognized Cretli address from chat until the extension disconnects. If Chrome needs a host permission, the popup prefills the address.
+
+- Agents can use the desktop of the computer Cretli runs on (Windows and Linux), only with your consent: a card in the chat sets the level (look only or control), 5/15/30 minutes and an action limit, and you can pause, stop or take over at any time. New deferred tools `desktop_status`, `desktop_request`, `desktop_screenshot`, `desktop_click`, `desktop_move`, `desktop_drag`, `desktop_scroll`, `desktop_type`, `desktop_key`, `desktop_pause` and `desktop_release`. Off by default (`CRETLI_DESKTOP_ENABLED=1` and the workspace desktop switch). While an agent controls the desktop Cretli refuses changes to itself so the agent cannot approve its own access.
+- Agent screenshots are private temporary files that disappear when the consent ends, after one hour at the latest, and at the next server start. This is the one place where desktop images are written to disk, because a harness can only read an image from a file.
+- Desktop agent: *Watch* shows the agent's screen read-only (it never interrupts the agent) and *Take over* ends the agent's access and opens your own desktop session in one click, in the chat and in Devices → Desktop, also on a phone. Settings → Browser has the desktop-control switch and the allowed-applications list.
+- Workspace Browser policy: an optional list of allowed Windows applications for desktop control (Linux cannot enforce it, so control is refused there while the list is not empty).
+- Desktop on Linux: choose one monitor or all of them when the whole workspace is shared.
+- Desktop agent on Linux: the agent sees and controls only the main monitor by default, at full sharpness; **More options** on the consent card allows all monitors.
+- Pairing a phone for Cretli Admin signatures: the settings page on the computer finds the waiting phone by itself, without **Check again**. Comparing the code and confirming with a passkey stay as they were.
+- While an agent uses the computer, the chat shows one slim toolbar row (time left, watch, take over, pause, stop) instead of a yellow box, and a computer icon next to the model. The icon of the chat account now appears there only when that account needs attention.
+- Watching the agent: a green frame (yellow while paused) and markers show where the agent clicks, drags and types; typed text is never part of them.
+- Watching the agent: the picture is sharp by default (one chosen monitor of a wide desktop arrives at full detail), a still screen is not sent again, and in full screen a zoomed picture uses the whole display.
+- Desktop on Linux: connecting wakes monitors switched off by power saving and keeps them on until the session ends, so the preview is no longer black.
+- Desktop on Linux: a toolbar button hides the computer's own pointer in the picture.
+- Select an installed Ollama model for chat titles and quick replies on the Cretli server. Local requests use loopback only and never fail over to a cloud provider.
+- Check local model status, request duration, errors and system-wide NVIDIA GPU usage in Auxiliary AI settings. Continuous titles follow user goal changes and quick replies filter repeated suggestions.
+- Harness and model lists (new chat, chat toolbar, quick **+** menu, limit recovery card) show a separate group for each signed-in account when a harness has two or more. Choosing another account in an open chat starts a new chat on it. Turn this off in Settings → Accounts.
+- With two or more accounts of a harness, a new chat starts on the least used one: the lists put it first and preselect it, by weekly plan usage. Exhausted accounts go last. Turn this off in Settings → Accounts to always start with the default account.
+- The same lists show a small bar with the weekly plan usage of each harness or account, when the provider reports it. A mark on the bar shows how much of the week has passed, and the number next to it says how far usage is over (+) or under (−) an even pace.
+- Temporary files in Settings → Diagnostics → Performance: usage of the system temp directory, the largest groups, an hourly automatic cleanup of known leftovers (off until you enable it), **Clean up now**, and one notification when usage passes 8 GB or 50%.
+
+### Changed
+
+- Delegations with `credential_profile_id: "auto"` first use the account whose weekly limit resets within 48 h with at least 20% expected to go unused, unless it is locked or nearly out of quota.
+- Agents get their tool list without waiting for broken MCP servers: after a failed connection a server is skipped for one minute, then for longer, up to ten minutes, and is then retried in the background. Refreshing or testing it in Settings, or changing its configuration, tries again at once.
+- The Watcher panel loads faster in projects with thousands of todos.
+- A chat that is still being created shows your first message in full, in the same card as later in the conversation, with the progress next to it, instead of one cut-off line.
+- The server needs much less memory with a long delegation and todo history: cached delegations and leaf file manifests share repeated text and use a compact layout, and the worker behind the model diagnostics is released after 5 idle minutes. The first report after that takes a few seconds longer.
+- The server returns unused memory to the system after a peak such as its own start, also while agents are working. `CRETLI_MEMORY_RELEASE=0` turns this off (see [docs/server-diagnostics.md](docs/server-diagnostics.md)).
+- Opening a task with subtasks shows where the work stands: how many are done, a bar with one segment per subtask, and the steps in plan order with their stages. The step in progress is highlighted and says whether an agent is working, a blocked step shows its reason, and long plans fold finished and later steps. Selecting a step opens it in the same window, with a way back to the parent.
+- Chat cards look alike: the Watcher, network, Google Play, API key, usage, harness unlock, browser takeover and chat link cards use the same header, fields and buttons as the newer cards, and their buttons wrap on a phone.
+- Answering a pinned decision closes its dialog at once. The answer is stored in the browser and sent in the background, with retries when the server does not respond and after a reload; a toast offers the undo and reports a refusal.
+- New chats are stored on the device first: the dialog closes at once and the chat is in the list while the server is slow or unreachable, then it is sent exactly once. Applies to Cursor SDK, Claude, Codex, Qwen, CodeBuddy, DeepSeek and OpenCode; set `cretli-chat-outbox-create` to `0` in the browser storage to opt out. Messages in existing chats still need the experimental flag.
+- The toolbar under the tabs (Chat, Terminal, Git and other panels) has half the space above and below its controls; the controls keep their height.
+- The server resources icon is a live gauge: the needle and a colour from green through yellow to red follow memory pressure and CPU load, and the tooltip shows both percentages. Its dialog has a large dial, tiles for RAM, CPU, swap and memory stalls, bars for the largest process groups, and updates every three seconds.
+- Watching an agent's screen has the Remote desktop controls: full screen with the floating bar (also in browsers without a Fullscreen API), monitor, frame rate and quality. *Follow cursor* keeps the cursor near the middle and changes to the monitor it is on.
+- Phone: the header shows the project name above the chat title and keeps only the connection dot and **+** on the right. Notifications, decisions and server resources are at the bottom of the chat list drawer; the resources icon returns to the header when the server is short of memory.
+- While an agent uses a Plasma desktop, the real screen shows it like the Chrome extension does: a green frame (yellow when paused), the agent's pointer, click rings, the name of the control and a badge with **Stop**. The agent's own pictures do not contain these markers.
+- A finished desktop session says in the chat why it ended and whether the screen is locked again, with **Ask again** for a new consent card.
+- With window access allowed, the desktop agent sees named buttons in KDE and Qt applications: Cretli turns on system accessibility for the session and restores the previous setting afterwards, also after a crash.
+- Desktop agent on a locked screen: **Allow and unlock** responds at once and the same card becomes the signing step (fingerprint or passkey), instead of a second card further down the chat. The card is shorter, with rarely used settings under **More options**, and the chat says that screen access was allowed instead of showing only a play icon.
+- Claude Agent SDK 0.3.355 with Claude Opus 5.6 and Sonnet 5.6. The `opus` and `sonnet` aliases now mean 5.6 in model comparison and cost estimates.
+- A Google Play card that needs your approval only because the build folder is not trusted has an **Approve and trust the folder** button. For a release worktree it trusts the main repository and its worktrees, so the next release needs no card.
+- **New chat** hides the separate account field when the model picker already offers that choice. Dialogs share heading alignment, field labels and text sizes. Escape closes an open dropdown first and returns focus to its control.
+- The settled Google Play card in chat names the action and follows it to the end: **Running**, **Done** or **Failed** with the error code and the failed step (tests, lint, bundle, signature), instead of only the approval.
+- Pending consent requests now stay at the top of chat when scrolled out of view. Each shortcut returns to its own card, and Google Play shortcuts show the package and version code. Long cards keep their headings visible.
+- Desktop and Android previews share one set of controls in **Devices** and on their chat cards: toolbar, zoom, frame rate, quality, status line, full screen and floating bar. The desktop card gained monitor choice, touchpad mode, right click, drag, keyboard and clipboard. Giving back control of an Android device keeps the picture.
+- Each Android emulator uses its own temp directory, removed when it exits, and its crash dumps no longer contain guest memory (about 1 GB per crash).
+- `npm test` gives every test file its own temp directory and removes it afterwards, also when the run is interrupted.
+- The sidebar archive of a workspace loads page by page as you scroll, instead of downloading every archived chat at once.
+- **Archive chat** in the chat action drawer and the chat menu shows a 5-second countdown with **Cancel** and **Archive now** above the composer instead of a confirmation dialog followed by an undo toast.
+- Linux with systemd 254+: each agent, shell and build runs in its own memory group (25% of host memory by default, `CRETLI_AGENT_MEMORY_MAX_MB`), so one runaway command no longer stalls the server. Existing units need `Delegate=yes` and `DelegateSubgroup=main` and a service restart.
+- Decision cards can allow several answers: an agent sets `multiple` on `decision_request` when its options are not mutually exclusive, and the card shows checkboxes with a "Confirm selected" button. The agent receives every chosen option.
+- Pending decisions of a chat are pinned above the conversation once their card has been scrolled past, and can be answered in a dialog without leaving the chat.
+- The send countdown bar (decision cards, card deck, car mode) has a "Send now" button next to "Undo".
+- GUI Use (off unless the server runs with `CRETLI_GUI_USE_ENABLED=1`): agents can read an Android app or a Chrome page as elements with refs, act on a ref, wait for the expected effect and see what changed (`android_read`, `android_find`, `android_tap` with a ref, `android_fill`, `android_wait`, `android_scroll`, `android_wait_dev`, `chrome_gui_*`). Consent, leases and domain rules still apply; Android text input stays ASCII and system dialogs are not read.
+- A `cretli-android` agent skill and shared GUI rules (`docs/gui-use-agents.md`), linked from `cretli-chrome-ext`: tool choice, consent and denial, waiting, result checks and no raw ADB.
+
+### Fixed
+
+- Browser takeover card: a page wider than the phone view is shown whole instead of being cut off on the right, the login and password fields appear only when the page has a password field, and a page that asks for a security key or passkey says what to do.
+- Remote desktop on Android no longer uses the low-latency canvas mode, which could leave the picture black in the phone app while the status said Live.
+- Opening the usage and delegation statistics no longer freezes the server for up to several seconds: the reports keep a whole month of usage ready instead of reading it again for every panel, load it one day at a time, and give way to other chats between steps.
+- A decision answered in the dialog now changes at once in every other place that shows the same card, such as inline in the chat: all of them show the undo countdown, can undo the answer or send it now, and then show the result without waiting for a refresh.
+- Saving a todo and starting a delegation block the server for a much shorter time. A save encodes only the todos that changed, large data files are written in 1 MB pieces, and git, adb and process checks start from a small helper process: starting a command directly from a server that uses 2 GB of memory took about 70 ms each time.
+- Agents working for another chat no longer freeze the server for up to a second or more: choosing a model, starting a delegation, sending a report and the host tests after an implementation read only what changed, and slow git and file scans leave room for other chats.
+- The weekly plan-limit forecast no longer treats a single 1% step as fast use. It averages 6 to 24 hours of readings and allows for rounding, so `model_pick` stops penalising a harness that is well within its weekly limit. The 5-hour window works as before.
+- The history of context sent to agents no longer grows past its 8 MB limit: repeated lists are stored once, so the first agent start after a restart does not have to read a file of tens of megabytes.
+- The server no longer freezes for about 0.4 s when an agent starts or finishes, nor for about 0.3 s once a minute: the chat list status reads one short row per chat instead of the whole run history, and the chat archivist, stale decision cleanup and automatic resume skip old rows cheaply and give other work a turn.
+- The Decisions panel no longer waits for Git: with several finished tasks awaiting integration the list could take over a minute on a busy computer. Cards now show at once, and the merge checks run in the background and update them.
+- Cretli Chrome 0.2.39: the "Cretli agent" badge moves to another corner when the agent clicks something under it, such as the Save button in Play Console. Before, the click was refused.
+- Text with several lines shared from the phone app, or sent to a new chat from its bubble, keeps its lines in the message box.
+- The daily database backup copies the file once. Before, every write to the database restarted the copy from the beginning, so on a busy server with a large database it ran for more than an hour, wrote far more than the database size to disk and froze the server for several seconds at a time.
+- The Watcher panel no longer asks the server for duplicate task proposals many times per second; repeated reads share one answer, like the rest of the panel.
+- Less background work while Cretli is open: telling open windows about new chat history no longer copies the list of all chats every second, and a Watcher pass lets waiting requests through between projects.
+- The server pauses for less time when an agent edits a task or picks a model: it no longer copies every task and every past delegation, or reads the stored code changes of other tasks, for each edit.
+- Taking over a browser tab from chat: **Fill form** now also works when creating an account. The password goes into the new-password field and its confirmation; password-change forms are still refused. A login added by a password manager no longer blocks a page that asks only for the password.
+- Taking over a browser tab no longer fails with "another Cretli session" when the agent opened it while no Cretli window was attached, for example right after a server restart. The tab then belongs to the person who took it over.
+- Shorter server pauses with many chats and notifications: browser tools, chat history and other single-chat requests no longer copy and re-index the whole chat list, and publishing or reading a notification no longer re-processes every retained old one.
+- The server no longer freezes for a second or two every few minutes because of its own diagnostics: short pauses are profiled only with `CRETLI_STALL_EARLY_PROFILE=1`.
+- The first seconds after a server start no longer freeze for several seconds while the delegation history loads; it is now read in short slices.
+- Chat widgets show their content sooner while other agents are working: a change elsewhere no longer discards the data that arrived with the card. Switching chats no longer checks every MCP server separately, which could hold up the whole server for seconds.
+- Built-in Browser: pages that answer with a redirect, such as Google sign-in, no longer fail with "400 malformed request". After a redirect Cretli sent the text `null` as the body of a GET request; a POST that a redirect turns into GET no longer carries its body either.
+- Built-in Browser: the main page of a public HTTPS site is now loaded by Chromium itself instead of being replayed by Cretli, so sites such as Google sign-up no longer answer later calls with 401. Every redirect is still checked against the URL policy before it is sent; a redirect from another site to Cretli's own address is blocked.
+- **Open task** in a chat opens only the task. The sidebar no longer slides out with it, and closing the task returns to the chat.
+- The server no longer stalls every five minutes to add up the month's usage cost while usage alerts are off. With a budget set, the sum now takes one read instead of two and no longer copies every event.
+- New chat: Create no longer ignores taps when the server is slow. A status check that timed out used to count as "harness not ready" and silently disabled the button; now the chat can be created and the server verifies the harness. When Create really is blocked, the button is dimmed and a tap shows the reason.
+- The chat action drawer no longer slides up by itself and stays stuck when a chat scrolls to a card, for example a Cretli Admin consent.
+- Scheduled wake-ups (`check_schedule`) now wake a chat that was not used since the last server restart; before, such a wake-up waited and expired. Automatic resume after a usage limit resets had the same fault and is fixed too. Automatic archiving skips chats that a wake-up still has to reach.
+- Reloading Cretli or opening a link to one of its views (for example `/chat`) while an agent controls the desktop shows the app again, with its model icons, instead of a raw `desktop-agent-active` JSON response.
+- Remote desktop on Plasma with two or more monitors no longer ends at the first click or key after the computer was idle. Cretli now ends the idle dimming before it starts the sharing.
+- Phone app: unlocking the computer no longer opens the fingerprint step on a phone that is not paired with Cretli Admin. The first time the card offers both the app and the browser; later it opens the method you chose.
+- Desktop access on a locked screen takes fewer steps: after **Allow** the Cretli Admin signing step opens by itself, and the chat continues on its own after the signature. The agent can also step aside with `desktop_pause` to use another tool, without a new card and a new unlock.
+- Text dictated with the browser or server transcription is saved as a draft, so a page reload no longer loses it. The **Dictated** chip comes back with the draft.
+- A Claude chat shows a notice when a safety filter stops the picked model and an older one answers instead. The notice stays in the history even if the chat was closed, and the chat then shows the model it really runs on; pick the original model again to switch back.
+- Optional Gradle script `scripts/cretli-test-temp.init.gradle` keeps temporary files of Android unit tests on disk when `/tmp` lives in RAM.
+- When the computer is short of memory, a Claude chat waits up to a minute and tries again, like Codex, and then explains the problem instead of showing the raw start command.
+- Starting a todo that changed in the meantime reports an edit conflict instead of a save error.
+- Project Scout recognises a folder without a Git repository on a computer with a non-English system language.
+- Cost estimates use the current list prices of Claude Opus 5.5 and 5.6 and Sonnet 5, 5.5 and 5.6, including the lower cache-read price.
+- Chat widgets now appear directly in the conversation even if the agent omits the marker. Older decision and todo cards can recover a single missing sequence of up to four characters when exactly one widget matches in the same chat.
+
+- Closing a Codex turn ends standard input and waits up to 5 seconds after `SIGTERM` before sending `SIGKILL`, giving `codex app-server` time to exit cleanly instead of force-killing it after 1 second. The MCP process-growth self-check no longer raises false alarms when `codex` or `claude` CLI process trees start while the live owner count is unchanged.
+- Chat settings show the **Saved** and **Decisions** tabs again, with the star on messages and saved messages attached to the draft.
+- The **Listening** bar no longer covers the sidebar footer, so car mode and the other footer buttons stay reachable while you dictate.
+- **Full screen** of an app widget in chat covers the whole page instead of only the chat area, and its questions open above it.
+- The server spends much less time on run recovery lookups when the recovery history is large, so requests such as the chat list no longer stall as long.
+- The confirmation for permanent Android device access opens over the whole page instead of inside the scrolled chat, where its text and buttons could be cut off. The same applies to the questions of an app widget about opening a link and full screen.
+- AI quick replies from a slower model (for example a local Ollama model that still has to load) no longer fail with **Could not load suggestions** after 10 seconds.
+- Chat titles are generated again when **Codex** or **Claude** on a subscription is the title provider and titles share the quick-reply analysis: the title now gets its own call. Claude chats signed in with an account profile are titled through that profile.
+- Desktop: after switching the monitor, clicks wait for the first picture of the new one instead of landing on a screen that is not shown yet.
+- Desktop: the full-screen tools no longer run off a narrow phone screen.
+- Archiving or deleting the open chat always opens the next chat in the sidebar tree (the one above for the last row), also after **Check and archive** and when its workspace is collapsed. Before, it could open an old, unrelated chat.
+- Desktop: **Full screen** also works in browsers without the Fullscreen API, where the button was missing.
+- Claude and Codex runs started from an open chat, from the queue or after a finished background task are counted on the account of the chat. Before, their plan limits could be stored for the computer's own login and hide its weekly usage.
+
+- When automatic quick replies hit a rate limit or a provider outage, unnamed chats can still receive a title from the separately selected HTTP title provider.
+
+- Agents can show a chat card that lists the usage-limit lockouts of a harness with an **Unlock** button; unlocking still takes your click.
+- An exhausted Antigravity quota locks only the models of that pool (Gemini, or Claude and GPT) instead of the whole harness.
+- New skills for agents: `cretli-todo` (todo tools, statuses, tree and plan gate), `cretli-watcher` (one autopilot cycle, split out of `cretli-multi-harness`), `cretli-diagnostics` (when Cretli itself fails) and `cretli-widgets` (building a chat widget). They are shared with your other projects like the existing skills.
+- `npm run skills:check` verifies that skill references resolve, that named MCP tools and example arguments exist, and that the UI component catalogue is complete.
+
+### Changed
+
+- Several skills are shorter at the start and load detail only for the step that needs it: `cretli-multi-harness`, `cretli-integrate` and `cretli-ui` were split into references. `cretli-todo-refine-loop` now reuses the shared delegation steps; its entry grew from 8177 to 9085 characters. Existing skill names are unchanged. A one-off delegation to a named model now reads less than half as much instruction text. The skill catalogue itself, which every prompt carries, grew from 2068 to 2876 characters (about 39%) because of the four new entries.
+- The integration agent commits only task files without local changes and stops when such a file holds someone else's work or a merge is in progress. Newer commits on the same lines are still merged three-way, and an ambiguous conflict is left uncommitted and reported.
+- Skill instructions were brought in line with the server: delegation states, Watcher cycle variants, plan and code review, integration safety rules, browser debugger and tabs, and the release checks.
+
+### Fixed
+
+- `cretli-apps` and `cretli-chrome-ext` no longer link to documentation files that other projects do not have.
+- Agents now know the archive card: they can propose archiving a chat that is finished or taken over by another chat, instead of only saying so in text. Archiving still takes your click.
+- Running out of memory in a build or emulator started from Cretli no longer stops the whole systemd service (`OOMPolicy=continue` in the autostart unit; existing units need the line added, see `docs/server-diagnostics.md`).
+- Idle Gradle daemons started from Cretli exit after 5 minutes instead of holding several GB for 3 hours.
+- The server no longer keeps every response loaded by a page in the built-in Browser in memory until that Browser session closes.
+- Android emulators started by Cretli no longer crash when a Compose app draws: they use the `swangle` renderer instead of `swiftshader_indirect`. Continuous scrolling uses more CPU than before (about 12 cores instead of 7 in our test).
+
+## [0.8.0] - 2026-12-18
+
+### Added
+
+- **Linux firewall for exposed ports:** with the optional `cretli-fw` helper (`scripts/linux-firewall/install.sh`), Cretli opens and closes ufw rules for exposed apps. An enabled ufw is now detected without root (it was previously reported as no firewall).
+- Upload keys of all Android apps in the Google Play import folder can be imported at once. A chat card shows each app with its matched project folder and key fingerprint, and one click approves them all.
+- Experimental Linux KDE Wayland desktop preview using portal capture, PipeWire
+  JPEG frames, input control, and consent-token rotation.
+- Linux desktop preview supports hardware H.264 (NVENC, VA-API or x264): the
+  portal helper feeds raw frames to ffmpeg over a private socket.
+- Experimental durable outbox for chat messages and new chats, off unless the browser flag
+  `cretli-chat-outbox-send` is set: a message or a new chat appears at once, is stored on the device
+  with its attachments, and is delivered exactly under one operation ID after a lost connection or
+  reload. Turning the flag off stops new entries but still delivers the stored ones.
+- Decision cards can allow several answers: an agent sets `multiple` on `decision_request` when its options are not mutually exclusive, and the card shows checkboxes with a "Confirm selected" button. The agent receives every chosen option.
+- A question an agent asks on a decision card can be dropped without an answer ("Drop question", with the usual undo window). The agent gets no message and treats the question as unanswered.
+- A chat can request a one-time task start in another registered project. The inline decision card lets you search by title, choose a task and confirm the start.
+- When a provider reaches a usage limit or the model becomes unavailable, the chat offers to continue on another harness with access to the original conversation.
+- Pending decisions of a chat are pinned above the conversation once their card has been scrolled past, and can be answered in a dialog without leaving the chat.
+- The send countdown bar (decision cards, card deck, car mode) has a "Send now" button next to "Undo".
+
+### Changed
+
+- Queued prompts in a chat have their actions (steer, send now, reorder, edit, hold, remove) in a footer under the message. The queue label no longer breaks into two lines on a phone, and the yellow bar on the left is gone.
+
+### Fixed
+
+- Cretli Chrome 0.2.26 finds controls and text in deeply nested dialogs and waits for the page to render after resuming a background tab. Screenshot shortcuts and popup clicks stay tied to the originating tab when window focus changes.
+
+- Sending a message to an archived chat now rechecks the sender before restoring the destination chat.
+- Cretli Chrome extension 0.2.25: with advanced access enabled, an agent tab that runs in the background or in a covered window is made to render, so dialogs that are built on animation frames (for example in Play Console) can be read and clicked, and tab recordings no longer come out empty.
+- A prompt no longer appears twice when the phone app restarts the chat page after being closed in the background: the replayed start of the turn is matched to the cached copy of the prompt.
+- An agent answer (for example one with a decision card) no longer appears a second time below the token usage tile after the phone app restarts the chat page: the local copy of the chat now remembers which live events it already holds.
+
 ## [0.7.0] - 2026-12-16
 
 ### Highlights
@@ -35,6 +228,12 @@ All notable changes to this project are documented here. The format is based on
 ### Fixed
 
 - A prompt sent from the phone no longer shows up again, with a new time, every time the chat reconnects after the app was in the background: a replayed start of a turn the chat already shows is now recognised by its request id.
+- Google Play releases now also check modules attached with `projectDir` from outside the build folder: their repository must be clean and, for auto-approval, trusted. A library repository without `gradlew` can be added to the trusted folders.
+
+- `chat_send` to an archived chat no longer fails: the confirmation card offers **Restore and send**, and the chat is restored from the archive only when you confirm.
+
+- A trusted build folder can be proposed for another of your projects from any chat; the card prints the project and the folder, and nothing is stored before you approve it.
+
 - An agent can now propose a trusted build folder: a chat card shows the path and the folder is added only after you approve it.
 
 - A Google Play card that appears although auto-approval is on now says that the build folder is not trusted and where to add it.
@@ -3292,7 +3491,8 @@ All notable changes to this project are documented here. The format is based on
   plans, and one-shot migration scripts.
 - Build artifacts (`public/dist/`) from git tracking (now gitignored).
 
-[Unreleased]: https://github.com/cretli/cretli/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/cretli/cretli/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/cretli/cretli/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/cretli/cretli/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/cretli/cretli/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/cretli/cretli/compare/v0.4.0...v0.5.0

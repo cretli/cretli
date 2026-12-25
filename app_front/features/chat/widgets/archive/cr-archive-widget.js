@@ -1,3 +1,5 @@
+import { cardBody, cardContentStyles } from '../../../../components/ui/cr-card.js';
+import '../../../../components/ui/cr-alert.js';
 import { LitElement, css, html, nothing } from 'lit';
 import { t } from '../../../../i18n/index.js';
 import '../../../../components/ui/cr-bar-button.js';
@@ -21,25 +23,11 @@ export class CrArchiveWidget extends LitElement {
   };
 
   static styles = css`
+    ${cardContentStyles}
     :host { display: block; min-width: 0; font-size: var(--cr-font-size-md, 0.85rem); }
-    .archive-card { display: flex; flex-direction: column; gap: var(--cr-space-2); min-width: 0; }
-    .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--cr-space-2); min-width: 0; }
-    .title { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; color: var(--cr-text); font-weight: 600; }
-    .chip {
-      display: inline-block;
-      padding: 0 var(--cr-space-2);
-      border: 1px solid var(--cr-border-strong);
-      border-radius: var(--cr-radius-lg);
-      font-size: var(--cr-font-size-xs, 0.72rem);
-      color: var(--cr-text-muted);
-      white-space: nowrap;
-    }
-    .chip[data-tone='success'] { color: var(--cr-success); border-color: var(--cr-success); }
-    .chip[data-tone='warn'] { color: var(--cr-warning, #cca700); border-color: var(--cr-warning, #cca700); }
+    .archive-card { ${cardBody} }
     .reason { margin: 0; color: var(--cr-text); overflow-wrap: anywhere; }
     .muted { margin: 0; color: var(--cr-text-muted); font-size: var(--cr-font-size-sm, 0.8rem); }
-    .error { margin: 0; color: var(--cr-error); font-size: var(--cr-font-size-sm, 0.8rem); }
-    .actions { display: flex; flex-wrap: wrap; gap: var(--cr-space-2); }
   `;
 
   constructor() {
@@ -205,13 +193,13 @@ export class CrArchiveWidget extends LitElement {
     return html`<div class="archive-card" data-chat-id=${model.chatId} data-archived=${model.archived ? 'true' : 'false'}>
       <div class="head">
         <span class="title">${model.title}</span>
-        <span class="chip" data-tone=${statusTone}>${statusLabel}</span>
-        ${model.countdownLabel ? html`<span class="chip" data-tone="warn">${t('chatWidgets.archive.countdownChip', { time: model.countdownLabel })}</span>` : nothing}
+        <cr-badge pill tone=${statusTone}>${statusLabel}</cr-badge>
+        ${model.countdownLabel ? html`<cr-badge pill tone="warn">${t('chatWidgets.archive.countdownChip', { time: model.countdownLabel })}</cr-badge>` : nothing}
       </div>
       ${model.reason ? html`<p class="reason">${model.reason}</p>` : nothing}
       ${model.pinned ? html`<p class="muted">${t('chatWidgets.archive.pinnedHint')}</p>` : nothing}
       ${model.busy && !model.archived ? html`<p class="muted">${t('chatWidgets.archive.busyHint')}</p>` : nothing}
-      ${this._error ? html`<p class="error" role="alert">${this._error}</p>` : nothing}
+      ${this._error ? html`<cr-alert tone="error" role="alert">${this._error}</cr-alert>` : nothing}
       <div class="actions">
         ${model.canArchive ? html`<cr-bar-button variant="primary" ?disabled=${Boolean(this._busyAction)} @click=${() => this._onArchive()}>${t('chatWidgets.archive.archiveNow')}</cr-bar-button>` : nothing}
         ${model.canAssess ? html`<cr-bar-button ?disabled=${Boolean(this._busyAction)} @click=${() => this._onCheckCompletion()}>${t('chatWidgets.archive.checkCompletion')}</cr-bar-button>` : nothing}

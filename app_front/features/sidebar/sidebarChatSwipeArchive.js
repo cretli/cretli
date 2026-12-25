@@ -113,6 +113,8 @@ export function initSidebarChatSwipeArchive(options) {
     const dx = ev.clientX - g.startX;
     const dy = ev.clientY - g.startY;
     if (g.phase === 'pending') {
+      // An edge swipe that already pulls out the project panel owns this pointer.
+      if (document.body?.classList?.contains('sidebar-swiping')) { reset(); return; }
       if (Math.abs(dy) > LOCK_PX && Math.abs(dy) >= Math.abs(dx)) { reset(); return; }
       if (dx < -LOCK_PX) { reset(); return; }
       if (dx > LOCK_PX && dx > Math.abs(dy) * 1.5) startTracking(g);

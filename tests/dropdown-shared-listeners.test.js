@@ -76,6 +76,13 @@ test('N dropdowns share one document keydown/click listener; Escape and outside 
   nestedApi.open();
   assert.equal(parentApi.isOpen(), true, 'ancestor panel stays open for nested dropdown');
   assert.equal(nestedApi.isOpen(), true);
+  doc.fire('keydown', { key: 'Escape', isComposing: true });
+  assert.equal(nestedApi.isOpen(), true);
+  doc.fire('keydown', { key: 'Escape' });
+  assert.equal(nestedApi.isOpen(), false);
+  assert.equal(parentApi.isOpen(), true);
+  doc.fire('keydown', { key: 'Escape' });
+  assert.equal(parentApi.isOpen(), false);
   parentApi.destroy();
   nestedApi.destroy();
 

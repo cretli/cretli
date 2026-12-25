@@ -112,7 +112,9 @@ export async function paintVideo(p, epoch) {
     const current = p.canvas();
     const canvas = current && p.hasPicture && current.width === frame.displayWidth && current.height === frame.displayHeight
       ? current : await p.prepareCanvas(frame.displayWidth, frame.displayHeight);
+    if (epoch !== p.epoch) return;
     p.context(canvas)?.drawImage(frame, 0, 0);
+    p.awaitingPicture = false;
   } finally {
     frame.close();
   }

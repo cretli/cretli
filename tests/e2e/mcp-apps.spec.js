@@ -277,14 +277,19 @@ test('mcp-app View renders in an isolated sandbox and talks to Cretli over the b
 
     // ui/open-link asks the user first; a declined link reports isError.
     const linkReply = view.evaluate(() => /** @type {any} */ (window).viewRequest('ui/open-link', { url: 'https://example.com/docs' }));
-    await expect(host.locator('[data-mcp-app-link-cancel]')).toBeVisible();
-    await host.locator('[data-mcp-app-link-cancel]').click();
+    const linkDialog = page.locator('cr-dialog').filter({ has: page.locator('[data-mcp-app-link-cancel]') });
+    await expect(linkDialog).toContainText('https://example.com/docs');
+    // Over the page, not inside the scrolled chat history.
+    expect(await linkDialog.locator('.backdrop').boundingBox()).toEqual({ x: 0, y: 0, ...page.viewportSize() });
+    await linkDialog.locator('[data-mcp-app-link-cancel]').click();
+    await expect(linkDialog).toHaveCount(0);
     expect((await linkReply).result).toEqual({ isError: true });
 
     // ui/request-display-mode: right after the user click above, transient activation grants fullscreen
     // with the persistent origin label; without activation the confirmation dialog is shown.
+    await view.evaluate(() => { /** @type {any} */ (window).__notReloaded = true; });
     const fullscreenPromise = view.evaluate(() => /** @type {any} */ (window).viewRequest('ui/request-display-mode', { mode: 'fullscreen' }));
-    const confirmBtn = host.locator('[data-mcp-app-fullscreen-allow]');
+    const confirmBtn = page.locator('[data-mcp-app-fullscreen-allow]');
     const settled = await Promise.race([
       fullscreenPromise.then((res) => ({ kind: 'done', res })),
       confirmBtn.waitFor({ state: 'visible', timeout: 5_000 }).then(() => ({ kind: 'ask' })).catch(() => ({ kind: 'timeout' })),
@@ -294,8 +299,17 @@ test('mcp-app View renders in an isolated sandbox and talks to Cretli over the b
     expect(fullscreen.result).toEqual({ mode: 'fullscreen' });
     await expect(host).toHaveAttribute('display-mode', 'fullscreen');
     await expect(host.locator('[data-mcp-app-origin]')).toBeVisible();
+    const viewport = page.viewportSize();
+    await expect.poll(() => host.locator('.shell').boundingBox()).toEqual({ x: 0, y: 0, ...viewport });
+    // A question of the View must open above its full-screen overlay.
+    const fullscreenLink = view.evaluate(() => /** @type {any} */ (window).viewRequest('ui/open-link', { url: 'https://example.com/full' }));
+    await expect(linkDialog).toContainText('https://example.com/full');
+    await linkDialog.locator('[data-mcp-app-link-cancel]').click();
+    expect((await fullscreenLink).result).toEqual({ isError: true });
     await host.locator('[data-mcp-app-exit-fullscreen]').click();
     await expect(host).toHaveAttribute('display-mode', 'inline');
+    expect((await host.locator('.shell').boundingBox()).width).toBeLessThan(viewport.width);
+    expect(await view.evaluate(() => /** @type {any} */ (window).__notReloaded)).toBe(true);
 
     // Theme and language changes in Cretli reach the View through host-context-changed.
     await page.evaluate(() => {
@@ -351,7 +365,12 @@ test('tool_call.ui mounts the real cr-chat-widget path without host enrichment',
     await page.reload({ waitUntil: 'domcontentloaded' });
     await openChat(page, chat.id);
     const host = page.locator('.chat-tab-pane.active cr-mcp-app');
+    const closeSidebar = page.locator('#sidebar-close-btn');
+    if (await closeSidebar.isVisible()) await closeSidebar.click();
+    // The default compact display keeps the View out of the stream until its tile is opened.
+    await page.locator('.chat-tab-pane.active .sdk-tool-tile[data-call-id="call-tool-ui"]').click();
     await expect(host).toHaveCount(1);
+    await expect(host).toBeVisible();
     const { view } = await waitForFrames(page);
     await expect.poll(() => view.evaluate(() => JSON.stringify(/** @type {any} */ (window).__view.toolResult?.structuredContent))).toBe('{"time":"12:00"}');
     await expect.poll(() => view.evaluate(() => JSON.stringify(/** @type {any} */ (window).__view.toolResult?.content))).toBe('[{"type":"text","text":"12:00"}]');

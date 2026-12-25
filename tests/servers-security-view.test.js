@@ -14,7 +14,11 @@ const shell = `<!doctype html><script type="importmap">{"imports":{
 "lit":"/node_modules/lit/index.js","lit/":"/node_modules/lit/",
 "lit-html":"/node_modules/lit-html/lit-html.js","lit-html/":"/node_modules/lit-html/",
 "lit-element/":"/node_modules/lit-element/","@lit/reactive-element":"/node_modules/@lit/reactive-element/reactive-element.js",
-"@lit/reactive-element/":"/node_modules/@lit/reactive-element/"}}</script><body></body>`;
+"@lit/reactive-element/":"/node_modules/@lit/reactive-element/",
+"@floating-ui/dom":"/node_modules/@floating-ui/dom/dist/floating-ui.dom.esm.js",
+"@floating-ui/core":"/node_modules/@floating-ui/core/dist/floating-ui.core.esm.js",
+"@floating-ui/utils":"/node_modules/@floating-ui/utils/dist/floating-ui.utils.esm.js",
+"@floating-ui/utils/dom":"/node_modules/@floating-ui/utils/dist/floating-ui.utils.dom.esm.js"}}</script><body></body>`;
 
 test('DOM: severities/counts, project filter, acknowledgement dialog, escaping, before/after and Settings toggle payload', { timeout: 60_000 }, async () => {
   assert.ok(executablePath, 'Chromium is required for the acceptance DOM check');

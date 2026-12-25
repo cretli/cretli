@@ -295,6 +295,9 @@ export function initTodoPanel(options = {}) {
     paintBatchBanner();
     paintBatchActionBar();
   });
+  window.addEventListener('cretli-workspace-updated', () => {
+    if (S.latestItems.length) renderList({ items: S.latestItems });
+  });
   registerViewMemoryRestoreHandler('todo', (slice) => {
     S.pendingTodoViewMemory = slice;
     tryApplyPendingTodoViewMemory();

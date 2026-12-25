@@ -1,3 +1,4 @@
+import { localLearningEnabled, rankReplies, rankComparedReplies } from './quickReplyFeedback.js';
 import { t } from '../../i18n/index.js';
 import {
   QUICK_REPLY_AI_ACTION_MODE,
@@ -11,7 +12,7 @@ let config = getChatQuickRepliesSettings();
 
 /**
  * @typedef {{ type: string, skill?: string, skillId?: string, path?: string, mode?: 'archive' | 'verify' | 'archivist' | 'smart_merge' }} AiQuickReplyAction
- * @typedef {{ mode: string, label: string, text: string, basis: string, model: string, action?: AiQuickReplyAction }} AiQuickReplySuggestion
+ * @typedef {{ mode: string, label: string, text: string, basis: string, model: string, sources?: Array<{ provider: string, model: string, topic?: string, usd: number | null }>, action?: AiQuickReplyAction }} AiQuickReplySuggestion
  */
 
 /** @type {Map<string, AiQuickReplySuggestion[]>} */
@@ -79,15 +80,19 @@ function normalizeAiSuggestion(raw, model = '') {
   const item = /** @type {Record<string, unknown>} */ (src);
   const text = typeof item.text === 'string' ? item.text.trim() : '';
   if (!text) return null;
+  const sources = Array.isArray(item.sources) ? item.sources.filter(row =>
+    typeof row?.provider === 'string' && typeof row.model === 'string') : [];
+  const attribution = sources.length ? { sources } : {};
+  if (sources.length) model = sources.map(row => row.provider + ' · ' + row.model).join(' / ');
   const label = typeof item.label === 'string' && item.label.trim() ? item.label.trim() : text;
   const basis = typeof item.basis === 'string' ? item.basis.trim() : '';
   if (item.mode === QUICK_REPLY_AI_ACTION_MODE) {
     // An action the client cannot carry out is dropped, never shown as a plain reply.
     const action = normalizeAiAction(item.action);
-    return action ? { mode: QUICK_REPLY_AI_ACTION_MODE, label, text, basis, model, action } : null;
+    return action ? { mode: QUICK_REPLY_AI_ACTION_MODE, label, text, basis, model, action, ...attribution } : null;
   }
   const mode = typeof item.mode === 'string' && QUICK_REPLY_AI_MODES.includes(item.mode) ? item.mode : 'answer';
-  return { mode, label, text, basis, model };
+  return { mode, label, text, basis, model, ...attribution };
 }
 
 export function setChatQuickRepliesSettings(value) {
@@ -138,7 +143,7 @@ export function getChatQuickReplies(chat = null) {
  *
  * @param {string} chatId
  * @param {unknown[]} suggestions
- * @param {{ items?: unknown[], meta?: { model?: string } } | null} [details]
+ * @param {{ items?: unknown[], meta?: { model?: string, provider?: string } } | null} [details]
  */
 export function setCachedAiQuickReplies(chatId, suggestions, details = null) {
   if (!chatId) return;
@@ -150,6 +155,12 @@ export function setCachedAiQuickReplies(chatId, suggestions, details = null) {
   if (!items.length) {
     aiSuggestionsCache.delete(chatId);
     return;
+  }
+  const provider = details?.meta?.provider;
+  if (provider && model && provider !== 'local' && learnsQuickReplies()) {
+    for (const item of items) {
+      if (item && !item.sources) item.sources = [{ provider, model, usd: null }];
+    }
   }
   aiSuggestionsCache.set(chatId, /** @type {AiQuickReplySuggestion[]} */ (items));
 }
@@ -183,7 +194,7 @@ export function getStaticQuickReplyItems(chat) {
  * @param {unknown[] | null} [aiSuggestions] defaults to the cached suggestions of the chat
  * @returns {Array<AiQuickReplySuggestion & { source: 'ai' }>}
  */
-export function getAiQuickReplyItems(chat, aiSuggestions = null) {
+export function getAiQuickReplyItems(chat, aiSuggestions = null, visible = []) {
   if (!isChatQuickRepliesAiEnabled()) return [];
   const ai = Array.isArray(aiSuggestions)
     ? aiSuggestions.map((raw) => normalizeAiSuggestion(raw)).filter(Boolean)
@@ -192,20 +203,26 @@ export function getAiQuickReplyItems(chat, aiSuggestions = null) {
   /** @type {Array<AiQuickReplySuggestion & { source: 'ai' }>} */
   const out = [];
   for (const item of /** @type {AiQuickReplySuggestion[]} */ (ai)) {
-    const norm = item.text.toLowerCase();
+    const norm = item.action ? JSON.stringify([item.text, item.action]) : item.text.toLowerCase();
     if (seen.has(norm)) continue;
     seen.add(norm);
     out.push({ ...item, source: /** @type {'ai'} */ ('ai') });
-    if (out.length >= config.aiSuggestions.count) break;
+    if (config.aiSuggestions.provider !== 'compare' && out.length >= config.aiSuggestions.count) break;
   }
-  return out;
+  if (!learnsQuickReplies() || !chat) return out;
+  return config.aiSuggestions.provider === 'compare' ? rankComparedReplies(chat, out, visible) : rankReplies(chat, out);
+}
+
+export function learnsQuickReplies() {
+  return localLearningEnabled() && isChatQuickRepliesAiEnabled() && (config.aiSuggestions.provider === 'compare'
+    || (config.aiSuggestions.tone === 'mine' && config.aiSuggestions.learnFromHistory));
 }
 
 /**
  * "Why this suggestion?" text for an AI chip: mode (or action type and its target), basis and
  * model, one per line.
  *
- * @param {{ mode?: string, basis?: string, model?: string, action?: AiQuickReplyAction }} item
+ * @param {{ mode?: string, basis?: string, model?: string, sources?: AiQuickReplySuggestion["sources"], action?: AiQuickReplyAction }} item
  * @returns {string}
  */
 export function describeAiQuickReply(item) {
@@ -222,7 +239,24 @@ export function describeAiQuickReply(item) {
   }
   if (item?.basis) lines.push(t('quickReplies.aiWhyBasis', { basis: item.basis }));
   if (item?.model) lines.push(t('quickReplies.aiWhyModel', { model: item.model }));
+  for (const source of item?.sources || []) {
+    const cost = Number.isFinite(source.usd) ? source.usd.toFixed(6) + ' USD' : '—';
+    lines.push(source.provider + ' · ' + t('quickReplies.generationCost', { cost }));
+  }
   return lines.join('\n');
+}
+
+// A dropped connection can reject fetch before the server returns a provider issue.
+// Retry only the initial GET while the same drawer is still open.
+export async function loadQuickRepliesWithRetry(request, isCurrent, delayMs = 900) {
+  try {
+    return await request();
+  } catch (error) {
+    if (!(error instanceof TypeError) || !isCurrent()) throw error;
+    await new Promise(resolve => setTimeout(resolve, delayMs));
+    if (!isCurrent()) throw error;
+    return request();
+  }
 }
 
 /**

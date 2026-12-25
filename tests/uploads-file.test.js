@@ -123,3 +123,52 @@ test('?inline=1 serves verified PDF and audio inline while keeping HTML and spoo
   assert.match(audioInline.headers.get('content-disposition'), /^inline;/);
   assert.match(audioInline.headers.get('content-security-policy'), /sandbox/);
 });
+
+test('an upload ID makes a retry land on the same file', async () => {
+  const uploadId = '11111111-2222-4333-8444-555555555555';
+  const first = await (await upload('a.txt', 'payload', { 'x-cretli-upload-id': uploadId })).json();
+  const again = await (await upload('a.txt', 'payload', { 'x-cretli-upload-id': uploadId })).json();
+  assert.equal(again.path, first.path);
+  assert.equal((await readdir(root)).filter((name) => name.startsWith(first.filename)).length, 1);
+  assert.equal((await upload('a.txt', 'payload', { 'x-cretli-upload-id': '../escape' })).status, 400);
+});
+
+test('a cut upload leaves no file behind, so the retry stores the whole body', async () => {
+  const uploadId = '99999999-2222-4333-8444-555555555555';
+  const before = await readdir(root);
+  await new Promise((resolve) => {
+    const req = request(`${base}/api/upload-file`, {
+      method: 'POST',
+      headers: { ...headers, 'x-cretli-file-name': 'cut.bin', 'x-cretli-upload-id': uploadId, 'content-length': 1000 },
+    });
+    req.on('error', () => resolve());
+    req.write(Buffer.alloc(100));
+    setTimeout(() => { req.destroy(); resolve(); }, 100);
+  });
+  for (let i = 0; i < 50 && (await readdir(root)).length !== before.length; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(await readdir(root), before);
+  const saved = await (await upload('cut.bin', Buffer.alloc(1000), { 'x-cretli-upload-id': uploadId })).json();
+  assert.equal(saved.bytes, 1000);
+});
+
+test('an upload never replaces an existing file', async () => {
+  // The name of a generic upload is visible in chat history; it must not be targetable.
+  const victim = await (await upload('victim.txt', 'original')).json();
+  const stolenId = victim.filename.slice(0, 36);
+  const attack = await (await upload('victim.txt', 'replaced!!', { 'x-cretli-upload-id': stolenId })).json();
+  assert.notEqual(attack.filename, victim.filename);
+  assert.equal(await readFile(victim.path, 'utf8'), 'original');
+
+  const uploadId = '22222222-2222-4333-8444-555555555555';
+  const first = await (await upload('b.txt', 'content-a', { 'x-cretli-upload-id': uploadId })).json();
+  for (const body of ['content-b', 'longer content']) {
+    assert.equal((await upload('b.txt', body, { 'x-cretli-upload-id': uploadId })).status, 409, body);
+  }
+  assert.equal(await readFile(first.path, 'utf8'), 'content-a');
+  assert.equal((await upload('b.txt', 'content-a', { 'x-cretli-upload-id': uploadId })).status, 200);
+  const parallel = await Promise.all(['one', 'two'].map((body) => upload('c.txt', body, {
+    'x-cretli-upload-id': '33333333-2222-4333-8444-555555555555',
+  })));
+  assert.deepEqual(parallel.map((response) => response.status).sort(), [200, 409]);
+  assert.equal((await readdir(root)).some((name) => name.endsWith('.part')), false);
+});

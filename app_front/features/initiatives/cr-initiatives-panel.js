@@ -43,11 +43,6 @@ class CrInitiativesPanel extends LitElement {
     .card[data-done='true'] .title { text-decoration:none; }
     .title { font-weight:600; overflow-wrap:anywhere; }
     .meta, .hint, .empty { color:var(--cr-text-muted); font-size:var(--cr-font-size-sm); }
-    .chip { border:1px solid var(--cr-border-strong); border-radius:var(--cr-radius-sm); padding:0 var(--cr-space-2); font-size:var(--cr-font-size-xs); color:var(--cr-text); white-space:nowrap; }
-    .chip[data-kind='observed'] { border-color:var(--cr-success); color:var(--cr-success); }
-    .chip[data-kind='hypothesis'] { border-color:var(--cr-accent); color:var(--cr-accent); border-style:dashed; }
-    .chip[data-kind='unknown'] { color:var(--cr-text-muted); border-style:dotted; }
-    .chip[data-warn] { border-color:var(--cr-error); color:var(--cr-error); }
     button:not([data-segment-option]), select, input, textarea { font:inherit; color:var(--cr-text); box-sizing:border-box; max-width:100%; }
     button:not([data-segment-option]) { min-height:var(--cr-control-height); min-width:2.5rem; border:1px solid var(--cr-border-strong); border-radius:var(--cr-radius-sm); background:var(--cr-bg); padding:var(--cr-space-1) var(--cr-space-3); cursor:pointer; }
     button.primary { background:var(--cr-primary); border-color:var(--cr-primary); }
@@ -66,9 +61,7 @@ class CrInitiativesPanel extends LitElement {
     .tabs { display:flex; gap:var(--cr-space-1); overflow-x:auto; border-bottom:1px solid var(--cr-border-strong); margin-bottom:var(--cr-space-3); }
     .tabs button { border:0; border-bottom:2px solid transparent; border-radius:0; background:none; }
     .tabs button[aria-selected='true'] { border-bottom-color:var(--cr-accent); }
-    .entry { border-left:3px solid var(--cr-border-strong); padding-left:var(--cr-space-2); margin-bottom:var(--cr-space-2); overflow-wrap:anywhere; }
-    .entry[data-kind='observed'] { border-left-color:var(--cr-success); }
-    .entry[data-kind='hypothesis'] { border-left-color:var(--cr-accent); border-left-style:dashed; }
+    .entry { padding:var(--cr-space-2); border:1px solid var(--cr-border); border-radius:var(--cr-radius-md); margin-bottom:var(--cr-space-2); overflow-wrap:anywhere; }
     .entry p { margin:var(--cr-space-1) 0; white-space:pre-wrap; }
     ul { margin:0; padding-left:var(--cr-space-4); }
     li { overflow-wrap:anywhere; }
@@ -453,10 +446,10 @@ class CrInitiativesPanel extends LitElement {
 
   chips(item) {
     return html`<span class="chips">
-      <span class="chip">${t('plans.statusLabel')}: ${this.fieldLabel('status', item.status)}</span>
-      <span class="chip">${t('plans.horizonLabel')}: ${this.fieldLabel('horizon', item.horizon)}</span>
-      <span class="chip">${t('plans.priorityLabel')}: ${this.fieldLabel('priority', item.priority)}</span>
-      ${item.archivedAt ? html`<span class="chip" data-warn>${t('plans.archived')}</span>` : nothing}</span>`;
+      <cr-badge outlined>${t('plans.statusLabel')}: ${this.fieldLabel('status', item.status)}</cr-badge>
+      <cr-badge outlined>${t('plans.horizonLabel')}: ${this.fieldLabel('horizon', item.horizon)}</cr-badge>
+      <cr-badge outlined>${t('plans.priorityLabel')}: ${this.fieldLabel('priority', item.priority)}</cr-badge>
+      ${item.archivedAt ? html`<cr-badge tone="error" data-warn>${t('plans.archived')}</cr-badge>` : nothing}</span>`;
   }
 
   renderBanner() {
@@ -532,7 +525,7 @@ class CrInitiativesPanel extends LitElement {
   /** Text equivalent of the drawn edges: the same relations, readable without the picture. */
   renderRelationList(model) {
     if (!model.edges.length) return html`<p class="empty">${t('plans.map.noRelations')}</p>`;
-    return html`<h4>${t('plans.map.relationsHeading')}</h4><ul>${model.edges.map((e) => html`<li>${e.from.item.title} <span class="chip">${t(`plans.map.type.${e.type}`)}</span> ${e.to.item.title}</li>`)}</ul>`;
+    return html`<h4>${t('plans.map.relationsHeading')}</h4><ul>${model.edges.map((e) => html`<li>${e.from.item.title} <cr-badge outlined>${t(`plans.map.type.${e.type}`)}</cr-badge> ${e.to.item.title}</li>`)}</ul>`;
   }
 
   select(key, values, group, disabled = false) {
@@ -584,7 +577,7 @@ class CrInitiativesPanel extends LitElement {
 
   renderEntry(entry) {
     return html`<div class="entry" data-kind=${entry.kind}>
-      <span class="chip" data-kind=${entry.kind}>${t(`plans.research.${entry.kind}`)}</span>
+      <cr-badge tone=${entry.kind === 'observed' ? 'success' : entry.kind === 'hypothesis' ? 'info' : 'neutral'}>${t(`plans.research.${entry.kind}`)}</cr-badge>
       ${entry.revisions > 1 ? html`<span class="meta"> ${t('plans.revisions', { count: entry.revisions })}</span>` : nothing}
       <p>${entry.claim}</p>
       ${entry.sources?.length ? html`<ul>${entry.sources.map((s) => html`<li>${s.type === 'url' && /^https?:\/\//i.test(s.ref) ? html`<a href=${s.ref} target="_blank" rel="noopener noreferrer">${s.ref}</a>` : s.ref}</li>`)}</ul>` : html`<p class="meta">${t('plans.noSources')}</p>`}
@@ -623,15 +616,15 @@ class CrInitiativesPanel extends LitElement {
     const candidates = linkableTodos(this.todos, this.links, this.todoFilter);
     return html`
       <h4>${t('plans.linkedWork')}</h4>
-      ${rows.length ? html`<ul>${rows.map((l) => html`<li>${l.name} <span class="chip">${l.kind}</span>
-        ${l.todoStatus ? html`<span class="chip">${t('plans.todoStatus')}: ${l.todoStatus}</span>` : nothing}
-        ${l.todoMissing ? html`<span class="chip" data-warn>${t('plans.todoUnavailable')}</span>` : nothing}
+      ${rows.length ? html`<ul>${rows.map((l) => html`<li>${l.name} <cr-badge outlined>${l.kind}</cr-badge>
+        ${l.todoStatus ? html`<cr-badge outlined>${t('plans.todoStatus')}: ${l.todoStatus}</cr-badge>` : nothing}
+        ${l.todoMissing ? html`<cr-badge tone="error" data-warn>${t('plans.todoUnavailable')}</cr-badge>` : nothing}
         <button @click=${() => this.unlink(l)} aria-label=${`${t('plans.unlink')}: ${l.name}`}>${t('plans.unlink')}</button></li>`)}</ul>`
     : html`<p class="empty">${t('plans.noLinks')}</p>`}
       <p class="hint">${t('plans.doneHint')}</p>
       <h4>${t('plans.linkTodo')}</h4>
       <label><span>${t('plans.filterTodos')}</span><cr-bar-input aria-label=${t('plans.filterTodos')} .value=${this.todoFilter} @input=${(e) => { this.todoFilter = e.target.value; }}></cr-bar-input></label>
-      ${candidates.length ? html`<ul>${candidates.map((todo) => html`<li>${todo.title} <span class="chip">${todo.status}</span>
+      ${candidates.length ? html`<ul>${candidates.map((todo) => html`<li>${todo.title} <cr-badge outlined>${todo.status}</cr-badge>
         <button @click=${() => this.linkTodo(todo)} aria-label=${`${t('plans.link')}: ${todo.title}`}>${t('plans.link')}</button></li>`)}</ul>` : html`<p class="empty">${t('plans.noTodos')}</p>`}
       <h4>${t('plans.createTodo')}</h4>
       <p class="hint">${t('plans.createTodoHint')}</p>
@@ -661,8 +654,14 @@ class CrInitiativesPanel extends LitElement {
       </cr-dialog>
       <cr-dialog ?open=${Boolean(this.todoDialog)} heading=${t('plans.createTodo')} @cr-dialog-close=${() => { this.todoDialog = null; }}>
         ${this.todoDialog ? html`<p class="hint">${t('plans.createTodoHint')}</p>
-          <label><span>${t('plans.field.title')}</span><cr-bar-input aria-label=${t('plans.field.title')} .value=${this.todoDialog.title} @input=${(e) => { this.todoDialog = { ...this.todoDialog, title: e.target.value }; }}></cr-bar-input></label>
-          <label><span>${t('plans.todoBody')}</span><cr-bar-textarea aria-label=${t('plans.todoBody')} .value=${this.todoDialog.body} @input=${(e) => { this.todoDialog = { ...this.todoDialog, body: e.target.value }; }}></cr-bar-textarea></label>` : nothing}
+          <cr-form-field>
+            <label slot="label" for="initiative-todo-title">${t('plans.field.title')}</label>
+            <cr-bar-input id="initiative-todo-title" aria-label=${t('plans.field.title')} .value=${this.todoDialog.title} @input=${(e) => { this.todoDialog = { ...this.todoDialog, title: e.target.value }; }}></cr-bar-input>
+          </cr-form-field>
+          <cr-form-field>
+            <label slot="label" for="initiative-todo-body">${t('plans.todoBody')}</label>
+            <cr-bar-textarea id="initiative-todo-body" aria-label=${t('plans.todoBody')} .value=${this.todoDialog.body} @input=${(e) => { this.todoDialog = { ...this.todoDialog, body: e.target.value }; }}></cr-bar-textarea>
+          </cr-form-field>` : nothing}
         <div slot="actions"><cr-bar-button @click=${() => { this.todoDialog = null; }}>${t('plans.cancel')}</cr-bar-button>
           <cr-bar-button variant="primary" @click=${() => this.createTodo()}>${t('plans.createTodoIdea')}</cr-bar-button></div>
       </cr-dialog>`;

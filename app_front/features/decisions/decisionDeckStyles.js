@@ -438,7 +438,6 @@ export const decisionDeckStyles = css`
     padding: var(--cr-space-2) var(--cr-space-3);
     border-radius: var(--cr-radius-md);
     background: var(--cr-surface-translucent);
-    border-inline-start: 2px solid var(--cr-border-strong);
   }
 
   .deck-section.proposal {

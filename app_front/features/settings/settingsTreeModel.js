@@ -25,6 +25,24 @@ export function filterSettingsTree(tree, options = {}) {
   return prune(tree);
 }
 
+// Per-item permissions and integrations can be relevant in either view.
+export function matchesSettingsScope(scopes, filter) {
+  if (!filter || filter === 'all' || !scopes?.length || scopes.includes('per-item')) return true;
+  return scopes.some(scope => filter === 'project'
+    ? ['folder', 'workspace'].includes(scope)
+    : ['global', 'server', 'browser'].includes(scope));
+}
+
+export function filterSettingsScope(tree, filter, inherited = []) {
+  if (!filter || filter === 'all') return tree;
+  return tree.flatMap(node => {
+    const scopes = node.scopes || inherited;
+    if (!node.children.length) return matchesSettingsScope(scopes, filter) ? [node] : [];
+    const children = filterSettingsScope(node.children, filter, scopes);
+    return children.length ? [{ ...node, children }] : [];
+  });
+}
+
 /**
  * Partition top-level tree nodes into the logical settings groups.
  * `advanced` metadata stays on each node without overriding its logical group.

@@ -29,7 +29,7 @@ test('the Cretli scope is one exact https origin, off until set', () => {
   assert.equal(normalizeSelfOrigin('http://localhost:3011'), '');
 });
 
-test('the worker restricts the Cretli page and only the popup can open it', () => {
+test('the worker restricts the Cretli page and only the popup can persist access', () => {
   const worker = read('extensions/cretli-chrome/service-worker.js');
   assert.match(worker, /if \(!isPopupSender\(sender\)\) return null;\s+await selfOriginReady;/);
   assert.match(worker, /\['fill', 'typeText', 'uploadFiles'\]\.includes\(method\)\) return fail\('E_SELF_RESTRICTED'/);

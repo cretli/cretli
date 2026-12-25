@@ -24,6 +24,21 @@ test('a non-Git folder yields no suggestion instead of throwing', (t) => {
   assert.deepEqual(suggestion.worktree.prepareCommand, []);
 });
 
+test('a remembered repository root follows a removed and a nested repository', (t) => {
+  const { dir } = createTempRepo();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const nested = path.join(dir, 'nested');
+  fs.mkdirSync(nested);
+  const root = fs.realpathSync(dir);
+  assert.equal(suggestExecutionSettings(nested).repoRoot, root);
+  assert.equal(suggestExecutionSettings(nested).repoRoot, root);
+  git(nested, ['init', '-q']);
+  assert.equal(suggestExecutionSettings(nested).repoRoot, path.join(root, 'nested'));
+  fs.rmSync(path.join(nested, '.git'), { recursive: true });
+  fs.rmSync(path.join(dir, '.git'), { recursive: true });
+  assert.equal(suggestExecutionSettings(nested).available, false);
+});
+
 test('the suggestion derives an outside root, namespace and branch scheme', (t) => {
   const { dir } = createTempRepo();
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

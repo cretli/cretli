@@ -32,8 +32,10 @@ export function renderSecurityDetails(data, t, acknowledge) {
 export function renderAcknowledgeDialog(finding, note, error, busy, t, onInput, save, close) {
   return html`<cr-dialog .open=${Boolean(finding)} .heading=${t('servers.findings.acknowledge')} @cr-dialog-close=${close}>
     ${finding ? html`<p>${serverData(finding.title)}</p>` : ''}
-    <label>${t('servers.findings.note')}<cr-bar-textarea .value=${note} @input=${onInput}></cr-bar-textarea></label>
-    <p class="muted">${t('servers.findings.noteHint')}</p>
+    <cr-form-field>
+      <label slot="label" for="finding-note">${t('servers.findings.note')}</label>
+      <cr-bar-textarea id="finding-note" aria-label=${t('servers.findings.note')} .value=${note} @input=${onInput}></cr-bar-textarea><span slot="hint">${t('servers.findings.noteHint')}</span>
+    </cr-form-field>
     ${error ? html`<p role="alert" class="message" data-tone="error">${error}</p>` : ''}
     <cr-bar-button slot="actions" ?disabled=${busy} @click=${close}>${t('servers.findings.cancel')}</cr-bar-button>
     <cr-bar-button slot="actions" variant="primary" ?disabled=${busy} @click=${save}>${t('servers.findings.acknowledge')}</cr-bar-button>

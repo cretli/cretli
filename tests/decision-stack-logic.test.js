@@ -77,6 +77,22 @@ test('undo cancels the delayed POST; page hide flushes it with keepalive', () =>
   assert.equal(timers.size, 0);
 });
 
+test('send now ends the undo window early and sends the answer exactly once', () => {
+  const timers = new Map();
+  const sent = [];
+  const queue = createDecisionQueue((entry, keepalive) => sent.push({ id: entry.card.id, keepalive }), {
+    setTimer(fn) { timers.set(1, fn); return 1; },
+    clearTimer(id) { timers.delete(id); },
+  });
+  queue.enqueue({ id: 'one' }, 'accept');
+  assert.equal(queue.sendNow('one'), true);
+  assert.deepEqual(sent, [{ id: 'one', keepalive: false }]);
+  assert.equal(timers.size, 0);
+  assert.equal(queue.sendNow('one'), false);
+  assert.equal(queue.undo('one'), false);
+  assert.equal(sent.length, 1);
+});
+
 test('pagehide and hidden visibility flush pending requests with keepalive POST', () => {
   const page = new EventTarget();
   const visibility = new EventTarget();

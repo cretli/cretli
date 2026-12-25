@@ -163,7 +163,7 @@ const leafId = crypto.randomUUID();
 {
   const chatId = crypto.randomUUID();
   const now = Date.now();
-  const auditModel = 'claude-opus-5-5::effort=low';
+  const auditModel = 'claude-opus-5-6::effort=low';
   const history = buildModelPickHistory({
     role: 'review',
     chatId,
@@ -222,7 +222,7 @@ const leafId = crypto.randomUUID();
 {
   const chatId = crypto.randomUUID();
   const now = Date.now();
-  const auditModel = 'claude-opus-5-5::effort=low';
+  const auditModel = 'claude-opus-5-6::effort=low';
   const altModel = 'testfakeb-chat';
   const history = buildModelPickHistory({
     role: 'review',
@@ -1059,7 +1059,7 @@ function applyCodeReviewFinishPatch(delegation, workflow) {
   saveDelegationSettings(aliasWs, {
     reviewer_pair_enabled: true,
     reviewer_pair_members: [
-      { harness: 'claude', model: 'claude-opus-5-5' },
+      { harness: 'claude', model: 'claude-opus-5-6' },
       { harness: 'codex', model: 'rev-b' },
     ],
   });
@@ -1109,7 +1109,7 @@ function applyCodeReviewFinishPatch(delegation, workflow) {
   };
   // One reviewer, two spellings: numbered id at low effort and the `opus` alias
   // at high effort. Canonical identity must merge them.
-  const numbered = mkAliasJob('claude-opus-5-5::effort=low');
+  const numbered = mkAliasJob('claude-opus-5-6::effort=low');
   const aliased = mkAliasJob('opus::effort=high');
   startAlias(numbered);
   startAlias(aliased);

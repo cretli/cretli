@@ -19,8 +19,13 @@ export const NEW_CHAT_HARNESS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 export const NEW_CHAT_HARNESS_MAX_ENTRY_CHARS = 400_000;
 
 /**
- * @typedef {{ ready?: boolean, checkedAt?: number, catalog?: unknown, catalogAt?: number, sdkStatus?: unknown }} PersistedHarnessEntry
+ * @typedef {{ ready?: boolean, readyScope?: string, checkedAt?: number, catalog?: unknown, catalogAt?: number, catalogScope?: string, sdkStatus?: unknown }} PersistedHarnessEntry
  */
+
+/** A managed account may expose a different catalog, including after a re-login. */
+function catalogScope(profile) {
+  return profile ? JSON.stringify([profile.credentialProfileId, profile.credentialProfileGeneration]) : '';
+}
 
 function defaultStorage() {
   try {
@@ -37,12 +42,19 @@ export function createNewChatHarnessPersist(options = {}) {
   const storage = options.storage === undefined ? defaultStorage() : options.storage;
   const now = typeof options.now === 'function' ? options.now : () => Date.now();
 
+  // Decode the shared snapshot only once across all harnesses. Compare the raw
+  // value on each read to pick up writes from other tabs.
+  let lastRaw;
+  let decoded;
   /** @returns {Record<string, PersistedHarnessEntry>} */
   function readAll() {
     if (!storage) return {};
     try {
-      const parsed = JSON.parse(storage.getItem(NEW_CHAT_HARNESS_PERSIST_KEY) || '{}');
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      const raw = storage.getItem(NEW_CHAT_HARNESS_PERSIST_KEY) || '{}';
+      if (raw === lastRaw) return decoded;
+      const parsed = JSON.parse(raw);
+      lastRaw = raw;
+      return decoded = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
     } catch {
       return {};
     }
@@ -52,7 +64,11 @@ export function createNewChatHarnessPersist(options = {}) {
   function writeAll(all) {
     if (!storage) return;
     try {
-      storage.setItem(NEW_CHAT_HARNESS_PERSIST_KEY, JSON.stringify(all));
+      const raw = JSON.stringify(all);
+      if (raw === lastRaw) return;
+      storage.setItem(NEW_CHAT_HARNESS_PERSIST_KEY, raw);
+      lastRaw = raw;
+      decoded = all;
     } catch {
       // Quota exceeded or storage disabled: the cache is an optimisation only.
     }
@@ -64,7 +80,7 @@ export function createNewChatHarnessPersist(options = {}) {
    */
   function patch(harness, update) {
     if (!harness) return;
-    const all = readAll();
+    const all = { ...readAll() };
     const next = update({ ...(all[harness] || {}) });
     if (next && Object.keys(next).length) all[harness] = next;
     else delete all[harness];
@@ -80,23 +96,37 @@ export function createNewChatHarnessPersist(options = {}) {
     }
   }
 
+  function fresh(entry, time) {
+    return !!entry && entry.ready === true && Number.isFinite(entry.checkedAt)
+      && time - entry.checkedAt < NEW_CHAT_HARNESS_FRESH_MS;
+  }
+
   return {
+    /** Read storage once for the entire dropdown's speculative queue. */
+    freshHarnesses(profileFor = (_id) => null) {
+      const time = now();
+      return new Set(Object.entries(readAll()).filter(([id, entry]) =>
+        fresh(entry, time) && (entry.readyScope || '') === catalogScope(profileFor(id))).map(([id]) => id));
+    },
+
     /**
      * Snapshot usable for hydration, or null when missing/expired.
      * @param {string} harness
+     * @param {object | null} [profile]
      * @returns {PersistedHarnessEntry | null}
      */
-    read(harness) {
+    read(harness, profile = null) {
       const entry = readAll()[harness];
       if (!entry || typeof entry !== 'object') return null;
       const t = now();
       const out = /** @type {PersistedHarnessEntry} */ ({});
-      if (entry.ready === true && Number.isFinite(entry.checkedAt) && t - entry.checkedAt < NEW_CHAT_HARNESS_MAX_AGE_MS) {
+      if ((entry.readyScope || '') === catalogScope(profile) && entry.ready === true && Number.isFinite(entry.checkedAt) && t - entry.checkedAt < NEW_CHAT_HARNESS_MAX_AGE_MS) {
         out.ready = true;
         out.checkedAt = entry.checkedAt;
         if (entry.sdkStatus) out.sdkStatus = entry.sdkStatus;
       }
-      if (entry.catalog && Number.isFinite(entry.catalogAt) && t - entry.catalogAt < NEW_CHAT_HARNESS_MAX_AGE_MS) {
+      if ((entry.catalogScope || '') === catalogScope(profile)
+        && entry.catalog && Number.isFinite(entry.catalogAt) && t - entry.catalogAt < NEW_CHAT_HARNESS_MAX_AGE_MS) {
         out.catalog = entry.catalog;
         out.catalogAt = entry.catalogAt;
       }
@@ -112,10 +142,9 @@ export function createNewChatHarnessPersist(options = {}) {
      * Whether the harness was confirmed ready recently enough to skip a re-check.
      * @param {string} harness
      */
-    isFresh(harness) {
+    isFresh(harness, profile = null) {
       const entry = readAll()[harness];
-      return !!entry && entry.ready === true && Number.isFinite(entry.checkedAt)
-        && now() - entry.checkedAt < NEW_CHAT_HARNESS_FRESH_MS;
+      return fresh(entry, now()) && (entry.readyScope || '') === catalogScope(profile);
     },
 
     /**
@@ -124,13 +153,15 @@ export function createNewChatHarnessPersist(options = {}) {
      * @param {boolean | null} ready
      * @param {unknown} [sdkStatus] raw SDK status payload (its models feed the picker)
      */
-    writeReadiness(harness, ready, sdkStatus) {
+    writeReadiness(harness, ready, sdkStatus, profile = null) {
       patch(harness, (entry) => {
         if (ready === true) {
+          entry.readyScope = catalogScope(profile);
           entry.ready = true;
           entry.checkedAt = now();
           if (sdkStatus !== undefined && fitsQuota(sdkStatus)) entry.sdkStatus = sdkStatus;
         } else {
+          delete entry.readyScope;
           delete entry.ready;
           delete entry.checkedAt;
           delete entry.sdkStatus;
@@ -142,10 +173,12 @@ export function createNewChatHarnessPersist(options = {}) {
     /**
      * @param {string} harness
      * @param {unknown} catalog successful `GET …/models` payload
+     * @param {object | null} [profile]
      */
-    writeCatalog(harness, catalog) {
+    writeCatalog(harness, catalog, profile = null) {
       if (!fitsQuota(catalog)) return;
       patch(harness, (entry) => {
+        entry.catalogScope = catalogScope(profile);
         entry.catalog = catalog;
         entry.catalogAt = now();
         return entry;
@@ -158,6 +191,7 @@ export function createNewChatHarnessPersist(options = {}) {
      */
     clear(harness) {
       if (!harness) {
+        lastRaw = undefined;
         writeAll({});
         return;
       }

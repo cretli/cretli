@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { createAndroidMcpTools } from '../lib/mcp/builtin/android-tools.js';
+import { createAndroidActionEvents } from '../lib/android/action-events.js';
 import { createDevicesStore } from '../lib/devices/store.js';
 import { createDevicesService } from '../lib/devices/service.js';
 import { createAndroidFleet } from '../lib/android/fleet.js';
@@ -15,7 +16,20 @@ import { loadSettings, saveSettings } from '../lib/persist/settings.js';
 const WS = '/projects/app';
 const POOL = '192.168.1.11:5555', PERSONAL = '192.168.1.13:5555', FOREIGN = '192.168.1.15:5555';
 
-function fixture(_settings = {}, runnerOverride = null, { use = () => ({ state: 'free', reason: 'test' }), now, fleetRunner, capture } = {}) {
+// Both modes are explicit, so the run does not depend on the process environment.
+const FLAG_ON = { CRETLI_GUI_USE_ENABLED: '1' };
+const FLAG_MODES = [['off', {}], ['on', FLAG_ON]];
+const apkFacts = async () => ({ package: 'com.example.app', versionName: '1', versionCode: '1', minSdk: 24, nativeAbis: [], launchActivity: '.Main' });
+
+/** The managed flow installs a private verified copy, so only its file name matches the source. */
+function assertInstall(call, serial, apk, env) {
+  assert.deepEqual(call.slice(0, -1), ['-s', serial, 'install', '-r']);
+  if (env !== FLAG_ON) return assert.equal(call.at(-1), apk);
+  assert.notEqual(call.at(-1), apk);
+  assert.equal(path.basename(call.at(-1)), path.basename(apk));
+}
+
+function fixture(_settings = {}, runnerOverride = null, { use = () => ({ state: 'free', reason: 'test' }), now, fleetRunner, capture, env = undefined, actions } = {}) {
   const calls = [];
   const service = {
     async list() { return [{ serial: 'emulator-5554', model: 'Pixel' }, { serial: 'emulator-invalid', model: 'Bogus' }, { serial: 'usb123', model: 'Phone' }, { serial: POOL, model: 'Pool' }, { serial: PERSONAL, model: 'Mine' }, { serial: FOREIGN, model: 'Other' }]; },
@@ -30,18 +44,18 @@ function fixture(_settings = {}, runnerOverride = null, { use = () => ({ state: 
   const classifications = [];
   const fleet = createAndroidFleet({ devices, adbService: service, leases, now, runner: fleetRunner, getAdbPath: () => 'adb', classify: async (serial, o) => use(serial, o) });
   const policy = createAndroidAccessPolicy({ fleet, classify: async (serial, o) => { classifications.push({ serial, allow: [...o.allowPackages] }); return use(serial, o); } });
-  const tools = Object.fromEntries(createAndroidMcpTools({ service, emulator, runner, getAdbPath: () => 'adb', policy, fleet, leases }).map((tool) => [tool.name, tool]));
+  const tools = Object.fromEntries(createAndroidMcpTools({ service, emulator, runner, getAdbPath: () => 'adb', policy, fleet, leases, apkInfo: apkFacts, actionEvents: actions, ...(env ? { env } : {}) }).map((tool) => [tool.name, tool]));
   return { tools, calls, fleet, ids, leases, classifications };
 }
 const invoke = (tool, args, session = {}) => tool.handler(args, { session: { workspaceFolder: WS, chatId: 'chatA', ...session } });
 
-test('physical devices outside the pool are rejected by every android_* tool; androidMcpAllowPhysical unlocks nothing', async (t) => {
+for (const [mode, env] of FLAG_MODES) test(`physical devices outside the pool are rejected by every android_* tool; androidMcpAllowPhysical unlocks nothing [GUI Use ${mode}]`, async (t) => {
   saveSettings({ ...loadSettings(), androidMcpAllowPhysical: true });
   t.after(() => { const { androidMcpAllowPhysical: _drop, ...rest } = loadSettings(); saveSettings(rest); });
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'android-mcp-pool-'));
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
   fs.writeFileSync(path.join(workspace, 'app.apk'), 'apk');
-  const { tools, calls } = fixture();
+  const { tools, calls } = fixture({}, null, { env });
   const devices = await invoke(tools.android_devices, {});
   assert.deepEqual(devices.structuredContent.devices.map((d) => d.serial), ['emulator-5554', POOL, PERSONAL]);
   assert.deepEqual(devices.structuredContent.running, [{ serial: 'emulator-5554' }]);
@@ -78,12 +92,12 @@ test('personal devices need a human-release window that expires; human use block
   assert.deepEqual(calls.map((c) => c[1]), [PERSONAL, 'emulator-5554']);
 });
 
-test('android_lease and android_install succeed when a pool phone is busy or locked, while interactive tools still block', async (t) => {
+for (const [mode, env] of FLAG_MODES) test(`android_lease and android_install succeed when a pool phone is busy or locked, while interactive tools still block [GUI Use ${mode}]`, async (t) => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'android-mcp-bg-install-'));
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
   fs.writeFileSync(path.join(workspace, 'app.apk'), 'apk');
   let state = 'busy';
-  const { tools, calls } = fixture({}, null, { use: () => ({ state, reason: 'foreground-app', foreground: 'com.android.chrome' }) });
+  const { tools, calls } = fixture({}, null, { env, use: () => ({ state, reason: 'foreground-app', foreground: 'com.android.chrome' }) });
   const session = { workspaceFolder: workspace };
 
   // Unreleased personal phone is still rejected for both lease and install.
@@ -100,11 +114,11 @@ test('android_lease and android_install succeed when a pool phone is busy or loc
   assert.equal(calls.filter((c) => c.includes('install')).length, 3);
 });
 
-test('install needs an own lease; a second owner gets device-busy; launched package counts as tested', async (t) => {
+for (const [mode, env] of FLAG_MODES) test(`install needs an own lease; a second owner gets device-busy; launched package counts as tested [GUI Use ${mode}]`, async (t) => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'android-mcp-lease-'));
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
   const apk = path.join(workspace, 'app.apk'); fs.writeFileSync(apk, 'apk');
-  const { tools, calls, leases, classifications } = fixture();
+  const { tools, calls, leases, classifications } = fixture({}, null, { env });
   const session = { workspaceFolder: workspace };
   await assert.rejects(() => invoke(tools.android_install, { serial: POOL, apk: 'app.apk' }, session), { code: 'lease-required' });
   assert.equal(calls.length, 0);
@@ -112,7 +126,7 @@ test('install needs an own lease; a second owner gets device-busy; launched pack
   assert.equal(lease.structuredContent.ownerType, 'mcp');
   await assert.rejects(() => invoke(tools.android_lease, { serial: POOL, minutes: 31 }), { code: 'invalid-lease-minutes' });
   await invoke(tools.android_install, { serial: POOL, apk: 'app.apk' }, session);
-  assert.deepEqual(calls.at(-1), ['-s', POOL, 'install', '-r', apk]);
+  assertInstall(calls.at(-1), POOL, apk, env);
   await assert.rejects(() => invoke(tools.android_tap, { serial: POOL, x: 1, y: 1 }, { chatId: 'chatB' }), (err) => err.code === 'device-busy' && err.ownerType === 'mcp');
   await invoke(tools.android_launch, { serial: POOL, package: 'com.example.app' });
   await invoke(tools.android_tap, { serial: POOL, x: 1, y: 1 });
@@ -132,12 +146,12 @@ test('install needs an own lease; a second owner gets device-busy; launched pack
   assert.equal(fleetView.structuredContent.devices.find((d) => d.serial === 'usb123').kind, 'unregistered');
 });
 
-test('tool calls after android_lease keep its 30 min expiry; install gets the long adb timeout', async (t) => {
+for (const [mode, env] of FLAG_MODES) test(`tool calls after android_lease keep its 30 min expiry; install gets the long adb timeout [GUI Use ${mode}]`, async (t) => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'android-mcp-keep-'));
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
   fs.writeFileSync(path.join(workspace, 'app.apk'), 'apk');
   const opts = [];
-  const { tools, leases } = fixture({}, async (_file, args, o) => { opts.push({ args, timeout: o.timeout }); return Buffer.from('Success'); });
+  const { tools, leases } = fixture({}, async (_file, args, o) => { opts.push({ args, timeout: o.timeout }); return Buffer.from('Success'); }, { env });
   const lease = await invoke(tools.android_lease, { serial: POOL, minutes: 30 });
   const expiresAt = lease.structuredContent.expiresAt;
   assert.ok(Date.parse(expiresAt) - Date.now() > 29 * 60 * 1000);
@@ -166,7 +180,7 @@ test('APK install rejects traversal and symlinks escaping the chat workspace', a
   assert.equal(calls.length, 0);
 });
 
-test('APK install validates an active emulator without running an empty adb command', async (t) => {
+for (const [mode, env] of FLAG_MODES) test(`APK install validates an active emulator without running an empty adb command [GUI Use ${mode}]`, async (t) => {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'android-mcp-install-'));
   t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
   const apk = path.join(workspace, 'app.apk');
@@ -177,11 +191,14 @@ test('APK install validates an active emulator without running an empty adb comm
     if (args.length === 2) throw new Error('adb command is required');
     return Buffer.from('Success');
   };
-  const { tools } = fixture({}, runner);
+  const { tools } = fixture({}, runner, { env });
   await invoke(tools.android_lease, { serial: 'emulator-5554', minutes: 5 });
   const result = await invoke(tools.android_install, { serial: 'emulator-5554', apk: 'app.apk' }, { workspaceFolder: workspace });
   assert.equal(result.structuredContent.installed, true);
-  assert.deepEqual(calls, [['-s', 'emulator-5554', 'install', '-r', apk]]);
+  const installs = calls.filter((call) => call.includes('install'));
+  assert.equal(installs.length, 1);
+  assertInstall(installs[0], 'emulator-5554', apk, env);
+  if (env !== FLAG_ON) assert.equal(calls.length, 1);
 });
 
 test('permanent human release unlocks a personal device for MCP tools and no MCP tool can grant releases', async () => {
@@ -235,6 +252,17 @@ test('android_connect connects pool phones only and reports addresses', async ()
   const one = await invoke(tools.android_connect, { id: ids.pool });
   assert.equal(one.structuredContent.devices.length, 1);
   await assert.rejects(() => invoke(tools.android_connect, { id: ids.foreign }), { code: 'device-not-found' });
+  assert.equal(one.structuredContent.devices[0].next_step, undefined);
+});
+
+test('android_connect tells the agent how to revive a tcpip-lost phone over USB', async () => {
+  const { tools, ids } = fixture({}, null, { fleetRunner: async (_file, args) => Buffer.from(args[0] === 'connect' ? `failed to connect to ${args[1]}: Connection refused (111)` : '') });
+  const one = await invoke(tools.android_connect, { id: ids.pool });
+  const device = one.structuredContent.devices[0];
+  assert.equal(device.state, 'tcpip-lost');
+  assert.match(device.next_step, /USB-C/);
+  assert.match(device.next_step, /set-port-roles port0 sink host/);
+  assert.match(device.next_step, /cretli-android-devices/);
 });
 
 test('MCP tools and panel routes default to one shared emulator registry', async () => {
@@ -306,4 +334,31 @@ test('R1A1-F3: capture started during human control cannot verify state after re
   await started;
   leases.release(POOL, 'live:human'); finish(); await screenshot;
   assert.throws(() => leases.assertStateVerified(POOL, 'mcp:chatA'), { code: 'state-verification-required' });
+});
+
+test('android_emu_start surfaces avd-unassigned with a hint and MCP offers no approval tool', async () => {
+  const { createAndroidEmulatorService } = await import('../lib/android/emulator.js');
+  const emulator = createAndroidEmulatorService({ env: { ANDROID_HOME: '/sdk' }, runner: async () => 'Pixel\n', findProcesses: () => [] });
+  const list = createAndroidMcpTools({ service: { list: async () => [] }, policy: {}, fleet: {}, leases: {}, emulator });
+  const tools = Object.fromEntries(list.map((tool) => [tool.name, tool]));
+  await assert.rejects(() => tools.android_emu_start.handler({ avd: 'Pixel' }, { session: { workspaceFolder: '/projects/a' } }), { code: 'avd-unassigned', message: /Ask the user to approve it/ });
+  assert.equal(list.some((tool) => /approve/i.test(tool.name)), false);
+});
+
+test('MCP gestures are announced before ADB and closed after it, without the typed text', async () => {
+  const actions = createAndroidActionEvents(), serial = 'emulator-5554', atCall = [];
+  let broken = false;
+  const { tools } = fixture({}, async () => { atCall.push(actions.read(serial, { workspace: WS }).at(-1).phase); if (broken) throw Object.assign(new Error('x'), { code: 'adb-failed' }); return Buffer.from(''); }, { actions });
+  await invoke(tools.android_tap, { serial, x: 5, y: 5 });
+  assert.equal(actions.read(serial, { workspace: WS })[0].point, undefined, 'unknown screen size gives no marker');
+  await invoke(tools.android_screenshot, { serial });
+  await invoke(tools.android_tap, { serial, x: 99, y: 0 });
+  await invoke(tools.android_text, { serial, text: 'hunter2 secret' });
+  broken = true; await assert.rejects(() => invoke(tools.android_key, { serial, code: 4 }));
+  await assert.rejects(() => invoke(tools.android_key, { serial, code: 9999 }), { code: 'invalid-key' });
+  const events = actions.read(serial, { after: 2, workspace: WS });
+  assert.deepEqual(events.map((e) => `${e.kind}:${e.phase}`), ['tap:start', 'tap:result', 'text:start', 'text:result', 'key:start', 'key:error']);
+  assert.deepEqual(events[0].point, { x: 1, y: 0 }); assert.equal(events[0].actor, 'agent'); assert.equal(events[0].chatId, 'chatA'); assert.equal(events[0].orientation, 'portrait');
+  assert.equal(events[2].length, 14); assert.equal(JSON.stringify(events).includes('hunter2'), false); assert.equal(events[5].error, 'adb-failed');
+  assert.deepEqual(atCall, ['start', 'start', 'start', 'start']);
 });

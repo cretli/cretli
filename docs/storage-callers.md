@@ -51,6 +51,7 @@ history updates only after the new command commits.
 | store.approval-audit | approval routes | append audit | S | A5 |
 | store.harness-usage-limits | usage limit routes | RMW limits file | S | A5 |
 | store.sidebar-layout | sidebar layout API | RMW `sidebar-layout.json` | S | A5 |
+| store.message-bookmarks | message bookmarks API, chat-history delete | RMW `message-bookmarks.json` | S | A5 |
 | store.benchmark-snapshots | benchmark routes | RMW `benchmark-snapshots.json` | S | A5 |
 | store.model-pick-overrides | model pick settings | RMW `model-pick-overrides.json` | S | A5 |
 | store.model-role-profiles | harness/model settings routes | RMW `model-role-profiles.json`, `model-score-heuristics.json` | S | A5 |
@@ -58,6 +59,7 @@ history updates only after the new command commits.
 | store.deviceRuns | `lib/routes/devices-routes.js` via `lib/devices/runs.js` and `lib/devices/run-history.js` | atomic rewrite of `device-runs.json`; screenshot writes and paired oldest eviction in `device-run-screenshots/` (200 runs / 200 MiB) | S | stays-file: bounded measurement history JSON and owned screenshots, registry migration none |
 | store.androidTestRuns | `lib/android/routes.js` via `lib/android/test-runner.js` and `lib/android/test-history.js` | atomic rewrite of `android-test-runs/index.json`; per-device artifact writes in `android-test-runs/<runId>/<deviceKey>/` and oldest finished-run eviction with its directory (50 runs / 1 GiB) | S | stays-file: bounded test-run history JSON and owned artifacts, registry migration none |
 | store.docs-state | `lib/routes/docs-routes.js` | RMW `docs-state.json` via the docs state store | S | stays-file: small per-workspace JSON, registry migration none |
+| store.chat-operations | `lib/routes/chats-routes.js`, `lib/routes/chat-operations-routes.js` | idempotency rows in `chat-operations.sqlite` via the chat operations service (`lib/chat-operations/chat-operations-store.js`), including the status read, which reconciles stale rows; chat deletion (`lib/persist/chats-runtime.js`) rejects the unfinished rows of that chat | S (SQLite) | stays-file: own small SQLite database for operation keys, registry migration none |
 | store.esp32-ota | `lib/routes/esp32-ota-routes.js` (`POST /api/esp32-ota/devices`, `DELETE /api/esp32-ota/devices/:id`, `POST /api/esp32-ota/devices/:id/deploy`) via `lib/esp32-ota/service.js` | in-process RMW of `esp32-ota/state.json` through `lib/esp32-ota/store.js` (fsync + atomic rename); per-device upload exclusion during deploy | S | stays-file: device tokens kept in an operator-only JSON document, registry migration none |
 
 ## WebSocket / harness runtime
@@ -81,6 +83,7 @@ history updates only after the new command commits.
 | store.workspace-memory | `lib/workspace-watcher-scout.js` | fact upserts | A5 |
 | store.port-exposures | `lib/port-exposure/runtime.js` | TTL expiry and reconcile job | stays-file: operational JSON ledger, registry migration none |
 | store.apps-state | `lib/apps/runtime.js` | app runtime state | stays-file: small runtime JSON state, registry migration none |
+| store.android-helper-key | `lib/android/routes.js` (public key route) and `lib/android/fleet.js` via `lib/android/helper-key.js` | exclusive create of `android-helper-key.json` on first use, never rewritten | stays-file: credential boundary (device helper private key), registry migration none |
 | store.devices | `lib/devices/service.js` | test device registry | stays-file: small JSON registry, registry migration none |
 | store.workspace-watcher-cycles | `lib/workspace-watcher-cycle-metrics.js` | cycle metrics | A4 |
 | store.usage-journal | `lib/usage/usage-retention.ts` | prune old journal days | stays-file: append journal kept unless a separate measured gate says otherwise |
@@ -130,7 +133,7 @@ history updates only after the new command commits.
 ## Synchronous callers (main-thread blocking)
 
 All JSON persist modules listed as **S** above run on the HTTP/WS thread today.
-SQLite **`store.recovery`** and lock-only SQLite files use `DatabaseSync` on the
+SQLite **`store.recovery`**, `store.chat-operations` and lock-only SQLite files use `DatabaseSync` on the
 main thread. A worker-backed consolidation must not wrap these with a blocking facade
 (storage-contract DATA-02).
 

@@ -10,7 +10,7 @@ Official website: [cretli.com](https://cretli.com)
 implement it and a **different** model review it — Claude Code, Codex, DeepSeek,
 OpenRouter and more — from your desktop or your phone, on your own machine.
 
-> **Status:** early/experimental (`v0.7.0`). The server exposes a full shell — read
+> **Status:** early/experimental (`v0.8.0`). The server exposes a full shell — read
 > [SECURITY.md](SECURITY.md) before putting it on a network.
 >
 > Cretli is **not affiliated with** Anysphere, Anthropic, OpenAI, Google or any other

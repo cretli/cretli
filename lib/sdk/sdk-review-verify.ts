@@ -99,6 +99,7 @@ export const REVIEW_VERIFY_CATALOG: Readonly<Record<string, string>> = Object.fr
   'timeout-progress-series': 'tests/timeout-progress-series.test.js',
   'notices': 'tests/notices.test.js',
   'claude-event-normalizer': 'tests/claude-event-normalizer.test.js',
+  'chat-archive-paging': 'tests/chat-archive-paging.test.js',
   'chat-list-load-scope-guard': 'tests/chat-list-load-scope-guard.test.js',
   'chat-local-boot-sync': 'tests/chat-local-boot-sync.test.js',
   'chat-metadata-cross-tab': 'tests/chat-metadata-cross-tab.test.js',
@@ -442,6 +443,14 @@ export const REVIEW_VERIFY_PATH_SELECTORS: ReadonlyArray<{ pattern: string; ids:
     ids: ['chat-resume-policy'],
   },
   {
+    pattern: 'app_front/features/chat/chatArchivePager.js',
+    ids: ['chat-archive-paging'],
+  },
+  {
+    pattern: 'app_front/features/chat/services/chatArchivePaging.js',
+    ids: ['chat-archive-paging'],
+  },
+  {
     pattern: 'app_front/features/chat/chatListResumeSync.js',
     ids: ['chat-list-resume-sync', 'chat-resume-policy'],
   },
@@ -459,6 +468,10 @@ export const REVIEW_VERIFY_PATH_SELECTORS: ReadonlyArray<{ pattern: string; ids:
   },
   {
     pattern: 'app_front/features/chat/chatPendingRemoteHistoryFlag.js',
+    ids: ['chat-pending-remote-history', 'ui-freeze-counters'],
+  },
+  {
+    pattern: 'app_front/features/chat/agentPresenceSync.js',
     ids: ['chat-pending-remote-history', 'ui-freeze-counters'],
   },
   {

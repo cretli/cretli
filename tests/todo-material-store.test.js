@@ -6,7 +6,7 @@ import path from 'node:path';
 import './helpers/isolated-data-dir.js';
 import './fixtures/fake-transport.js';
 import {
-  addTodo, loadTodosData, updateTodo, workspaceKeyFromCwd,
+  addTodo, getTodoById, loadTodosData, updateTodo, workspaceKeyFromCwd,
 } from '../lib/persist/todos-legacy-adapter.js';
 import {
   createTodoMaterialStore, collectLiveHashes, getTodoMaterialStore, isTodoMaterialRef, refHash,
@@ -220,12 +220,19 @@ describe('todos persist with external material', () => {
     try {
       const doc = loadTodosData(dataDir, cwd);
       assert.equal(reads.length, 0, 'loading the document reads no material');
+      const detail = getTodoById(dataDir, cwd, id);
+      assert.equal(detail.title, 'externalize');
+      assert.equal(reads.length, 0, 'reading a single title leaves the material lazy');
       // A write of another leaf keeps the untouched leaf as a reference without reading it.
       updateTodo(dataDir, cwd, other, { title: 'renamed' });
       assert.equal(reads.includes(idHash), false);
+      // The track guard of an agent edit compares rows without touching their material either.
+      updateTodo(dataDir, cwd, other, { body: 'agent edit', preventTrackDowngrade: true });
+      assert.equal(reads.includes(idHash), false, 'an agent edit reads no material of other leaves');
       const raw = JSON.parse(fs.readFileSync(docFile(), 'utf8'));
       assert.equal(refHash(raw.items.find((i) => i.id === id).leafMaterial), idHash);
       // First access reads once; the cached document and its copies share the result.
+      assert.deepEqual(detail.leafMaterial, MATERIAL);
       assert.deepEqual(doc.items.find((i) => i.id === id).leafMaterial, MATERIAL);
       assert.deepEqual(loadTodosData(dataDir, cwd).items.find((i) => i.id === id).leafMaterial, MATERIAL);
     } finally {
@@ -233,7 +240,7 @@ describe('todos persist with external material', () => {
     }
   });
 
-  test('flag on: a fresh parse after a write reuses resolved material and hands out private copies', () => {
+  test('flag on: a fresh parse after a write reuses resolved material, which is read-only', () => {
     const id = makeDoneTodo();
     process.env.CRETLI_TODO_MATERIAL_EXTERNAL = '1';
     updateTodo(dataDir, cwd, id, { title: 'externalize' });
@@ -249,10 +256,10 @@ describe('todos persist with external material', () => {
       const first = material();
       assert.deepEqual(first, MATERIAL);
       assert.equal(reads.length, 1);
-      first.baseManifest['a.js'] = 'mutated';
+      assert.throws(() => { first.baseManifest['a.js'] = 'mutated'; }, TypeError);
       for (let i = 0; i < 3; i += 1) {
         touch();
-        assert.deepEqual(material(), MATERIAL, 'a caller mutation never leaks into the cache');
+        assert.deepEqual(material(), MATERIAL);
       }
       assert.equal(reads.length, 1, 'new parses of the document do not re-read unchanged content');
       // Content replaced behind our back: the identity changes and the verified read runs again.
@@ -263,6 +270,25 @@ describe('todos persist with external material', () => {
     } finally {
       store.read = read;
     }
+  });
+
+  test('flag on: a read material keeps its reference on write; a replaced or removed one does not', () => {
+    const id = makeDoneTodo();
+    process.env.CRETLI_TODO_MATERIAL_EXTERNAL = '1';
+    updateTodo(dataDir, cwd, id, { title: 'externalize' });
+    const stored = () => JSON.parse(fs.readFileSync(docFile(), 'utf8')).items.find((i) => i.id === id).leafMaterial;
+    const read = () => loadTodosData(dataDir, cwd).items.find((i) => i.id === id).leafMaterial;
+    const before = stored();
+    assert.deepEqual(read(), MATERIAL);
+    updateTodo(dataDir, cwd, id, { title: 'after a read' });
+    assert.deepEqual(stored(), before);
+    assert.deepEqual(read(), MATERIAL);
+    updateTodo(dataDir, cwd, id, { leafMaterial: { ...MATERIAL, baseCommit: 'c'.repeat(40) } });
+    assert.notEqual(stored().$ref, before.$ref);
+    assert.equal(read().baseCommit, 'c'.repeat(40));
+    updateTodo(dataDir, cwd, id, { leafMaterial: null });
+    assert.equal(stored(), undefined);
+    assert.equal(read(), undefined);
   });
 
   test('flag on: only done items are externalized', () => {

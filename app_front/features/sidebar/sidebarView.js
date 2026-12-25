@@ -94,7 +94,7 @@ export function createSidebarView(deps) {
     requestRestoreChat,
     requestDeleteChat = () => {},
     requestNewChat = () => {},
-    requestLoadArchivedChats = () => {},
+    archivePaging = null,
     requestArchiveDays = null,
     adoptArchiveRows = () => {},
     switchWorkspaceForChat = null,
@@ -178,7 +178,7 @@ export function createSidebarView(deps) {
     getWorkspaces, getChats, getArchivedCounts, getActiveWorkspaceFile, getActiveWorkspaceFolder,
     getActiveChatId, selectChat, switchWorkspace, getPreferredWorkspaceFolder, chatFavorites,
     resolveChatState, getTerminalStateMeta, requestArchiveChat, requestRestoreChat, requestDeleteChat,
-    requestNewChat, requestLoadArchivedChats, switchWorkspaceForChat, adoptSearchHit,
+    requestNewChat, archivePaging, switchWorkspaceForChat, adoptSearchHit,
     expandWorkspaceChatsForSearch, notifySidebarSearchActive,
     canPinChatToUrl, toggleChatUrlPinById, escapeHtml, openWorkspaceSettings, refreshStates,
     setChatForkParent, onArchiveSettled, isMobileViewport,
@@ -231,6 +231,7 @@ export function createSidebarView(deps) {
   });
 
   ctx.forceRerender = forceRerender;
+  archivePaging?.subscribe(() => updateScheduler.schedule());
 
   /**
    * Workspaces the list renders. In the flat view mode that is the one virtual

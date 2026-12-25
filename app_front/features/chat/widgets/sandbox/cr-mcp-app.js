@@ -1,6 +1,8 @@
+import '../../../../components/ui/cr-alert.js';
 import { LitElement, css, html, nothing } from 'lit';
 import '../../../../components/ui/cr-dialog.js';
 import '../../../../components/ui/cr-bar-button.js';
+import { BodyDialogHost } from '../bodyDialogHost.js';
 import { t, getCurrentLang } from '../../../../i18n/index.js';
 import { cretliApiFetch } from '../../../../lib/cretliApiRequest.js';
 import { MCP_APP_ERRORS, McpAppHostBridge, bridgeError, isToolAllowedForApp } from './mcpAppBridge.js';
@@ -94,7 +96,7 @@ export class CrMcpApp extends LitElement {
     }
     .frame[data-border='true'] { border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-md); }
     .muted { color: var(--cr-text-muted); font-size: var(--cr-font-size-sm); }
-    .error { color: var(--cr-error); font-size: var(--cr-font-size-sm); }
+    cr-alert { margin-top: var(--cr-space-2); }
     .toolbar { display: none; justify-content: flex-end; gap: var(--cr-space-2); padding: var(--cr-space-2); }
     :host {
       /* Stacking token of the fullscreen View; it must stay above the chat chrome. */
@@ -103,6 +105,12 @@ export class CrMcpApp extends LitElement {
     :host([display-mode='fullscreen']) .shell {
       position: fixed;
       inset: 0;
+      box-sizing: border-box;
+      width: auto;
+      height: auto;
+      margin: 0;
+      border: 0;
+      color: inherit;
       z-index: var(--cr-mcp-app-fullscreen-z);
       display: flex;
       flex-direction: column;
@@ -120,7 +128,6 @@ export class CrMcpApp extends LitElement {
       font-size: var(--cr-font-size-sm);
     }
     :host([display-mode='fullscreen']) .frame { flex: 1; height: auto !important; border-radius: 0; }
-    .link { overflow-wrap: anywhere; font-family: var(--cr-font-mono); font-size: var(--cr-font-size-sm); }
   `;
 
   constructor() {
@@ -146,6 +153,7 @@ export class CrMcpApp extends LitElement {
     /** @type {Record<string, number>} */
     this._limits = {};
     this._sessionSeq = 0;
+    this._dialogHost = new BodyDialogHost({ topLayer: true });
     this._askFullscreen = false;
     /** @type {((value: boolean) => void) | null} */
     this._fullscreenResolve = null;
@@ -170,6 +178,7 @@ export class CrMcpApp extends LitElement {
     window.removeEventListener('cr-chat-widget-changed', /** @type {EventListener} */ (this._onWidgetChanged));
     this._resolveLink(false);
     this._resolveFullscreen(false);
+    this._dialogHost.paint(nothing);
     const bridge = this._bridge;
     this._bridge = null;
     if (bridge) void bridge.teardown({ reason: 'removed', timeoutMs: 500 });
@@ -198,6 +207,8 @@ export class CrMcpApp extends LitElement {
   }
 
   updated() {
+    this._syncFullscreen();
+    this._dialogHost.paint(this._confirmDialog());
     if (this._trust.phase === 'idle' && this._source.hasView) void this._openSession();
   }
 
@@ -505,6 +516,39 @@ export class CrMcpApp extends LitElement {
     this._sentContext = { ...this._sentContext, displayMode: 'inline' };
   }
 
+  /**
+   * The top layer escapes the transformed chat mount without moving the iframe, which would reload
+   * the View. Removing the `popover` attribute on exit leaves the top layer again.
+   */
+  _syncFullscreen() {
+    if (this.displayMode !== 'fullscreen') return;
+    const shell = /** @type {HTMLElement | null} */ (this.renderRoot.querySelector('.shell'));
+    if (typeof shell?.showPopover !== 'function' || shell.matches(':popover-open')) return;
+    shell.showPopover();
+    // The top layer stacks by opening order: reopen a pending question above the View.
+    this._dialogHost.paint(nothing);
+  }
+
+  /** The open confirmation; painted on the body (bodyDialogHost.js). */
+  _confirmDialog() {
+    if (this._linkUrl) {
+      return html`<cr-dialog open .heading=${t('chatWidgets.mcpApp.openLinkTitle')} @cr-dialog-close=${() => this._resolveLink(false)}>
+        <p>${t('chatWidgets.mcpApp.openLinkBody')}</p>
+        <p style="overflow-wrap: anywhere; font-family: var(--cr-font-mono); font-size: var(--cr-font-size-sm)">${this._linkUrl}</p>
+        <cr-bar-button slot="actions" data-mcp-app-link-cancel @click=${() => this._resolveLink(false)}>${t('chatWidgets.mcpApp.openLinkCancel')}</cr-bar-button>
+        <cr-bar-button slot="actions" variant="primary" data-mcp-app-link-open @click=${() => this._resolveLink(true)}>${t('chatWidgets.mcpApp.openLinkConfirm')}</cr-bar-button>
+      </cr-dialog>`;
+    }
+    if (this._askFullscreen) {
+      return html`<cr-dialog open .heading=${t('chatWidgets.mcpApp.fullscreenTitle')} @cr-dialog-close=${() => this._resolveFullscreen(false)}>
+        <p>${t('chatWidgets.mcpApp.fullscreenBody', { source: this._originLabel() })}</p>
+        <cr-bar-button slot="actions" data-mcp-app-fullscreen-cancel @click=${() => this._resolveFullscreen(false)}>${t('chatWidgets.mcpApp.fullscreenCancel')}</cr-bar-button>
+        <cr-bar-button slot="actions" variant="primary" data-mcp-app-fullscreen-allow @click=${() => this._resolveFullscreen(true)}>${t('chatWidgets.mcpApp.fullscreenAllow')}</cr-bar-button>
+      </cr-dialog>`;
+    }
+    return nothing;
+  }
+
   render() {
     const source = this._source;
     if (!source.hasView) return html`<p class="muted">${t('chatWidgets.mcpApp.noView')}</p>`;
@@ -518,7 +562,7 @@ export class CrMcpApp extends LitElement {
     }
     const title = source.toolName ? t('chatWidgets.mcpApp.frameTitleTool', { tool: source.toolName }) : t('chatWidgets.mcpApp.frameTitle');
     const allow = permissionsAllowAttribute(trust.permissions);
-    return html`<div class="shell">
+    return html`<div class="shell" popover=${this.displayMode === 'fullscreen' ? 'manual' : nothing}>
       <div class="toolbar">
         <span class="origin" data-mcp-app-origin>${t('chatWidgets.mcpApp.fullscreenOrigin', { source: this._originLabel() })}</span>
         <cr-bar-button data-mcp-app-exit-fullscreen @click=${() => this._exitFullscreen()}>${t('chatWidgets.mcpApp.exitFullscreen')}</cr-bar-button>
@@ -534,18 +578,7 @@ export class CrMcpApp extends LitElement {
         src=${this._proxyUrl}
       ></iframe>
       ${this._phase === 'loading' ? html`<p class="muted" role="status">${t('chatWidgets.mcpApp.loading')}</p>` : nothing}
-      ${this._error ? html`<p class="error" role="alert">${this._error}</p>` : nothing}
-      ${this._linkUrl ? html`<cr-dialog open .heading=${t('chatWidgets.mcpApp.openLinkTitle')} @cr-dialog-close=${() => this._resolveLink(false)}>
-        <p>${t('chatWidgets.mcpApp.openLinkBody')}</p>
-        <p class="link">${this._linkUrl}</p>
-        <cr-bar-button slot="actions" data-mcp-app-link-cancel @click=${() => this._resolveLink(false)}>${t('chatWidgets.mcpApp.openLinkCancel')}</cr-bar-button>
-        <cr-bar-button slot="actions" variant="primary" data-mcp-app-link-open @click=${() => this._resolveLink(true)}>${t('chatWidgets.mcpApp.openLinkConfirm')}</cr-bar-button>
-      </cr-dialog>` : nothing}
-      ${this._askFullscreen ? html`<cr-dialog open .heading=${t('chatWidgets.mcpApp.fullscreenTitle')} @cr-dialog-close=${() => this._resolveFullscreen(false)}>
-        <p>${t('chatWidgets.mcpApp.fullscreenBody', { source: this._originLabel() })}</p>
-        <cr-bar-button slot="actions" data-mcp-app-fullscreen-cancel @click=${() => this._resolveFullscreen(false)}>${t('chatWidgets.mcpApp.fullscreenCancel')}</cr-bar-button>
-        <cr-bar-button slot="actions" variant="primary" data-mcp-app-fullscreen-allow @click=${() => this._resolveFullscreen(true)}>${t('chatWidgets.mcpApp.fullscreenAllow')}</cr-bar-button>
-      </cr-dialog>` : nothing}
+      ${this._error ? html`<cr-alert tone="error" role="alert">${this._error}</cr-alert>` : nothing}
     </div>`;
   }
 }

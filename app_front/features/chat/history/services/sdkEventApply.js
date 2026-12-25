@@ -504,7 +504,7 @@ export function installSdkEventApply(rv) {
       const statusLabel = rv.resolveActivityTrayLabel(presented.datasetStatus) || st;
       rv.lineMeta(
         'sdk-rich-line--status',
-        `<span class="sdk-rich-badge sdk-rich-badge--status">${escapeHtml(statusLabel)}</span> ${escapeHtml(msg)}`,
+        `<cr-badge tone="status">${escapeHtml(statusLabel)}</cr-badge> ${escapeHtml(msg)}`,
         '',
         true,
         keepWaiting
@@ -516,7 +516,7 @@ export function installSdkEventApply(rv) {
     if (eventType === 'system') {
       rv.lineMeta(
         'sdk-rich-line--muted',
-        '<span class="sdk-rich-badge">system</span>',
+        '<cr-badge tone="neutral">system</cr-badge>',
         '',
         true,
         true
@@ -529,7 +529,7 @@ export function installSdkEventApply(rv) {
       const tx = typeof ev.text === 'string' ? ev.text : '';
       rv.lineMeta(
         'sdk-rich-line--task',
-        `<span class="sdk-rich-badge">task</span> ${escapeHtml(tx)}`,
+        `<cr-badge tone="neutral">task</cr-badge> ${escapeHtml(tx)}`,
         '',
         true,
         true
@@ -542,7 +542,7 @@ export function installSdkEventApply(rv) {
       rv.stopTimeoutProgressSeries();
       rv.lineMeta(
         'sdk-rich-line--warn',
-        `<span class="sdk-rich-badge sdk-rich-badge--warn">Request</span> ${escapeHtml(t('sdkView.userActionRequired'))}`
+        `<cr-badge tone="warn">Request</cr-badge> ${escapeHtml(t('sdkView.userActionRequired'))}`
       );
       rv.persistThisSdkEvent(ev);
       return;
@@ -568,7 +568,7 @@ export function installSdkEventApply(rv) {
     const block = rv.createSdkBlock({ variant: 'muted', label: rawLabel, name: t('sdkView.sdkEvent') });
     if (rawJson) {
       const body = document.createElement('div');
-      body.innerHTML = `<details class="sdk-rich-nested"><summary>${escapeHtml(t('sdkView.arguments'))}</summary><pre class="sdk-rich-json">${escapeHtml(rawJson)}</pre></details>`;
+      body.innerHTML = `<details class="sdk-rich-nested cr-disclosure"><summary>${escapeHtml(t('sdkView.arguments'))}</summary><pre class="sdk-rich-json">${escapeHtml(rawJson)}</pre></details>`;
       block.appendChild(body);
     }
     if (eventType === 'usage') {

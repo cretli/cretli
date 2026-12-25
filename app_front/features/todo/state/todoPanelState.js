@@ -37,6 +37,8 @@ export const S = /** @type {Record<string, any>} */ ({
   pendingParentId: '',
   /** @type {HTMLElement | null} */
   editorDialog: null,
+  /** Heading button that returns to the parent task. */
+  editorBack: null,
   /** @type {HTMLElement | null} */
   editorCard: null,
   /** Image attachment strip under the editor card (`cr-todo-attachments`). @type {any} */
@@ -132,6 +134,15 @@ export const S = /** @type {Record<string, any>} */ ({
   /** @type {ReturnType<typeof setTimeout> | 0} */
   offlineRetryTimer: 0,
   offlineListenersBound: false,
+  /** Progressive DOM mount cap; expands on scroll so huge all-workspace lists stay fast. */
+  renderedRowLimit: 100,
+  renderedRowLimitKey: '',
+  /** Server-side pagination state for flat `scope=all` lists. */
+  serverPage: null,
+  /** @type {(() => Promise<boolean>) | null} */
+  loadNextServerPage: null,
+  /** @type {((debounced?: boolean) => void) | null} */
+  refreshForServerPageQuery: null,
 });
 
 /** @type {Map<HTMLElement, { api: ReturnType<typeof import('../../../lib/dropdown.js').initDropdown>, panel: HTMLElement, destroying: boolean }>} */

@@ -10,7 +10,6 @@ import {
   getChatListAgentStatePublic,
   getChatsList,
   getTerminalStateMetaPublic,
-  loadChatsFromServer,
   notifySidebarSearchHydration,
   openNewChatModal,
   refreshRelatedChatHistoryLinks,
@@ -25,10 +24,12 @@ import {
   adoptArchiveDayRows,
   switchWorkspaceKeepingActiveChat,
 } from '../../features/chat/index.js';
+import { chatArchivePaging } from '../../features/chat/services/chatArchivePaging.js';
 import { deriveWorkspaceKey } from '../../features/chat/chatMetadataIdbSchema.js';
 import { createSidebarView } from '../../features/sidebar/sidebarView.js';
 import { initSidebarContentMode } from '../../features/sidebar/sidebarContentMode.js';
 import { initSidebarContentSearch } from '../../features/sidebar/sidebarContentSearch.js';
+import { setSavedMessageOpener } from '../../features/bookmarks/bookmarkStore.js';
 import { ensureSidebarTitleHistoryIndex } from '../../features/sidebar/sidebarTitleHistoryIndex.js';
 import {
   configureSidebarLayoutSync,
@@ -129,13 +130,11 @@ export function createSidebarWiring({ getWorkspacesList, switchWorkspace, getSid
     ),
     adoptSearchHit: adoptArchiveCatalogChat,
     requestArchiveDays: (params) => api.getChatArchiveDays(params),
-    adoptArchiveRows: adoptArchiveDayRows,
-    requestLoadArchivedChats: (workspaceFile, workspaceFolder) => loadChatsFromServer({
-      includeArchived: true,
-      skipAutoSelect: true,
-      archiveWorkspace: typeof workspaceFile === 'string' ? workspaceFile : '',
-      archiveWorkspaceFolder: typeof workspaceFolder === 'string' ? workspaceFolder : '',
-    }),
+    adoptArchiveRows: (rows) => {
+      adoptArchiveDayRows(rows);
+      chatArchivePaging.hold(rows.map((row) => row?.id));
+    },
+    archivePaging: chatArchivePaging,
     expandWorkspaceChatsForSearch: (workspace, list) => {
       const sidebarKey = workspace.sidebarKey || workspace.workspaceFile || '';
       const groupFolder = getSidebarWorkspaceFolder(sidebarKey);
@@ -185,11 +184,23 @@ export function createSidebarWiring({ getWorkspacesList, switchWorkspace, getSid
     publishSidebarLayout({ favoriteChatIds: ids });
   });
 
+  // Fractional display scaling can snap a 1px border to less than one CSS
+  // pixel. Read the strip even when the sidebar is closed on mobile.
+  function syncControlBorder() {
+    const strip = document.getElementById('sidebar-content-modes')?.shadowRoot?.querySelector('.strip');
+    if (!strip) return;
+    const width = getComputedStyle(strip).borderTopWidth;
+    if (parseFloat(width) > 0) document.documentElement.style.setProperty('--cr-rendered-border-width', width);
+  }
+
   return {
     ...sidebarView,
     init() {
       sidebarView.init();
       initSidebarContentMode(sidebarView);
+      customElements.whenDefined('cr-segmented-control').then(syncControlBorder);
+      window.addEventListener('resize', syncControlBorder);
+      setSavedMessageOpener((chatId, seq) => sidebarView.openChatAtSeq(chatId, seq));
       initSidebarContentSearch(sidebarView, {
         search: (queryString) => api.searchChatsIndex(queryString),
         status: () => api.getChatSearchIndexStatus(),

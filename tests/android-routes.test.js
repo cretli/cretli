@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import * as auth from '../lib/auth.js';
 import { registerAndroidRoutes } from '../lib/android/routes.js';
+import { createAndroidEmulatorService } from '../lib/android/emulator.js';
 import { createAndroidDeviceAccessConsent } from '../lib/android/device-access-consent.js';
 
 // Run the actual auth and workspace middleware around a harmless injected transport.
@@ -171,4 +172,56 @@ test('pool panel status exposes scoped queue, module and lease deadlines without
   assert.ok(Date.parse(status.running[0].lease.expiresAt));
   assert.equal(status.running[0].pinned, true);
   assert.equal(status.idleShutdownMs, 1800000);
+});
+
+test('AVD approval is owner-only: restricted callers are refused and the owner makes the start possible', async t => {
+  auth.setPassword('android-avd-approve-test');
+  const token = auth.createSession(), csrf = auth.getCsrfTokenForSessionToken(token);
+  const emulator = createAndroidEmulatorService({
+    env: { ANDROID_HOME: '/fake-sdk' },
+    runner: async () => 'Pixel_9\nBound_1\n',
+    adbRunner: async () => 'List of devices attached\n',
+    findProcesses: () => [],
+    fsModule: { existsSync: () => true, accessSync: () => {} },
+    spawn: () => ({ pid: 4242, stdout: null, stderr: null, once() {}, unref() {} }),
+    inspectProcess: () => null,
+    getAdbPath: () => 'adb',
+    platform: 'linux',
+  });
+  await emulator.approveAvd('Bound_1', { mode: 'project', project: '/other' });
+  const app = express(); app.use(express.json());
+  app.use((req, _res, next) => { if (req.get('X-Test-Widget')) req.widgetAccess = {}; if (req.get('X-Test-Mcp')) req.mcpIntegration = {}; next(); });
+  registerAndroidRoutes(app, { readSettings: () => ({}), emulatorService: emulator });
+  const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const base = `http://127.0.0.1:${server.address().port}/api/devices/android/emulator/`;
+  const headers = { cookie: `cr_session=${token}`, [auth.AUTH_CSRF_HEADER]: csrf, 'content-type': 'application/json' };
+  const post = (route, body, custom = headers, query = '?workspaceFolder=/project') => fetch(base + route + query, { method: 'POST', headers: custom, body: JSON.stringify(body) });
+  const clean = { avd: 'Pixel_9', mode: 'clean' };
+
+  const before = await post('start', { avd: 'Pixel_9' });
+  assert.equal(before.status, 403); assert.deepEqual(await before.json(), { ok: false, error: 'avd-unassigned' });
+
+  assert.equal((await post('approve', clean, { 'content-type': 'application/json' })).status, 401);
+  assert.equal((await post('approve', clean, { cookie: headers.cookie, 'content-type': 'application/json' })).status, 403);
+  for (const field of ['X-Test-Widget', 'X-Test-Mcp']) assert.equal((await post('approve', clean, { ...headers, [field]: '1' })).status, 403);
+  for (const kind of [{ agentSession: true }, { browserPreview: true }]) {
+    const other = auth.createSession(kind);
+    assert.equal((await post('approve', clean, { ...headers, cookie: `cr_session=${other}`, [auth.AUTH_CSRF_HEADER]: auth.getCsrfTokenForSessionToken(other) })).status, 403);
+  }
+  assert.equal((await post('approve', clean, headers, '')).status, 400);
+  assert.equal(emulator.getAvdBinding('Pixel_9'), null);
+
+  assert.equal((await post('approve', { avd: 'Pixel_9', mode: 'steal' })).status, 400);
+  assert.equal((await post('approve', { avd: 'Missing', mode: 'clean' })).status, 404);
+  for (const mode of ['clean', 'project']) {
+    const taken = await post('approve', { avd: 'Bound_1', mode });
+    assert.equal(taken.status, 409); assert.deepEqual(await taken.json(), { ok: false, error: 'avd-already-assigned' });
+  }
+  assert.equal(emulator.getAvdBinding('Bound_1').project, '/other');
+
+  const approved = await post('approve', clean);
+  assert.equal(approved.status, 200); assert.deepEqual(await approved.json(), { ok: true, avd: 'Pixel_9', mode: 'clean' });
+  assert.equal((await post('start', { avd: 'Pixel_9' })).status, 202);
+  assert.equal(emulator.getAvdBinding('Pixel_9').project, '/project');
 });

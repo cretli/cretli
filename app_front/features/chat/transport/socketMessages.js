@@ -1,3 +1,4 @@
+import { syncHarnessRecovery } from '../harnessRecovery.js';
 import { getSdkEventTerminalChunk } from '../../../lib/sdk-chat-format.js';
 import { normalizeSdkMode, parseExplicitSdkMode } from '../../../../lib/sdk/sdk-mode.ts';
 import { bufferSdkRoomEventDuringHydration, isSdkOpenTerminalHydrating, isServerAuthoredHistoryMeta, noteRenderedSdkRoomEvent, rememberUnrenderedSdkRoomEvent, shouldApplySdkRoomEvent, syncSdkEventStream } from '../sdkEventReplayGuard.js';
@@ -9,7 +10,7 @@ import { resolveAgentStateFromMessage } from '../sdkStateResolver.js';
 import { isSdkChatGoneErrorCode } from '../../../../lib/sdk/sdk-ws-chat-gone.ts';
 import { resolveAgentStateFromRoomState, shouldSyncHistoryFromRoomState } from '../../../../lib/sdk/sdk-room-state.ts';
 import { dispatchAppsChangedEvent, dispatchBrowserConsentEvent, dispatchPortExposeConsentEvent,
-  dispatchDeviceRunConsentEvent, dispatchTodoChangedEvent } from './events.js';
+  dispatchDeviceRunConsentEvent, dispatchTodoChangedEvent, dispatchMessageBookmarksChangedEvent, dispatchInitiativeChangedEvent, dispatchWorkspacesChangedEvent } from './events.js';
 import { t } from '../../../i18n/index.js';
 import { handleChatWidgetFrame } from '../widgets/widgetSocket.js';
 import { applyClaudeMeasuredContextUsage, applyClaudeContextBreakdown, applyCodexMeasuredContextUsage, applyServerContextOccupancy, isClaudeContextMeterChat, isMeasuredContextTransportChat, resetChatContextMeterState } from '../chatContextMeter.js';
@@ -166,6 +167,7 @@ export function createSocketMessageHandler(chat, socket, ctx) {
         (msg.type === 'deviceRunConsentChanged' ? dispatchDeviceRunConsentEvent : dispatchPortExposeConsentEvent)(msg);
         return;
       }
+      if (dispatchMessageBookmarksChangedEvent(msg) || dispatchWorkspacesChangedEvent(msg)) return;
       if (msg.type === 'sidebarLayout') {
         if (typeof onSidebarLayout === 'function') onSidebarLayout(msg);
         return;
@@ -185,10 +187,7 @@ export function createSocketMessageHandler(chat, socket, ctx) {
         window.dispatchEvent(new CustomEvent('cr-decisions-changed', { detail: msg }));
         return;
       }
-      if (msg.type === 'initiativeChanged') {
-        window.dispatchEvent(new CustomEvent('cr-initiatives-changed', { detail: msg }));
-        return;
-      }
+      if (dispatchInitiativeChangedEvent(msg)) return;
       if (msg.type === 'harness-update-job') {
         window.dispatchEvent(new CustomEvent('cretli-harness-update-job', { detail: msg.job || null }));
         return;
@@ -350,6 +349,7 @@ export function createSocketMessageHandler(chat, socket, ctx) {
               .catch(() => {});
           }
         }
+        syncHarnessRecovery(chat, msg);
         recoverMissedSdkRunOutcomeFromMessage(chat, msg);
         return;
       }
@@ -413,6 +413,7 @@ export function createSocketMessageHandler(chat, socket, ctx) {
           }),
           ''
         );
+        syncHarnessRecovery(chat, msg);
         recoverMissedSdkRunOutcomeFromMessage(chat, msg);
         if (chat._sdkAwaitingWsReplay === true) {
           scheduleSdkWsReplayFallback(chat);
@@ -508,7 +509,10 @@ export function createSocketMessageHandler(chat, socket, ctx) {
       if (msg.type === 'sdkModelFallback') {
         const fallbackModel = typeof msg.modelId === 'string' ? msg.modelId.trim() : '';
         const previousModel = typeof msg.previousModelId === 'string' ? msg.previousModelId.trim() : '';
-        if (fallbackModel) {
+        // A refusal switch is explained by its own notice, saved in the chat history.
+        if (fallbackModel && msg.reason === 'refusal') {
+          confirmPendingModelChange(chat, fallbackModel, 'sdkModelFallback');
+        } else if (fallbackModel) {
           appendTransportNotice(
             chat,
             previousModel
@@ -729,6 +733,7 @@ export function createSocketMessageHandler(chat, socket, ctx) {
         );
         chat._sdkServerBusy = remaining > 0;
         chat._sdkServerQueuedCount = remaining;
+        syncHarnessRecovery(chat, msg);
         chat._sdkOptimisticSentNow = [];
         sdkStreamReset(chat);
         const runStatus = typeof msg.status === 'string' ? msg.status : '';
@@ -776,7 +781,10 @@ export function createSocketMessageHandler(chat, socket, ctx) {
       if (msg.type === 'sdkBusy') {
         chat._sdkLastLiveEventAt = Date.now();
         chat._sdkServerBusy = msg.busy === true;
-        if (msg.busy === true) delete chat._sdkLastRunStatus;
+        if (msg.busy === true) {
+          delete chat._sdkLastRunStatus;
+          syncHarnessRecovery(chat, msg);
+        }
         const busyState = resolveAgentStateFromMessage(chat._agentState || 'idle', msg);
         if (busyState) setAgentState(chat, busyState);
         if (msg.busy === false) {
@@ -801,12 +809,14 @@ export function createSocketMessageHandler(chat, socket, ctx) {
         }
         return;
       }
+      if (msg.type === 'sdkPromptStarted') syncHarnessRecovery(chat, msg);
       if (handleSdkPromptLifecycleMessage(chat, msg, ctx)) {
         return;
       }
       if (msg.type === 'sdkRunProgress') {
         chat._sdkLastLiveEventAt = Date.now();
-        if (msg.noticeType !== 'background_tasks') setAgentState(chat, 'active');
+        // These notices can arrive between turns or in a replay and say nothing about a running turn.
+        if (msg.noticeType !== 'background_tasks' && msg.noticeType !== 'model_fallback') setAgentState(chat, 'active');
         if (isClaudeContextMeterChat(chat)) {
           const noticeType = typeof msg.noticeType === 'string' ? msg.noticeType.trim() : '';
           if (noticeType === 'compact' || noticeType === 'session_reset') {
@@ -821,44 +831,23 @@ export function createSocketMessageHandler(chat, socket, ctx) {
         const timeoutMs = Number.isFinite(msg.timeoutMs) ? Number(msg.timeoutMs) : null;
         let notice = '';
         const transportLabel = resolveHarnessDisplayLabel(chat?.agentTransport);
-        const idleLabel = formatDurationSeconds(idleForMs);
+        const progress = { transport: transportLabel, duration: formatDurationSeconds(idleForMs) };
         if (phase === 'started') {
           notice = t('chatUi.runProgressStarted', { transport: transportLabel });
         } else if (phase === 'connecting' || phase === 'setup') {
-          notice = t('chatUi.runProgressPreparingAgent', {
-            transport: transportLabel,
-            duration: idleLabel,
-          });
+          notice = t('chatUi.runProgressPreparingAgent', progress);
         } else if (phase === 'preparing') {
-          notice = t('chatUi.runProgressPreparingPrompt', {
-            transport: transportLabel,
-            duration: idleLabel,
-          });
+          notice = t('chatUi.runProgressPreparingPrompt', progress);
         } else if (phase === 'sending') {
-          notice = t('chatUi.runProgressSendingPrompt', {
-            transport: transportLabel,
-            duration: idleLabel,
-          });
+          notice = t('chatUi.runProgressSendingPrompt', progress);
         } else if (phase === 'setup_past_budget') {
-          notice = t('chatUi.runProgressSetupPastBudget', {
-            transport: transportLabel,
-            duration: idleLabel,
-          });
+          notice = t('chatUi.runProgressSetupPastBudget', progress);
         } else if (phase === 'awaiting_first_event') {
-          notice = t('chatUi.runProgressAwaitingFirstEvent', {
-            transport: transportLabel,
-            duration: idleLabel,
-          });
+          notice = t('chatUi.runProgressAwaitingFirstEvent', progress);
         } else if (phase === 'awaiting_next_event') {
-          notice = t('chatUi.runProgressAwaitingNextEvent', {
-            transport: transportLabel,
-            duration: idleLabel,
-          });
+          notice = t('chatUi.runProgressAwaitingNextEvent', progress);
         } else if (phase === 'awaiting_past_budget') {
-          notice = t('chatUi.runProgressAwaitingPastBudget', {
-            transport: transportLabel,
-            duration: idleLabel,
-          });
+          notice = t('chatUi.runProgressAwaitingPastBudget', progress);
         } else if (phase === 'notice' || phase === 'retry') {
           notice = typeof msg.message === 'string' ? msg.message.trim() : '';
         }
@@ -886,6 +875,7 @@ export function createSocketMessageHandler(chat, socket, ctx) {
               transport: msg.transport,
               message: msg.message,
               noticeType: msg.noticeType,
+              roomEventSeq: msg.roomEventSeq,
             });
             if (chat.term) {
               appendSdkTermChunk(chat, `\r\n\x1b[33m${notice}\x1b[0m\r\n`);

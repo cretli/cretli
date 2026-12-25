@@ -13,6 +13,9 @@ const CHAT = 'preview-chat';
 const sha = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const tick = () => new Promise((resolve) => setTimeout(resolve, 2));
 
+// Both modes are explicit, so the run does not depend on the process environment.
+const FLAG_MODES = [['off', {}], ['on', { CRETLI_GUI_USE_ENABLED: '1' }]];
+
 /** Fake device: remembers the installed APK hash like `pm path` + `sha256sum` would report it. */
 function createDevice() {
   const dev = { installed: null, splits: 0, noHash: false, onCall: null };
@@ -649,13 +652,15 @@ test('F3: a queued preview behind a pending install card aborts fast; the first 
   assert.equal(f.leases.get(f.serials[0]), null);
 });
 
-test('R1A1-F1/F2/F3: preview loads worktree APK while policy and leases retain authorized workspace', async (t) => {
-  const { f, make } = setup();
+for (const [mode, env] of FLAG_MODES) test(`R1A1-F1/F2/F3: preview loads worktree APK while policy and leases retain authorized workspace [GUI Use ${mode}]`, async (t) => {
+  const { f, device, make } = setup();
   t.after(f.cleanup);
   const work = path.join(f.root, 'preview-worktree');
   fs.cpSync(f.workspace, work, { recursive: true });
+  // Different bytes in the worktree prove which APK was installed.
+  fs.writeFileSync(path.join(work, 'app/app-debug.apk'), 'worktree apk');
   const scopes = [];
-  const svc = make({ policy: { check: async (serial, options) => { scopes.push(options.workspace); return f.policy.check(serial, options); } } });
+  const svc = make({ env, policy: { check: async (serial, options) => { scopes.push(options.workspace); return f.policy.check(serial, options); } } });
   const operationTarget = { ok: true, workspaceId: 'ws', moduleId: 'android', path: work, deviceId: f.serials[0], deviceIds: [f.serials[0]] };
   const pending = svc.preview(req(f, { operationTarget }));
   operationTarget.path = '/changed-view';
@@ -669,7 +674,11 @@ test('R1A1-F1/F2/F3: preview loads worktree APK while policy and leases retain a
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.ok(scopes.length > 0);
   assert.ok(scopes.every(scope => scope === f.workspace));
-  assert.ok(f.calls.some(call => call.args.includes(path.join(work, 'app/app-debug.apk'))));
+  assert.equal(device.installed, sha(path.join(work, 'app/app-debug.apk')));
+  const installPath = f.calls.find(call => call.args[0] === 'install').args.at(-1);
+  // The managed flow installs a private verified copy instead of the source file.
+  if (mode === 'off') assert.equal(installPath, path.join(work, 'app/app-debug.apk'));
+  else assert.notEqual(installPath, path.join(work, 'app/app-debug.apk'));
   assert.equal(f.leases.get(f.serials[0]), null);
 });
 

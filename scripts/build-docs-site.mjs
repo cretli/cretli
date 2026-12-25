@@ -5,6 +5,8 @@
  * Generation is a pure list "output file -> content" (generateOutputs) shared by
  * the writer and by --check, so every generated file gets drift detection.
  */
+import { blog } from './docs-site/blog.mjs';
+import { privacyIssues } from './docs-site/privacy.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -314,7 +316,7 @@ function screenshotSize(imgDir, name) {
   return { width: 1280, height: 720 };
 }
 
-function landing(lang, imgDir = path.join(ROOT, 'website/docs/img')) {
+function landing(lang, latest, imgDir = path.join(ROOT, 'website/docs/img')) {
   const version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
   const pl = lang === 'pl';
   const text = (en, polish) => pl ? polish : en;
@@ -328,12 +330,13 @@ function landing(lang, imgDir = path.join(ROOT, 'website/docs/img')) {
     [text('Plan and review', 'Planuj i sprawdzaj'), text('Keep tasks, plans, implementation and independent reviews together.', 'Trzymaj zadania, plany, implementację i niezależne przeglądy w jednym miejscu.')],
     [text('One live session', 'Jedna sesja na żywo'), text('Move between devices while keeping the same terminal and conversation.', 'Zmieniaj urządzenia, zachowując ten sam terminal i rozmowę.')],
     [text('Files and browser', 'Pliki i przeglądarka'), text('Inspect workspace files and preview your app in the built-in browser.', 'Przeglądaj pliki projektu i sprawdzaj aplikację we wbudowanej przeglądarce.')],
+    [text('Project Watcher', 'Watcher projektu'), text('Approve a plan and let the Watcher pick up ready tasks, or just follow progress.', 'Zatwierdź plan i pozwól Watcherowi podejmować gotowe zadania albo włącz samą obserwację.')],
     [text('Stay in control', 'Zachowaj kontrolę'), text('Self-hosted and localhost by default. You choose how to enable trusted remote access.', 'Własny serwer i domyślny dostęp lokalny. Ty decydujesz o dostępie zdalnym.')],
   ];
   const flow = [text('Your browser', 'Przeglądarka'), text('Your Cretli server', 'Serwer Cretli'), text('Workspace + agents', 'Projekt i agenci')];
   const template = fs.readFileSync(path.join(ASSET_DIR, 'landing.html'), 'utf8');
   return fill(template, {
-    ...labels[lang], lang, title, description, canonical: url,
+    ...labels[lang], lang, title, description, latest, canonical: url,
     alternates: alternates((language) => language === 'en' ? 'https://cretli.com/' : 'https://cretli.com/pl/'),
     docsLabel: labels[lang].docs,
     languageHref: pl ? '/' : '/pl/', languageName: pl ? 'English' : 'Polski', otherLang: pl ? 'en' : 'pl', docs,
@@ -385,7 +388,7 @@ export function generateOutputs({ srcDir = path.join(ROOT, 'docs/user'), imgDir 
     const result = languages[i];
     errors.push(...result.errors);
     for (const [name, content] of result.outputs) if (name !== 'sitemap.xml' && !name.startsWith('assets/')) outputs.set(`docs/${lang}/${name}`, content);
-    outputs.set(lang === 'en' ? 'index.html' : 'pl/index.html', landing(lang, imgDir));
+    outputs.set(lang === 'en' ? 'index.html' : 'pl/index.html', landing(lang, blog(outputs, errors, lang, labels[lang]), imgDir));
   }
   // Keep the published documentation entry URL useful after the language migration.
   if (outputs.has('docs/en/index.html')) {
@@ -400,7 +403,9 @@ export function generateOutputs({ srcDir = path.join(ROOT, 'docs/user'), imgDir 
   }
   for (const asset of ['docs.css', 'docs.js']) outputs.set(`docs/assets/${asset}`, fs.readFileSync(path.join(ASSET_DIR, asset), 'utf8'));
   const urls = ['https://cretli.com/', 'https://cretli.com/pl/', 'https://cretli.com/docs/', ...languages.flatMap((result, i) => result.pages.map((slug) => canonical(['en', 'pl'][i], slug)))];
+  for (const name of outputs.keys()) if (name.startsWith('blog/')) urls.push('https://cretli.com/' + name.replace(/index\.html$/, ''));
   outputs.set('sitemap.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((url) => `  <url><loc>${url}</loc></url>`).join('\n')}\n</urlset>\n`);
+  for (const [name, content] of outputs) errors.push(...privacyIssues(name, content));
   return { outputs, errors, pages: languages[0].pages };
 }
 
@@ -412,7 +417,7 @@ function listGenerated(outDir) {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const name = prefix + e.name;
       if (e.isFile() && (GENERATED_ROOT_FILES.test(e.name) || prefix.endsWith('assets/'))) found.push(name);
-      if (e.isDirectory() && ['docs', 'en', 'pl', 'assets'].includes(e.name)) scan(path.join(dir, e.name), name + '/');
+      if (e.isDirectory() && ['docs', 'blog', 'en', 'pl', 'assets'].includes(e.name)) scan(path.join(dir, e.name), name + '/');
     }
   };
   scan(outDir);

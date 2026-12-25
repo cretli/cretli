@@ -59,3 +59,26 @@ test('createRafDebouncer coalesces multiple schedule calls into one run', async 
   assert.equal(runs, 1);
   assert.equal(debouncer.isScheduled(), false);
 });
+
+test('afterPaint yields one frame even when an update was already pending', () => {
+  const queue = [];
+  let runs = 0;
+  const refresh = createRafDebouncer(() => runs++, {
+    raf: cb => queue.push(cb),
+    caf: () => queue.pop(),
+  });
+  refresh.schedule();
+  refresh.schedule({ afterPaint: true });
+  queue.shift()();
+  assert.equal(runs, 0);
+  refresh.schedule();
+  assert.equal(queue.length, 1);
+  queue.shift()();
+  assert.equal(runs, 1);
+  refresh.schedule({ afterPaint: true });
+  refresh.flush();
+  assert.equal(runs, 2);
+  refresh.schedule();
+  queue.shift()();
+  assert.equal(runs, 3);
+});

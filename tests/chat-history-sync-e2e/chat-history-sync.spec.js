@@ -647,4 +647,89 @@ test.describe('chat history transport store DOM', () => {
     expect(await page.evaluate(() => window.__chatSync.finishReplayWait(false))).toBe(true);
     expect(await page.evaluate(() => window.__chatSync.historySyncing())).toBe(false);
   });
+
+  test('cold boot replay of a started prompt binds to the cached echo instead of adding a copy', async ({ page }) => {
+    await waitReady(page);
+    // The cached echo record of the sent prompt has no request id (a killed WebView restarts from it).
+    await page.evaluate((record) => window.__chatSync.productionSeed([record]), userRecord(1, 'cold boot question', '2026-09-19T10:00:00.000Z'));
+    await expect(page.getByText('cold boot question')).toHaveCount(1);
+
+    expect(await page.evaluate(() => window.__chatSync.connectTransport())).toBe(true);
+    await page.evaluate(() => window.__chatSync.beginHydration());
+    const room = { eventStreamId: 'room-sync', replay: true };
+    const frames = [
+      { ...room, type: 'sdkPromptStarted', text: 'cold boot question', requestId: 'req-cold', fromQueue: false, remaining: 0, roomEventSeq: 1 },
+      { ...room, type: 'sdkEvent', roomEventSeq: 2, event: { type: 'assistant', message: { content: [{ type: 'text', text: 'progress before the phone slept' }] } } },
+    ];
+    await page.evaluate((list) => {
+      const sync = window.__chatSync;
+      sync.emitViaTransport({ type: 'replayBatchStart', totalEvents: list.length, totalBatches: 1 });
+      sync.emitViaTransport({ type: 'replayBatch', batchIndex: 0, totalBatches: 1, events: list });
+      sync.emitViaTransport({ type: 'replayBatchEnd', totalEvents: list.length, totalBatches: 1 });
+    }, frames);
+    await page.evaluate((records) => window.__chatSync.productionPublish(records, 1), [
+      { ...userRecord(1, 'cold boot question', '2026-09-19T10:00:00.000Z'), requestId: 'req-cold' },
+    ]);
+    const resumed = await page.evaluate(() => window.__chatSync.productionResume('replay_complete'));
+    expect(['success', 'unchanged', 'partial']).toContain(resumed.status);
+
+    await expect(page.getByText('progress before the phone slept')).toHaveCount(1);
+    await expect(page.getByText('cold boot question')).toHaveCount(1);
+  });
+
+  test('a replayed prompt that repeats an answered one is shown as a new turn', async ({ page }) => {
+    await waitReady(page);
+    // The cache holds a finished "continue" turn; the second "continue" was sent from another device.
+    await page.evaluate((records) => window.__chatSync.productionSeed(records), [
+      userRecord(1, 'continue', '2026-09-19T10:00:00.000Z'),
+      assistantRecord(2, 'first answer', 5, '2026-09-19T10:00:01.000Z'),
+    ]);
+    await expect(page.getByText('first answer')).toHaveCount(1);
+
+    expect(await page.evaluate(() => window.__chatSync.connectTransport())).toBe(true);
+    await page.evaluate(() => window.__chatSync.beginHydration());
+    const frames = [
+      { eventStreamId: 'room-sync', replay: true, type: 'sdkPromptStarted', text: 'continue', requestId: 'req-second', fromQueue: false, remaining: 0, roomEventSeq: 9 },
+    ];
+    await page.evaluate((list) => {
+      const sync = window.__chatSync;
+      sync.emitViaTransport({ type: 'replayBatchStart', totalEvents: list.length, totalBatches: 1 });
+      sync.emitViaTransport({ type: 'replayBatch', batchIndex: 0, totalBatches: 1, events: list });
+      sync.emitViaTransport({ type: 'replayBatchEnd', totalEvents: list.length, totalBatches: 1 });
+    }, frames);
+
+    await expect(page.getByText('continue', { exact: true })).toHaveCount(2);
+  });
+
+  test('cold boot from the local mirror does not render a replayed delta answer twice', async ({ page }) => {
+    await waitReady(page);
+    const answer = 'Only the live re-measurement after a server restart is left.';
+    const answerEvent = { type: 'assistant', streamTextMode: 'delta', message: { role: 'assistant', content: [{ type: 'text', text: answer }] } };
+    const usageEvent = { type: 'usage', usage: { input_tokens: 10, output_tokens: 5 }, final: true };
+    // Local mirror shape: live records carry their room position but no history seq.
+    const mirror = [
+      { kind: 'localUser', text: 'measure it', createdAt: '2026-09-19T10:00:00.000Z' },
+      { kind: 'sdk', eventStreamId: 'room-sync', roomEventSeq: 700, createdAt: '2026-09-19T10:00:01.000Z', event: answerEvent },
+      { kind: 'sdk', eventStreamId: 'room-sync', roomEventSeq: 703, createdAt: '2026-09-19T10:00:02.000Z', event: usageEvent },
+    ];
+    await page.evaluate((records) => window.__chatSync.productionSeed(records), mirror);
+    await expect(page.getByText(answer)).toHaveCount(1);
+
+    expect(await page.evaluate(() => window.__chatSync.connectTransport())).toBe(true);
+    await page.evaluate(() => window.__chatSync.beginHydration());
+    const frames = [
+      { type: 'sdkEvent', eventStreamId: 'room-sync', roomEventSeq: 700, event: answerEvent, replay: true },
+      { type: 'sdkEvent', eventStreamId: 'room-sync', roomEventSeq: 703, event: usageEvent, replay: true },
+    ];
+    await page.evaluate((list) => {
+      const sync = window.__chatSync;
+      sync.emitViaTransport({ type: 'replayBatchStart', totalEvents: list.length, totalBatches: 1 });
+      sync.emitViaTransport({ type: 'replayBatch', batchIndex: 0, totalBatches: 1, events: list });
+      sync.emitViaTransport({ type: 'replayBatchEnd', totalEvents: list.length, totalBatches: 1 });
+    }, frames);
+    await page.evaluate((records) => window.__chatSync.productionPublish(records, 3), mirror.map((record, index) => ({ ...record, historySeq: index + 1 })));
+    const resumed = await page.evaluate(() => window.__chatSync.productionResume('replay_complete'));
+    expect(['success', 'unchanged', 'partial']).toContain(resumed.status);
+    await expect(page.getByText(answer)).toHaveCount(1);
+  });
 });

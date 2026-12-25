@@ -53,6 +53,10 @@ function releaseRunning(resultOrRow) {
   const job = resultOrRow?.delegation || resultOrRow;
   if (!job?.id) return;
   const latest = getDelegationById(job.id) || job;
+  if (latest.status === 'queued') {
+    finishDelegation(latest, { status: 'cancelled' });
+    return;
+  }
   finishDelegation(latest, { status: 'completed', report: 'released' });
   if (latest.childChatId) patchMockChatRun(latest.childChatId, { busy: false, waitingForInput: false });
   releaseDelegationRunSlot(getDelegationById(latest.id) || latest);
@@ -94,5 +98,60 @@ assert.equal(second.queueConflict.code, 'active_delegation_exists');
 
 releaseRunning(first);
 releaseRunning(getDelegationById(second.delegation.id));
+
+// Attributed implements: disjoint leaf scopes run side by side, a colliding
+// scope waits, and the parallel width still caps the disjoint ones.
+const scopedParent = addChat(crypto.randomUUID(), 'parent-width-scopes', null, project, 'testfake/test', {
+  agentTransport: 'testfake',
+  sdkMode: 'agent',
+});
+
+function leafWithScope(title, scope) {
+  return addTodo(ISOLATED_DATA_DIR, project, {
+    title,
+    status: 'doing',
+    body: `## Leaf scope\n- ${scope}\n`,
+  }).item;
+}
+
+function startOnLeaf(leaf, key) {
+  return service.createAndStart({
+    parentChatId: scopedParent.id,
+    leafId: leaf.id,
+    sourceKind: 'text',
+    taskText: `Implement ${key}`,
+    assignment: 'implement',
+    executor: { transport: 'testfake', model: 'testfake/test' },
+    idempotencyKey: key,
+  });
+}
+
+const previousParallel = process.env.CRETLI_DELEGATION_PARALLEL_IMPLEMENT_FANOUT;
+delete process.env.CRETLI_DELEGATION_PARALLEL_IMPLEMENT_FANOUT;
+try {
+  const running = await startOnLeaf(leafWithScope('A', 'lib/alpha/**'), 'scope-a');
+  assert.equal(running.ok, true, JSON.stringify(running));
+  assert.notEqual(running.queued, true);
+
+  const colliding = await startOnLeaf(leafWithScope('A child file', 'lib/alpha/one.js'), 'scope-collide');
+  assert.equal(colliding.queued, true, JSON.stringify(colliding));
+  assert.equal(colliding.queueConflict.code, 'active_delegation_exists');
+  releaseRunning(colliding.delegation);
+
+  const disjoint = await startOnLeaf(leafWithScope('B', 'lib/beta.js'), 'scope-b');
+  assert.equal(disjoint.ok, true, JSON.stringify(disjoint));
+  assert.notEqual(disjoint.queued, true);
+
+  const overWidth = await startOnLeaf(leafWithScope('C', 'lib/gamma.js'), 'scope-c');
+  assert.equal(overWidth.queued, true, JSON.stringify(overWidth));
+  assert.equal(overWidth.queueConflict.code, 'parallel_implement_fanout_full');
+
+  releaseRunning(overWidth.delegation);
+  releaseRunning(running);
+  releaseRunning(disjoint);
+} finally {
+  if (previousParallel == null) delete process.env.CRETLI_DELEGATION_PARALLEL_IMPLEMENT_FANOUT;
+  else process.env.CRETLI_DELEGATION_PARALLEL_IMPLEMENT_FANOUT = previousParallel;
+}
 
 console.log('delegation-parent-width-leaf-scope.test.js OK');

@@ -6,7 +6,10 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import express from 'express';
 import { createServer, get } from 'node:http';
-import { buildHarnessDiagnosticsReport, prepareHarnessDiagnosticsWorker, registerHarnessDiagnosticsRoutes } from '../lib/routes/harness-diagnostics-routes.js';
+import {
+  buildHarnessDiagnosticsReport, hasHarnessDiagnosticsWorker, prepareHarnessDiagnosticsWorker,
+  registerHarnessDiagnosticsRoutes, setHarnessDiagnosticsIdleMsForTests,
+} from '../lib/routes/harness-diagnostics-routes.js';
 import { budgetMs } from './helpers/time-budget.js';
 
 test.after(removeIsolatedDataDir);
@@ -144,4 +147,21 @@ test('persistent workers see changed favorites and added or cleared lockouts', a
   const cleared = findModel(await buildHarnessDiagnosticsReport(input));
   assert.equal(cleared.availability.usage_limited, false);
   assert.equal(cleared.availability.locked_out, false);
+});
+
+test('an idle worker is released and the next report starts a new one', async (t) => {
+  t.after(() => setHarnessDiagnosticsIdleMsForTests());
+  const waitForRelease = async () => {
+    const deadline = Date.now() + budgetMs(10_000);
+    while (hasHarnessDiagnosticsWorker() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+    return !hasHarnessDiagnosticsWorker();
+  };
+  setHarnessDiagnosticsIdleMsForTests(20);
+  // A range no other test uses, so the report cache cannot answer instead of the worker.
+  assert.equal((await buildHarnessDiagnosticsReport({ role: 'fix', range: { from: '2026-03-01', to: '2026-03-02' } })).ok, true);
+  assert.equal(await waitForRelease(), true, 'released after a report');
+  assert.equal((await buildHarnessDiagnosticsReport({ role: 'fix', range: { from: '2026-03-03', to: '2026-03-04' } })).ok, true);
+  assert.equal(await waitForRelease(), true, 'released again');
+  await prepareHarnessDiagnosticsWorker();
+  assert.equal(await waitForRelease(), true, 'a warmed worker nobody used is released too');
 });

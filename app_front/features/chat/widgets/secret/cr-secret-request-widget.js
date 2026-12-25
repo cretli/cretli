@@ -1,3 +1,4 @@
+import { actionHeaderStyles } from '../actionHeaderStyles.js';
 import { LitElement, css, html, nothing } from 'lit';
 import '../../../../components/ui/index.js';
 import { crHeaders, cretliApiFetch } from '../../../../core/api/runtime.js';
@@ -21,16 +22,16 @@ export class CrSecretRequestWidget extends LitElement {
     _errorKey: { state: true },
   };
 
-  static styles = css`
+  static styles = [actionHeaderStyles, css`
     :host { display: block; min-width: 0; color: var(--cr-text); font-size: var(--cr-font-size-sm); }
-    .title { margin: 0 0 var(--cr-space-2); font-weight: 600; }
     .text { margin: 0 0 var(--cr-space-2); overflow-wrap: anywhere; }
     .hint { margin: 0 0 var(--cr-space-2); color: var(--cr-text-muted); overflow-wrap: anywhere; }
     .field { display: block; margin: 0 0 var(--cr-space-2); }
     .actions { display: flex; flex-wrap: wrap; gap: var(--cr-space-2); align-items: center; margin-top: var(--cr-space-2); }
     .message[data-tone='error'] { margin: var(--cr-space-2) 0 0; color: var(--cr-error); }
+    a { color: var(--cr-text); text-decoration: underline; }
     code { font-family: var(--cr-font-mono, monospace); }
-  `;
+  `];
 
   constructor() {
     super();
@@ -121,8 +122,9 @@ export class CrSecretRequestWidget extends LitElement {
   render() {
     const item = this.item || {};
     const view = secretRequestView(item);
-    const title = html`<p class="title">${t('chatWidgets.secret.title')}</p>`;
-    const target = html`<p class="hint">${t('chatWidgets.secret.target')} <code>data/secrets/${view.name}</code></p>`;
+    const firebase = view.name === 'firebase-login';
+    const title = html`<p class="title">${firebase ? t('chatWidgets.secret.firebaseTitle') : t('chatWidgets.secret.title')}</p>`;
+    const target = firebase ? nothing : html`<p class="hint">${t('chatWidgets.secret.target')} <code>data/secrets/${view.name}</code></p>`;
     if (item.state !== 'live') {
       // The outcome line (name, length, fingerprint) comes from the server `resolution`.
       return html`<div data-secret-widget data-secret-state=${String(item.state || '')}>${title}${target}</div>`;
@@ -131,10 +133,13 @@ export class CrSecretRequestWidget extends LitElement {
       return html`<div data-secret-widget>${title}${target}<p class="hint">${t('chatWidgets.secret.unavailable')}</p></div>`;
     }
     const minutes = secretMinutesLeft(view.expiresAt);
-    return html`<div role="group" data-secret-widget data-secret-state="live" aria-label=${t('chatWidgets.secret.title')}>
-      ${title}
+    return html`<div role="group" data-secret-widget data-secret-state="live" aria-label=${firebase ? t('chatWidgets.secret.firebaseTitle') : t('chatWidgets.secret.title')}>
+      <div class="head">${title}</div>
       <p class="text">${view.label}</p>
-      ${target}
+      ${firebase && item.secret?.firebaseUrl ? html`
+        <p class="text"><a href=${item.secret.firebaseUrl} target="_blank" rel="noopener noreferrer">${t('chatWidgets.secret.firebaseOpen')}</a></p>
+        <p class="hint">${t('chatWidgets.secret.firebaseSession', { session: item.secret.session })}</p>
+      ` : target}
       <cr-bar-input class="field" data-secret-input type="password" autocomplete="off"
         aria-label=${t('chatWidgets.secret.inputLabel')} placeholder=${t('chatWidgets.secret.placeholder')}
         ?disabled=${this._busy}
@@ -142,9 +147,9 @@ export class CrSecretRequestWidget extends LitElement {
       ${view.validate === 'url' ? html`<p class="hint">${t('chatWidgets.secret.validateUrl')}</p>` : nothing}
       ${view.exists ? html`<cr-checkbox data-secret-replace .checked=${this._replace} ?disabled=${this._busy}
         @cr-change=${(/** @type {CustomEvent} */ event) => { this._replace = event.detail?.checked === true; }}>${t('chatWidgets.secret.replace')}</cr-checkbox>` : nothing}
-      <p class="hint">${t('chatWidgets.secret.privacy')}${minutes !== null ? ` ${t('chatWidgets.secret.expiresIn', { minutes })}` : ''}</p>
+      <p class="hint">${firebase ? t('chatWidgets.secret.firebasePrivacy') : t('chatWidgets.secret.privacy')}${minutes !== null ? ` ${t('chatWidgets.secret.expiresIn', { minutes })}` : ''}</p>
       <div class="actions">
-        <cr-bar-button variant="primary" data-secret-save ?disabled=${this._busy} @click=${() => this._save()}>${t('chatWidgets.secret.save')}</cr-bar-button>
+        <cr-bar-button variant="primary" data-secret-save ?disabled=${this._busy} @click=${() => this._save()}>${firebase ? t('chatWidgets.secret.firebaseSend') : t('chatWidgets.secret.save')}</cr-bar-button>
         <cr-bar-button data-secret-cancel ?disabled=${this._busy} @click=${() => this._send({ action: 'cancel' })}>${t('chatWidgets.secret.cancel')}</cr-bar-button>
       </div>
       ${this._errorKey ? html`<p class="message" data-tone="error" role="alert">${t(this._errorKey)}</p>` : nothing}

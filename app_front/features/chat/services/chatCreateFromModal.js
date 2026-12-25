@@ -1,5 +1,5 @@
 /** Chat creation from the new-chat modal (plain, fork, build-plan). */
-import { normalizeNewChatHarness, getSelectedNewChatHarness, syncNewChatHarnessUi, setNewChatCreateBusy, isEmbedWidgetMode } from './newChatHarnessState.js';
+import { normalizeNewChatHarness, getSelectedNewChatHarness, syncNewChatHarnessUi, setNewChatCreateBusy, localChatHarnessIds, isEmbedWidgetMode } from './newChatHarnessState.js';
 import { normalizeSdkMode } from '../../../../lib/sdk/sdk-mode.ts';
 import { normalizeSdkUiMode } from '../../../../lib/sdk/sdk-ui-mode.ts';
 import { t } from '../../../i18n/index.js';
@@ -22,12 +22,17 @@ import { crAlert } from '../../../lib/crDialogs.js';
 import { readNewChatAccountFields } from '../../accounts/newChatAccount.js';
 import { accountErrorMessage } from '../../accounts/accountsModel.js';
 import { renderChatList } from './chatSidebarState.js';
+import { canCreateThroughChatOutbox, isChatCreateOutboxEnabled } from '../chatOutboxSend.js';
+import { createLocalChat } from './chatLocalCreate.js';
+import { outboxBlobMarker } from '../chatOutboxSchema.js';
 import {
-  clearNewChatFirstMessage,
+  captureNewChatDraft,
   hasFailedNewChatAttachments,
   hasUploadingNewChatAttachments,
+  prepareNewChatOutboxFiles,
   readNewChatFirstMessage,
   readNewChatOpenAfterCreate,
+  readUnsentNewChatAttachments,
 } from '../views/newChatFirstMessage.js';
 
 /**
@@ -199,7 +204,7 @@ export function createChatFromModal() {
   const harness = getSelectedNewChatHarness();
   syncNewChatHarnessUi(harness);
   const createBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('chat-new-create'));
-  if (createBtn?.disabled) {
+  if (createBtn?.getAttribute('aria-disabled') === 'true') {
     const hint = document.getElementById('chat-new-sdk-hint');
     showNewChatCreateError(hint?.textContent?.trim() || t('chat.createUnavailable'));
     hint?.scrollIntoView({ block: 'nearest' });
@@ -336,11 +341,16 @@ export function createChatFromModal() {
     void crAlert(t('chat.newAttachStillUploading'));
     return;
   }
-  if (hasFailedNewChatAttachments()) {
+  // With the outbox on, a file the server never received is stored with the create intent instead.
+  const unsent = hasFailedNewChatAttachments();
+  if (unsent && !isChatCreateOutboxEnabled()) {
     void crAlert(t('chat.newAttachNotSent'));
     return;
   }
   const firstMessage = readNewChatFirstMessage();
+  const clearSubmitted = captureNewChatDraft();
+  const unsentItems = unsent ? readUnsentNewChatAttachments() : [];
+  const generation = newChatModalState.newChatLocationGeneration;
   const openAfterCreate = readNewChatOpenAfterCreate();
   newChatModalState.chatCreateInFlight = true;
   setNewChatCreateBusy(true);
@@ -353,17 +363,85 @@ export function createChatFromModal() {
     sdkUiMode: 'compact',
   };
   if (title) payload.title = title;
+  const widget = isEmbedWidgetMode();
+  if (openAfterCreate && !firstMessage.prompt && harness === 'opencode' && !widget) payload.deferRuntimeHealth = true;
   Object.assign(payload, readNewChatAccountFields(harness));
-  // Opened chats send the first message through their own pane (same path as the send bar);
-  // a background chat has no pane, so the server starts the first run itself.
-  if (firstMessage.prompt && !openAfterCreate) {
+  // The pane can disconnect before its first frame. Use the same durable start as background chats.
+  // Widgets cannot start via POST, and local plugins may only expose a socket.
+  const viaSocket = openAfterCreate && (widget || localChatHarnessIds.has(harness));
+  if (firstMessage.prompt && !viaSocket) {
     payload.initialMessage = firstMessage.prompt;
     payload.initialDisplayText = firstMessage.displayText;
   }
   const worktreeTodoId = resolveNewChatWorktreeTodoId();
   if (worktreeTodoId) payload.worktreeTodoId = worktreeTodoId;
   showNewChatCreateError('');
-  void attachWidgetHostPinToCreatePayload(payload)
+  const release = () => {
+    newChatModalState.chatCreateInFlight = false;
+    setNewChatCreateBusy(false);
+  };
+  const submit = { openAfterCreate, generation, clearSubmitted, viaSocket };
+  if (!isChatCreateOutboxEnabled()) {
+    void createChatDirectly(payload, firstMessage, submit).finally(release);
+    return;
+  }
+  void createChatThroughOutbox(payload, firstMessage, submit, unsentItems)
+    .catch((error) => {
+      console.warn('[chat-outbox] create not stored:', error?.code || error);
+      const tooBig = error?.code === 'attachment_too_large' || error?.code === 'too_many_attachments';
+      showNewChatCreateError(t(tooBig ? 'chatOutbox.attachmentTooLarge' : 'chatOutbox.saveFailed'));
+      return true;
+    })
+    .then((handled) => {
+      if (handled) return undefined;
+      // The direct path would send the message without those files.
+      if (unsent) {
+        showNewChatCreateError(t('chat.newAttachNotSent'));
+        return undefined;
+      }
+      return createChatDirectly(payload, firstMessage, submit);
+    })
+    .finally(release);
+}
+
+/**
+ * What was on screen when the user pressed Create.
+ *
+ * @typedef {{ openAfterCreate: boolean, generation: number, clearSubmitted: () => void, viaSocket: boolean }} CreateSubmit
+ */
+
+/**
+ * Stores the create intent with its first message and shows the chat before the
+ * server answers. The dialog text is cleared only after the transaction.
+ *
+ * @param {CreateSubmit} submit
+ * @returns {Promise<boolean>} false when this harness or server has no chat operations
+ */
+async function createChatThroughOutbox(payload, firstMessage, submit, unsentItems) {
+  if (!(await canCreateThroughChatOutbox(payload.agentTransport, { hasFiles: unsentItems.length > 0 }))) return false;
+  const files = unsentItems.length ? await prepareNewChatOutboxFiles(unsentItems) : [];
+  if (!files) return false;
+  // The message refers to the files that travel with it.
+  const markers = files.map((file) => outboxBlobMarker(file.attachmentId));
+  const prompt = [firstMessage.prompt, ...markers].filter(Boolean).join('\n');
+  await attachWidgetHostPinToCreatePayload(payload);
+  // The queued chat is shown at once, so the server can check the runtime before it answers.
+  const { deferRuntimeHealth: _defer, ...base } = payload;
+  // The server sends the first message in both modes, so one operation covers chat and text.
+  const body = prompt
+    ? { ...base, initialMessage: prompt, initialDisplayText: prompt }
+    : base;
+  const sameModal = () => submit.generation === newChatModalState.newChatLocationGeneration;
+  const live = await createLocalChat(body, { open: submit.openAfterCreate && sameModal(), files });
+  submit.clearSubmitted();
+  if (sameModal()) closeNewChatModal(submit.openAfterCreate && live ? { focusChat: live } : undefined);
+  return true;
+}
+
+/** @param {CreateSubmit} submit */
+function createChatDirectly(payload, firstMessage, submit) {
+  const { openAfterCreate, generation, clearSubmitted, viaSocket } = submit;
+  return attachWidgetHostPinToCreatePayload(payload)
     .then(() => api.postChat(payload))
     .then((data) => {
       if (!data.ok) {
@@ -379,28 +457,45 @@ export function createChatFromModal() {
       if (typeof data.chat?.widgetPinnedUrl === 'string' && data.chat.widgetPinnedUrl.trim()) {
         chat.widgetPinnedUrl = data.chat.widgetPinnedUrl.trim();
       }
-      // A background chat whose first run did not start never got the message: keep it.
-      const messageLost = !openAfterCreate && firstMessage.prompt && data.initialRun?.started === false;
-      if (!messageLost) clearNewChatFirstMessage();
-      if (!openAfterCreate) {
+      const accepted = data.initialRun?.started === true;
+      const sameModal = generation === newChatModalState.newChatLocationGeneration;
+      if (!firstMessage.prompt || accepted) clearSubmitted();
+      if (!openAfterCreate || !sameModal) {
         adoptBackgroundChat(chat, firstMessage.prompt, data.initialRun);
-        closeNewChatModal();
+        if (sameModal) closeNewChatModal();
         return;
       }
+      const unconfirmed = firstMessage.prompt && !accepted && !viaSocket;
+      if (unconfirmed) {
+        // Never retry an ambiguous start automatically. Restore before mounting the send bar.
+        chatHost.writeChatDraft(chat.id, firstMessage.displayText);
+        if (chatHost.readChatDraft(chat.id) === firstMessage.displayText) clearSubmitted();
+      }
       const live = adoptCreatedChat(chat);
-      if (firstMessage.prompt) sendPromptWhenChatReady(live, firstMessage.prompt, firstMessage.displayText);
+      if (firstMessage.prompt && accepted) chatHost.maybeAutoNameNewChat?.(live, firstMessage.prompt);
       syncWidgetPinUrlUi(live);
       notifyWidgetParentPagePinChanged();
       closeNewChatModal({ focusChat: live });
+      if (unconfirmed) reportInitialRunFailure(data.initialRun);
+      if (firstMessage.prompt && viaSocket && !accepted) {
+        sendPromptWhenChatReady(live, firstMessage.prompt, firstMessage.displayText, (sent) => {
+          if (sent) clearSubmitted();
+          else reportInitialRunFailure();
+        });
+      }
+      if (payload.deferRuntimeHealth) {
+        const warn = (detail) => {
+          if (chatRuntime.activeChatId === chat.id) void crAlert([chat.title, detail].filter(Boolean).join(' — '));
+        };
+        void api.getOpenCodeStatus({ workspaceFolder: payload.workspaceFolder }).then((status) => {
+          if (!status?.opencodeReady) warn(status?.error || t('chat.opencodeStatusFailed'));
+        }, () => warn(t('chat.opencodeStatusFailed')));
+      }
     })
     .catch((err) => {
       // The modal stays open with the typed message; the error is shown inline so a dead
       // server never looks like an ignored click.
       showNewChatCreateError(err?.name === 'AbortError' ? t('chat.createTimeout') : t('chat.serverConnectionError'));
-    })
-    .finally(() => {
-      newChatModalState.chatCreateInFlight = false;
-      setNewChatCreateBusy(false);
     });
 }
 
@@ -433,8 +528,12 @@ function adoptBackgroundChat(chat, prompt, initialRun) {
   if (!existing) chats.push(chat);
   renderChatList();
   notifySidebar();
-  if (prompt) chatHost.maybeAutoNameNewChat?.(live, prompt);
-  if (prompt && initialRun && initialRun.started === false) {
-    void crAlert(t('chat.newBackgroundStartFailed', { detail: initialRun.error || t('chat.unknownError') }));
-  }
+  if (prompt && initialRun?.started === true) chatHost.maybeAutoNameNewChat?.(live, prompt);
+  else if (prompt) reportInitialRunFailure(initialRun);
+}
+
+function reportInitialRunFailure(initialRun = null) {
+  void crAlert(initialRun?.started === false
+    ? t('chat.newBackgroundStartFailed', { detail: initialRun.error || t('chat.unknownError') })
+    : t('chat.newFirstMessageUnconfirmed'));
 }

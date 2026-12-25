@@ -17,7 +17,7 @@ export default {
   optimization: {
     ...baseConfig.optimization,
     minimize: true,
-    // esbuild is already the TS loader; it minifies JS and CSS without terser.
-    minimizer: [new EsbuildPlugin({ target: 'es2022', css: true })],
+    // Keep fast minification for lazy assets. Let webpack compress the main entry.
+    minimizer: [new EsbuildPlugin({ target: 'es2022', css: true, exclude: /^index[.]bundle[.]js$/ }), '...'],
   },
 };

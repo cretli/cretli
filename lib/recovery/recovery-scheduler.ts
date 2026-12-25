@@ -25,7 +25,7 @@
  *   R14/R12. `unknown` runs are never resumed automatically.
  */
 
-import { listRuns } from './recovery-store.ts';
+import { getRun, listRunAges, listRuns } from './recovery-store.ts';
 import { getRunWaiting, isRunCancelled } from './recovery-queue.ts';
 import { automaticResumeKey, resumeRunIfAutomatic } from './recovery-policy.ts';
 
@@ -108,6 +108,11 @@ export function createRecoveryScheduler(deps: { store?: Record<string, any>, now
   let ticking = false;
   let stopped = false;
 
+  function isTooOld(run: Record<string, any>) {
+    const age = now() - interruptedAtMs(run);
+    return !Number.isFinite(age) || age > cfg.maxAgeMs;
+  }
+
   function defer(run: Record<string, any>, reason: string) {
     const prev = deferrals.get(run.logicalRunId) || { count: 0, nextAt: 0 };
     const count = prev.count + 1;
@@ -125,8 +130,7 @@ export function createRecoveryScheduler(deps: { store?: Record<string, any>, now
     if (getRunWaiting(id, deps.store)) return skip('waiting');
     if (run.runStoppingAt) return skip('stopping');
     if (run.bootEvidence?.restartIntent?.source === 'external_stop') return skip('external_stop_fast_resume_only');
-    const age = now() - interruptedAtMs(run);
-    if (!Number.isFinite(age) || age > cfg.maxAgeMs) return skip('too_old');
+    if (isTooOld(run)) return skip('too_old');
     if (typeof deps.isLocked === 'function' && deps.isLocked({ run })) return skip('workflow_locked');
     const d = deferrals.get(id);
     if (d && d.count >= cfg.maxDeferrals) return skip('deferrals_exhausted');
@@ -149,11 +153,15 @@ export function createRecoveryScheduler(deps: { store?: Record<string, any>, now
       const settings = deps.loadSettings();
       let inFlight = countAutomaticActiveRuns(deps.store, cfg.scanLimit);
       const runs = [];
-      const pageSize = Math.min(cfg.scanLimit, STORE_MAX_PAGE_SIZE);
-      for (let offset = 0; ; offset += pageSize) {
-        const page = listRuns({ family: 'chat', state: 'interrupted', limit: pageSize, offset }, deps.store);
-        runs.push(...page);
-        if (page.length < pageSize) break;
+      // Old interruptions stay in the registry for good and only grow in number, so they are refused by age
+      // before their rows and cancel/waiting records are read.
+      for (const row of listRunAges({ family: 'chat', state: 'interrupted' }, deps.store)) {
+        if (isTooOld(row)) {
+          decisions.push({ logicalRunId: row.logicalRunId, action: 'skipped', reason: 'too_old' });
+          continue;
+        }
+        const run = getRun(row.logicalRunId, deps.store);
+        if (run) runs.push(run);
       }
       for (const run of runs) {
         if (stopped) {

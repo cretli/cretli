@@ -1,5 +1,6 @@
 /** Reproducible isolated benchmark using an already installed SDK image; never accepts licenses. */
 import fs from 'node:fs';
+import { emulatorStorageRoot } from '../lib/android/emulator-storage.js';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -9,7 +10,7 @@ const sdk = process.env.ANDROID_SDK_ROOT || process.env.ANDROID_HOME;
 if (!sdk) throw new Error('Set ANDROID_SDK_ROOT to an existing SDK.');
 const image = process.env.CRETLI_BENCH_IMAGE || 'system-images/android-35/google_apis/x86_64/';
 if (!fs.existsSync(path.join(sdk, image, 'system.img'))) throw new Error('Install the selected SDK image separately.');
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-host-benchmark-'));
+const root = fs.mkdtempSync(path.join(process.platform === 'linux' ? emulatorStorageRoot() : os.tmpdir(), 'cretli-host-benchmark-'));
 const avdHome = path.join(root, 'avd');
 fs.mkdirSync(avdHome);
 process.env.ANDROID_AVD_HOME = avdHome;

@@ -85,7 +85,10 @@
   flex: 0 0 auto;
   width: 0.5rem;
   height: 0.5rem;
-  margin-top: 0.35rem;
+  // Centred on the first line (line height 1.4). Not a margin: inside a chat message
+  // `.sdk-rich-md :first-child` resets margin-top.
+  position: relative;
+  top: calc((1.4em - 0.5rem) / 2);
   border-radius: 50%;
   background: var(--cr-text-muted);
 }
@@ -94,21 +97,6 @@
 .todo-watcher-status[data-state='waiting'] .todo-watcher-status-dot { background: var(--cr-warn); }
 .todo-watcher-status[data-state='blocked'] .todo-watcher-status-dot { background: var(--cr-error); }
 .todo-watcher-status[data-state='off'] { color: var(--cr-text-muted); }
-
-.todo-watcher-pill {
-  padding: 0.05rem 0.45rem;
-  border-radius: 999px;
-  background: var(--cr-primary);
-  color: #fff;
-  font-size: var(--cr-font-size-xs);
-  font-weight: 600;
-}
-
-.todo-watcher-pill[data-tone='paused'] {
-  background: var(--cr-warn-bg);
-  border: 1px solid var(--cr-warn-border);
-  color: var(--cr-warn);
-}
 
 /* Label / value rows shared by the status card and the automation card. */
 .todo-watcher-props {
@@ -128,8 +116,8 @@
   margin: 0;
 }
 
-.todo-watcher-props select {
-  width: 100%;
+.todo-watcher-props cr-bar-select {
+  display: block;
   max-width: 18rem;
 }
 
@@ -147,43 +135,8 @@
   border-top: 1px solid var(--cr-border-subtle);
 }
 
-.todo-watcher-btn,
-.todo-watcher-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--cr-space-1);
-  min-height: var(--cr-control-height);
-  padding: 0 var(--cr-space-2);
-  border: 1px solid var(--cr-border-strong);
-  border-radius: var(--cr-radius-sm);
-  background: transparent;
-  color: var(--cr-text);
-  font: inherit;
-  cursor: pointer;
-  transition: background var(--cr-transition);
-}
-
-.todo-watcher-btn:hover:not(:disabled),
-.todo-watcher-link:hover {
-  background: color-mix(in srgb, currentColor 10%, transparent);
-}
-
-.todo-watcher-btn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.todo-watcher-btn[aria-expanded='true'] {
-  border-color: var(--cr-accent);
-}
-
-.todo-watcher-link {
+.todo-watcher-link-id {
   font-family: var(--cr-font-mono);
-  font-size: var(--cr-font-size-xs);
-}
-
-.todo-watcher-link .mdi {
-  font-family: inherit;
 }
 
 .todo-watcher-spacer {
@@ -286,11 +239,6 @@
     flex: 1 0 100%;
     color: var(--cr-text-muted);
   }
-
-  .todo-watcher-btn,
-  .todo-watcher-link {
-    min-height: 2.25rem;
-  }
 }
 
 /* Automation card. */
@@ -360,25 +308,6 @@
   text-transform: uppercase;
 }
 
-.todo-blocked-count {
-  min-width: 1.25rem;
-  padding: 0 0.35rem;
-  border-radius: 999px;
-  background: var(--cr-surface);
-  border: 1px solid var(--cr-border);
-  color: var(--cr-text);
-  font-size: var(--cr-font-size-xs);
-  line-height: 1.1rem;
-  text-align: center;
-  letter-spacing: 0;
-}
-
-.todo-blocked-group[data-category='review_fail'] .todo-blocked-count,
-.todo-blocked-group[data-category='infra'] .todo-blocked-count {
-  border-color: var(--cr-error);
-  color: var(--cr-error);
-}
-
 .todo-blocked-hint {
   margin: var(--cr-space-1) 0 0;
   color: var(--cr-text-muted);
@@ -402,15 +331,9 @@
   min-width: 0;
   padding: var(--cr-space-2);
   border: 1px solid var(--cr-border-subtle);
-  border-left: 3px solid var(--cr-border-strong);
   border-radius: var(--cr-radius-sm);
   background: var(--cr-surface-translucent);
 }
-
-.todo-blocked-group[data-category='human'] .todo-blocked-item { border-left-color: var(--cr-warn); }
-.todo-blocked-group[data-category='review_fail'] .todo-blocked-item,
-.todo-blocked-group[data-category='infra'] .todo-blocked-item { border-left-color: var(--cr-error); }
-.todo-blocked-group[data-category='stale_worktree'] .todo-blocked-item { border-left-color: var(--cr-accent); }
 
 .todo-blocked-title {
   display: -webkit-box;
@@ -491,9 +414,10 @@
 /* Chat `settings` widget, section `watcher`: the same bar inside a chat card, without a second frame. */
 .watcher-chat-embed {
   display: grid;
-  gap: var(--cr-space-2);
+  gap: var(--cr-space-3);
 
   .todo-watcher-bar {
+    gap: var(--cr-space-3);
     padding: 0;
     border: 0;
     background: none;
@@ -503,5 +427,4 @@
   // "Paused" / "Working on N cycles", so the bar's own head row would only repeat them.
   .todo-watcher-card-head { display: none; }
   .todo-watcher-why { max-height: 20rem; overflow: auto; }
-  > .cr-hint[hidden] { display: none; }
 }

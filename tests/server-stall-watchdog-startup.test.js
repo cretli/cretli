@@ -15,7 +15,7 @@ test('server adapters persist idea incidents in a stable workspace and deduplica
     const notices = [];
     let options;
     createServerStallWatchdog({
-      repoRoot: root, dataDir: directory,
+      repoRoot: root, dataDir: directory, env: {},
       addTodo: async (dir, cwd, input) => {
         assert.equal(dir, directory);
         assert.equal(cwd, root);
@@ -31,6 +31,8 @@ test('server adapters persist idea incidents in a stable workspace and deduplica
     });
     assert.equal(options.registryPath, path.join(directory, 'stall-watchdog-registry.json'));
     assert.equal(options.thresholdMs, 3000);
+    assert.equal(options.earlyThresholdMs, 0, 'short gaps start no profiler by default');
+    assert.equal(options.earlyCooldownMs, 300000);
     assert.equal(options.profileMs, 2000);
     await options.createTodo({ title: 'Incident', body: 'stall-signature: abc', idempotencyKey: 'incident' });
     assert.equal(rows[0].status, 'idea');
@@ -86,4 +88,38 @@ test('production watchdog thresholds capture a seven-second main-thread stall an
     assert.match(todo.body, /stall-signature:/);
     assert.equal(Object.keys(JSON.parse(fs.readFileSync(path.join(directory, 'stall-watchdog-registry.json')))).length, 1);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('opted-in short heartbeat gaps produce one CPU diagnostic without notifications or todo writes', async (context) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'early-profile-'));
+  const diagnostics = [];
+  const incidents = [];
+  const wd = createServerStallWatchdog({
+    repoRoot: root, dataDir: directory, env: { CRETLI_STALL_EARLY_PROFILE: '1' },
+    listTodos: () => ({ items: [] }),
+    addTodo: (...args) => incidents.push(args),
+    publishNotification: (notice) => incidents.push(notice),
+    recordDiagnostic: (event, details) => diagnostics.push({ event, details }),
+  });
+  context.after(() => { wd.stop(); fs.rmSync(directory, { recursive: true, force: true }); });
+  const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+  function shortHotLoop() {
+    const end = performance.now() + 850;
+    while (performance.now() < end) Math.sqrt(Math.random());
+  }
+  assert.ok(wd.start());
+  await wait(700);
+  shortHotLoop();
+  await wait(2400);
+  assert.equal(diagnostics.length, 1);
+  assert.equal(diagnostics[0].event, 'event-loop-cpu-profile');
+  const { stalledForMs, samples } = diagnostics[0].details;
+  assert.ok(stalledForMs >= 400 && stalledForMs < 3000);
+  assert.match(JSON.stringify(samples[0].summary), /shortHotLoop/);
+  shortHotLoop();
+  await wait(2400);
+  assert.equal(diagnostics.length, 1);
+  assert.equal(wd.getState().stalls, 0);
+  assert.equal(wd.getState().errors, 0);
+  assert.deepEqual(incidents, []);
 });

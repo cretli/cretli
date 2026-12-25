@@ -37,7 +37,7 @@ const LIVENESS_ERRORS = Object.freeze(['liveness_unknown', 'agent_busy']);
  * @param {{ begin: () => number, release: (token: number) => boolean, isPending: () => boolean }} deps.startGuard
  * @param {Map<string, BatchAgent>} deps.agentById
  * @param {() => { workspaceFile?: string }} deps.getWorkspaceContext
- * @param {(options: { harness: string, onStart: (agent: BatchAgent) => void }) => void} deps.openAgentPicker
+ * @param {(options: { harness: string, heading?: string, submitLabel?: string, onStart: (agent: BatchAgent) => void }) => void} deps.openAgentPicker
  * @param {(todoId?: string) => string} deps.resolveHarness
  * @param {(result: object, fallbackKey: string) => string} deps.describeFailure
  * @returns {{
@@ -61,6 +61,8 @@ export function createBatchActions(deps) {
     const scope = deps.captureScope();
     deps.openAgentPicker({
       harness: deps.resolveHarness(ids[0]),
+      heading: t('todo.batchIntegrateSelected', { count: String(ids.length) }),
+      submitLabel: t('chat.passMessageCreate'),
       onStart: ({ harness, model }) => startBatch(ids, { harness, model }, scope),
     });
   }
@@ -134,6 +136,7 @@ export function createBatchActions(deps) {
     const firstEntry = (Array.isArray(batch.entries) ? batch.entries : [])[0];
     deps.openAgentPicker({
       harness: deps.resolveHarness(String(firstEntry?.todoId || '')),
+      submitLabel: t('chat.passMessageCreate'),
       onStart: ({ harness, model }) => {
         if (!deps.isCurrentScope(scope)) return;
         const agent = { harness, model: String(model || 'auto') };

@@ -394,43 +394,51 @@ test('begin/stamp/markRunning/finalize persists one record; duplicate close is a
   assert.ok(loadWorkspaceWatcherCycleMetrics({ dataDir }).collectionStartedAt);
 });
 
-test('a start that fails before running still records the requested pair as an abort', async () => {
-  const dataDir = freshDataDir('failed-start');
-  const cwd = makeWorkspace('failed-start');
-  const todo = addReadyTodo(dataDir, cwd, 'doomed');
-  setAutopilot(cwd, dataDir);
-  const deps = {
-    addChat: (_s, _t, _wf, _f, _m, extras) => ({ id: extras.id }),
-    startChatRun: async () => {
-      const error = new Error('adapter down');
-      error.code = 'adapter_unavailable';
-      throw error;
-    },
-    resolveWorkspaceWatcherOrchestrator: async () => ({ ok: true, harness: 'mock', model: 'cheap', source: 'implement_pick' }),
-    probeChatRunLiveness: () => ({ known: false, busy: false, reason: 'chat_missing' }),
-    notify: () => false,
-  };
-  const tick = {
-    watcher: getWorkspaceWatcher(cwd, { dataDir }),
-    decision: { kind: 'start_cycle', planOnly: false, nextTodoId: todo.id },
-    snapshot: { readyLeaves: [{ id: todo.id, updatedAt: getTodoById(dataDir, cwd, todo.id).updatedAt, title: todo.title }] },
-  };
-  const started = await startWorkspaceWatcherCycle({ workspaceFolder: cwd, dataDir, now: T0, tick, token: 'failed-start', deps });
-  assert.equal(started.started, false);
-  assert.equal(started.reason, 'start_failed');
+for (const code of ['adapter_unavailable', 'profile_identity_generation_stale']) {
+  test(`a failed start records its requested pair and reason for ${code}`, async () => {
+    const dataDir = freshDataDir(code);
+    const cwd = makeWorkspace(code);
+    const todo = addReadyTodo(dataDir, cwd, 'doomed');
+    setAutopilot(cwd, dataDir);
+    const deps = {
+      addChat: (_s, _t, _wf, _f, _m, extras) => ({ id: extras.id }),
+      startChatRun: async () => {
+        const error = new Error('adapter down');
+        error.code = code;
+        throw error;
+      },
+      resolveWorkspaceWatcherOrchestrator: async () => ({ ok: true, harness: 'mock', model: 'cheap', source: 'implement_pick' }),
+      probeChatRunLiveness: () => ({ known: false, busy: false, reason: 'chat_missing' }),
+      notify: () => false,
+    };
+    const tick = {
+      watcher: getWorkspaceWatcher(cwd, { dataDir }),
+      decision: { kind: 'start_cycle', planOnly: false, nextTodoId: todo.id },
+      snapshot: { readyLeaves: [{ id: todo.id, updatedAt: getTodoById(dataDir, cwd, todo.id).updatedAt, title: todo.title }] },
+    };
+    const started = await startWorkspaceWatcherCycle({ workspaceFolder: cwd, dataDir, now: T0, tick, token: code, deps });
+    assert.equal(started.started, false);
+    const profileBlocked = code.startsWith('profile_');
+    assert.equal(started.reason, profileBlocked ? 'needs_human' : 'start_failed');
+    const row = getWorkspaceWatcher(cwd, { dataDir });
+    assert.equal(row.stopReason, profileBlocked ? 'profile_configuration_required' : '');
+    assert.equal(row.activeCycles.length, 0);
+    assert.equal(row.failures[todo.id] || 0, 0);
 
-  const records = loadWorkspaceWatcherCycleMetrics({ dataDir }).records;
-  assert.equal(records.length, 1, 'the aborted start still lands in the store');
-  const record = records[0];
-  assert.equal(record.requestedHarness, 'mock');
-  assert.equal(record.requestedModel, 'cheap');
-  assert.equal(record.requestedSource, 'implement_pick');
-  assert.equal(record.mode, 'implement');
-  assert.equal(record.orchestratorChatId !== null, true);
-  assert.equal(record.closeSource, 'abort');
-  assert.equal(record.reachedRunning, false);
-  assert.equal(record.closeOutcome, null);
-});
+    const records = loadWorkspaceWatcherCycleMetrics({ dataDir }).records;
+    assert.equal(records.length, 1, 'the aborted start still lands in the store');
+    const record = records[0];
+    assert.equal(record.requestedHarness, 'mock');
+    assert.equal(record.requestedModel, 'cheap');
+    assert.equal(record.requestedSource, 'implement_pick');
+    assert.equal(record.mode, 'implement');
+    assert.equal(record.orchestratorChatId !== null, true);
+    assert.equal(record.closeReason, profileBlocked ? code : 'transient_start_refusal');
+    assert.equal(record.closeSource, 'abort');
+    assert.equal(record.reachedRunning, false);
+    assert.equal(record.closeOutcome, null);
+  });
+}
 
 test('report close writes exactly one metric and a replay does not add another', async () => {
   const dataDir = freshDataDir('report-metric');

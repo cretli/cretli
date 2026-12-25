@@ -1,5 +1,14 @@
 # Cretli — instrukcje dla Claude Code
 
+## Koszty kluczy API w czacie
+
+Gdy użytkownik pyta o wydatki na klucze API w Cretli, pokaż aktualny raport przez
+`widget_show({ type: "usage", props: {} })` i wklej zwróconą linię `cretli-widget id=`
+w osobnym wierszu. Widok globalny obejmuje koszty kluczy, budżety z bieżącej
+przeglądarki i historię tytułów oraz podpowiedzi. Wariant z `chat_id` pomija
+raport kluczy. Suma zużycia z 7 dni w odpowiedzi tekstowej narzędzia obejmuje
+inny zakres niż miesięczny koszt kluczy.
+
 ## Todo i zadania
 
 **W tym projekcie todo tworzy się wyłącznie przez Cretli MCP, nie przez `TaskCreate`.**
@@ -37,7 +46,10 @@ Dlaczego: zadania tworzone przez `TaskCreate` są widoczne tylko w tym chacie. C
 
 Todo ma pole `review` zapisywane wyłącznie przez serwer na podstawie delegacji
 (odznaka review w panelu Todo); nie ustawia się go ręcznie przez `todo_update`,
-`todo_create` ani REST. Kontrakt: `docs/todo-review-contract.md`.
+`todo_create` ani REST. Kontrakt: `docs/todo-review-contract.md`. Narzędzia, klucze,
+statusy (z `deferred`), CAS, drzewo i zakresy opisuje skill `cretli-todo`
+(`.agents/skills/cretli-todo/SKILL.md`); recenzję planu prowadzi
+`cretli-todo-refine-loop` (nigdy nie zapisuje `review` ani `approvedAt`).
 
 ### Kiedy tworzyć todo
 
@@ -80,6 +92,23 @@ z wyniku `watcher_report` z `needs_human`) i wywołaj
 `widget_show { type: "decision", props: { decision_id } }`. Człowiek rozstrzyga
 ją w czacie; ta sama karta jest w panelu Decyzje. `todo_show` podaje kartę,
 która trzyma liść, w polu `pending_decision` (`docs/decision-cards.md`).
+
+## Cretli Admin — sudo i zatwierdzanie telefonem
+
+Gdy zlecona operacja wymaga roota, sprawdź najpierw aktualną listę akcji
+`admin_request`. Dla dokładnego dopasowania wywołaj `admin_request({ action })`.
+Widżet `admin_run` pojawi się automatycznie. Sprawdzaj `admin_status({ id })`
+z otrzymanym `id` tylko przy `pending` lub `running`. Sprawdź kod zakończenia.
+Po odmowie, wygaśnięciu lub nieznanym wyniku nie ponawiaj żądania.
+
+Tylko dla operacji spoza listy wywołaj `admin_shell({ command, cwd })` — utworzy
+w czacie ten sam widżet `admin_run` z osadzoną ramką `/embed` (pełna treść,
+katalog, SHA-256, przewinięcie do końca i podpis kluczem dostępu bez wychodzenia
+z Cretli) i sprawdzaj wynik przez `admin_status({ id })`. Tylko gdy `admin_shell`
+nie jest dostępne, sprawdź `cadmin` i przeczytaj `admin/README.md` (wtedy
+uprzedź o osobnej karcie i pokaż polecenie, katalog, SHA-256 i jednorazowy link).
+Nie umieszczaj linku we współdzielonych materiałach. Nie pytaj o hasło ani kod
+parowania. Widżet decyzji nie zastępuje podpisu kluczem dostępu.
 
 ## Podgląd strony — wbudowana przeglądarka Cretli
 
@@ -171,4 +200,6 @@ plan review only; code review belongs to `implement`.
 
 Textual approval in chat never opens the plan gate. Show the todo tree widget
 with its human approval action, and finish a saved-todo response with the returned
-`cretli-widget id=` marker. Never set `plan.approvedAt` from an agent tool.
+`cretli-widget id=` marker. Never set `plan.approvedAt` from an agent tool. Skill `cretli-todo`
+(`.agents/skills/cretli-todo/SKILL.md`) holds the tool, status, CAS, tree and
+widget detail; plan review and code review stay separate records.

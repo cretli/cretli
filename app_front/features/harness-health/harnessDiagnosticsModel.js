@@ -568,7 +568,7 @@ export function renderDiagnosticsHtml(model, t, activeView = 'selection') {
         bits.push(`<span class="harness-diagnostics-badge" data-tone="warning">${h(t('harnessDiagnostics.penalty', { reason: penalty }))}</span>`);
       }
       parts.push(`<li data-selected="${row.selected}"><div class="harness-diagnostics-candidate-header">${bits.join(' ')}</div>`);
-      parts.push(`<details class="harness-diagnostics-technical"><summary>${h(t('harnessDiagnostics.technical'))}</summary><p class="harness-diagnostics-candidate-reason">${h(row.reason)}</p><dl>`);
+      parts.push(`<details class="harness-diagnostics-technical cr-disclosure"><summary>${h(t('harnessDiagnostics.technical'))}</summary><p class="harness-diagnostics-candidate-reason">${h(row.reason)}</p><dl>`);
       parts.push(`<div><dt>${h(t('harnessDiagnostics.colEligibility'))}</dt><dd>${h(row.eligible ? t('harnessDiagnostics.eligible') : (row.filterReasons.join(', ') || t('harnessDiagnostics.notEligible')))}</dd></div>`);
       if (row.penalties.length) parts.push(`<div><dt>${h(t('harnessDiagnostics.penaltiesLabel'))}</dt><dd>${h(row.penalties.join(', '))}</dd></div>`);
       if (row.rankingNote) parts.push(`<div><dt>${h(t('harnessDiagnostics.rankingNote'))}</dt><dd>${h(row.rankingNote)}</dd></div>`);

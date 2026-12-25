@@ -40,12 +40,15 @@ webpack watcher per config; lock files live under `data/`).
 - Do **not** ask the user to run a build.
 - Do **not** run `npm run watch:front` / `npm run build:front:prod` after every
   `app_front/` change — assume the watcher updates `public/dist/`.
-- `npm run build:front` is a **one-shot** dev build (`--no-watch`); use it when
-  the watcher is down or the user wants a single compile.
+- For a one-shot build, check the bundle selected by `lib/front-bundle.js`.
+  With `CRETLI_FRONT_BUNDLE=dev`, run
+  `(cd app_front && node scripts/webpack-cli-watch.mjs --config webpack.dev.js --no-watch)`
+  to update `public/dist/app-dev/`. Otherwise `npm run build:front` builds
+  `webpack.prod.js` into `public/dist/app/`. Both directories can coexist.
 - Manual watch restart only if the user asks or the watcher is clearly down.
 
 Default dev mode is the **external CLI watcher** (`npm run watch:front`, VS Code
-task `Cretli: build front (watch)`) writing `public/dist/app/`; the browser picks
+task `Cretli: build front (watch)`) writing `public/dist/app-dev/`; the browser picks
 it up through the PWA update banner (`/api/health` `frontAssetVersion`). There is
 no in-process HMR: `npm start` must never load webpack into `server.js`.
 `CURSOR_REMOTE_FRONT_HOT_FALLBACK=0` disables the dist watcher (on by default).
@@ -66,6 +69,11 @@ rounds have to start over.
 - External operator clients use `operator_restart` instead.
 - The restart also stops the calling chat turn. Say so before calling the tool,
   and after it check `serverInstanceToken` from `GET /api/health`.
+
+Stop your own processes by a PID saved at startup (`$!`), the harness background-task
+tool (for example `KillShell` or `TaskStop`), or a pattern that does not match itself,
+such as `pkill -f '[G]radleWrapperMain'`. Never combine `pkill -f` or `pgrep -f | kill`
+with further work in the same command: the pattern also matches your own shell.
 
 ## Server restart vs brief disconnect
 

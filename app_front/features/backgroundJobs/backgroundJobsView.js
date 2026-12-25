@@ -25,6 +25,7 @@ export const BACKGROUND_JOBS_POLL_MS = 10_000;
 export const JOB_SETTINGS_TABS = Object.freeze({
   chat_auto_archive: 'chat-archive',
   uploads_retention: 'chat-attachments',
+  temp_files: 'diagnostics-performance',
   apps_monitor: 'connection-network',
   apps_auto_start: 'connection-network',
   port_exposure_reconcile: 'connection-network',

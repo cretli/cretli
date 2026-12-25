@@ -54,7 +54,7 @@ test('(b) pattern hit without a path hit selects the lesson; globs still gate', 
 test('(c) project mode: no diff text, manifest paths reach candidatePaths', async () => {
   const { dir: repo } = createTempRepo();
   commitFile(repo, 'a.js', 'x\n');
-  const baseManifest = captureProjectLeafManifest(repo);
+  const baseManifest = await captureProjectLeafManifest(repo);
   fs.appendFileSync(path.join(repo, 'a.js'), 'eval(1)\n');
   const diff = await readLeafDiffForLessons({ mode: 'project', baseManifest }, repo);
   assert.deepEqual(diff.paths, ['a.js']);

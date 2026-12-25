@@ -35,6 +35,7 @@ import {
 } from './watcherStatus.js';
 import { paintWatcherAutomation } from './watcherAutomationView.js';
 import { paintWatcherRestartActions } from './watcherRestartActions.js';
+import '../../components/ui/index.js';
 import './watcher-panel.scss';
 import { crAlert } from '../../lib/crDialogs.js';
 
@@ -145,8 +146,8 @@ function paintDuplicateProposals() {
     return `<li class="todo-watcher-duplicate-row"><strong>${escapeWatcherHtml(proposal.label || '')}</strong>`
       + `<p>${escapeWatcherHtml(String(proposal.kind || ''))} · ${escapeWatcherHtml(t('settings.watcherDuplicateKeep'))}: ${escapeWatcherHtml(keepTitle)} · ${escapeWatcherHtml(t('settings.watcherDuplicateCandidates'))}: ${duplicateTitles.map(escapeWatcherHtml).join(', ')}</p>`
       + `<p class="todo-watcher-duplicate-why">${escapeWatcherHtml(proposal.kind === 'signature' ? `stall-signature: ${proposal.label || ''}` : t('settings.watcherDuplicateReviewHint'))}</p>`
-      + `<div class="todo-watcher-actions"><button type="button" class="todo-watcher-btn" data-duplicate-decision="defer" data-duplicate-id="${escapeWatcherAttr(String(proposal.id || ''))}">${escapeWatcherHtml(t('settings.watcherDuplicateDefer'))}</button>`
-      + `<button type="button" class="todo-watcher-btn" data-duplicate-decision="dismiss" data-duplicate-id="${escapeWatcherAttr(String(proposal.id || ''))}">${escapeWatcherHtml(t('settings.watcherFeedbackDismiss'))}</button></div></li>`;
+      + `<div class="todo-watcher-actions"><cr-bar-button data-duplicate-decision="defer" data-duplicate-id="${escapeWatcherAttr(String(proposal.id || ''))}">${escapeWatcherHtml(t('settings.watcherDuplicateDefer'))}</cr-bar-button>`
+      + `<cr-bar-button data-duplicate-decision="dismiss" data-duplicate-id="${escapeWatcherAttr(String(proposal.id || ''))}">${escapeWatcherHtml(t('settings.watcherFeedbackDismiss'))}</cr-bar-button></div></li>`;
   }).join('');
   const title = document.createElement('h3');
   title.textContent = t('settings.watcherDuplicateReview');
@@ -376,8 +377,8 @@ export function initWatcherPanel(options = {}) {
     });
     bar.addEventListener('change', (event) => {
       const target = event.target;
-      if (!(target instanceof HTMLSelectElement) || !target.matches('[data-watcher-mode]')) return;
-      void setMode(target.value);
+      if (!(target instanceof Element) || !target.matches('[data-watcher-mode]')) return;
+      void setMode(/** @type {HTMLSelectElement} */ (target).value);
     });
     bar.addEventListener('click', (event) => {
       const target = event.target instanceof Element

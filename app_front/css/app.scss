@@ -69,7 +69,6 @@
   margin: var(--cr-space-2) 0 0;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--cr-border);
-  border-left: 3px solid var(--cr-warn);
   border-radius: var(--cr-radius-sm);
   background: var(--cr-surface);
 }
@@ -80,7 +79,7 @@
 
 .sdk-rich-recovery-banner-title {
   font-size: var(--cr-font-size-md);
-  color: var(--cr-text);
+  color: var(--cr-warn);
 }
 
 .sdk-rich-recovery {

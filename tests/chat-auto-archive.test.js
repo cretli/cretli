@@ -34,6 +34,15 @@ function test(name, fn) {
   }));
 }
 
+test('the legacy idle worker cannot archive in local AI mode', async () => {
+  const result = await sweepIdleChats({
+    settings: { chatAutoArchive: { enabled: true, localAI: true } },
+    deps: { loadChats: () => assert.fail('legacy worker must not scan chats') },
+  });
+  assert.equal(result.reason, 'local_ai');
+  assert.deepEqual(result.archived, []);
+});
+
 const NOW = Date.parse('2026-03-03T12:00:00.000Z');
 const OLD_AT = new Date(NOW - 8 * CHAT_AUTO_ARCHIVE_DAY_MS).toISOString();
 const FRESH_AT = new Date(NOW - CHAT_AUTO_ARCHIVE_DAY_MS).toISOString();
@@ -148,6 +157,21 @@ test('an idle chat past the window is archived', async () => {
   assert.deepEqual(out.archived, ['chat-1']);
   assert.equal(out.considered, 1);
   assert.equal(out.reason, 'archived');
+});
+
+test('a new active fork in a reused mutable list blocks the pending write', async () => {
+  const archived = [];
+  const chats = [chat()];
+  let reads = 0;
+  const deps = makeDeps({ chats, archived }, {
+    loadChats() {
+      if (++reads === 2) chats.push(chat({ id: 'new', forkParentChatId: 'chat-1', updatedAt: FRESH_AT }));
+      return chats;
+    },
+  });
+  await sweepIdleChats({ settings: { chatAutoArchive: { enabled: true, idleValue: 7, idleUnit: 'days' } }, now: NOW, deps });
+  assert.equal(reads, 2);
+  assert.deepEqual(archived, []);
 });
 
 test('a chat younger than the window is left alone', async () => {

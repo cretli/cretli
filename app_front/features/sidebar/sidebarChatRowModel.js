@@ -175,6 +175,8 @@ export function buildSidebarChatRowHtml(chat, activeChatId, opts, deps) {
     + (chat.widgetPinnedUrl
       ? '<span class="sidebar-chat-item-pin-badge" title="' + escapeHtml(t('sidebar.pinnedUrlTitle')) + '">URL</span>'
       : '')
+    // Filled in place by patchSidebarChatRowVisualState when a wake-up is scheduled.
+    + '<span class="sidebar-chat-item-wakeup-badge mdi mdi-alarm" hidden></span>'
     + '</span>'
     + (workspaceLineHtml
       ? '<span class="sidebar-chat-item-workspace">' + workspaceLineHtml + '</span>'

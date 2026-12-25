@@ -17,7 +17,7 @@ globalThis.document = {
 };
 
 const state = await import('../app_front/features/chat/services/newChatHarnessState.js');
-const { chatRuntime } = await import('../app_front/features/chat/state/chatRuntimeState.js');
+const { chatRuntime, chats } = await import('../app_front/features/chat/state/chatRuntimeState.js');
 const { newChatModalState } = await import('../app_front/features/chat/state/newChatModalState.js');
 const { chatHost } = await import('../app_front/features/chat/services/chatHost.js');
 const { buildNewChatModelOptions, encodeNewChatModelChoice, decodeNewChatModelChoice } = await import('../app_front/features/chat/newChatModelOptions.js');
@@ -162,4 +162,33 @@ errors = {};
   assert.deepEqual(assigned.filter((p) => ['pickerOptions', 'pickerLabels', 'pickerHarnessLabels'].includes(p)), [],
     'second sync must not reassign picker objects');
 }
+reset();
+chats.push({ agentTransport: 'qwen', model: 'qwen3-coder', createdAt: '2026-01-01' });
+const recent = state.buildCombinedModelPickerOptions();
+chats.push({ ...chats[0], createdAt: '2026-01-02' });
+assert.equal(state.buildCombinedModelPickerOptions(), recent, 'same order reuses the picker');
+chats.push({ agentTransport: 'sdk', model: 'auto', createdAt: '2026-01-03' });
+assert.notEqual(state.buildCombinedModelPickerOptions().options, recent.options, 'new top model invalidates the list');
+chats.length = 0;
+
+// Stop speculative work once the picker closes, even if the modal stays open.
+reset();
+let open = true;
+const lookup = document.getElementById;
+document.getElementById = (id) => {
+  if (id === 'chat-new-agent-model') return { isDropdownOpen: () => open };
+  if (id === 'chat-new-modal') return { hidden: false };
+  return lookup(id);
+};
+harnessSelect.options = ['sdk', 'qwen', 'claude', 'codex'].map((id) => opt(id));
+state.newChatModelCatalogChecked.clear();
+const probes = [];
+chatHost.runNewChatHarnessStatusCheck = async (id) => {
+  probes.push(id);
+  await Promise.resolve();
+  open = false;
+};
+await state.loadNewChatModelCatalogs();
+assert.deepEqual(probes, ['sdk', 'qwen', 'claude']);
+assert.equal(state.newChatModelCatalogChecked.has('codex'), false);
 console.log('new-chat-picker-memo.test.js ok');

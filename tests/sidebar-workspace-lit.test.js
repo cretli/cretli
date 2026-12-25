@@ -242,6 +242,7 @@ test('workspace DOM fills a hint-only archive after its asynchronous load', { ti
       assert.equal(result.expanded, 'true');
       assert.deepEqual(result.requestedScope, { file: '/acme', folder: '/acme' });
       assert.equal(result.rows, 8);
+      assert.equal(result.pageRequests, 2);
     } finally {
       await browser.close();
     }

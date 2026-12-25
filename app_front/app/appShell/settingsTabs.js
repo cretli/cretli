@@ -121,10 +121,6 @@ function refreshEmbeddedSettingsPanel(panelId) {
     loadSettingsPanel('instances', () => callLoadedPanel('instances', 'refreshInstancesPanel'));
     return;
   }
-  if (panelId === 'devices') {
-    loadSettingsPanel('devices', () => callLoadedPanel('devices', 'refreshDevicesPanel'));
-    return;
-  }
   if (panelId === 'fleet') {
     loadSettingsPanel('fleet', () => {});
     return;
@@ -202,6 +198,14 @@ export function refreshSettingsTabPanels(rawTabId) {
       if (host) mountVoiceAuthority(host);
     });
   }
+  if (sectionTabId === 'connection') {
+    void import('../../features/settings/adminSetup.js').then(
+      ({ mountAdminSetup }) => mountAdminSetup(),
+      () => showSectionLoadError(sectionTabId),
+    );
+  } else {
+    document.getElementById('admin-setup-root')?.replaceChildren();
+  }
   if (tabId === 'connection-certificates') {
     void import('../../features/settings/tlsSettings.js').then(({ refreshTlsSettings }) => refreshTlsSettings());
   }
@@ -217,6 +221,7 @@ export function refreshSettingsTabPanels(rawTabId) {
   }
   if (sectionTabId === 'connection-companion') {
     void import('../../features/settings/companionSettings.js').then(({ refreshCompanionSettings }) => refreshCompanionSettings());
+    void import('../../features/settings/assistantSettings.js').then(({ refreshAssistantSettings }) => refreshAssistantSettings());
   }
   if (sectionTabId === 'connection-devices') {
     // A rebuild or restart can remove the chunk an open page asks for: say so instead of staying blank.
@@ -225,7 +230,7 @@ export function refreshSettingsTabPanels(rawTabId) {
       () => showSectionLoadError(sectionTabId),
     );
   }
-  if (sectionTabId === 'android-play' || sectionTabId === 'esp32') {
+  if (sectionTabId === 'firebase' || sectionTabId === 'android-play' || sectionTabId === 'esp32') {
     void import('../../features/settings/developmentSettings.js').then(
       ({ mountDevelopmentSettings }) => mountDevelopmentSettings(sectionTabId),
       () => showSectionLoadError(sectionTabId),
@@ -400,7 +405,7 @@ export function applySettingsTab(tabId) {
       section.hidden = sectionTab !== sectionTabId;
     });
     if (sectionTabId === 'usage') syncSettingsUsageSubView(resolvedTabId);
-    applySettingsFooters(document, sectionTabId);
+    applySettingsFooters(document, sectionTabId, resolvedTabId);
   }
   try {
     writeStorageValueWithAlias(localStorage, SETTINGS_TAB_LS_KEY, resolvedTabId);

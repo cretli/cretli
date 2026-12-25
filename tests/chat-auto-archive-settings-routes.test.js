@@ -168,3 +168,12 @@ test('a non-boolean enabled value is ignored', async () => {
   assert.equal(patched.body.chatAutoArchive.idleValue, 3);
   assert.equal(patched.body.chatAutoArchive.idleUnit, 'days');
 });
+
+test('local AI is opt-in and persists across partial updates', async () => {
+  const client = createSettingsClient();
+  await client.patch({ chatAutoArchive: { localAI: true } });
+  await client.patch({ chatAutoArchive: { idleValue: 3, idleUnit: 'days' } });
+  assert.equal((await client.get()).body.chatAutoArchive.localAI, true);
+  await client.patch({ chatAutoArchive: { localAI: false } });
+  assert.equal(Boolean((await client.get()).body.chatAutoArchive.localAI), false);
+});

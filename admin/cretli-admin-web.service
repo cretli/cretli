@@ -1,0 +1,21 @@
+[Unit]
+Description=Cretli Admin WebAuthn confirmation
+After=network-online.target cretli-admin.service
+Wants=network-online.target cretli-admin.service cretli-admin-mdns.service
+StartLimitIntervalSec=0
+[Service]
+User=cretli-admin-web
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/cretli-admin/gateway.py
+LoadCredential=key:/var/lib/cretli-admin/server.key
+LoadCredential=cert:/var/lib/cretli-admin/server.crt
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET
+Restart=on-failure
+RestartSec=10
+[Install]
+WantedBy=multi-user.target

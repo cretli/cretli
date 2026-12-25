@@ -108,7 +108,8 @@ export function initModuleShortcuts() {
       if (token !== request || getActiveChatId() !== nextId) return;
       context = next;
       render();
-      void loadCatalog(token);
+      // The catalog only feeds the suggestions of a selected module.
+      if (next?.module) void loadCatalog(token);
     } catch { if (token === request) render(); }
   }
 

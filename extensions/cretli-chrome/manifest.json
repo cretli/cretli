@@ -1,11 +1,12 @@
 {
   "manifest_version": 3,
   "name": "Cretli",
-  "version": "0.2.24",
+  "version": "0.2.39",
   "description": "Lets Cretli control approved agent tabs, emulate mobile devices, record WebM video and collect opt-in diagnostics.",
   "minimum_chrome_version": "118",
   "permissions": [
     "storage",
+    "tabGroups",
     "scripting",
     "alarms",
     "activeTab",

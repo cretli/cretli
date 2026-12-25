@@ -8,7 +8,10 @@ import * as api from '../../../core/api/index.js';
 import { t } from '../../../i18n/index.js';
 import { crAlert } from '../../../lib/crDialogs.js';
 import { initDropdown } from '../../../lib/dropdown.js';
-import { canCaptureScreen, captureClipboardImageFile, captureScreenImageFile, createSendBarMedia } from '../../sendBar/sendBarMedia.js';
+import { withVoiceDictationMarker } from '../../../../lib/voice-dictation-marker.js';
+import { createDictationMark } from '../../sendBar/sendBarDictationMark.js';
+import { canCaptureScreen, captureClipboardImageFile, captureScreenImageFile } from '../../sendBar/sendBarCapture.js';
+import { createSendBarMedia } from '../../sendBar/sendBarMedia.js';
 import { classifyFile } from '../../../lib/filePreview/fileTypes.js';
 import { filePathToUploadRef, openSdkImageLightbox } from '../history/services/inlineImages.js';
 import { createSendBarClipboardSuggestion, rememberClipboardImage, runClipboardSuggestionCheck } from '../../sendBar/sendBarClipboardSuggestion.js';
@@ -19,6 +22,7 @@ import {
   saveNewChatDraftFile,
   writeNewChatDraft,
 } from '../newChatDraft.js';
+import { newChatModalState } from '../state/newChatModalState.js';
 
 const OPEN_PREF_KEY = 'cretli.newChat.openAfterCreate';
 
@@ -33,6 +37,8 @@ let draftActive = false;
 let wired = false;
 /** @type {ReturnType<typeof createSendBarMedia> | null} */
 let dictation = null;
+/** @type {ReturnType<typeof createDictationMark> | null} */
+let dictationMark = null;
 
 function el(id) {
   return document.getElementById(id);
@@ -73,7 +79,9 @@ function syncCreateLabel() {
   const row = el('chat-new-message-row');
   if (!(row instanceof HTMLElement) || row.hidden) return;
   const background = !readNewChatOpenAfterCreate();
-  btn.textContent = background ? t('chat.newCreateBackground') : t('chat.create');
+  const openLabel = (newChatModalState.todoAgentModalSubmit && newChatModalState.todoAgentModalSubmitLabel)
+    || t('chat.create');
+  btn.textContent = background ? t('chat.newCreateBackground') : openLabel;
 }
 
 /** Persist what the dialog holds right now. No-op outside a plain new chat. */
@@ -423,13 +431,20 @@ function wireDictation() {
   const micBtn = el('chat-new-mic');
   const row = el('chat-new-message-row');
   if (!(micBtn instanceof HTMLButtonElement) || !(row instanceof HTMLElement)) return;
+  const getInputElement = () => {
+    const input = el('chat-new-message-input');
+    return input instanceof HTMLTextAreaElement ? input : null;
+  };
+  const markHost = document.createElement('div');
+  markHost.className = 'chat-new-dictation-mark';
+  el('chat-new-attachments')?.before(markHost);
+  dictationMark = createDictationMark({ host: markHost, getInputElement, draftId: 'new-chat' });
+  getInputElement()?.addEventListener('input', () => dictationMark?.sync());
   dictation = createSendBarMedia({
     root: row,
     micBtn,
-    getInputElement: () => {
-      const input = el('chat-new-message-input');
-      return input instanceof HTMLTextAreaElement ? input : null;
-    },
+    getInputElement,
+    onDictated: () => dictationMark?.mark(),
   });
 }
 
@@ -464,35 +479,45 @@ function wireRevealButtons() {
   el('chat-new-location-toggle')?.addEventListener('click', () => revealOptionalField('location', { focus: true }));
 }
 
-/** The "Workspace" heading only makes sense while one of its rows is on screen. */
+/** The folder picker has its own label even when the project is fixed. */
 export function syncNewChatWorkspaceHeading() {
-  const heading = el('chat-new-workspace-heading');
-  if (!(heading instanceof HTMLElement)) return;
-  const workspaceRow = el('chat-new-workspace-row');
-  const folderRow = el('chat-new-folder-row');
-  heading.hidden = (workspaceRow instanceof HTMLElement && workspaceRow.hidden)
-    && (folderRow instanceof HTMLElement && folderRow.hidden);
+  const project = el('chat-new-project');
+  if (project) project.hidden = el('chat-new-workspace-row')?.hidden !== false;
 }
 
 /**
  * Collapse the rarely used name and folder/worktree fields of a plain new chat behind
- * small buttons in the message tools row. Flows anchored to a source chat or a todo keep
- * every field visible: they have no tools row to reveal them from.
+ * small buttons in the message tools row. Flows that do not use name or location at all
+ * (such as plan review, code review, or fixed-target agent pickers) hide those fields
+ * completely.
  *
- * @param {{ collapsible: boolean, showName?: boolean, showLocation?: boolean }} options
- *   `showName` / `showLocation` keep a field open because it already holds a non-default value
+ * @param {{
+ *   collapsible: boolean,
+ *   showName?: boolean,
+ *   showLocation?: boolean,
+ *   hideName?: boolean,
+ *   hideLocation?: boolean,
+ * }} options
+ *   `showName` / `showLocation` keep a collapsible field open because it already holds a non-default value;
+ *   `hideName` / `hideLocation` omit a field that the current flow does not use
  */
-export function syncNewChatOptionalFields({ collapsible, showName = false, showLocation = false }) {
+export function syncNewChatOptionalFields({
+  collapsible,
+  showName = false,
+  showLocation = false,
+  hideName = false,
+  hideLocation = false,
+}) {
   const nameRow = el('chat-new-title-row');
   const folderRow = el('chat-new-folder-row');
   const nameButton = el('chat-new-name-toggle');
   const locationButton = el('chat-new-location-toggle');
-  const nameCollapsed = collapsible && !showName;
-  const locationCollapsed = collapsible && !showLocation;
-  if (nameRow instanceof HTMLElement) nameRow.hidden = nameCollapsed;
-  if (nameButton instanceof HTMLElement) nameButton.hidden = !nameCollapsed;
-  if (folderRow instanceof HTMLElement) folderRow.hidden = locationCollapsed;
-  if (locationButton instanceof HTMLElement) locationButton.hidden = !locationCollapsed;
+  const nameCollapsed = !hideName && collapsible && !showName;
+  const locationCollapsed = !hideLocation && collapsible && !showLocation;
+  if (nameRow instanceof HTMLElement) nameRow.hidden = hideName || nameCollapsed;
+  if (nameButton instanceof HTMLElement) nameButton.hidden = hideName || !nameCollapsed;
+  if (folderRow instanceof HTMLElement) folderRow.hidden = hideLocation || locationCollapsed;
+  if (locationButton instanceof HTMLElement) locationButton.hidden = hideLocation || !locationCollapsed;
   syncNewChatWorkspaceHeading();
 }
 
@@ -572,8 +597,10 @@ export function resetNewChatFirstMessage(visible, switchOnly = false) {
   const input = el('chat-new-message-input');
   if (input instanceof HTMLTextAreaElement) input.value = '';
   draftActive = visible;
+  dictationMark?.suspend();
   if (visible) restoreDraft();
   else renderAttachments();
+  if (visible) dictationMark?.restore();
   // Hidden flows keep the label applyNewChatModalForkLabels already set.
   setOpenSwitch(readOpenPreference());
   // Offer a fresh clipboard image as soon as the dialog is on screen.
@@ -600,7 +627,9 @@ export function readNewChatFirstMessage() {
   // Submitting ends dictation; the field already holds the live transcript.
   stopNewChatDictation();
   const input = el('chat-new-message-input');
-  const text = input instanceof HTMLTextAreaElement ? input.value.trim() : '';
+  const value = input instanceof HTMLTextAreaElement ? input.value : '';
+  const draft = dictationMark?.read(value) ?? { text: value, dictated: false };
+  const text = draft.dictated ? withVoiceDictationMarker(draft.text.trim()) : draft.text.trim();
   const suffix = (draftActive ? attachments : [])
     .filter((item) => item.path)
     .map((item) => (item.kind === 'video' ? '[Video: ' : item.kind === 'file' ? '[File: ' : '[Screenshot: ') + item.path + ']')
@@ -609,8 +638,46 @@ export function readNewChatFirstMessage() {
   return { prompt: prompt.trim(), displayText: prompt.trim() };
 }
 
-/** Drop the composed message and its saved draft after a successful create. */
-export function clearNewChatFirstMessage() {
+/**
+ * Files the server never received, at this moment. Taken at submit time, so a later
+ * edit or a reopened dialog does not change what travels with the message.
+ */
+export function readUnsentNewChatAttachments() {
+  return draftActive ? attachments.filter((entry) => !entry.path) : [];
+}
+
+/**
+ * Files the server never received, for the durable outbox to store. Each gets the
+ * ID that stands for it in the message.
+ * The dialog keeps no trace of it, so a failed store leaves nothing behind; null when a saved file can no longer be read.
+ *
+ * @param {ReturnType<typeof readUnsentNewChatAttachments>} items
+ * @returns {Promise<Array<{ attachmentId: string, blob: File, name: string }> | null>}
+ */
+export async function prepareNewChatOutboxFiles(items) {
+  const files = [];
+  for (const item of items) {
+    const blob = item.file || await loadNewChatDraftFile(item.key);
+    if (!blob) return null;
+    files.push({ attachmentId: crypto.randomUUID(), blob, name: item.name || 'file' });
+  }
+  return files;
+}
+
+/** Only release the exact draft submitted, even if the request finishes after another edit. */
+export function captureNewChatDraft() {
+  const snapshot = () => JSON.stringify([
+    el('chat-new-message-input')?.value, el('chat-new-title-input')?.value,
+    attachments.map(item => [item.key, item.path]),
+  ]);
+  saveNewChatDraft();
+  const submitted = snapshot();
+  return () => {
+    if (draftActive && snapshot() === submitted) clearNewChatFirstMessage();
+  };
+}
+
+function clearNewChatFirstMessage() {
   attachments.forEach(forgetAttachment);
   attachments = [];
   renderAttachments();

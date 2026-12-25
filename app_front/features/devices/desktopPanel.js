@@ -1,30 +1,25 @@
+import { expectUnlockCard, forgetUnlockCard } from '../chat/widgets/consent/consentWidgetModel.js';
 import { createDesktopClient } from './desktopClient.js';
-import { LitElement } from 'lit';
+import { DesktopViewHost } from './desktopViewHost.js';
 import { t } from '../../i18n/index.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
+import { chatRuntime } from '../chat/state/chatRuntimeState.js';
 import '../../components/ui/index.js';
+import './devices-panel.scss';
 import './desktop-panel.scss';
-import { DesktopGestures } from './desktopGestures.js';
-import { DOCK_MARGIN, FPS_OPTIONS, FPS_STORAGE_KEY, QUALITY_PRESETS, QUALITY_STORAGE_KEY, BACKGROUND_OPTIONS, BACKGROUND_STORAGE_KEY, TYPING_STORAGE_KEY, MAX_CLIPBOARD, MAX_RECONNECTS, STREAM_WINDOW, STREAM_HEADER_BYTES, FORMAT_STORAGE_KEY, FORMATS, STREAM_FIRST_FRAME_MS, STREAM_PING_MS, LOCKED_RETRY_MS, RECONNECTABLE, ALLOWED_KEYS, LIVE_FORWARD_KEYS, loadSetting, saveSetting, sleep, chunkText, diffLiveText } from './desktopPanelConstants.js';
+import './desktopAgentBanner.js';
+import { DESKTOP_TAKEOVER_EVENT, consumeDesktopTakeover } from './desktopTakeover.js';
+import { AWAKE_STORAGE_KEY, QUALITY_PRESETS, BACKGROUND_OPTIONS, BACKGROUND_STORAGE_KEY, POINTER_STORAGE_KEY, MONITOR_STORAGE_KEY, MAX_RECONNECTS, STREAM_WINDOW, STREAM_HEADER_BYTES, FORMAT_STORAGE_KEY, FORMATS, STREAM_FIRST_FRAME_MS, STREAM_PING_MS, LOCKED_RETRY_MS, RECONNECTABLE, canvasOptions, loadSetting, saveSetting, sleep } from './desktopPanelConstants.js';
 import { desktopErrorText, renderDesktopPanel } from './desktopPanelView.js';
 import { cancelVideoPaint, closeDecoder, configureDecoder, decodeChunk } from './desktopPanelVideo.js';
-import { loadDisplays } from './desktopPanelSetup.js';
+import { loadDisplays, setMonitor } from './desktopPanelSetup.js';
 
-class CrDesktopPanel extends LitElement {
+class CrDesktopPanel extends DesktopViewHost {
   static properties = {
     session: { state: true },
     status: { state: true },
-    error: { state: true },
-    notice: { state: true },
-    hasPicture: { state: true },
-    diagnostics: { state: true },
     control: { state: true },
     busy: { state: true },
-    keyboard: { state: true },
-    typingMode: { state: true },
-    aspect: { state: true },
-    fps: { state: true },
-    quality: { state: true },
     format: { state: true },
     videoActive: { state: true },
     backgroundMinutes: { state: true },
@@ -33,40 +28,25 @@ class CrDesktopPanel extends LitElement {
     secureActive: { state: true },
     secureBusy: { state: true },
     secureProgress: { state: true },
-    stats: { state: true },
     displays: { state: true },
     displayTarget: { state: true },
     displayDevice: { state: true },
     displayMode: { state: true },
     displayBusy: { state: true },
     restoreFailed: { state: true },
-    isFullscreen: { state: true },
-    toolsOpen: { state: true },
-    pageScroll: { state: true },
-    dockPos: { state: true },
-    dockCollapsed: { state: true },
-    dockDragging: { state: true },
+    monitors: { state: true },
+    monitor: { state: true },
+    unlock: { state: true },
+    unlockBusy: { state: true },
   };
-
-  createRenderRoot() { return this; }
 
   constructor() {
     super();
     this.client = createDesktopClient();
     this.session = '';
     this.status = null;
-    this.error = '';
-    this.notice = '';
-    this.hasPicture = false;
-    this.diagnostics = false;
-    this.serverStats = null;
     this.control = false;
     this.busy = false;
-    this.keyboard = false;
-    this.typingMode = loadSetting(TYPING_STORAGE_KEY, ['live', 'buffer'], 'live');
-    this.aspect = 16 / 9;
-    this.fps = loadSetting(FPS_STORAGE_KEY, FPS_OPTIONS, 'auto');
-    this.quality = loadSetting(QUALITY_STORAGE_KEY, Object.keys(QUALITY_PRESETS), 'medium');
     this.format = loadSetting(FORMAT_STORAGE_KEY, FORMATS, 'jpeg');
     this.videoActive = false;
     this.videoFallback = false;
@@ -88,40 +68,24 @@ class CrDesktopPanel extends LitElement {
     this.secureProgress = [];
     this.backgroundMinutes = loadSetting(BACKGROUND_STORAGE_KEY, BACKGROUND_OPTIONS, 5);
     this.connState = '';
-    this.stats = null;
+    /** @type {{ widgetId: string, chatId: string } | null} Cretli Admin card that unlocks the screen. */
+    this.unlock = null;
+    this.unlockBusy = false;
     this.displays = [];
     this.displayTarget = 'primary';
     this.displayDevice = '';
     this.displayMode = '';
     this.displayBusy = false;
     this.restoreFailed = false;
-    this.isFullscreen = false;
-    this.toolsOpen = false;
-    this.pageScroll = false;
-    this.dockPos = null;
-    this.dockCollapsed = false;
-    this.dockDragging = false;
-    this.modifiers = new Set();
-    this.physicalKeys = new Set();
+    /** @type {{ id: string }[]} */
+    this.monitors = [];
+    this.monitor = '';
+    this.wantedMonitor = (() => { try { return localStorage.getItem(MONITOR_STORAGE_KEY) || ''; } catch { return ''; } })();
+    // True until the running stream has drawn a picture: until then the canvas may show another monitor.
+    this.awaitingPicture = true;
     this.paused = false;
     this.reconnectAttempts = 0;
-    this.liveValue = '';
-    this.frameTimes = [];
-    this.latency = 0;
     this.lastBytes = 0;
-    this.statsAt = 0;
-    this._dockDrag = null;
-    this.gestures = new DesktopGestures({
-      send: (event) => this.send(event),
-      changed: () => this.requestUpdate(),
-      bounds: () => {
-        // The image fills the padding box, so map against it rather than the bordered rect.
-        const viewport = this.querySelector('.desktop-viewport');
-        if (!viewport) return { left: 0, top: 0, width: 1, height: 1 };
-        const rect = viewport.getBoundingClientRect();
-        return { left: rect.left + viewport.clientLeft, top: rect.top + viewport.clientTop, width: viewport.clientWidth || 1, height: viewport.clientHeight || 1 };
-      },
-    });
     this.queue = Promise.resolve();
     this.pending = 0;
     this.epoch = 0;
@@ -130,30 +94,16 @@ class CrDesktopPanel extends LitElement {
       else void this.leaveBackground();
     };
     this.onPageHide = () => { void this.stop(); };
-    this.onBlur = () => { this.gestures.cancel(); this.modifiers.clear(); this.physicalKeys.clear(); };
-    this.onResize = () => { this.gestures.constrain(); this.clampDockPos(); this.requestUpdate(); };
-    this.onLanguage = () => this.requestUpdate();
-    this.onFullscreen = () => {
-      this.onBlur();
-      this.isFullscreen = Boolean(document.fullscreenElement && this.contains(document.fullscreenElement));
-      this.toolsOpen = false;
-      if (!this.isFullscreen) {
-        this.dockCollapsed = false;
-        this.dockDragging = false;
-        this._dockDrag = null;
-      }
-      this.onResize();
+    // "Take over" announced that the agent's lock is off: open the owner's regular session at once.
+    this.onTakeover = () => {
+      if (!consumeDesktopTakeover() || this.session || this.busy) return;
+      void this.start();
     };
   }
 
-  updated(changed) {
-    if (changed.has('notice') && this.notice) {
-      clearTimeout(this.noticeTimer);
-      this.noticeTimer = setTimeout(() => { this.notice = ''; }, 4000);
-    }
-  }
+  get sessionId() { return this.session; }
 
-  panelActive() { return document.getElementById('devices-panel')?.classList.contains('active') ?? true; }
+  panelActive() { return this.closest('.panel')?.classList.contains('active') ?? true; }
 
   async request(action, payload) {
     let response;
@@ -177,18 +127,47 @@ class CrDesktopPanel extends LitElement {
     return { blob: response.status === 204 ? null : await response.blob(), ...cursor };
   }
 
+  /** Linux: asks for an owner-signed Cretli Admin unlock; the picture resumes by itself after the signature. */
+  async requestUnlock() {
+    if (this.unlockBusy) return;
+    const chatId = chatRuntime.activeChatId || '';
+    if (!chatId) { this.error = 'unlock-chat-required'; return; }
+    this.unlockBusy = true;
+    this.error = '';
+    expectUnlockCard(chatId);
+    try {
+      const [result] = await Promise.all([
+        this.request('unlock', { chatId }),
+        import('../chat/widgets/cr-chat-widget.js'),
+      ]);
+      this.unlock = result?.widgetId ? { widgetId: result.widgetId, chatId } : null;
+      if (!this.unlock) this.notice = t('desktop.ownerUnlockInChat');
+    } catch (err) {
+      forgetUnlockCard(chatId);
+      this.error = err.message;
+    } finally {
+      this.unlockBusy = false;
+    }
+  }
+
+  willUpdate(changed) {
+    super.willUpdate?.(changed);
+    // The card is only useful while the screen is locked.
+    if (changed.has('connState') && this.unlock && this.connState !== 'locked') this.unlock = null;
+  }
+
   connectedCallback() {
     super.connectedCallback();
     document.addEventListener('visibilitychange', this.onHidden);
-    document.addEventListener('fullscreenchange', this.onFullscreen);
     window.addEventListener('pagehide', this.onPageHide);
-    window.addEventListener('blur', this.onBlur);
-    window.addEventListener('resize', this.onResize);
-    window.addEventListener('cr-lang-changed', this.onLanguage);
+    window.addEventListener(DESKTOP_TAKEOVER_EVENT, this.onTakeover);
     this.observer = new MutationObserver(this.onHidden);
-    const panel = document.getElementById('devices-panel');
+    const panel = this.closest('.panel');
     if (panel) this.observer.observe(panel, { attributes: true, attributeFilter: ['class'] });
-    this.request('status').then((value) => { this.status = value; }).catch((err) => { this.error = err.message; });
+    this.request('status').then((value) => { this.status = value; }).catch((err) => { this.error = err.message; }).finally(() => {
+      // Opened by a takeover from a chat: the panel did not exist yet when the event fired.
+      if (consumeDesktopTakeover() && !this.session && !this.busy) void this.start();
+    });
     this.statsTimer = setInterval(() => { if (this.session && !this.paused) this.refreshStats(); }, 1000);
   }
 
@@ -197,11 +176,8 @@ class CrDesktopPanel extends LitElement {
     void this.stop();
     this.observer?.disconnect();
     document.removeEventListener('visibilitychange', this.onHidden);
-    document.removeEventListener('fullscreenchange', this.onFullscreen);
     window.removeEventListener('pagehide', this.onPageHide);
-    window.removeEventListener('blur', this.onBlur);
-    window.removeEventListener('resize', this.onResize);
-    window.removeEventListener('cr-lang-changed', this.onLanguage);
+    window.removeEventListener(DESKTOP_TAKEOVER_EVENT, this.onTakeover);
     super.disconnectedCallback();
   }
 
@@ -226,7 +202,7 @@ class CrDesktopPanel extends LitElement {
     try {
       // Fresh capabilities: the server probes ffmpeg in the background after the first status call.
       this.status = await this.request('status').catch(() => this.status);
-      const { id, secure } = await this.request('start', { client: this.client, resume });
+      const { id, secure } = await this.request('start', { client: this.client, resume, ...(loadSetting(AWAKE_STORAGE_KEY, ['on', 'off'], 'on') === 'off' ? { keepAwake: false } : {}), ...(this.hideCursor ? { hideCursor: true } : {}) });
       if (epoch !== this.epoch || !this.isConnected) { await this.request('stop', { id }).catch(() => {}); return; }
       this.session = id;
       this.secureActive = secure === true;
@@ -421,6 +397,7 @@ class CrDesktopPanel extends LitElement {
     cancelVideoPaint(this);
     clearInterval(this.pingTimer);
     this.pingTimer = null;
+    this.awaitingPicture = true;
     const ws = this.stream;
     this.stream = null;
     this.streamReady = false;
@@ -448,19 +425,12 @@ class CrDesktopPanel extends LitElement {
     if (epoch === this.epoch) this.recordStats(this.latency, jpeg.size);
   }
 
-  /** Longest gap between arriving frames in the current stats window: averages hide freezes. */
-  noteArrival() {
-    const now = performance.now();
-    if (this.lastArrival) this.maxGap = Math.max(this.maxGap || 0, now - this.lastArrival);
-    this.lastArrival = now;
-  }
-
-  /** One opaque, low-latency 2D context per canvas element. */
+  /** One opaque 2D context per canvas element. */
   context(canvas) {
     if (!canvas) return null;
     if (this.ctxCanvas !== canvas) {
       this.ctxCanvas = canvas;
-      this.ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+      this.ctx = canvas.getContext('2d', canvasOptions());
     }
     return this.ctx;
   }
@@ -502,14 +472,6 @@ class CrDesktopPanel extends LitElement {
     if (id) { try { await this.request('stop', { id }); } catch { /* The server lease also closes abandoned sessions. */ } }
   }
 
-  setFps(value) {
-    const next = FPS_OPTIONS.find((option) => String(option) === String(value));
-    if (next === undefined) return;
-    this.fps = next;
-    saveSetting(FPS_STORAGE_KEY, next);
-    this.restartFrames();
-  }
-
   setFormat(value) {
     if (!FORMATS.includes(value)) return;
     this.format = value;
@@ -518,26 +480,27 @@ class CrDesktopPanel extends LitElement {
     this.restartFrames();
   }
 
-  setQuality(value) {
-    if (!QUALITY_PRESETS[value]) return;
-    this.quality = value;
-    saveSetting(QUALITY_STORAGE_KEY, value);
-    this.restartFrames();
+  /** The computer picks the pointer mode when sharing starts, so a running session is restarted. */
+  async toggleCursor() {
+    if (this.busy) return;
+    this.hideCursor = !this.hideCursor;
+    saveSetting(POINTER_STORAGE_KEY, this.hideCursor ? 'hidden' : 'shown');
+    if (!this.session) return;
+    const restoreControl = this.control;
+    this.busy = true;
+    await this.stop();
+    if (this.isConnected) await this.start({ restoreControl });
+    else this.busy = false;
   }
+
+  /** @param {string} monitor */
+  setMonitor(monitor) { return setMonitor(this, monitor); }
 
   setBackground(value) {
     const next = Number(value);
     if (!BACKGROUND_OPTIONS.includes(next)) return;
     this.backgroundMinutes = next;
     saveSetting(BACKGROUND_STORAGE_KEY, next);
-  }
-
-  setTypingMode(mode) {
-    if (!['live', 'buffer'].includes(mode)) return;
-    this.typingMode = mode;
-    this.liveValue = '';
-    saveSetting(TYPING_STORAGE_KEY, mode);
-    void this.updateComplete.then(() => this.focusTextField());
   }
 
   /** Apply a new rate at once instead of waiting for a slow-rate timer to expire. */
@@ -554,7 +517,7 @@ class CrDesktopPanel extends LitElement {
     if (!this.session || epoch !== this.epoch || this.paused) return;
     const started = performance.now();
     try {
-      const frame = await this.request('frame', { id: this.session, ...QUALITY_PRESETS[this.quality], force: !this.hasPicture });
+      const frame = await this.request('frame', { id: this.session, ...QUALITY_PRESETS[this.quality], force: !this.hasPicture || this.awaitingPicture });
       if (epoch !== this.epoch || this.paused) return;
       this.reconnectAttempts = 0;
       if (this.connState !== 'live') this.connState = 'live';
@@ -619,36 +582,11 @@ class CrDesktopPanel extends LitElement {
       const canvas = await this.prepareCanvas(bitmap.width, bitmap.height);
       if (epoch !== this.epoch) return;
       this.context(canvas)?.drawImage(bitmap, 0, 0);
+      this.awaitingPicture = false;
       this.lastBytes = blob.size;
     } finally {
       bitmap.close();
     }
-  }
-
-  recordStats(latency, bytes) {
-    this.frameTimes.push({ at: performance.now(), bytes: bytes || 0 });
-    if (Number.isFinite(latency) && latency > 0) this.latency = this.latency ? this.latency * 0.8 + latency * 0.2 : latency;
-    if (performance.now() - this.statsAt >= 1000) this.refreshStats();
-  }
-
-  /** Frame rate and data rate over the last three seconds; also runs on a timer so a still screen reads as such. */
-  refreshStats() {
-    const now = performance.now();
-    this.lastMaxGap = this.maxGap || 0;
-    this.maxGap = 0;
-    this.statsAt = now;
-    while (this.frameTimes.length && now - this.frameTimes[0].at > 3000) this.frameTimes.shift();
-    if (!this.session) { if (this.stats) this.stats = null; return; }
-    const frames = this.frameTimes.length;
-    const span = frames > 1 ? Math.max(1, now - this.frameTimes[0].at) / 1000 : 3;
-    const bytes = this.frameTimes.reduce((sum, sample) => sum + sample.bytes, 0);
-    const kbps = (bytes * 8) / 1000 / span;
-    this.stats = {
-      idle: frames === 0,
-      fps: frames > 1 ? (frames - 1) / span : frames / 3,
-      latency: Math.round(this.latency),
-      rate: kbps >= 1000 ? `${(kbps / 1000).toFixed(1)} Mbit/s` : `${Math.round(kbps)} kbit/s`,
-    };
   }
 
   async toggleControl() {
@@ -681,34 +619,10 @@ class CrDesktopPanel extends LitElement {
     void this.stop();
   }
 
-  flushMove() {
-    clearTimeout(this.moveTimer);
-    this.moveTimer = null;
-    const move = this.nextMove;
-    this.nextMove = null;
-    if (move) this.sendNow(move);
-  }
-
-  scheduleMove() {
-    this.moveTimer = setTimeout(() => {
-      this.moveTimer = null;
-      if (!this.streamReady && this.pending > 2) this.scheduleMove();
-      else this.flushMove();
-    }, this.streamReady ? 16 : 40);
-  }
-
-  send(event) {
-    if (event.type === 'pointer' && event.action === 'move') {
-      this.nextMove = event;
-      if (!this.moveTimer) this.scheduleMove();
-      return;
-    }
-    this.flushMove();
-    this.sendNow(event);
-  }
-
   sendNow(event) {
     if (!this.session || this.paused || (!this.control && event.type !== 'release')) return;
+    // A press must never land on a monitor that is not on screen yet; letting go always may.
+    if (this.awaitingPicture && event.type === 'pointer' && event.action !== 'up') return;
     this.lastInput = Date.now();
     // Over the stream socket input is fire-and-forget; the helper keeps the order.
     if (this.streamSend({ type: 'input', event })) return;
@@ -717,250 +631,6 @@ class CrDesktopPanel extends LitElement {
     this.enqueue('input', { id: this.session, event }).catch((err) => {
       if (epoch === this.epoch) this.handleInputError(err.message);
     });
-  }
-
-  sendText(text) {
-    for (const chunk of chunkText(text)) this.send({ type: 'text', text: chunk });
-  }
-
-  pointer(event, action) {
-    if (this.toolsOpen && action === 'down') this.toolsOpen = false;
-    if (event.pointerType === 'touch' && !this.isFullscreen && (!this.control || this.pageScroll)) return;
-    event.preventDefault();
-    const viewport = event.currentTarget;
-    if (action === 'down') {
-      viewport.focus();
-      viewport.setPointerCapture(event.pointerId);
-    }
-    this.gestures[action](event);
-  }
-
-  modifier(key) {
-    if (this.modifiers.has(key)) this.modifiers.delete(key);
-    else this.modifiers.add(key);
-    this.send({ type: 'key', key, down: this.modifiers.has(key) });
-    this.requestUpdate();
-  }
-
-  /** Tap a key (down and up). */
-  press(key) {
-    this.send({ type: 'key', key, down: true });
-    this.send({ type: 'key', key, down: false });
-  }
-
-  releasePhysical() {
-    for (const key of this.physicalKeys) if (!this.modifiers.has(key)) this.send({ type: 'key', key, down: false });
-    this.physicalKeys.clear();
-  }
-
-  async fullscreen() {
-    try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else await this.querySelector('.desktop-session')?.requestFullscreen();
-    } catch {
-      this.error = 'fullscreen-unavailable';
-    }
-  }
-
-  /** Characters typed without Ctrl/Alt/Win go as text, so the phone's or PC's layout never matters. */
-  static printable(event) {
-    const altGraph = typeof event.getModifierState === 'function' && event.getModifierState('AltGraph');
-    return event.key?.length === 1 && !event.metaKey && (altGraph || (!event.ctrlKey && !event.altKey));
-  }
-
-  key(event, down) {
-    if (!this.control) return;
-    if (event.keyCode === 27) {
-      event.preventDefault();
-      if (down && !event.repeat && !this.busy) void this.toggleControl();
-      return;
-    }
-    const altGraph = typeof event.getModifierState === 'function' && event.getModifierState('AltGraph');
-    // AltGr reports as Ctrl+Alt; forwarding those would turn Polish letters into shortcuts.
-    if ((event.keyCode === 17 || event.keyCode === 18) && (altGraph || event.key === 'AltGraph')) { event.preventDefault(); return; }
-    if (down && this.modifiers.size === 0 && CrDesktopPanel.printable(event)) {
-      event.preventDefault();
-      this.sendText(event.key);
-      return;
-    }
-    if (!ALLOWED_KEYS.has(event.keyCode)) return;
-    if (!down && !this.physicalKeys.has(event.keyCode)) { event.preventDefault(); return; }
-    event.preventDefault();
-    if (down) this.physicalKeys.add(event.keyCode);
-    else this.physicalKeys.delete(event.keyCode);
-    if (!event.repeat && (down || !this.modifiers.has(event.keyCode))) this.send({ type: 'key', key: event.keyCode, down });
-    else if (event.repeat && down) this.send({ type: 'key', key: event.keyCode, down: true });
-  }
-
-  async toggleKeyboard() {
-    this.keyboard = !this.keyboard;
-    this.liveValue = '';
-    await this.updateComplete;
-    if (this.keyboard) this.focusTextField();
-  }
-
-  focusTextField() {
-    /** @type {HTMLElement | null} */ (this.querySelector(this.typingMode === 'live' ? '.desktop-live-input' : '.desktop-text-input'))?.focus();
-  }
-
-  sendTextInput() {
-    const field = this.querySelector('.desktop-text-input');
-    if (field && 'value' in field && field.value) {
-      this.sendText(String(field.value));
-      field.value = '';
-    }
-  }
-
-  /* ---------- Live typing: every edit of the field is mirrored on the PC at once ---------- */
-
-  onLiveInput(event) {
-    const field = /** @type {HTMLTextAreaElement} */ (event.target);
-    const { backspaces, text } = diffLiveText(this.liveValue, field.value);
-    for (let i = 0; i < backspaces; i++) this.press(8);
-    if (text) this.sendText(text);
-    this.liveValue = field.value;
-    // Keep the field short; never reset in the middle of an IME composition.
-    if (!event.isComposing && field.value.length > 160) { field.value = ''; this.liveValue = ''; }
-  }
-
-  onLiveKeydown(event) {
-    const field = /** @type {HTMLTextAreaElement} */ (event.target);
-    if (event.isComposing || event.keyCode === 229) return;
-    // Nothing left to delete locally: the Backspace is meant for the PC.
-    if (event.keyCode === 8 && !field.value) { event.preventDefault(); this.press(8); return; }
-    if (event.keyCode === 13 && !field.value) { event.preventDefault(); this.press(13); return; }
-    if (LIVE_FORWARD_KEYS.has(event.keyCode)) { event.preventDefault(); this.press(event.keyCode); return; }
-    // Shortcuts (Ctrl+A, Ctrl+Z, Alt+Tab…) go to Windows; Ctrl+V stays local so the paste event fires.
-    const shortcut = (event.ctrlKey || event.altKey || event.metaKey) && !(typeof event.getModifierState === 'function' && event.getModifierState('AltGraph'));
-    if (shortcut && ALLOWED_KEYS.has(event.keyCode) && ![16, 17, 18, 91].includes(event.keyCode) && !((event.ctrlKey || event.metaKey) && event.keyCode === 86)) {
-      event.preventDefault();
-      const held = [[event.ctrlKey, 17], [event.altKey, 18], [event.metaKey, 91]].filter(([on]) => on).map(([, key]) => key);
-      for (const key of held) this.send({ type: 'key', key, down: true });
-      this.press(event.keyCode);
-      for (const key of held.reverse()) this.send({ type: 'key', key, down: false });
-    }
-  }
-
-  onLivePaste(event) {
-    const text = event.clipboardData?.getData('text') || '';
-    if (!text) return;
-    event.preventDefault();
-    void this.pasteText(text);
-  }
-
-  /** Long or multi-line text goes through the Windows clipboard and Ctrl+V; that is reliable in every app. */
-  async pasteText(text) {
-    if (!text || !this.session || !this.control) return;
-    const clipped = text.length > MAX_CLIPBOARD ? text.slice(0, MAX_CLIPBOARD) : text;
-    const epoch = this.epoch;
-    this.error = '';
-    try {
-      await this.enqueue('clipboard', { id: this.session, text: clipped, paste: true });
-      if (epoch === this.epoch) this.notice = t('desktop.pasted', { count: clipped.length });
-    } catch (err) {
-      if (epoch === this.epoch) this.handleInputError(err.message);
-    }
-  }
-
-  async pasteFromPhone() {
-    let text = '';
-    try { text = await navigator.clipboard.readText(); } catch { text = ''; }
-    if (text) { await this.pasteText(text); return; }
-    // Clipboard reads need permission; the long-press Paste in the text field always works.
-    this.notice = t('desktop.pasteHint');
-    if (!this.keyboard) await this.toggleKeyboard();
-    else this.focusTextField();
-  }
-
-  async copyFromPc() {
-    const epoch = this.epoch;
-    this.error = '';
-    try {
-      const { text } = await this.enqueue('clipboard/read', { id: this.session });
-      if (epoch !== this.epoch) return;
-      if (!text) { this.notice = t('desktop.clipboardEmpty'); return; }
-      try {
-        await navigator.clipboard.writeText(text);
-        this.notice = t('desktop.copied', { count: text.length });
-      } catch {
-        // No clipboard permission: leave the text in the field so it can be copied by hand.
-        if (this.typingMode !== 'buffer') this.setTypingMode('buffer');
-        if (!this.keyboard) await this.toggleKeyboard();
-        await this.updateComplete;
-        const field = this.querySelector('.desktop-text-input');
-        if (field && 'value' in field) field.value = text;
-        this.notice = t('desktop.copyManual');
-      }
-    } catch (err) {
-      if (epoch === this.epoch) this.handleInputError(err.message);
-    }
-  }
-
-  switchPointerMode(mode) {
-    this.gestures.setMode(mode);
-    this.modifiers.clear();
-    this.physicalKeys.clear();
-  }
-
-  /* ---------- Draggable fullscreen floating dock ---------- */
-
-  clampDockPos() {
-    if (!this.dockPos || !this.isFullscreen) return;
-    const session = this.querySelector('.desktop-session');
-    const dock = this.querySelector('.desktop-fs-dock');
-    if (!session || !dock) return;
-    const sRect = session.getBoundingClientRect();
-    const dRect = dock.getBoundingClientRect();
-    const maxX = Math.max(DOCK_MARGIN, sRect.width - dRect.width - DOCK_MARGIN);
-    const maxY = Math.max(DOCK_MARGIN, sRect.height - dRect.height - DOCK_MARGIN);
-    const x = Math.max(DOCK_MARGIN, Math.min(maxX, this.dockPos.x));
-    const y = Math.max(DOCK_MARGIN, Math.min(maxY, this.dockPos.y));
-    if (x !== this.dockPos.x || y !== this.dockPos.y) this.dockPos = { x, y };
-  }
-
-  onDockPointerDown(e) {
-    if (!e.isPrimary || e.button !== 0) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const session = this.querySelector('.desktop-session');
-    const dock = this.querySelector('.desktop-fs-dock');
-    if (!session || !dock) return;
-    const sRect = session.getBoundingClientRect();
-    const dRect = dock.getBoundingClientRect();
-    this._dockDrag = {
-      id: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: dRect.left - sRect.left,
-      origY: dRect.top - sRect.top,
-      maxX: Math.max(DOCK_MARGIN, sRect.width - dRect.width - DOCK_MARGIN),
-      maxY: Math.max(DOCK_MARGIN, sRect.height - dRect.height - DOCK_MARGIN),
-    };
-    this.dockDragging = true;
-    e.currentTarget.setPointerCapture(e.pointerId);
-  }
-
-  onDockPointerMove(e) {
-    const drag = this._dockDrag;
-    if (!drag || drag.id !== e.pointerId) return;
-    e.preventDefault();
-    const x = Math.max(DOCK_MARGIN, Math.min(drag.maxX, drag.origX + (e.clientX - drag.startX)));
-    const y = Math.max(DOCK_MARGIN, Math.min(drag.maxY, drag.origY + (e.clientY - drag.startY)));
-    this.dockPos = { x, y };
-  }
-
-  onDockPointerEnd(e) {
-    if (!this._dockDrag || this._dockDrag.id !== e.pointerId) return;
-    this._dockDrag = null;
-    this.dockDragging = false;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
-  }
-
-  async toggleDockCollapsed() {
-    this.dockCollapsed = !this.dockCollapsed;
-    if (this.dockCollapsed) this.toolsOpen = false;
-    await this.updateComplete;
-    this.clampDockPos();
   }
 
   render() { return renderDesktopPanel(this); }

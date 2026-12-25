@@ -127,16 +127,22 @@ reviewer told only "check the contracts" checks nothing.
 
 ## 3. Wait, read, verify, ack
 
-- Loop `delegation_wait({ ids, until: "all", timeout_ms: 25000 })` (25 s max; 55 s only on allowlisted harnesses, see loop-protocol.md) until both
-  are terminal and `slot_occupied` is false.
-- Read each full report with `delegation_show`, following `next_cursor`. The
-  `VERDICT` line is at the end and inbox previews drop it.
+The cycle itself (wait limits, full report, `VERDICT` handling, ack) is in
+`../../cretli-multi-harness/references/delegation-cycle.md`; ratings are in
+`../../cretli-multi-harness/references/ratings.md`; infra retries and
+interrupted jobs are in `../../cretli-multi-harness/references/recovery.md`.
+Plan-loop specifics:
+
+- Wait for **both** reviewers until `slot_occupied` is false before judging
+  either report.
 - If a PASS attempt is `verify_required` (the `todo_show` review block shows
   `usable: false` / `verifyStatus: required-missing`), call `delegation_verify`
   on it straight away. A PASS with missing verify does not count, and the plan
-  review stays `failed` on the server however the reports read.
-- `delegation_ack` each report. After a FAIL that the next round confirms, rate
-  the review per the multi-harness rubric (score 5, `caught_bug`).
+  review state is `unknown` (`verify_missing`), not `failed`, until verify runs.
+- After a FAIL that the next round confirms, rate the review score 5 with
+  `caught_bug`.
+- A reviewer that ended without a `VERDICT` is infra, not a FAIL: one retry per
+  `recovery.md`, as a new review round if the old session is closed.
 
 ## 4. Rewrite the plan
 
@@ -153,8 +159,8 @@ reviewer told only "check the contracts" checks nothing.
   section. A plan that describes the tree as it was one round ago fails the
   next review.
 - `todo_show` immediately before every `todo_update` and use that
-  `expected_updated_at`. The review sync writes to the root after each report,
-  so a timestamp from before the round is stale. On `CONFLICT`, re-read, confirm
+  `expected_updated_at`. A timestamp from before the round may be stale
+  because the plan or body changed meanwhile. On `CONFLICT`, re-read, confirm
   the plan text is still yours, and retry once.
 
 ## 5. Open questions
@@ -166,7 +172,7 @@ the loop. Settle it in this order:
 1. **Decide yourself** when the code or a contract answers it. Open the source
    first.
 2. **Ask other models.** Start two consult children from a fresh
-   `model_pick({ role: "review", count: 2, diverse: true })`, with
+   `model_pick({ role: "review", review_subject: "plan", count: 2, diverse: true })`, with
    `assignment: "review"` and `review_subject: "other"` so the answer never
    counts as a plan review. Give both the same `task_text`: the question, the
    options with their trade-offs, the plan sections and files involved, and the

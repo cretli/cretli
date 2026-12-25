@@ -44,6 +44,8 @@ test('widget_show creates desktop with pure fallback and never accesses desktop 
     assert.equal(describeDesktopWidgetFallback({ title: 'Zapisz' }), 'Pulpit: "Zapisz" — cały ekran');
   } finally { fs.rmSync(dataDir, { recursive: true, force: true }); }
 });
+const pressed = (m) => m.type === 'input' && m.event.action === 'down';
+const tap = (s, point) => { for (const action of ['down', 'up']) s.input({ type: 'pointer', action, button: 0, ...point }); };
 function fixture({ status = {}, confirm = true, error = '', start = {} } = {}) {
   const calls = [], sent = [], timers = new Map(), repeaters = new Map(); let timer = 0, confirmations = 0;
   const ws = { readyState: 1, send: (msg) => sent.push(JSON.parse(msg)), close() { this.readyState = 3; this.onclose?.(); } };
@@ -70,8 +72,8 @@ test('mount reads only status; connect rechecks status, manual start, explicit c
   assert.deepEqual(calls[2].body, { client: 'widget-client', resume: false });
   f.ready(); await f.frame();
   assert.deepEqual(sent[0].settings, { format: 'jpeg', quality: 82, maxSize: 1920, fps: 0 });
-  s.tap({ x: .5, y: .5 }); assert.equal(sent.filter((m) => m.type === 'input').length, 0);
-  await s.enableControl(); s.tap({ x: .5, y: .5 });
+  tap(s, { x: .5, y: .5 }); assert.equal(sent.filter((m) => m.type === 'input').length, 0);
+  await s.enableControl(); tap(s, { x: .5, y: .5 });
   assert.deepEqual(sent.filter((m) => m.type === 'input').map((m) => m.event.action), ['down', 'up']);
   s.dispose(); assert.equal(calls.at(-1).action, 'stop'); assert.equal(f.timers.size, 0); assert.equal(f.repeaters.size, 0);
 });
@@ -91,6 +93,14 @@ for (const [error, message] of [['desktop-busy', 'widgetOther'], ['session-repla
     assert.equal(f.calls.filter((c) => c.action === 'start').length, 1);
   });
 }
+
+test('consent-required has a dedicated message instead of widgetLost', () => {
+  const session = new DesktopWidgetSession({ request: async () => { throw new Error('consent-required'); }, changed() {}, clear() {} });
+  session.stop = DesktopWidgetSession.prototype.stop;
+  assert.equal(session.errorMessage(new Error('consent-required')), 'consentRequired');
+  assert.equal(session.errorMessage(new Error('desktop-unsupported')), 'widgetUnsupported');
+  assert.equal(session.statusMessage({ enabled: true, supported: false, platform: 'linux' }), 'widgetUnsupported');
+});
 for (const reason of ['hidden', 'detached', 'offscreen', 'idle', 'not-live', 'button', 'socket', 'expired']) {
   test(`session stops after ${reason}, without reconnect`, async () => {
     const f = fixture(); await f.s.connect(); f.ready(); await f.frame();
@@ -110,7 +120,7 @@ for (const reason of ['hidden', 'detached', 'offscreen', 'idle', 'not-live', 'bu
 test('returning into viewport cancels offscreen timeout; taps reset idle; Winlogon is visible', async () => {
   const f = fixture(); await f.s.connect(); f.ready(); await f.frame();
   f.s.intersection(false); f.s.intersection(true); f.fire(10000); assert.ok(f.s.id);
-  await f.s.enableControl(); const old = [...f.timers.keys()]; f.s.tap({ x: 0, y: 0 });
+  await f.s.enableControl(); const old = [...f.timers.keys()]; tap(f.s, { x: 0, y: 0 });
   assert.ok(old.every((id) => !f.timers.has(id)));
   f.ws.onmessage({ data: JSON.stringify({ type: 'desktop', name: 'Winlogon' }) }); assert.equal(f.s.message, 'widgetLocked');
   f.s.dispose();
@@ -131,7 +141,7 @@ test('hidden during in-flight start stops the late session instead of opening so
 test('F3 ready without a drawn frame never enables control or clicks', async () => {
   const f = fixture(); await f.s.connect(); f.ready();
   assert.equal(f.s.canInteract, false);
-  await f.s.enableControl(); f.s.tap({ x: .2, y: .3 });
+  await f.s.enableControl(); tap(f.s, { x: .2, y: .3 });
   assert.equal(f.calls.some((c) => c.action === 'control'), false);
   assert.equal(f.sent.some((m) => m.type === 'input'), false);
   await f.frame(); assert.equal(f.s.canInteract, true); f.s.dispose();
@@ -145,16 +155,16 @@ test('F3 lock warnings survive control response and live messages; fresh frame r
     f.ws.onmessage({ data: JSON.stringify(kind === 'desktop' ? { type: 'desktop', name: 'Winlogon' } : { type: 'state', state: 'locked' }) });
     complete({ ok: true }); await enabling;
     assert.equal(f.s.message, 'widgetLocked'); assert.equal(f.s.canInteract, false);
-    await f.frame(); f.s.tap({ x: .2, y: .3 });
-    assert.equal(f.sent.some((m) => m.type === 'input'), false);
+    await f.frame(); tap(f.s, { x: .2, y: .3 });
+    assert.equal(f.sent.some(pressed), false);
     if (kind === 'desktop') {
       f.ws.onmessage({ data: JSON.stringify({ type: 'state', state: 'live' }) });
       assert.equal(f.s.message, 'widgetLocked');
       f.ws.onmessage({ data: JSON.stringify({ type: 'desktop', name: 'Default' }) });
     } else f.ws.onmessage({ data: JSON.stringify({ type: 'state', state: 'live' }) });
-    f.s.tap({ x: .2, y: .3 }); assert.equal(f.sent.some((m) => m.type === 'input'), false);
-    await f.frame(); f.s.tap({ x: .2, y: .3 });
-    assert.equal(f.sent.filter((m) => m.type === 'input').length, 2);
+    tap(f.s, { x: .2, y: .3 }); assert.equal(f.sent.some(pressed), false);
+    await f.frame(); tap(f.s, { x: .2, y: .3 });
+    assert.equal(f.sent.filter(pressed).length, 1);
     f.s.dispose();
   }
 });
@@ -196,14 +206,44 @@ test('F8 stale first status cannot overwrite the lock warning set during connect
   first({ enabled: true, supported: true, session: 'none' }); await loading;
   assert.equal(f.s.message, 'widgetLocked'); f.s.dispose();
 });
-test('F9 a gesture begun before lock/live cannot click after a new frame', async () => {
-  const f = fixture(); await f.s.connect(); f.ready(); await f.frame(); await f.s.enableControl();
-  const gesture = f.s.beginGesture();
-  f.ws.onmessage({ data: JSON.stringify({ type: 'state', state: 'locked' }) });
-  f.ws.onmessage({ data: JSON.stringify({ type: 'state', state: 'live' }) });
-  await f.frame(); assert.equal(f.s.canInteract, true);
-  f.s.tap({ x: .2, y: .3 }, gesture);
+test('F9 every loss of a trustworthy picture cancels the running gesture at once', async () => {
+  const f = fixture(); let gates = 0; f.s.gate = () => { gates++; };
+  await f.s.connect(); f.ready(); await f.frame(); await f.s.enableControl();
+  assert.equal(gates, 1, 'a gesture begun before control was on must not act');
+  f.ws.onmessage({ data: JSON.stringify({ type: 'state', state: 'locked' }) }); assert.equal(gates, 2);
+  f.ws.onmessage({ data: JSON.stringify({ type: 'state', state: 'live' }) }); assert.equal(gates, 3);
+  f.s.input({ type: 'pointer', action: 'down', button: 0, x: .2, y: .3 });
   assert.equal(f.sent.some((m) => m.type === 'input'), false);
-  f.s.tap({ x: .2, y: .3 }, f.s.beginGesture());
-  assert.equal(f.sent.filter((m) => m.type === 'input').length, 2); f.s.dispose();
+  f.s.input({ type: 'release' });
+  assert.deepEqual(f.sent.filter((m) => m.type === 'input').map((m) => m.event.type), ['release'], 'letting go is always allowed');
+  f.s.dispose();
+});
+test('switching the monitor reopens the stream and blocks presses until the new picture', async () => {
+  const f = fixture({ status: { platform: 'linux' } }); const { s } = f; const original = s.request;
+  const sockets = [];
+  s.openSocket = () => { const ws = { readyState: 1, sent: [], send(m) { this.sent.push(JSON.parse(m)); }, close() { this.readyState = 3; this.onclose?.(); } }; sockets.push(ws); return ws; };
+  s.request = (action, body) => ['displays', 'monitor'].includes(action)
+    ? (f.calls.push({ action, body }), Promise.resolve({ monitors: [{ id: 'DP-1' }, { id: 'HDMI-1' }], monitor: body.monitor || '' })) : original(action, body);
+  const jpeg = new ArrayBuffer(21); new DataView(jpeg).setUint8(0, 1);
+  const open = (ws) => { ws.onopen(); ws.onmessage({ data: JSON.stringify({ type: 'ready' }) }); };
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  await s.connect(); open(sockets[0]); sockets[0].onmessage({ data: jpeg }); await settle();
+  assert.deepEqual(s.monitors.map((m) => m.id), ['DP-1', 'HDMI-1']);
+  await s.enableControl(); assert.equal(await s.setMonitor('HDMI-1'), true);
+  assert.equal(s.id, 'session', 'closing the old socket does not end the session'); assert.equal(sockets.length, 2);
+  open(sockets[1]); sockets[0].onmessage({ data: jpeg }); await settle();
+  tap(s, { x: .5, y: .5 });
+  assert.equal(sockets[1].sent.some((m) => m.type === 'input' && m.event.action === 'down'), false);
+  sockets[1].onmessage({ data: jpeg }); await settle(); tap(s, { x: .5, y: .5 });
+  assert.equal(sockets[1].sent.some((m) => m.type === 'input' && m.event.action === 'down'), true);
+  assert.equal(s.monitor, 'HDMI-1'); s.dispose(); assert.equal(f.repeaters.size, 0);
+});
+test('control can be given back while the picture stays; hiding the cursor reconnects without control', async () => {
+  const f = fixture(); const { s } = f; await s.connect(); f.ready(); await f.frame(); await s.enableControl();
+  await s.disableControl(); assert.equal(s.control, false); assert.equal(s.id, 'session');
+  assert.deepEqual(f.calls.at(-1), { action: 'control', body: { id: 'session', enabled: false } });
+  tap(s, { x: .1, y: .1 }); assert.equal(f.sent.some((m) => m.type === 'input'), false);
+  s.hideCursor = true; await s.restart();
+  assert.deepEqual(f.calls.filter((c) => c.action === 'start').at(-1).body, { client: 'widget-client', resume: false, hideCursor: true });
+  assert.equal(s.control, false); s.dispose();
 });

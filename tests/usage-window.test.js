@@ -185,3 +185,19 @@ test('describeUsageWindow exposes scope-neutral metadata for exports', () => {
   assert.equal(described.from_day, '2026-03-01');
   assert.equal(describeUsageWindow({ ok: false, error: 'x' }).ok, false);
 });
+
+test('remembered day and hour keys match Intl around offset changes and odd offsets', () => {
+  const zones = ['Europe/Warsaw', 'America/New_York', 'Asia/Kathmandu', 'Australia/Lord_Howe', 'UTC'];
+  const starts = [Date.UTC(2026, 2, 28), Date.UTC(2026, 9, 3), Date.UTC(2026, 9, 24), Date.UTC(1970, 5, 1)];
+  for (const tz of zones) {
+    for (const start of starts) {
+      for (let ms = start; ms < start + 3 * 86_400_000; ms += 437_123) {
+        const parts = getZoneParts(ms, tz);
+        const two = (value) => String(value).padStart(2, '0');
+        const day = `${parts.year}-${two(parts.month)}-${two(parts.day)}`;
+        assert.equal(formatZoneDay(ms, tz), day);
+        assert.equal(formatZoneHour(ms, tz), `${day}T${two(parts.hour)}:00`);
+      }
+    }
+  }
+});

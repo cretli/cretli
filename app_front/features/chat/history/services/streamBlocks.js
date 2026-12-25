@@ -38,6 +38,20 @@ export function installStreamBlocks(rv) {
   rv.discardTimeoutProgressSeries = discardTimeoutProgressSeries;
 
   /**
+   * Room position of the live event being applied. The local mirror keeps it so a cold
+   * boot from that mirror knows which room events the view already has; without it the
+   * WS replay after the restart re-applies them (a delta answer then renders twice).
+   *
+   * @returns {{ eventStreamId?: string, roomEventSeq?: number }}
+   */
+  function liveRoomEventRef() {
+    const seq = Number(rv.renderedRecordRoomEventSeq);
+    const streamId = typeof rv.renderedRecordEventStreamId === 'string' ? rv.renderedRecordEventStreamId.trim() : '';
+    if (!streamId || !Number.isSafeInteger(seq) || seq < 1) return {};
+    return { eventStreamId: streamId, roomEventSeq: seq };
+  }
+
+  /**
    * @param {Record<string, unknown>} ev
    */
   function persistThisSdkEvent(ev) {
@@ -49,6 +63,7 @@ export function installStreamBlocks(rv) {
       kind: 'sdk',
       event: cloned,
       createdAt: rv.renderedRecordCreatedAt || new Date().toISOString(),
+      ...liveRoomEventRef(),
     });
   }
 
@@ -77,6 +92,7 @@ export function installStreamBlocks(rv) {
       kind: 'sdk',
       event: cloned,
       createdAt: rv.renderedRecordCreatedAt || new Date().toISOString(),
+      ...liveRoomEventRef(),
     });
   }
 

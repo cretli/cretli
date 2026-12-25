@@ -5,9 +5,7 @@ import { createDevicesApi } from '../../core/api/devices.js';
 import { navigateSpa } from '../../app/appShell/spaNavigationBridge.js';
 import '../../components/ui/index.js';
 import './devices-panel.scss';
-import './esp32OtaPanel.js';
 import './androidPanel.js';
-import './desktopPanel.js';
 import { startRunsOnTargets } from './deviceRunActions.js';
 import {
   statusBadge, runBadge, canRun, comparisonRows, crossDeviceRows, groupRunsByScript, latestPerDevice, shortHash, scriptChoices,
@@ -100,9 +98,9 @@ function field(labelKey, control) {
   return html`<div class="cr-field"><label class="cr-field-label">${t(labelKey)}</label>${control}</div>`;
 }
 
-/** Device registration lives in Settings → Connection → Devices. */
-function openSettings() {
-  navigateSpa({ panel: 'settings', settingsTab: 'device-registry' }, { explicit: true });
+/** Registration and configuration live in Settings → Devices. */
+function openSettings(settingsTab) {
+  navigateSpa({ panel: 'settings', settingsTab }, { explicit: true });
 }
 
 /* ---------- devices tab ---------- */
@@ -124,7 +122,7 @@ function deviceCard(d) {
 }
 function devicesTab() {
   if (!state.loaded || (state.error && !state.devices.length)) return nothing;
-  const manage = html`<p class="cr-hint"><a href="/settings/device-registry" data-devices-manage @click=${(e) => { e.preventDefault(); openSettings(); }}>${t('devices.manageInSettings')}</a></p>`;
+  const manage = html`<p class="cr-hint"><a href="/settings/device-registry" data-devices-manage @click=${(e) => { e.preventDefault(); openSettings('device-registry'); }}>${t('devices.manageInSettings')}</a> · <a href="/settings/esp32" data-devices-esp32 @click=${(e) => { e.preventDefault(); openSettings('esp32'); }}>${t('devices.esp32InSettings')}</a></p>`;
   if (!state.devices.length) return html`<p class="cr-hint" data-devices-empty>${t('devices.empty')}</p>${manage}`;
   return html`${manage}<ul class="devices-list">${state.devices.map(deviceCard)}</ul>`;
 }
@@ -260,12 +258,12 @@ function paint() {
   const root = document.getElementById('devices-root');
   if (!root) return;
   render(html`<div class="devices-root">
-    <div class="cr-tabs devices-tabs" role="tablist" aria-label=${t('devices.tabsAria')}>${tabButton('devices', 'devices.tabDevices')}${tabButton('runs', 'devices.tabRuns')}${tabButton('desktop', 'desktop.tab')}${tabButton('android', 'android.tab')}${tabButton('esp32', 'esp32Ota.tab')}</div>
+    <div class="cr-tabs devices-tabs" role="tablist" aria-label=${t('devices.tabsAria')}>${tabButton('devices', 'devices.tabDevices')}${tabButton('runs', 'devices.tabRuns')}${tabButton('android', 'android.tab')}</div>
     <div class="devices-tab-body">
       <p class="cr-status" role="status" data-tone=${state.tone}>${state.message}</p>
       ${state.error ? html`<p class="cr-status" role="alert" data-tone="error">${state.error}</p>` : nothing}
       ${!state.loaded && ['devices', 'runs'].includes(state.tab) ? html`<p class="cr-hint">${t('devices.loading')}</p>` : nothing}
-      ${state.tab === 'desktop' ? html`<cr-desktop-panel></cr-desktop-panel>` : state.tab === 'android' ? html`<cr-android-panel .workspace=${state.folder}></cr-android-panel>` : state.tab === 'esp32' ? html`<cr-esp32-ota mode="deploy" .workspace=${state.folder}></cr-esp32-ota>` : state.tab === 'runs' ? runsTab() : devicesTab()}
+      ${state.tab === 'android' ? html`<cr-android-panel .workspace=${state.folder}></cr-android-panel>` : state.tab === 'runs' ? runsTab() : devicesTab()}
     </div>
   </div>`, root);
 }
@@ -275,8 +273,6 @@ const panelVisible = () => !document.hidden && document.getElementById('devices-
 export function refreshDevicesPanel() {
   // Returning from Settings can reuse the same tab and its existing component.
   const root = document.getElementById('devices-root');
-  const ota = /** @type {import('./esp32OtaPanel.js').CrEsp32Ota | null} */ (root?.querySelector('cr-esp32-ota'));
-  if (ota && ota.workspace === currentFolder()) void ota.run(() => ota.reload());
   const play = /** @type {import('./playPanel.js').CrPlayPanel | null} */ (root?.querySelector('cr-play-panel'));
   if (play && play.workspace === currentFolder()) void play.s.call('status');
   return load();
@@ -287,7 +283,7 @@ export function initDevicesPanel() {
   window.addEventListener('cretli:workspace-changed', () => { syncScope(); if (panelVisible()) void load(); });
   if (timer) clearInterval(timer);
   timer = setInterval(() => {
-    if (!panelVisible() || ['esp32', 'android', 'desktop'].includes(state.tab) || state.busy.size) return;
+    if (!panelVisible() || state.tab === 'android' || state.busy.size) return;
     ticks += 1;
     void load({ statuses: ticks % STATUS_EVERY_TICKS === 0 });
   }, POLL_MS);

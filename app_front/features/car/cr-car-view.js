@@ -1,11 +1,13 @@
 import { LitElement, html, nothing } from 'lit';
-import { keyed } from 'lit/directives/keyed.js';
 import { SignalWatcher } from '@lit-labs/signals';
 import { t } from '../../i18n/index.js';
 import '../voice/cr-voice-listen-bar.js';
+import '../../components/ui/cr-countdown-bar.js';
 import { isVoiceSessionActive } from '../voice/voiceSessionState.js';
 import { browserVoiceState, pendingVoiceSend, voiceSendOutcome } from '../voice/browserVoiceState.js';
 import { commandHandlers } from '../voice/commandHandlers.js';
+import { isNativeMicBlocked } from '../voice/recorder.js';
+import { MOBILE_FEATURES_EVENT } from '../../core/mobileBridge.js';
 import { deriveCarAgentStatus } from './agentStatus.js';
 import { buildCarChoice, CAR_TOUCH, shortCarLabel } from './carChoice.js';
 import { briefToSpeech, buildCardBrief, carCardTitle, carOptionEffect, carOptionLabel, carPickReadback, cursorIndex } from './carCardNav.js';
@@ -19,7 +21,6 @@ import { createStopHold } from './carStopHold.js';
 import './cr-car-agents.js';
 
 const TICK_MS = 1000;
-const COUNTDOWN_TICK_MS = 250;
 
 /**
  * Car mode: one screen, one decision. Big status, the pending decision card as
@@ -47,7 +48,6 @@ export class CrCarView extends SignalWatcher(LitElement) {
     /** @type {{ cardId: string, text?: string, brief?: object|null, loading: boolean }|null} */
     this.summary = null;
     this.timer = null;
-    this.countdownTimer = null;
     /** @type {'idle'|'holding'|'armed'} */
     this.stopPhase = 'idle';
     // Hold ~1 s to stop (pointer or key); assistive technology confirms with a second activation.
@@ -61,8 +61,11 @@ export class CrCarView extends SignalWatcher(LitElement) {
     return this;
   }
 
+  #onMobileFeatures = () => this.requestUpdate();
+
   connectedCallback() {
     super.connectedCallback();
+    window.addEventListener(MOBILE_FEATURES_EVENT, this.#onMobileFeatures);
     void this.#readChat();
     this.timer = setInterval(() => {
       void this.#readChat();
@@ -71,25 +74,11 @@ export class CrCarView extends SignalWatcher(LitElement) {
   }
 
   disconnectedCallback() {
+    window.removeEventListener(MOBILE_FEATURES_EVENT, this.#onMobileFeatures);
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    this.#stopCountdown();
     this.stopHold.cancel();
     super.disconnectedCallback();
-  }
-
-  updated() {
-    // Redraw the undo countdown quickly, but only while a prompt waits.
-    if (pendingVoiceSend.get() && !this.countdownTimer) {
-      this.countdownTimer = setInterval(() => this.requestUpdate(), COUNTDOWN_TICK_MS);
-    } else if (!pendingVoiceSend.get()) {
-      this.#stopCountdown();
-    }
-  }
-
-  #stopCountdown() {
-    if (this.countdownTimer) clearInterval(this.countdownTimer);
-    this.countdownTimer = null;
   }
 
   async #undoSend() {
@@ -111,23 +100,19 @@ export class CrCarView extends SignalWatcher(LitElement) {
   #renderUndoBar() {
     const pending = pendingVoiceSend.get();
     if (!pending) return nothing;
-    const seconds = Math.max(1, Math.ceil((pending.held ? this.#windowMs() : Math.max(0, pending.deadline - Date.now())) / 1000));
-    return html`<section class="cr-car__undo" data-testid="car-undo" role="status" aria-live="polite">
-      <p class="cr-car__undo-text" data-testid="car-undo-text">${t('car.undo.bar', { chat: pending.chatTitle || t('car.untitled'), text: pending.text })}</p>
-      <p class="cr-car__undo-count" data-testid="car-undo-count">${t('car.undo.countdown', { seconds })}</p>
-      <div class="cr-car__undo-track" aria-hidden="true">
-        ${keyed(pending.startedAt, html`<div class="cr-car__undo-fill ${pending.held ? 'is-held' : ''}" style=${`animation-duration:${this.#windowMs()}ms`}></div>`)}
-      </div>
-      <div class="cr-car__row">
-        <button type="button" class="cr-car__btn cr-car__btn--primary" data-testid="car-undo-cancel" @click=${() => this.#undoSend()}>${t('car.undo.undo')}</button>
-        <button type="button" class="cr-car__btn" data-testid="car-undo-send" @click=${() => this.#sendNow()}>${t('car.undo.sendNow')}</button>
-      </div>
-    </section>`;
-  }
-
-  #windowMs() {
-    const pending = pendingVoiceSend.get();
-    return pending ? Math.max(1, pending.deadline - pending.startedAt) : 0;
+    return html`<cr-countdown-bar
+      size="large"
+      data-testid="car-undo"
+      .durationMs=${Math.max(1, pending.deadline - pending.startedAt)}
+      .startedAt=${pending.startedAt}
+      .held=${Boolean(pending.held)}
+      .secondsTemplate=${t('car.undo.countdown')}
+      .summary=${t('car.undo.bar', { chat: pending.chatTitle || t('car.untitled'), text: pending.text })}
+      .actionLabel=${t('car.undo.undo')}
+      .secondaryLabel=${t('car.undo.sendNow')}
+      @cr-action=${() => this.#undoSend()}
+      @cr-secondary-action=${() => this.#sendNow()}
+    ></cr-countdown-bar>`;
   }
 
   async #readChat() {
@@ -241,6 +226,10 @@ export class CrCarView extends SignalWatcher(LitElement) {
   }
 
   async #toggleMic() {
+    if (isNativeMicBlocked()) {
+      this.notice = { kind: 'error', text: t('car.micUnavailable') };
+      return;
+    }
     // One microphone owner at a time: a live Realtime session keeps it, so the panel opens instead.
     if (isVoiceSessionActive()) {
       try {
@@ -405,10 +394,10 @@ export class CrCarView extends SignalWatcher(LitElement) {
         <div data-voice-listen-slot><cr-voice-listen-bar class="cr-car-voice-listen"></cr-voice-listen-bar></div>
       </main>
       <footer class="cr-car__controls" data-testid="car-controls">
-        <button type="button" class="cr-car__btn cr-car__btn--mic ${mic ? 'is-on' : ''}" data-testid="car-mic" aria-pressed=${mic ? 'true' : 'false'} title=${t('car.micTitle')} @click=${() => this.#toggleMic()}>
+        ${isNativeMicBlocked() ? nothing : html`<button type="button" class="cr-car__btn cr-car__btn--mic ${mic ? 'is-on' : ''}" data-testid="car-mic" aria-pressed=${mic ? 'true' : 'false'} title=${t('car.micTitle')} @click=${() => this.#toggleMic()}>
           <span class="mdi ${mic ? 'mdi-microphone' : 'mdi-microphone-outline'}" aria-hidden="true"></span>
           <span>${mic ? t('car.micStop') : t('car.mic')}</span>
-        </button>
+        </button>`}
         <button type="button" class="cr-car__btn cr-car__btn--agents" data-testid="car-agents-toggle" aria-pressed=${agentsScreen ? 'true' : 'false'} @click=${() => carScreen.set(agentsScreen ? 'choice' : 'agents')}>
           <span class="mdi mdi-account-group-outline" aria-hidden="true"></span>
           <span>${agentsScreen ? t('car.agentsBack') : t('car.agentsOpen')}</span>

@@ -11,7 +11,9 @@
   const DEFAULT_MAX_NODES = 250;
   const MAX_NODES_CAP = 500;
   const MAX_NODE_TEXT = 120;
-  const MAX_DEPTH = 20;
+  // Wrapper elements consume DOM depth but do not consume bridge wireframe levels.
+  const MAX_DOM_DEPTH = 96;
+  const MAX_WIREFRAME_DEPTH = 20;
   const MAX_TAG_LEN = 32;
   const MAX_URL_LEN = 2000;
   const MAX_TITLE_LEN = 200;
@@ -27,12 +29,13 @@
   const FORM_VALUE_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT']);
   const EXCLUDED_SUB_TAGS = new Set(['OPTION', 'OPTGROUP', 'DATALIST']);
   const EXCLUDED_TEXT_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'OPTION', 'OPTGROUP', 'DATALIST']);
+  const VIRTUAL_TABLES = new Set(['ESS-TABLE', 'CONSOLE-TABLE', 'ESS-PARTICLE-TABLE']);
   const LANDMARK_TAGS = new Set([
     'HEADER', 'NAV', 'MAIN', 'ASIDE', 'FOOTER', 'SECTION', 'ARTICLE', 'FORM', 'TABLE', 'DIALOG',
   ]);
   const LANDMARK_ROLES = new Set([
     'banner', 'navigation', 'main', 'complementary', 'contentinfo', 'region', 'search',
-    'form', 'dialog', 'alertdialog', 'table', 'tabpanel', 'tablist', 'toolbar', 'menu',
+    'form', 'dialog', 'alertdialog', 'table', 'grid', 'treegrid', 'row', 'tabpanel', 'tablist', 'toolbar', 'menu',
     'menubar', 'status', 'alert',
   ]);
   const HEADING_TAGS = new Set(['H1', 'H2', 'H3', 'H4', 'H5', 'H6']);
@@ -291,7 +294,7 @@
   }
 
   function extractSafeText(node, skipSet, viewportOnly, vp, depth = 0) {
-    if (!node || depth > MAX_DEPTH + 10) return '';
+    if (!node || depth > MAX_DOM_DEPTH) return '';
     if (depth === 0) {
       if (isHiddenOrHasHiddenAncestor(node) || isInExcludedTextSubtree(node)) return '';
     }
@@ -469,8 +472,24 @@
     return listDepth === 0 ? `\n\n${lines.join('\n')}\n\n` : `\n${lines.join('\n')}`;
   }
 
+  const CELL_ROLES = new Set(['cell', 'gridcell', 'rowheader', 'columnheader']);
+
+  // Keep virtualized ARIA rows together, including when a selector targets just one row.
+  // Mixed or wrapped content falls back to the ordinary recursive reader.
+  function renderAriaRow(row, viewportOnly, vp, depth) {
+    const cells = [];
+    for (const child of childNodesOf(row)) {
+      if (child.nodeType === 3 && child.nodeValue.trim()) return null;
+      if (child.nodeType !== 1 || isHiddenElement(child) || isExcludedTextElement(child)) continue;
+      if (!CELL_ROLES.has(getAttr(child, 'role'))) return null;
+      if (viewportOnly && !isInViewport(getRect(child), vp)) continue;
+      cells.push(cleanInlineText(extractSafeText(child, null, viewportOnly, vp, depth + 1)).replace(/\|/g, '\\|'));
+    }
+    return cells.some(Boolean) ? `\n| ${cells.join(' | ')} |\n` : null;
+  }
+
   function renderMarkdownNode(node, viewportOnly, vp, depth = 0) {
-    if (!node || depth > MAX_DEPTH + 15) return '';
+    if (!node || depth > MAX_DOM_DEPTH) return '';
     if (depth === 0) {
       if (isHiddenOrHasHiddenAncestor(node) || isInExcludedTextSubtree(node)) return '';
     }
@@ -492,7 +511,15 @@
     if (tag === 'HR') return '\n\n---\n\n';
     if (tag === 'BR') return '\n';
     if (tag === 'UL' || tag === 'OL') return renderList(node, 0, viewportOnly, vp);
-    if (tag === 'TABLE') return renderTable(node, viewportOnly, vp);
+    if (tag === 'TABLE') {
+      const table = renderTable(node, viewportOnly, vp);
+      if (table) return table;
+      // Custom row hosts may wrap ARIA rows instead of using native tr/td.
+    }
+    if (getAttr(node, 'role') === 'row') {
+      const row = renderAriaRow(node, viewportOnly, vp, depth);
+      if (row !== null) return row;
+    }
     if (tag === 'PRE') {
       const preText = extractSafeText(node, null, viewportOnly, vp).trim();
       return preText ? `\n\n${preText}\n\n` : '';
@@ -623,6 +650,7 @@
       mode: 'text',
       url: meta.url,
       title: meta.title,
+      ...(meta.tables_pending ? { tables_pending: true } : {}),
       text,
       offset: start,
       next_offset: nextOffset,
@@ -638,7 +666,7 @@
     let truncated = false;
     const emittedEls = new Set();
 
-    function walk(el, depth) {
+    function walk(el, depth, level = 0) {
       if (!el || el.nodeType !== 1) return [];
       if (depth === 0 ? isHiddenOrHasHiddenAncestor(el) : isHiddenElement(el)) return [];
       const tag = tagOf(el);
@@ -648,16 +676,20 @@
 
       const role = cleanInlineText(getAttr(el, 'role'), MAX_ROLE_LEN).toLowerCase();
       const interactive = isInteractiveElement(el);
-      const landmark = LANDMARK_TAGS.has(tag) || LANDMARK_ROLES.has(role);
+      const landmark = (meta.tables_pending && VIRTUAL_TABLES.has(tag)) || LANDMARK_TAGS.has(tag) || LANDMARK_ROLES.has(role);
       const heading = HEADING_TAGS.has(tag) || role === 'heading';
       const labeledBlock = Boolean(getAttr(el, 'aria-label') || getAttr(el, 'aria-labelledby')) && BLOCK_TAGS.has(tag);
       const significant = interactive || landmark || heading || labeledBlock;
 
       if (!significant) {
-        if (isExcludedTextElement(el) || depth >= MAX_DEPTH) return [];
+        if (isExcludedTextElement(el)) return [];
+        if (depth >= MAX_DOM_DEPTH) {
+          truncated = true;
+          return [];
+        }
         const out = [];
         for (const child of elementChildrenOf(el)) {
-          out.push(...walk(child, depth + 1));
+          out.push(...walk(child, depth + 1, level));
         }
         return out;
       }
@@ -672,9 +704,13 @@
       emittedEls.add(el);
 
       const children = [];
-      if (!isInExcludedTextSubtree(el) && depth < MAX_DEPTH) {
+      if (!isInExcludedTextSubtree(el)) {
         for (const child of elementChildrenOf(el)) {
-          children.push(...walk(child, depth + 1));
+          if (depth >= MAX_DOM_DEPTH || level >= MAX_WIREFRAME_DEPTH) {
+            truncated = true;
+            break;
+          }
+          children.push(...walk(child, depth + 1, level + 1));
         }
       }
 
@@ -721,14 +757,15 @@
       return [node];
     }
 
-    function collectEmitted(el, targetSet) {
+    function collectEmitted(el, targetSet, depth = 0) {
+      if (depth > MAX_DOM_DEPTH) return;
       if (!el || el.nodeType !== 1) return;
       if (emittedEls.has(el)) {
         targetSet.add(el);
         return;
       }
       for (const child of elementChildrenOf(el)) {
-        collectEmitted(child, targetSet);
+        collectEmitted(child, targetSet, depth + 1);
       }
     }
 
@@ -759,6 +796,7 @@
       mode: 'wireframe',
       url: meta.url,
       title: meta.title,
+      ...(meta.tables_pending ? { tables_pending: true } : {}),
       viewport: { w: Math.round(vp.w), h: Math.round(vp.h) },
       nodes,
       node_count: nodeCount,
@@ -803,9 +841,16 @@
       url: String(globalThis.location?.href || document?.URL || '').slice(0, MAX_URL_LEN),
       title: cleanInlineText(document?.title || '', MAX_TITLE_LEN),
     };
-    if (mode === 'wireframe') {
-      return buildWireframeResult(resolved.roots, opts, vp, meta, registerRef);
-    }
+    // Only inspect visible, in-scope grids. Missing rows do not imply an empty dataset.
+    const pending = resolved.roots.some((root) => {
+      const grids = [...(root.querySelectorAll?.('ess-table, console-table, ess-particle-table') || [])];
+      if (VIRTUAL_TABLES.has(tagOf(root))) grids.push(root);
+      return grids.some((grid) => !isHiddenOrHasHiddenAncestor(grid) && !isInExcludedTextSubtree(grid)
+        && (!opts.viewport_only || isInViewport(getRect(grid), vp))
+        && !extractSafeText(grid, null, false, vp).trim());
+    });
+    if (pending) meta.tables_pending = true;
+    if (mode === 'wireframe') return buildWireframeResult(resolved.roots, opts, vp, meta, registerRef);
     return buildTextResult(resolved.roots, opts, vp, meta);
   }
 

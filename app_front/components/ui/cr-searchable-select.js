@@ -1,6 +1,9 @@
 import { LitElement, css, html } from 'lit';
 import { unsafeSVG } from 'lit/directives/unsafe-svg.js';
+import './cr-bar-input.js';
+import './cr-icon-button.js';
 import { initDropdown } from '../../lib/dropdown.js';
+import { renderUsageMeters } from '../../lib/usageMeters.js';
 
 /** Git branch glyph used for worktree filter and the closed-trigger indicator. */
 const GIT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 3a3 3 0 0 1 1 5.83v6.34a3 3 0 1 1-2 0V8.83A3 3 0 0 1 6 3zm12 5a3 3 0 0 1 1 5.83V14a4 4 0 0 1-4 4h-3.17a3 3 0 1 1 0-2H15a2 2 0 0 0 2-2v-.17A3 3 0 0 1 18 8z"/></svg>';
@@ -10,6 +13,7 @@ const GIT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="curren
  * API: options = [{ value, label, keywords?, group?, description?, status?, disabled?, worktree? }], value, disabled, displayLabel.
  * Rows may also carry name (list title instead of label), tag (small pill after the title) and
  * meta (muted monospace line, e.g. a raw id); label stays the full text for aria and the trigger.
+ * groupMeters ([{ percent, tone, label, title, pace }]) draws small usage bars in the heading of the row's group.
  * Rows sharing variantOf collapse into one row with a chip per variant (variantLabel, ordered by
  * variantRank); the row itself stands for the selected, isDefault or first available variant.
  * displayLabel, when set, is the closed-trigger text (dropdown items still use option labels).
@@ -28,6 +32,7 @@ class CrSearchableSelect extends LitElement {
     searchPlaceholder: { type: String, attribute: 'search-placeholder' },
     emptyLabel: { type: String, attribute: 'empty-label' },
     searchThreshold: { type: Number, attribute: 'search-threshold' },
+    searchWords: { type: Boolean, attribute: 'search-words' },
     displayLabel: { type: String, attribute: 'display-label' },
     displayDescription: { type: String, attribute: 'display-description' },
     // Optional closed-trigger decorations: a model logo before the label and signal bars (0-4) after it.
@@ -103,7 +108,7 @@ class CrSearchableSelect extends LitElement {
       box-sizing: border-box;
       width: 100%;
       min-width: var(--cr-searchable-select-min-width);
-      min-height: var(--cr-searchable-select-height);
+      min-height: var(--cr-dialog-control-height, var(--cr-searchable-select-height));
       display: inline-flex;
       align-items: center;
       justify-content: space-between;
@@ -113,7 +118,7 @@ class CrSearchableSelect extends LitElement {
       color: var(--cr-text);
       border: 1px solid var(--cr-field-border);
       border-radius: var(--cr-radius-sm, 4px);
-      font-size: var(--cr-searchable-select-font-size);
+      font-size: var(--cr-dialog-field-size, var(--cr-searchable-select-font-size));
       line-height: 1.2;
       cursor: pointer;
       font-family: inherit;
@@ -193,8 +198,8 @@ class CrSearchableSelect extends LitElement {
       display: inline-flex;
       align-items: center;
       flex-shrink: 0;
-      width: 0.65rem;
-      height: 0.65rem;
+      width: var(--cr-select-chevron-size, 0.875rem);
+      height: var(--cr-select-chevron-size, 0.875rem);
       opacity: 0.8;
       line-height: 1;
     }
@@ -249,11 +254,14 @@ class CrSearchableSelect extends LitElement {
     this.worktreeFilter = '';
     this.clearable = false;
     this.clearLabel = '';
+    /** @type {boolean | undefined} */
+    this.searchWords = undefined;
     this.availableOptionsLabel = 'Available models';
     this._dropdownApi = null;
     this._triggerEl = null;
     this._panelEl = null;
     this._listEl = null;
+    this._panelInputs = null;
     this._searchWrapEl = null;
     this._searchInputEl = null;
     this._searchQuery = '';
@@ -278,6 +286,7 @@ class CrSearchableSelect extends LitElement {
     if (
       changedProperties.has('value') ||
       changedProperties.has('options') ||
+      changedProperties.has('searchWords') ||
       changedProperties.has('placeholder') ||
       changedProperties.has('displayLabel') ||
       changedProperties.has('displayDescription') ||
@@ -309,12 +318,15 @@ class CrSearchableSelect extends LitElement {
 
   _normalizeOptions() {
     const rows = Array.isArray(this.options) ? this.options : [];
-    return rows
+    if (this._normalizedSource === rows) return this._normalizedRows;
+    this._normalizedSource = rows;
+    this._normalizedRows = rows
       .map((row) => {
         const value = row?.value == null ? '' : String(row.value);
         const label = row?.label == null ? value : String(row.label);
         const keywords = row?.keywords == null ? '' : String(row.keywords);
         return { value, label, keywords, group: String(row?.group || ''),
+          groupMeters: Array.isArray(row?.groupMeters) ? row.groupMeters : [],
           name: String(row?.name || ''), tag: String(row?.tag || ''), meta: String(row?.meta || ''),
           variantOf: String(row?.variantOf || ''), variantLabel: String(row?.variantLabel || ''),
           variantRank: Number.isFinite(row?.variantRank) ? row.variantRank : 0, isDefault: row?.isDefault === true,
@@ -322,6 +334,7 @@ class CrSearchableSelect extends LitElement {
           favorite: row?.favorite === true, worktree: row?.worktree === true, favoriteable: row?.favoriteable !== false };
       })
       .filter((row) => row.value || row.label);
+    return this._normalizedRows;
   }
 
   _escapeHtml(value) {
@@ -374,34 +387,64 @@ class CrSearchableSelect extends LitElement {
    * @returns {Array<{ value: string }>}
    */
   filteredOptions() {
-    return this._normalizeOptions().filter((row) => row.value === this.value || (
-      (!this.favoritesFilterEnabled || !this.favoritesOnly || row.favorite)
-      && (!this.availableFilterEnabled || !this.availableOnly || !row.disabled)
-      && (!this.worktreeFilterEnabled || !this.worktreeFilter
-        || (this.worktreeFilter === 'worktree' ? row.worktree : !row.worktree))
-    ));
+    const rows = this._normalizeOptions();
+    const favorites = this.favoritesFilterEnabled && this.favoritesOnly;
+    const available = this.availableFilterEnabled && this.availableOnly;
+    const worktree = this.worktreeFilterEnabled && this.worktreeFilter;
+    const cached = this._swipeRows;
+    if (cached?.rows === rows && cached.favorites === favorites && cached.available === available
+      && cached.worktree === worktree && cached.values.has(this.value)) return cached.result;
+    const result = rows.filter((row) => this._matchesFilters(row));
+    const values = new Set(result.map((row) => row.value));
+    this._swipeRows = { rows, favorites, available, worktree, values, result };
+    // A selected row outside the filters is only a temporary starting point.
+    return values.has(this.value) ? result : rows.filter((row) => row.value === this.value || values.has(row.value));
   }
 
-  _getVisibleOptions() {
-    const options = this._normalizeOptions().filter((row) => (
-      (!this.favoritesFilterEnabled || !this.favoritesOnly || row.favorite)
+  _matchesFilters(row) {
+    return (!this.favoritesFilterEnabled || !this.favoritesOnly || row.favorite)
       && (!this.availableFilterEnabled || !this.availableOnly || !row.disabled)
       && (!this.worktreeFilterEnabled || !this.worktreeFilter
-        || (this.worktreeFilter === 'worktree' ? row.worktree : !row.worktree))
-    ));
+        || (this.worktreeFilter === 'worktree' ? row.worktree : !row.worktree));
+  }
+
+  // Normalized rows are replaced on catalog changes and can be collected with their index.
+  _searchIndex = new WeakMap();
+
+  _getVisibleOptions() {
+    const options = this._normalizeOptions().filter((row) => this._matchesFilters(row));
     const query = String(this._searchQuery || '').trim().toLowerCase();
     if (!query) return options;
+    const fold = value => value.normalize('NFD').replace(/\p{M}/gu, '').replaceAll('ł', 'l');
+    const words = this.searchWords ? fold(query).split(/\s+/).filter(Boolean) : null;
     return options.filter((row) => {
-      const haystack = [row.label, row.name, row.tag, row.meta, row.value, row.keywords, row.group, row.description, row.status]
-        .filter(Boolean)
-        .join(' ')
-        .toLowerCase();
-      return haystack.includes(query);
+      let entry = this._searchIndex.get(row);
+      if (!entry) {
+        const haystack = [row.label, row.name, row.tag, row.meta, row.value, row.keywords, row.group, row.description, row.status]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        entry = { haystack };
+        this._searchIndex.set(row, entry);
+      }
+      if (!words) return entry.haystack.includes(query);
+      const folded = entry.folded ??= fold(entry.haystack);
+      return words.every(word => folded.includes(word));
     });
   }
 
   _renderPanelItems() {
-    if (!this._listEl) return;
+    // A swipe only changes the trigger. Keep the last list intact until it is visible again.
+    if (!this._listEl || !this.isDropdownOpen()) return;
+    const inputs = [
+      this.options, this.value, this._searchQuery, this.searchWords, this.emptyLabel,
+      this.favoritesEnabled, this.favoritesFilterEnabled, this.favoritesOnly,
+      this.availableFilterEnabled, this.availableOnly, this.worktreeFilterEnabled, this.worktreeFilter,
+      this.allOptionsLabel, this.favoriteOptionsLabel, this.availableOptionsLabel, this.emptyFavoritesLabel,
+      this.addFavoriteLabel, this.removeFavoriteLabel, this.worktreeOptionsLabel, this.plainOptionsLabel,
+    ];
+    if (this._panelInputs && inputs.every((value, i) => value === this._panelInputs[i])) return;
+    this._panelInputs = inputs;
     this._syncSearchVisibility();
     const filters = [
       { kind: 'all', enabled: this.favoritesFilterEnabled || this.availableFilterEnabled || this.worktreeFilterEnabled,
@@ -438,7 +481,8 @@ class CrSearchableSelect extends LitElement {
       const selected = row.value === selectedValue;
       const escape = (value) => this._escapeHtml(value);
       const groupHeading = row.group && row.group !== previousGroup
-        ? `<li class="cr-searchable-select-group" role="presentation">${escape(row.group)}</li>` : '';
+        ? `<li class="cr-searchable-select-group" role="presentation"><span class="cr-searchable-select-group-name">${
+          escape(row.group)}</span>${renderUsageMeters(row.groupMeters)}</li>` : '';
       previousGroup = row.group;
       const name = [row.group, row.label, row.status, row.description].filter(Boolean).join(' · ');
       const collapsed = variants.length > 1;
@@ -452,9 +496,7 @@ class CrSearchableSelect extends LitElement {
         ${row.meta ? `<span class="cr-searchable-select-meta">${escape(row.meta)}</span>` : ''}
         ${row.description ? `<span class="cr-searchable-select-description">${escape(row.description)}</span>` : ''}</div>
         ${row.status ? `<span class="cr-searchable-select-status">${escape(row.status)}</span>` : ''}</${tag}>`;
-      // All variants sit in one row of square chips.
-      const chips = collapsed ? `<div class="cr-searchable-select-variants" role="group" aria-label="${escape(row.name || row.label)}"
-        style="--cr-variant-cols: ${variants.length}">${
+      const chips = collapsed ? `<div class="cr-searchable-select-variants" role="group" aria-label="${escape(row.name || row.label)}">${
         variants.map((variant) => {
           const isSelected = variant.value === selectedValue;
           const isPrimary = variant.value === row.value;
@@ -469,7 +511,7 @@ class CrSearchableSelect extends LitElement {
       const star = this.favoritesEnabled && row.favoriteable ? `<button type="button" class="cr-searchable-select-favorite"
         data-favorite-value="${escape(row.value)}" aria-pressed="${row.favorite}" aria-label="${escape(actionLabel)}"
         title="${escape(actionLabel)}"><span class="star-icon" aria-hidden="true">${row.favorite ? '<svg viewBox="0 0 24 24" focusable="false"><path fill="currentColor" d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.62L12 2 9.19 8.62 2 9.24l5.46 4.73L5.82 21z"/></svg>' : '<svg viewBox="0 0 24 24" focusable="false"><path fill="currentColor" d="M22 9.24l-7.19-.62L12 2 9.19 8.62 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z"/></svg>'}</span></button>` : '';
-      return groupHeading + `<li class="cr-searchable-select-option-row${collapsed ? ' has-variants' : ''}" role="presentation">${option}${star}${chips}</li>`;
+      return groupHeading + `<li class="cr-searchable-select-option-row${collapsed ? ' has-variants' : ''}" role="presentation">${option}${chips}${star}</li>`;
     }).join('');
     if (focusedValue !== null) {
       const attribute = focusedAttribute;
@@ -478,31 +520,6 @@ class CrSearchableSelect extends LitElement {
       if (item) item.focus({ preventScroll: true });
       else this._searchInputEl?.focus({ preventScroll: true });
     }
-    this._listEl.querySelectorAll('.cr-searchable-select-item[data-value]').forEach((item) => {
-      item.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        const nextValue = item.getAttribute('data-value') || '';
-        this._selectValue(nextValue);
-      });
-    });
-    this._listEl.querySelectorAll('[data-variant-value]').forEach((button) => {
-      button.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        this._selectValue(button.getAttribute('data-variant-value') || '');
-      });
-    });
-    this._listEl.querySelectorAll('[data-favorite-value]').forEach((button) => {
-      button.addEventListener('click', (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        if (this.disabled) return;
-        this.dispatchEvent(new CustomEvent('cr-favorite-toggle', {
-          detail: { value: button.getAttribute('data-favorite-value') }, bubbles: true, composed: true,
-        }));
-      });
-    });
   }
 
   /**
@@ -559,7 +576,7 @@ class CrSearchableSelect extends LitElement {
     });
     this.dispatchEvent(changeEvent);
     if (changeEvent.defaultPrevented) return;
-    this.closeDropdown();
+    this.closeDropdown('select');
   }
 
   _focusSearchInput() {
@@ -578,17 +595,30 @@ class CrSearchableSelect extends LitElement {
     this._panelEl.innerHTML =
       '<div class="chat-list-panel dropdown-panel--compact">' +
       '<div class="cr-searchable-select-search-wrap" hidden>' +
-      '<input type="text" class="cr-searchable-select-search-input" autocomplete="off" />' +
-      '<button type="button" class="cr-searchable-select-filter" data-filter="all" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 4h3v3H3zm5 0h13v3H8zM3 10h3v3H3zm5 0h13v3H8zM3 16h3v3H3zm5 0h13v3H8z"/></svg></button>' +
-      '<button type="button" class="cr-searchable-select-filter" data-filter="favorites" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.9L12 17.8l-6.2 3.3L7 14.2 2 9.3l6.9-1z"/></svg></button>' +
-      '<button type="button" class="cr-searchable-select-filter" data-filter="worktree" hidden>' + GIT_ICON + '</button>' +
-      '<button type="button" class="cr-searchable-select-filter" data-filter="plain" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></button>' +
-      '<button type="button" class="cr-searchable-select-filter" data-filter="available" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 15-5-5 1.4-1.4 3.6 3.6 7.6-7.6L19 8z"/></svg></button>' +
+      '<cr-bar-input type="text" class="cr-searchable-select-search-input" autocomplete="off"></cr-bar-input>' +
+      '<cr-icon-button class="cr-searchable-select-filter" data-filter="all" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 4h3v3H3zm5 0h13v3H8zM3 10h3v3H3zm5 0h13v3H8zM3 16h3v3H3zm5 0h13v3H8z"/></svg></cr-icon-button>' +
+      '<cr-icon-button class="cr-searchable-select-filter" data-filter="favorites" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="m12 2 3.1 6.3 6.9 1-5 4.9 1.2 6.9L12 17.8l-6.2 3.3L7 14.2 2 9.3l6.9-1z"/></svg></cr-icon-button>' +
+      '<cr-icon-button class="cr-searchable-select-filter" data-filter="worktree" hidden>' + GIT_ICON + '</cr-icon-button>' +
+      '<cr-icon-button class="cr-searchable-select-filter" data-filter="plain" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 6a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></cr-icon-button>' +
+      '<cr-icon-button class="cr-searchable-select-filter" data-filter="available" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 15-5-5 1.4-1.4 3.6 3.6 7.6-7.6L19 8z"/></svg></cr-icon-button>' +
       '</div>' +
       '<ul class="chat-list-items cr-searchable-select-items" role="listbox"></ul>' +
       '</div>';
     document.body.appendChild(this._panelEl);
     this._listEl = this._panelEl.querySelector('.cr-searchable-select-items');
+    this._listEl.addEventListener('click', (event) => {
+      const target = event.target.closest('[data-favorite-value], [data-variant-value], .cr-searchable-select-item[data-value]');
+      if (!target || this.disabled) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (target.hasAttribute('data-favorite-value')) {
+        this.dispatchEvent(new CustomEvent('cr-favorite-toggle', {
+          detail: { value: target.dataset.favoriteValue }, bubbles: true, composed: true,
+        }));
+      } else {
+        this._selectValue(target.dataset.variantValue ?? target.dataset.value);
+      }
+    });
     this._searchWrapEl = this._panelEl.querySelector('.cr-searchable-select-search-wrap');
     this._searchInputEl = this._panelEl.querySelector('.cr-searchable-select-search-input');
     this._panelEl.querySelectorAll('[data-filter]').forEach((button) => {
@@ -607,6 +637,7 @@ class CrSearchableSelect extends LitElement {
           this.availableOnly = !this.availableOnly;
         }
         this._renderPanelItems();
+        this._listEl.scrollTop = 0;
       });
     });
     if (this._searchInputEl) {
@@ -615,8 +646,10 @@ class CrSearchableSelect extends LitElement {
       this._searchInputEl.addEventListener('input', () => {
         this._searchQuery = this._searchInputEl?.value || '';
         this._renderPanelItems();
+        this._listEl.scrollTop = 0;
       });
       this._searchInputEl.addEventListener('keydown', (event) => {
+        if (event.isComposing || event.defaultPrevented) return;
         if (event.key === 'Enter') {
           event.preventDefault();
           event.stopPropagation();
@@ -625,7 +658,9 @@ class CrSearchableSelect extends LitElement {
           return;
         }
         if (event.key === 'Escape') {
-          this.closeDropdown();
+          event.preventDefault();
+          event.stopPropagation();
+          this.closeDropdown('escape');
           return;
         }
         // Arrows must reach the panel handler so the user can move from the
@@ -658,10 +693,10 @@ class CrSearchableSelect extends LitElement {
         this._renderPanelItems();
         this._focusSearchInput();
       },
-      onClose: () => {
+      onClose: reason => {
+        if (reason === 'escape' || reason === 'select') this.focus({ preventScroll: true });
         this._searchQuery = '';
         if (this._searchInputEl) this._searchInputEl.value = '';
-        this._renderPanelItems();
       },
     });
     this._syncTriggerLabel();
@@ -699,12 +734,15 @@ class CrSearchableSelect extends LitElement {
     }
     this._triggerEl = null;
     this._listEl = null;
+    this._panelInputs = null;
     this._searchWrapEl = null;
     this._searchInputEl = null;
     this._searchQuery = '';
   }
 
   refreshOptions() {
+    this._normalizedSource = null;
+    this._panelInputs = null;
     this._syncTriggerLabel();
     this._renderPanelItems();
   }
@@ -714,8 +752,8 @@ class CrSearchableSelect extends LitElement {
     this._dropdownApi?.open?.();
   }
 
-  closeDropdown() {
-    this._dropdownApi?.close?.();
+  closeDropdown(reason = '') {
+    this._dropdownApi?.close?.(reason);
   }
 
   toggleDropdown() {
@@ -725,6 +763,10 @@ class CrSearchableSelect extends LitElement {
 
   isDropdownOpen() {
     return this._dropdownApi?.isOpen?.() === true;
+  }
+
+  focus(options) {
+    this._triggerEl?.focus(options);
   }
 
   render() {

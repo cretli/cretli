@@ -145,7 +145,7 @@ test('sparkline is an accessible image with a table fallback', () => {
   assert.match(modelSource, /role="img"/);
   assert.match(modelSource, /aria-label=/);
   assert.match(modelSource, /renderDailyTableHtml/);
-  assert.match(modelSource, /<details class="harness-health-daily">/);
+  assert.match(modelSource, /<details class="harness-health-daily cr-disclosure">/);
 });
 
 test('hidden attribute is protected from flex display overrides', () => {

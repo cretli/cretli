@@ -4,7 +4,8 @@ export function gesturesAllowed(autonomy) {
   return !autonomy || (autonomy.gesturesLeft > 0 && autonomy.nextIsControl !== true);
 }
 export function canSwipe(card, autonomy) {
-  return gesturesAllowed(autonomy) && card?.status === 'pending' && card.risk === 'low'
+  // A swipe picks one option; a multiple-choice card always needs its ticks and confirm button.
+  return gesturesAllowed(autonomy) && card?.status === 'pending' && card.multiple !== true && card.risk === 'low'
     && card.reversible === true && card.humanOnly !== true;
 }
 
@@ -216,6 +217,15 @@ export function createDecisionQueue(send, { delay = 5000, setTimer = setTimeout,
     pending.delete(id);
     return true;
   }
+  /** Ends the undo window early: the human asked to send without waiting. */
+  function sendNow(id) {
+    const entry = pending.get(id);
+    if (!entry) return false;
+    clearTimer(entry.timer);
+    pending.delete(id);
+    void send(entry, false);
+    return true;
+  }
   function flush() {
     for (const [id, entry] of pending) {
       clearTimer(entry.timer);
@@ -223,14 +233,16 @@ export function createDecisionQueue(send, { delay = 5000, setTimer = setTimeout,
       void send(entry, true);
     }
   }
-  return { enqueue, undo, flush, pending };
+  return { enqueue, undo, sendNow, flush, pending };
 }
 
 export function decisionRequestInit(entry, keepalive) {
   return {
     method: 'POST', keepalive, headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      ...(entry.selectedTodoId && entry.optionId === 'start' ? { selectedTodoId: entry.selectedTodoId } : {}),
       optionId: entry.optionId, expectedRevision: entry.card.revision,
+      ...(entry.optionId === '__multi__' && Array.isArray(entry.optionIds) ? { optionIds: entry.optionIds } : {}),
       reason: entry.reason, workspaceFolder: entry.card.workspaceFolder,
       gesture: entry.gesture === true, detailsOpened: entry.detailsOpened === true, openedMs: entry.openedMs,
       // Audit marker of a spoken answer; the server only adds voice refusals for it, never permissions.
@@ -336,6 +348,22 @@ export function decisionProjectLabel(card) {
 /** Option id of the free-text "Other answer" (sent with a non-empty `reason`). */
 export const OTHER_OPTION_ID = '__other__';
 
+/** Client-only queue id: closes the card without an answer (`POST /api/decisions/:id/dismiss`), never sent as an option. */
+export const DISMISS_OPTION_ID = '__dismiss__';
+
+/**
+ * True for a pending question an agent asked through `decision_request`, which the human may drop without
+ * answering. Host gates, todo gates and Watcher cards are excluded: work waits on them, so they need an answer.
+ *
+ * @param {Record<string, any> | null | undefined} card
+ * @returns {boolean}
+ */
+export function canAbandonQuestion(card) {
+  const chatId = card?.subject?.chatId;
+  return Boolean(card?.status === 'pending' && chatId && card.producer === chatId
+    && String(card.dedupeKey || '').startsWith('request:'));
+}
+
 /** Kind answered one card at a time in the backlog review mode (`GET /api/decisions?review=1`). */
 export const REVIEW_KIND = 'triage_proposal';
 
@@ -391,6 +419,9 @@ const INTEGRATION_REFUSAL_REASONS = new Set(['target_commit_not_on_branch', 'wor
 export function formatDecisionSendError(status, body, translate) {
   const code = String(body?.code || '');
   if ((status === 409 || code === 'CONFLICT') && body?.staleReason === 'server_restart') return translate('decisions.staleRestart');
+  // The question is still open: the answer was not applied, so the human has to give it again.
+  if (code === 'ANSWER_NOT_RECORDED') return translate('decisions.answerNotRecorded');
+  if (code === 'ANSWER_EXPIRED') return translate('decisions.answerExpired');
   if (status === 409 || code === 'CONFLICT') return translate('decisions.stale');
   if (status === 404) return translate('decisions.notFound');
   if (status === 403) return translate('decisions.review.forbidden');
@@ -408,4 +439,16 @@ export function formatDecisionSendError(status, body, translate) {
   const reason = [rawError, rawDetail].filter(Boolean).join(' — ');
   if (reason) return translate('decisions.sendErrorReason', { reason });
   return translate('decisions.sendError');
+}
+
+/** Archiving a pending question has no answer payload. */
+export function decisionDismissRequest(card) {
+  return {
+    url: `/api/decisions/${encodeURIComponent(card.id)}/dismiss`,
+    init: {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedRevision: card.revision, workspaceFolder: card.workspaceFolder }),
+    },
+  };
 }

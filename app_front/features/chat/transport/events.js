@@ -27,9 +27,12 @@ export function dispatchTodoReconnectEvent() {
   return true;
 }
 
-/** After a socket reconnect: the Todo panel and the chat widgets both missed the frames of the gap. */
+/** After a socket reconnect: the Todo panel, chat widgets and saved messages missed the frames of the gap. */
 export function dispatchReconnectEvents() {
   requestWidgetResync('reconnect');
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('cretli-chat-socket-reconnected'));
+  }
   return dispatchTodoReconnectEvent();
 }
 
@@ -64,5 +67,25 @@ export function dispatchDeviceRunConsentEvent(msg) {
   const chatId = typeof msg?.chatId === 'string' ? msg.chatId.trim() : '';
   if (!chatId) return false;
   window.dispatchEvent(new CustomEvent('cretli:device-run-consent', { detail: { chatId } }));
+  return true;
+}
+
+/** The project registry changed on the server (see app/appShell/workspacesLiveRefresh.js). */
+export function dispatchWorkspacesChangedEvent(msg) {
+  if (msg?.type !== 'workspacesChanged') return false;
+  window.dispatchEvent(new CustomEvent('cretli-workspaces-changed'));
+  return true;
+}
+
+/** Forward saved-message changes to stores subscribed on this page. */
+export function dispatchMessageBookmarksChangedEvent(msg) {
+  if (msg?.type !== 'messageBookmarksChanged') return false;
+  window.dispatchEvent(new CustomEvent('cretli-message-bookmarks-changed', { detail: msg }));
+  return true;
+}
+
+export function dispatchInitiativeChangedEvent(msg) {
+  if (msg?.type !== 'initiativeChanged') return false;
+  window.dispatchEvent(new CustomEvent('cr-initiatives-changed', { detail: msg }));
   return true;
 }

@@ -5,6 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   loadWorkspaceWatchersDocument,
+  isClosedWorkspaceWatcherCycleChat,
+  loadWorkspaceWatcherStatuses,
+  loadWorkspaceWatchers,
   invalidateWorkspaceWatchersCache,
   mutateWorkspaceWatchersDocument,
 } from '../lib/persist/workspace-watchers-persist.js';
@@ -40,4 +43,27 @@ test('watchers document cache: in-process write invalidates, external change det
   assert.equal(loadWorkspaceWatchersDocument({ dataDir }).revision, 50);
   invalidateWorkspaceWatchersCache({ dataDir });
   assert.equal(loadWorkspaceWatchersDocument({ dataDir }).revision, 50);
+});
+
+test('status reads isolate cycles and closed chat lookup follows live slots across workspaces', (t) => {
+  const dataDir = tmp();
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const options = { dataDir };
+  const file = path.join(dataDir, 'workspace-watchers.json');
+  const first = { mode: 'observe', cycleChats: [{ id: 'chat' }] };
+  const write = (second) => fs.writeFileSync(file, JSON.stringify({
+    v: 2, items: { '/project/a': first, '/project/b': second },
+  }));
+  write({ mode: 'off' });
+  assert.equal(isClosedWorkspaceWatcherCycleChat('chat', options), true);
+  write({ mode: 'autopilot', activeCycle: { chatId: 'chat', todoIds: ['task'] } });
+  assert.equal(isClosedWorkspaceWatcherCycleChat('chat', options), false);
+  const rows = loadWorkspaceWatcherStatuses(options);
+  assert.equal('cycleChats' in rows[0], false);
+  rows[1].activeCycles[0].todoIds.push('local');
+  assert.deepEqual(loadWorkspaceWatchers(options)[1].activeCycles[0].todoIds, ['task']);
+  write({ mode: 'off' });
+  assert.equal(isClosedWorkspaceWatcherCycleChat('chat', options), true);
+  fs.writeFileSync(file, '{');
+  assert.equal(isClosedWorkspaceWatcherCycleChat('chat', options), false);
 });

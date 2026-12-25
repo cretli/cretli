@@ -77,6 +77,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_recovery_runs_request
   ON recovery_runs(request_id) WHERE request_id != '';
 CREATE INDEX IF NOT EXISTS idx_recovery_runs_family_state
   ON recovery_runs(family, state);
+-- Per-chat lookups (newest run of one chat) run once for every doing leaf; without this index
+-- SQLite walks the whole family and sorts it each time.
+CREATE INDEX IF NOT EXISTS idx_recovery_runs_state_chat
+  ON recovery_runs(state, chat_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_recovery_runs_family_chat
+  ON recovery_runs(family, chat_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_recovery_runs_workspace
   ON recovery_runs(workspace_folder);
 CREATE TABLE IF NOT EXISTS recovery_attempts (
@@ -1225,6 +1231,66 @@ export function listAttempts(logicalRunId: string, store: Record<string, any> | 
 }
 
 /**
+ * Chat, state and creation time of the runs in one state, without parsing their JSON.
+ * Answered from `idx_recovery_runs_state_chat` alone, so archive sweeps can read
+ * thousands of old rows without blocking the event loop.
+ *
+ * @param {{ state: string, limit: number, offset?: number }} options
+ * @param {object} [store]
+ */
+export function listRunKeys(options: { state: string, limit: number, offset?: number }, store: Record<string, any> | null = defaultStore): { chatId: string, state: string, createdAt: string }[] {
+  return requireDb(store).prepare(
+    `SELECT chat_id AS chatId, state, created_at AS createdAt FROM recovery_runs
+     WHERE state = ? ORDER BY chat_id, created_at, rowid LIMIT ? OFFSET ?`,
+  ).all(options.state, options.limit, options.offset || 0) as any;
+}
+
+/**
+ * Id and last change of the runs of one family and state, oldest first, without their JSON. Lets a frequent
+ * tick skip thousands of old rows before reading any of them.
+ *
+ * @param {{ family: string, state: string }} options
+ * @param {object} [store]
+ */
+export function listRunAges(options: { family: string, state: string }, store: Record<string, any> | null = defaultStore): { logicalRunId: string, updatedAt: string }[] {
+  return requireDb(store).prepare(
+    `SELECT logical_run_id AS logicalRunId, updated_at AS updatedAt FROM recovery_runs
+     WHERE family = ? AND state = ? ORDER BY created_at, rowid`,
+  ).all(options.family, options.state) as any;
+}
+
+/**
+ * Newest run of every chat in one state, reduced to the fields a presence row needs. The winner of
+ * each chat is picked from `idx_recovery_runs_state_chat` and only the winners are read from the table,
+ * so the cost follows the number of chats, not the length of the run history (thousands of old rows
+ * whose JSON would otherwise be sorted, paged and parsed on every agent start).
+ *
+ * @param {{ state: string }} options
+ * @param {object} [store]
+ */
+export function listLatestRunPerChat(options: { state: string }, store: Record<string, any> | null = defaultStore): RunPresenceRow[] {
+  return requireDb(store).prepare(
+    `SELECT logical_run_id AS logicalRunId, chat_id AS chatId, state, created_at AS createdAt,
+            updated_at AS updatedAt, COALESCE(json_extract(json, '$.reason'), '') AS reason
+     FROM recovery_runs WHERE rowid IN (
+       SELECT id FROM (
+         SELECT rowid AS id, ROW_NUMBER() OVER (PARTITION BY chat_id ORDER BY created_at DESC, rowid DESC) AS n
+         FROM recovery_runs WHERE state = ? AND chat_id != ''
+       ) WHERE n = 1
+     ) ORDER BY created_at DESC, rowid DESC`,
+  ).all(options.state) as any;
+}
+
+export type RunPresenceRow = {
+  logicalRunId: string,
+  chatId: string,
+  state: string,
+  reason: string,
+  createdAt: string,
+  updatedAt: string,
+};
+
+/**
  * Cheap change marker for `recovery_runs`: every lifecycle write bumps a run's
  * `revision` and `updated_at`, so the triple moves on any insert or transition.
  * Lets read-mostly callers (presence flush) skip `listRuns` while nothing changed.
@@ -1308,9 +1374,16 @@ export function listRuns(options: { family?: string, state?: string, workspaceFo
   if (Array.isArray(opts.chatIds)) {
     const chatIds = [...new Set(opts.chatIds.map(text).filter(Boolean))];
     if (chatIds.length === 0) return [];
-    // One JSON parameter: a bind variable per chat id would hit SQLITE_MAX_VARIABLE_NUMBER.
-    where.push('chat_id IN (SELECT value FROM json_each(?))');
-    params.push(JSON.stringify(chatIds));
+    if (chatIds.length === 1) {
+      // Direct equality lets SQLite satisfy ORDER BY created_at/rowid LIMIT directly
+      // from idx_recovery_runs_family_chat without a temp B-tree or json_each subquery.
+      where.push('chat_id = ?');
+      params.push(chatIds[0]);
+    } else {
+      // One JSON parameter: a bind variable per chat id would hit SQLITE_MAX_VARIABLE_NUMBER.
+      where.push('chat_id IN (SELECT value FROM json_each(?))');
+      params.push(JSON.stringify(chatIds));
+    }
   }
   const limit = normalizeLimit(opts.limit, 100);
   const offset = Math.max(0, Math.floor(Number(opts.offset)) || 0);

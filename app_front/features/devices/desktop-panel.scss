@@ -1,4 +1,6 @@
-.desktop-panel {
+/* Remote screens: the Desktop tab, the Android live view and their chat cards share these rules. */
+.desktop-panel,
+.remote-panel {
   display: flex;
   flex-direction: column;
   gap: var(--cr-space-2);
@@ -76,7 +78,7 @@
   }
 
   .desktop-preview {
-    touch-action: pan-y;
+    touch-action: none;
   }
 
   .desktop-viewport {
@@ -95,10 +97,6 @@
 
     &:focus-within {
       outline: 2px solid var(--cr-accent);
-    }
-
-    &.page-scroll {
-      touch-action: pan-y;
     }
 
     &.control {
@@ -214,6 +212,18 @@
     }
   }
 
+  /* Owner-signed unlock of a locked Linux screen, with its Cretli Admin card */
+  .desktop-unlock {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--cr-space-2, 8px);
+    margin-block: var(--cr-space-2, 8px);
+
+    cr-chat-widget { align-self: stretch; }
+    .cr-hint { margin: 0; }
+  }
+
   /* Connection state line under the preview */
   .desktop-status {
     display: flex;
@@ -298,9 +308,39 @@
     margin-top: var(--cr-space-2);
   }
 
+  .desktop-monitor-select {
+    width: auto;
+    min-width: 7rem;
+  }
+
   .desktop-fps-select {
     width: auto;
     min-width: 5.5rem;
+  }
+
+  .android-nav {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--cr-space-1);
+  }
+
+  .desktop-session:not(:fullscreen, .filled) .android-nav { justify-content: flex-start; }
+
+  /* A phone screen is tall: give it more height than a desktop */
+  .android-session .desktop-viewport {
+    width: min(100%, calc(70vh * var(--desktop-aspect)));
+    width: min(100%, calc(70dvh * var(--desktop-aspect)));
+  }
+
+  /* Frame the human drags to choose a crop */
+  .remote-selection {
+    position: absolute;
+    box-sizing: border-box;
+    border: 2px solid var(--cr-accent);
+    background: color-mix(in srgb, var(--cr-accent) 25%, transparent);
+    pointer-events: none;
   }
 
   /* Fullscreen floating dock (hidden outside fullscreen) */
@@ -308,8 +348,24 @@
     display: none;
   }
 
+  /* Covers the page where the Fullscreen API is missing; undoes the browser's popover box */
+  .desktop-session.desktop-session.filled {
+    position: fixed;
+    inset: 0;
+    z-index: 10000;
+    width: 100%;
+    height: 100vh;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    color: var(--cr-text);
+  }
+
   /* Fullscreen layout */
-  .desktop-session:fullscreen {
+  .desktop-session:is(:fullscreen, .filled) {
     position: relative;
     display: grid;
     place-items: center;
@@ -342,6 +398,25 @@
 
       img:focus {
         outline: none;
+      }
+    }
+
+    // The zoomed picture uses the whole display, not only the strip it fits into.
+    &.fill-screen {
+      .desktop-viewport {
+        display: grid;
+        place-items: center;
+        width: 100%;
+        height: 100vh;
+        height: 100dvh;
+        aspect-ratio: auto;
+      }
+
+      .desktop-screen {
+        width: min(100%, calc(100vh * var(--desktop-aspect)));
+        width: min(100%, calc(100dvh * var(--desktop-aspect)));
+        height: auto;
+        aspect-ratio: var(--desktop-aspect);
       }
     }
 
@@ -418,6 +493,8 @@
       flex-direction: column;
       gap: var(--cr-space-2);
       padding: var(--cr-space-2);
+      box-sizing: border-box;
+      width: max-content;
       min-width: 13.5rem;
       max-width: calc(100vw - var(--cr-space-4));
       background: var(--cr-overlay-panel-bg);
@@ -438,6 +515,7 @@
 
     .desktop-fs-popover-row {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: var(--cr-space-1);
@@ -456,6 +534,22 @@
       border-color: var(--cr-border-strong);
       box-shadow: var(--cr-overlay-panel-shadow);
     }
+
+    &.android-session {
+      --android-input: 0rem;
+
+      &:has(.desktop-bottom-dock) { --android-input: 4rem; }
+      &.typing { --android-input: 9rem; }
+      padding-bottom: var(--android-input);
+
+      .desktop-viewport {
+        width: min(100%, calc((100vh - var(--android-input)) * var(--desktop-aspect)));
+        width: min(100%, calc((100dvh - var(--android-input)) * var(--desktop-aspect)));
+      }
+
+      .desktop-status { display: none; }
+      .desktop-fs-popover .desktop-status { display: flex; }
+    }
   }
 }
 
@@ -471,4 +565,48 @@
   overflow: auto;
   font-size: var(--cr-font-size-legacy-075);
   white-space: pre-wrap;
+}
+
+/* One section among others: its header must not stick over the picture */
+.android-live .desktop-header { position: static; }
+
+/* Inside a chat card the card itself is the frame and the background */
+.remote-card {
+  .desktop-header {
+    position: static;
+    padding-block: 0;
+    background: none;
+  }
+
+  .remote-title {
+    flex: 1 1 10rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 480px) {
+    .remote-title { flex-basis: 100%; }
+  }
+
+  .desktop-session:not(:fullscreen, .filled) { background: none; }
+  .desktop-hint { display: none; }
+  .cr-hint, .cr-status { margin: 0; }
+}
+
+/* Read-only view of the screen an agent uses, inside the agent banner */
+cr-desktop-agent-view {
+  display: block;
+  min-width: 0;
+
+  .desktop-screen { overflow: hidden; }
+
+  .desktop-agent-marks { position: absolute; pointer-events: none; }
+
+  .desktop-screen img { position: absolute; max-width: none; pointer-events: none; }
+
+  &[data-gliding] .desktop-screen { transition: transform 0.3s ease-out; }
+
+  @media (prefers-reduced-motion: reduce) {
+    &[data-gliding] .desktop-screen { transition: none; }
+  }
 }

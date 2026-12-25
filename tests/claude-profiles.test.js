@@ -64,6 +64,8 @@ try {
   for (const key of ['hostedLogin', 'officialLogin', 'status', 'run', 'models', 'history', 'logout', 'parallelSameProfile']) assert.equal(caps[key], false, key);
   assert.equal(getClaudeProfileCapabilities({ env: { CRETLI_CLAUDE_PROFILE_VERIFIED_PLATFORMS: 'linux' }, platform: 'darwin' }).run, false, 'darwin needs its own attestation');
   assert.equal(getClaudeProfileCapabilities({ env: { CRETLI_CLAUDE_PROFILE_VERIFIED_PLATFORMS: 'linux' }, platform: 'linux' }).hostedLogin, false);
+  assert.equal(getClaudeProfileCapabilities({ env: { CRETLI_CLAUDE_PROFILE_VERIFIED_PLATFORMS: 'linux' }, platform: 'linux' }).parallelSameProfile, true,
+    'a verified profile runs in parallel; the CLI serializes token refresh');
   assert.equal(getClaudeProfileCapabilities({ env: { CRETLI_CLAUDE_PROFILE_VERIFIED_PLATFORMS: 'plan9' }, platform: 'plan9' }).run, false);
 
   const mac = getClaudeProfileCapabilities({ env: { CRETLI_CLAUDE_PROFILE_VERIFIED_PLATFORMS: 'darwin' }, platform: 'darwin' });
@@ -132,31 +134,22 @@ try {
   assert.equal(await code(() => assertClaudeSessionProfile({ claudeSessionId: 's1', credentialProfileId: A, credentialProfileGeneration: 1 }, ctxA)), 'NO_ERROR');
   assert.equal(await code(() => assertClaudeSessionProfile({ credentialProfileId: B }, ctxA)), 'NO_ERROR', 'no native session => nothing to resume');
 
-  // ---- same-profile runs are serialized; other profiles are independent; cancel leaves the queue ----
-  const order = [];
+  // ---- same-profile runs do not wait for each other (the CLI serializes token refresh itself) ----
   const rel1 = await acquireClaudeProfileRunLock(ctxA);
-  const second = acquireClaudeProfileRunLock(ctxA).then((release) => { order.push('A2'); return release; });
-  const relB = await acquireClaudeProfileRunLock(ctxB);
-  order.push('B1');
-  const abort = new AbortController();
-  const queued = acquireClaudeProfileRunLock(ctxA, abort.signal);
-  abort.abort();
-  assert.equal(await code(() => queued), 'claude_profile_run_aborted');
+  let secondStarted = false;
+  const second = acquireClaudeProfileRunLock(ctxA).then((release) => { secondStarted = true; return release; });
   await new Promise((r) => setImmediate(r));
-  assert.deepEqual(order, ['B1'], 'A2 waits for A1; B does not wait');
-  rel1();
-  const rel2 = await second;
-  assert.deepEqual(order, ['B1', 'A2']);
-  rel2(); relB();
-  const abortedAfterAcquire = new AbortController();
-  const held = await acquireClaudeProfileRunLock(ctxA, abortedAfterAcquire.signal);
-  abortedAfterAcquire.abort();
-  let next = false;
-  const waiter = acquireClaudeProfileRunLock(ctxA).then((release) => { next = true; return release; });
-  await new Promise((r) => setTimeout(r, 10));
-  assert.equal(next, false, 'abort after acquire must not release the lock');
-  held();
-  (await waiter)();
+  assert.equal(secondStarted, true, 'a second run of the same profile starts while the first is still running');
+  const relB = await acquireClaudeProfileRunLock(ctxB);
+  // A holder that never releases (a run that died) must not stall later runs.
+  const neverReleased = await acquireClaudeProfileRunLock(ctxA);
+  void neverReleased;
+  assert.equal(typeof (await acquireClaudeProfileRunLock(ctxA)), 'function', 'an unreleased holder does not block the profile');
+  rel1(); (await second)(); relB();
+  // A start that was already cancelled is still refused.
+  const cancelled = new AbortController();
+  cancelled.abort();
+  assert.equal(await code(() => acquireClaudeProfileRunLock(ctxA, cancelled.signal)), 'claude_profile_run_aborted');
 
   // ---- login manager: interleaved A/B, late callbacks, owner/profile/TTL/generation ----
   let clock = 1_000;
@@ -471,6 +464,16 @@ try {
     assert.equal(hostRequests, 2, 'legacy provider behavior remains functional');
     assert.equal(await code(() => generateTitleViaClaudePlan({ prompt: 'p', model: 'haiku', credentialProfile: codexSource })), 'profile_cross_harness_unmapped');
     assert.equal(hostRequests, 2, 'direct runner also requires a cross-harness map');
+
+    // A signed-in Claude profile titles its own chat on its own store, never on the host login.
+    let titleConfigDir = '';
+    setClaudeSdkForTests({ query({ options }) {
+      titleConfigDir = String(options.env.CLAUDE_CONFIG_DIR || '');
+      return (async function* () { yield { type: 'result', result: 'own profile title' }; })();
+    } });
+    assert.equal(await generate({ credentialProfileId: B, credentialProfileGeneration: 1, agentTransport: 'claude' }), 'own profile title');
+    const { claudeProfileDirName } = await import('../lib/claude/claude-profile.ts');
+    assert.ok(titleConfigDir.includes(claudeProfileDirName(B)), 'title SDK call uses the chat profile directory');
 
     saveSettings({ ...settingsBefore, autoTitle: { mode: 'first', provider: 'codex' } });
     let codexCalls = 0;

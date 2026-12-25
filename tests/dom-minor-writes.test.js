@@ -171,8 +171,10 @@ test('measureSendBarReserve does no writes and returns the distance', () => {
     const stack = mk(80, 90, { hidden: false });
     const bar = mk(100, 150, { querySelector: () => stack });
     const pane = mk(0, 160);
-    // The floating context stack is not part of the reserve.
+    // The floating stack has independent clearance and never moves the bar.
     assert.equal(measureSendBarReserve(pane, bar), 60);
+    assert.equal(measureSendBarReserve(pane, bar, true), 20);
+    stack.hidden = true;
     assert.equal(measureSendBarReserve(pane, bar, true), 0);
     assert.ok(log.every((x) => x === 'R'));
   } finally {

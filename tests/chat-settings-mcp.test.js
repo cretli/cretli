@@ -83,3 +83,13 @@ test('chat_settings_set rejects unknown sections, invalid values, and disallowed
     );
   }
 });
+
+test('comparison activation snapshots HTTP providers and preserves the local model', async () => {
+  const { deps } = makeDeps({ id: 'top-chat', workspaceFolder: '/tmp/ws' });
+  const result = await runChatSettingsControl({ chatId: 'top-chat', workspaceFolder: '/tmp/ws' }, 'patch', {
+    chatQuickReplies: { aiSuggestions: { provider: 'compare', model: 'example:4b' } },
+  }, deps);
+  const rows = result.chatQuickReplies.aiSuggestions.comparison;
+  assert.equal(rows.find(row => row.provider === 'ollama').model, 'example:4b');
+  assert.equal(new Set(rows.map(row => row.provider)).size, rows.length);
+});

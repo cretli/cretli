@@ -1,4 +1,5 @@
 import { registerMobileComposer, createMobileDraftReceiver } from '../../../core/mobileShare.js';
+import { CHAT_OUTBOX_MAX_FILE_BYTES } from '../../chat/chatOutboxSchema.js';
 import { uploadFile } from '../../../core/api/uploadFile.js';
 import { uploadAttachment } from '../../../core/mobileFileUpload.js';
 /**
@@ -10,6 +11,8 @@ import { createSendBarInput, getStoredMultiline } from '../sendBarInput.js';
 import { createSendBarAttachments } from '../sendBarAttachments.js';
 import { createSendBarMedia } from '../sendBarMedia.js';
 import { createSendBarSendMenu } from '../sendBarSendMenu.js';
+import { createSendBarMessageRefs } from '../sendBarMessageRefs.js';
+import { COMPOSER_ID_PREFIX, createDictationMark } from '../sendBarDictationMark.js';
 import { toggleReadAloud } from '../../voice/voiceReadControls.js';
 import { createVoiceReplyHint } from '../../voice/voiceReplyHint.js';
 import { getReadMode } from '../../voice/voicePrefs.js';
@@ -29,7 +32,10 @@ import { crAlert } from '../../../lib/crDialogs.js';
  *   showExtraBarStop?: boolean,
  *   sendLabel?: string,
  *   multiline?: boolean,
- *   onSend: (text: string, meta?: { rawText: string, hasText: boolean, hasTrimmedText: boolean, attachmentPaths?: string[] }) => boolean | void,
+ *   onAccepted?: (draft: string) => void,
+ *   onSend: (text: string, meta?: { rawText: string, hasText: boolean, hasTrimmedText: boolean, attachmentPaths?: string[], dictated?: boolean }) => boolean | void | Promise<boolean | void>,
+ *   keepFailedUploads?: () => boolean,
+ *   trackDictation?: boolean,
  *   onArrowDown?: () => void,
  *   onStop?: () => void,
  *   setSpecialCharsBarVisibility?: (visible: boolean) => void,
@@ -42,12 +48,12 @@ import { crAlert } from '../../../lib/crDialogs.js';
  *   requestHostPagePick?: () => Promise<object>,
  *   getRequestHostPagePick?: () => (() => Promise<object>) | null,
  *   getHostPagePickLabel?: (context: object) => string,
- *   sendActions?: Array<{ id: string, label: string, icon?: string, onSelect: (text: string, meta: { rawText: string, hasText: boolean, hasTrimmedText: boolean, attachmentPaths: string[], pageSelectionContext?: unknown }) => boolean | Promise<boolean> }>,
+ *   sendActions?: Array<{ id: string, label: string, icon?: string, onSelect: (text: string, meta: { rawText: string, hasText: boolean, hasTrimmedText: boolean, attachmentPaths: string[], dictated?: boolean, pageSelectionContext?: unknown }) => boolean | Promise<boolean> }>,
  *   keepInputFocus?: boolean,
  *   onContextLayoutChange?: () => void,
  *   onArrowUp?: () => void,
  * }} options
- * @returns {{ closeSendMenu: () => void, destroy: () => void, attachTextareaToWrap: () => void, root: HTMLElement, input: HTMLInputElement|HTMLTextAreaElement, focusInput: () => void, submit: (options?: { actionId?: string }) => void | Promise<boolean>, setPlaceholder: (s: string) => void, setReadOnly: (bool: boolean) => void, stopDictation: () => void, startDictation: () => void, setMultiline: (bool: boolean) => void, isMultiline: () => boolean, addExtraBar: (element: HTMLElement) => void, setExtraBarVisible: (visible: boolean) => void, todoChipHost: HTMLElement, promptSuggestionHost: HTMLElement, syncContextStack: () => void, addContextItem: (element: HTMLElement) => void, setValue?: (value: string, options?: { focus?: boolean }) => boolean }}
+ * @returns {{ closeSendMenu: () => void, destroy: () => void, attachTextareaToWrap: () => void, root: HTMLElement, input: HTMLInputElement|HTMLTextAreaElement, focusInput: () => void, submit: (options?: { actionId?: string }) => void | Promise<boolean>, setPlaceholder: (s: string) => void, setReadOnly: (bool: boolean) => void, stopDictation: () => void, startDictation: () => void, setMultiline: (bool: boolean) => void, isMultiline: () => boolean, addExtraBar: (element: HTMLElement) => void, setExtraBarVisible: (visible: boolean) => void, todoChipHost: HTMLElement, promptSuggestionHost: HTMLElement, syncContextStack: () => void, addContextItem: (element: HTMLElement) => void, addMessageRef: (source: { chatId: string, seq: number, label?: string }) => 'added' | 'duplicate' | 'invalid', setValue?: (value: string, options?: { focus?: boolean }) => boolean, markDictated: () => void, restoreDictationMark: () => void }}
  */
 export function createSendBar(options) {
   const {
@@ -60,6 +66,7 @@ export function createSendBar(options) {
     sendLabel = t('sendBar.send'),
     multiline: optionMultiline = getStoredMultiline(),
     onSend,
+    onAccepted,
     onArrowDown,
     onStop,
     setSpecialCharsBarVisibility,
@@ -75,6 +82,10 @@ export function createSendBar(options) {
     getChatId = () => '',
     sendActions = [],
     keepInputFocus = false,
+    /** Agent composer: tell the receiver (`meta.dictated`) when the draft came from dictation. */
+    trackDictation = false,
+    /** True while a file whose upload failed may stay in the composer (durable outbox). */
+    keepFailedUploads = () => false,
   } = options;
 
   if (typeof onSend !== 'function') throw new Error('sendBar: onSend is required');
@@ -158,12 +169,18 @@ export function createSendBar(options) {
   const attachmentsBar = document.createElement('div');
   attachmentsBar.className = 'send-keys-attachments-bar';
   attachmentsBar.hidden = true;
-  contextStack.append(promptSuggestionHost, todoChipHost, clipboardSuggestionHost, attachmentsBar);
+  const messageRefsHost = document.createElement('div');
+  messageRefsHost.className = 'send-keys-todo-chip send-keys-message-refs';
+  messageRefsHost.hidden = true;
+  const dictationHost = document.createElement('div');
+  dictationHost.className = 'send-keys-todo-chip';
+  dictationHost.hidden = true;
+  contextStack.append(promptSuggestionHost, todoChipHost, clipboardSuggestionHost, messageRefsHost, dictationHost, attachmentsBar);
   root.prepend(contextStack);
 
   const contextStackState = createSendBarContextStack({
     stack: /** @type {any} */ (contextStack),
-    members: /** @type {any} */ ([promptSuggestionHost, todoChipHost, clipboardSuggestionHost, attachmentsBar]),
+    members: /** @type {any} */ ([promptSuggestionHost, todoChipHost, clipboardSuggestionHost, messageRefsHost, dictationHost, attachmentsBar]),
     onChange: () => {
       if (typeof options.onContextLayoutChange === 'function') options.onContextLayoutChange();
     },
@@ -180,18 +197,32 @@ export function createSendBar(options) {
     return typeof getExtraBarWrap === 'function' ? getExtraBarWrap() : null;
   }
 
+  const messageRefs = createSendBarMessageRefs({ host: messageRefsHost, getChatId, onLayoutChange: syncContextStack });
+  syncContextStack();
+
   let attachmentsController = null;
   const inputController = createSendBarInput({
     root,
     inputSlot,
     initialMultiline: optionMultiline,
     basePlaceholder: placeholder,
+    inputId: trackDictation && getChatId() ? COMPOSER_ID_PREFIX + getChatId() : '',
     getTextareaBarWrap,
     getAttachmentPlaceholder: () => {
       if (!attachmentsController) return placeholder;
       return attachmentsController.getAttachmentPlaceholder();
     },
   });
+
+  const dictationMark = trackDictation
+    ? createDictationMark({
+      host: dictationHost,
+      draftId: getChatId(),
+      getInputElement: () => inputController.getInputElement(),
+      onLayoutChange: syncContextStack,
+    })
+    : null;
+  if (dictationMark) root.addEventListener('input', () => dictationMark.sync());
 
   attachmentsController = createSendBarAttachments({
     attachmentsBar,
@@ -215,9 +246,12 @@ export function createSendBar(options) {
     getRequestHostPagePick,
     getHostPagePickLabel,
     getInputElement: () => inputController.getInputElement(),
+    onDictated: () => dictationMark?.mark(),
     addUploadingAttachment: (...args) => attachmentsController.addUploadingAttachment(...args),
     finishUploadingAttachment: (...args) => attachmentsController.finishUploadingAttachment(...args),
     removePendingAttachment: (...args) => attachmentsController.removePendingAttachment(...args),
+    keepFailedUpload: (id, file) => Boolean(file && file.size <= CHAT_OUTBOX_MAX_FILE_BYTES && keepFailedUploads())
+      && attachmentsController.keepFailedAttachment(id),
     setPageSelectionAttachment: (...args) => attachmentsController.setPageSelectionAttachment(...args),
     clipboardSuggestionHost,
     onContextLayoutChange: syncContextStack,
@@ -233,8 +267,8 @@ export function createSendBar(options) {
     },
     appendText: (text) => {
       const input = inputController.getInputElement();
-      input.value += (input.value && text ? '\n' : '') + text;
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+      // Turns a single-line field into a textarea when the text has lines; an <input> would join them.
+      inputController.setValue(input.value + (input.value && text ? '\n' : '') + text, { focus: false });
     },
     focus: () => inputController.focusInput(),
   }));
@@ -248,33 +282,91 @@ export function createSendBar(options) {
 
   function getSendPayload() {
     const el = inputController.getInputElement();
-    const rawText = el?.value ?? '';
+    const draft = el?.value ?? '';
+    const { text: rawText, dictated } = dictationMark?.read(draft) ?? { text: draft, dictated: false };
     const attachmentSuffix = attachmentsController.getAttachmentSuffix();
-    const rawTextWithAttachments = attachmentSuffix
-      ? (rawText ? rawText.trimEnd() + '\n' : '') + attachmentSuffix
+    const messageRefLines = messageRefs.refs();
+    const suffix = [attachmentSuffix, ...messageRefLines].filter(Boolean).join('\n');
+    const rawTextWithAttachments = suffix
+      ? (rawText ? rawText.trimEnd() + '\n' : '') + suffix
       : rawText;
     const text = rawTextWithAttachments.trim();
     return {
       text,
+      draft: rawText,
+      messageRefLines,
       meta: {
         rawText: rawTextWithAttachments,
         hasText: rawTextWithAttachments.length > 0,
         hasTrimmedText: text.length > 0,
+        dictated,
         attachmentPaths: attachmentsController.getAttachmentPaths(),
         pageSelectionContext: attachmentsController.getPageSelectionContext(),
+        hasUploadingAttachments: attachmentsController.hasUploadingAttachments(),
+        unsentFiles: attachmentsController.getUnsentFiles(),
       },
     };
   }
 
-  function clearAcceptedPayload() {
+  /**
+   * @param {string} draft composer text at submit time
+   * @param {string[]} [sentRefs] references added while a send was in flight stay attached
+   */
+  function clearAcceptedPayload(draft, sentRefs = []) {
+    onAccepted?.(draft);
+    messageRefs.remove(sentRefs);
     const el = inputController.getInputElement();
     if (el) el.value = '';
+    dictationMark?.clear();
     attachmentsController.clearPendingAttachments();
     setTimeout(() => {
       const current = inputController.getInputElement();
-      if (current) current.value = '';
+      // A late recognition result may have put the sent text back, also into the stored draft.
+      if (current?.value) {
+        current.value = '';
+        current.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      dictationMark?.clear();
       resumeDictationAfterSendIfNeeded();
     }, 120);
+  }
+
+  /**
+   * Waits until a deferred send stored the message, then removes only what was
+   * stored: text typed and files added in the meantime stay.
+   *
+   * @param {Promise<boolean>} saved
+   * @param {string} draft composer text at submit time, without attachment references
+   * @param {string[]} [sentRefs] saved-message references sent with it
+   */
+  async function finishDeferredSend(saved, draft, sentRefs = []) {
+    const snapshot = inputController.getInputElement()?.value ?? '';
+    const attachmentIds = attachmentsController.getAttachmentIds();
+    sendActionRunning = true;
+    sendBtn?.setAttribute('aria-busy', 'true');
+    let stored = false;
+    try {
+      stored = await saved;
+    } catch (_) {
+      stored = false;
+    } finally {
+      sendActionRunning = false;
+      sendBtn?.removeAttribute('aria-busy');
+    }
+    if (stored) {
+      // Before the `input` event below: an emptied field would drop the reply feedback.
+      onAccepted?.(draft);
+      const el = inputController.getInputElement();
+      if (el && el.value.startsWith(snapshot)) {
+        el.value = el.value.slice(snapshot.length).replace(/^\n+/, '');
+        // The stored draft follows `input`; without it the sent text would come back after a reload.
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      dictationMark?.sync();
+      attachmentsController.removeAttachments(attachmentIds);
+      messageRefs.remove(sentRefs);
+    }
+    resumeDictationAfterSendIfNeeded();
   }
 
   let sendActionRunning = false;
@@ -302,12 +394,22 @@ export function createSendBar(options) {
     if (isReadOnly || sendActionRunning) return;
     const payload = getSendPayload();
     mediaController.stopDictation();
-    const accepted = onSend(payload.text || '', payload.meta);
+    let accepted;
+    try {
+      accepted = onSend(payload.text || '', payload.meta);
+    } catch (_) {
+      resumeDictationAfterSendIfNeeded();
+      return;
+    }
     if (accepted === false) {
       resumeDictationAfterSendIfNeeded();
       return;
     }
-    clearAcceptedPayload();
+    if (typeof accepted?.then === 'function') {
+      void finishDeferredSend(accepted, payload.draft, payload.messageRefLines);
+    } else {
+      clearAcceptedPayload(payload.draft, payload.messageRefLines);
+    }
     if (keepInputFocus) inputController.focusInput();
   }
 
@@ -317,6 +419,11 @@ export function createSendBar(options) {
     const action = sendActions.find((item) => item.id === actionId);
     if (!action || typeof action.onSelect !== 'function') return false;
     const payload = getSendPayload();
+    // Menu actions only carry server paths and would silently drop these files.
+    if (payload.meta.unsentFiles.length) {
+      void crAlert(t('chatOutbox.attachmentsNeedOutbox'));
+      return false;
+    }
     if (!payload.meta.hasTrimmedText && !payload.meta.pageSelectionContext) {
       void crAlert(t('sendBar.messageRequired'));
       return false;
@@ -330,7 +437,7 @@ export function createSendBar(options) {
         resumeDictationAfterSendIfNeeded();
         return false;
       }
-      clearAcceptedPayload();
+      clearAcceptedPayload(payload.draft, payload.messageRefLines);
       if (keepInputFocus) inputController.focusInput();
       return true;
     } catch (_) {
@@ -468,6 +575,10 @@ export function createSendBar(options) {
     setValue: (value, options) => inputController.setValue(value, options),
     /** Sends whatever is in the input, as if the Send button was clicked; `actionId` picks a send-menu action (e.g. `steer`). */
     submit: (options) => (options?.actionId ? runSendAction(String(options.actionId)) : doSend()),
+    /** Marks the current draft as a speech transcript (voice mode fills the field itself). */
+    markDictated: () => dictationMark?.mark(),
+    /** Call once the stored draft is back in the field. */
+    restoreDictationMark: () => dictationMark?.restore(),
     setPlaceholder: (s) => inputController.setPlaceholder(s),
     setReadOnly,
     stopDictation: () => mediaController.stopDictation(),
@@ -483,6 +594,7 @@ export function createSendBar(options) {
     promptSuggestionHost,
     syncContextStack,
     addContextItem,
+    addMessageRef: (source) => (isReadOnly ? 'invalid' : messageRefs.add(source)),
   };
 }
 

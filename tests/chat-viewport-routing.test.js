@@ -36,7 +36,7 @@ test('A to B to A saves the outgoing viewport before hiding and rejects a stale 
     syncSdkHistoryOnResume: () => Promise.resolve(),
   };
   for (const name of ['setEmbedNoChatState', 'notifySidebarSelectionOnly', 'scheduleChatListStateRefresh',
-    'markChatOpened', 'scheduleChatSendBarReserveSync', 'alignActiveWorkspaceWithChat', 'syncChatTodoChip',
+    'markChatOpened', 'scheduleChatSendBarReserveSync', 'rememberSelectedLocalChat', 'alignActiveWorkspaceWithChat', 'syncChatTodoChip',
     'checkChatResumeAdvice', 'requestWidgetChatBinding', 'syncWidgetPinUrlUi', 'syncArchiveMenuUi',
     'syncChatSdkModeUi', 'renderChatTerminalState', 'applyPinnedChatModeUi', 'syncArchivedChatSendUi']) deps[name] = noop;
   const ctx = loadFunctions('chatSelection.js', ['performSelectChatBody'], deps);

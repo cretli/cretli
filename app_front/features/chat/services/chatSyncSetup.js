@@ -14,7 +14,7 @@ import { initChatListResumeSync } from '../chatListResumeSync.js';
 import { getChatBootListHydrationController } from '../chatLocalBootAsyncHydrate.js';
 import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 import { chatShell } from '../state/chatShellState.js';
-import { getWorkspaceContextForChat } from './chatWorkspaceContext.js';
+import { chatArchivePaging } from './chatArchivePaging.js';
 import { handleServerTitleChanged } from '../views/chatSettingsModal.js';
 import {
   chatListExplicitReloadGuard,
@@ -59,11 +59,13 @@ export function initChatSyncServices({ chatView, getChatController }) {
   initPushInboxResumeConsumer({ consume: consumePushInboxFromStore });
 
   chatShell.chatListLiveSyncApi = createChatListLiveSync({
-    // An open archive section refreshes the current workspace only: the full index is
-    // every archived chat, and rows of other workspaces stay in RAM across a scoped load.
-    refresh: (query) => loadChatsFromServer(query.includeArchived
-      ? { ...query, archiveWorkspace: getWorkspaceContextForChat()?.workspaceFile || '' }
-      : query),
+    // Never re-download an archive: loaded archived rows survive a live load, and
+    // each open section re-reads only its first page.
+    refresh: (query) => {
+      const loaded = loadChatsFromServer({ ...query, includeArchived: false });
+      if (!query.includeArchived) return loaded;
+      return Promise.resolve(loaded).then(() => chatArchivePaging.refreshOpen());
+    },
     shouldIncludeArchived: () => isSidebarArchiveSectionOpen(),
     onTitleChanged: (chatId) => handleServerTitleChanged(chatId),
     // The title frame carries the new row content, so one chat is patched in place and the
@@ -86,6 +88,7 @@ export function initChatSyncServices({ chatView, getChatController }) {
       if (chatId === chatRuntime.activeChatId) markChatSeenIfUnread(chatId);
       return true;
     },
+    onChatDeleted: (chatId) => chatArchivePaging.forget(chatId),
     onWatcherChanged: () => {
       sharedState.bumpWatcher();
     },

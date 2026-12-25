@@ -137,7 +137,8 @@ test('Settings → Devices: groups, duplicate marks, ambiguous "update address",
     { serial: OLD_MDNS, model: 'Tab', connected: true, kind: 'unregistered', state: 'connected', lease: null, candidates: ['keep-1', 'stale-1'] },
     { serial: '10.0.0.9:5555', model: 'New', connected: true, kind: 'unregistered', state: 'connected', lease: null },
   ];
-  const calls = { remove: [], rebind: [] };
+  const calls = { remove: [], rebind: [], approve: [] };
+  let unassignedAvds = ['cretli-test'];
   const fleet = {
     list: async () => structuredClone(rows),
     rebind: async (id, serial) => { calls.rebind.push({ id, serial }); throw Object.assign(new Error('device-mismatch'), { code: 'device-mismatch', status: 409 }); },
@@ -154,7 +155,11 @@ test('Settings → Devices: groups, duplicate marks, ambiguous "update address",
   registerAndroidRoutes(app, {
     readSettings: () => ({}), fleet, devices: { store: { get: () => null } },
     pairing: { create: async () => ({}), get: () => ({}), cancel: () => ({ ok: true }) },
-    liveService: {}, testRunner: { list: () => [], get: () => null }, emulatorService: { status: async () => ({ avds: [], running: [] }) },
+    liveService: {}, testRunner: { list: () => [], get: () => null },
+    emulatorService: {
+      status: async () => ({ avds: ['cretli-test'], unassignedAvds, running: [] }),
+      approveAvd: async (avd, opts) => { calls.approve.push({ avd, ...opts }); unassignedAvds = []; return { avd, mode: opts.mode }; },
+    },
     service: { list: async () => [] }, loadConfig: async () => ({ relativePath: '', config: { suites: {} } }),
   });
   app.use('/bundle', express.static(bundle));
@@ -189,6 +194,11 @@ test('Settings → Devices: groups, duplicate marks, ambiguous "update address",
   assert.equal(await root.locator('[data-android-device="10.0.0.4:5555"] [data-android-device-duplicate="same"]').count(), 1);
   assert.equal(await root.locator('[data-android-device="10.0.0.8:5555"] [data-android-device-duplicate="same"]').count(), 1);
   assert.equal(await root.locator('[data-android-device="10.0.0.6:5555"] [data-android-device-duplicate]').count(), 0);
+
+  // An AVD without a project is approved by one click and leaves the list.
+  await root.locator('[data-android-unassigned-avd="cretli-test"] [data-android-avd-assign]').click();
+  await page.waitForFunction(() => !document.querySelector('[data-android-unassigned-avd]'));
+  assert.deepEqual(calls.approve, [{ avd: 'cretli-test', mode: 'project', project: '/workspace/app' }]);
 
   // Ambiguous transport: one "Update address" action per candidate entry; the server error shows readably with its code.
   await root.locator('[data-android-device-rebind-candidate="keep-1"]').click();

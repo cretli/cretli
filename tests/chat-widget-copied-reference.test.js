@@ -11,6 +11,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'copied-widget-'));
 try {
   const workspaceFolder = path.join(dir, 'project');
   const otherFolder = path.join(dir, 'other');
+  fs.mkdirSync(workspaceFolder);
+  fs.mkdirSync(otherFolder);
   const store = createChatWidgetStore({ dataDir: dir });
   const todoId = 'aaaaaaaa-0000-4000-8000-000000000001';
   const decisions = new Map([
@@ -18,7 +20,10 @@ try {
     ['decision-b', { id: 'decision-b', workspaceFolder: otherFolder, status: 'pending' }],
   ]);
   const deps = {
-    loadSettings: () => ({}),
+    loadSettings: () => ({
+      workspaces: [{ id: 'cretli:ws:b', kind: 'folders', label: 'Other' }],
+      workspaceSidebarConfig: { 'cretli:ws:b': { folder: otherFolder, folders: { [otherFolder]: { enabled: true } } } },
+    }),
     getChat: async (id) => id === 'receiving-chat' ? { id, workspaceFolder } : null,
   };
   const routes = {};
@@ -30,7 +35,7 @@ try {
     syncItem: (item) => { syncs++; return item; },
     resolveTodoRefs: (input) => resolveTodoWidgetRefs(input, {
       ...deps,
-      listWorkspaceTodos: async (folder) => folder === workspaceFolder ? [{ id: todoId, title: 'Task' }] : [],
+      listWorkspaceTodos: async (folder) => folder === workspaceFolder ? [{ id: todoId, title: 'Task' }] : folder === otherFolder ? [{ id: 'bbbbbbbb-0000-4000-8000-000000000002', title: 'Private' }] : [],
     }),
     resolveDecisionRef: (input) => resolveDecisionWidgetRef(input, {
       ...deps,
@@ -43,7 +48,7 @@ try {
   const foreignDecision = create('decision', { decision_id: 'decision-b' });
   const missingDecision = create('decision', { decision_id: 'deleted' });
   const todo = create('todo', { todo_ids: [todoId], mode: 'tree' });
-  const mixedTodo = create('todo', { todo_ids: [todoId, 'bbbbbbbb-0000-4000-8000-000000000002'] });
+  const mixedTodo = create('todo', { mode: 'list', todo_ids: [todoId, 'bbbbbbbb-0000-4000-8000-000000000002'] });
   const usage = create('usage', {});
   const consent = store.create({ chatId: 'source-chat', type: 'consent', props: { kind: 'port_expose', consent_id: 'consent-a' }, createdBy: 'server' });
   async function read(id, overrides = {}) {
@@ -53,6 +58,26 @@ try {
     return res;
   }
 
+  for (const widget of [mixedTodo, foreignDecision]) {
+    const query = { chatId: 'receiving-chat', includeData: '1', crossWorkspace: 'ask', reveal: '1' };
+    const locked = await read(widget.id, { query });
+    assert.equal(locked.statusCode, 200);
+    const data = locked.body.resolved;
+    const entry = data.entries?.[1] || data;
+    assert.equal(entry.state, 'cross_workspace_locked');
+    assert.equal(entry.items, undefined);
+    assert.equal(entry.decision, undefined);
+    assert.deepEqual(locked.body.item.props, widget.props);
+    query.crossWorkspace = 'allow';
+    const allowed = await read(widget.id, { query });
+    assert.equal(allowed.statusCode, 200);
+    const body = allowed.body.resolved;
+    assert.equal((body.entries?.[1] || body).state, 'found');
+    assert.equal((await read(widget.id, { query, widgetAccess: true })).statusCode, 404);
+    assert.equal((await read(widget.id, { query, mcpIntegration: {} })).statusCode, 404);
+    query.crossWorkspace = 'block';
+    assert.equal((await read(widget.id, { query })).statusCode, 404);
+  }
   const copied = await read(decision.id);
   assert.equal(copied.statusCode, 200);
   assert.deepEqual(copied.body.item, { id: decision.id, chatId: 'receiving-chat', type: 'decision', props: decision.props, state: 'live' });
@@ -83,6 +108,28 @@ try {
   assert.equal(syncs, 0, 'copied references never run source instance sync');
   assert.equal((await read(decision.id, { query: { chatId: 'source-chat' } })).statusCode, 200);
   assert.equal(syncs, 1, 'original chat reads retain the existing sync path');
+
+  const local = { query: { chatId: 'source-chat', includeData: '1' } };
+  const shorten = (id) => id.slice(0, 25) + id.slice(29);
+  for (const card of [decision, todo]) {
+    const marker = shorten(card.id);
+    const recovered = await read(marker, local);
+    assert.deepEqual(recovered.body.item, card);
+    assert.equal(store.get(marker), null);
+    assert.equal((await read(marker)).statusCode, 404);
+    assert.equal((await read(marker, { ...local, widgetAccess: true })).statusCode, 404);
+    assert.equal((await read(marker, { ...local, mcpIntegration: {} })).statusCode, 404);
+    assert.equal((await read(card.id.slice(0, -5), local)).statusCode, 404);
+  }
+  for (const card of [usage, consent]) {
+    assert.equal((await read(shorten(card.id), local)).statusCode, 404);
+  }
+  const twin = { ...decision, id: decision.id.slice(0, 25) + (decision.id[25] === 'a' ? 'b' : 'a') + decision.id.slice(26) };
+  registerChatWidgetRoutes({ get(route, handler) { routes[route] = handler; } }, {
+    store: { get: () => null, list: () => [decision, twin] },
+    getSessionId: (req) => req.sessionId,
+  });
+  assert.equal((await read(shorten(decision.id), local)).statusCode, 404, 'ambiguous markers stay unresolved');
 } finally {
   fs.rmSync(dir, { recursive: true, force: true });
 }

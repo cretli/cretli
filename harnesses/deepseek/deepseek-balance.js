@@ -24,7 +24,6 @@ import {
   activeRows,
   recordSnapshot,
 } from '../../lib/credit-ledger/credit-ledger-store.ts';
-import { clearInsufficientBalanceLimit } from '../../lib/harness-usage-limits.js';
 import { resolveDataPath } from '../../lib/runtime-paths.js';
 import { writeJsonAtomic } from '../../lib/persist/atomic-write.js';
 
@@ -323,9 +322,13 @@ export async function refreshDeepSeekBalance(options = {}) {
     }
   }
   // Only a fresh availability proof for the same account/key lifts the block.
-  const unlocked = result.isAvailable === true
-    ? clearInsufficientBalanceLimit({ harness: HARNESS, accountId, dataDir: options.dataDir })
-    : 0;
+  // The limits store reaches the todo/delegation stores and through them the harness runtimes, so the
+  // light plugin entry loads it on use instead of pulling half of the server in at import time.
+  let unlocked = 0;
+  if (result.isAvailable === true) {
+    const { clearInsufficientBalanceLimit } = await import('../../lib/harness-usage-limits.js');
+    unlocked = clearInsufficientBalanceLimit({ harness: HARNESS, accountId, dataDir: options.dataDir });
+  }
   return {
     ok: true,
     kind: 'ok',

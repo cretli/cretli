@@ -1,4 +1,6 @@
 import { ISOLATED_DATA_DIR } from './helpers/isolated-data-dir.js';
+// Initialize providers in server order before the kernel imports their usage hooks.
+import '../lib/agent-harness/builtin-harness-providers.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

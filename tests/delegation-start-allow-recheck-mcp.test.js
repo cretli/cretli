@@ -47,6 +47,10 @@ await startTool.handler({ ...base, idempotency_key: 'rc-snake', allow_recheck: t
 await startTool.handler({ ...base, idempotency_key: 'rc-camel', allowRecheck: true }, { client, session });
 await startTool.handler({ ...base, idempotency_key: 'rc-string', allow_recheck: 'true' }, { client, session });
 assert.deepEqual(captured.map((c) => c.allowRecheck), [false, true, true, false]);
+await startTool.handler({ ...base, idempotency_key: "quota-auto", credential_profile_id: "auto" }, { client, session });
+assert.equal(captured.at(-1).credentialProfileId, "auto");
+await assert.rejects(startTool.handler({ ...base, idempotency_key: 'bad-profile', credential_profile_id: ' ' },
+  { client, session }), /Invalid credential_profile_id/);
 
 // The gate short-circuits on the explicit flag (gate logic itself is untouched).
 const gateBase = {

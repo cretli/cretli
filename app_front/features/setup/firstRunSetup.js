@@ -230,12 +230,12 @@ class CrFirstRunSetup extends LitElement {
       ? html`<div class="message" data-tone="error">${this.error}</div>`
       : null;
     return html`
-      <cr-dialog ?open=${true} ?persistent=${true} heading=${t('firstRun.heading')}>
+      <cr-dialog size="form" ?open=${true} ?persistent=${true} heading=${t('firstRun.heading')}>
         <span slot="icon" class="mdi mdi-key-variant" aria-hidden="true"></span>
         <p class="cr-hint" slot="subheading">${t('firstRun.subheading')}</p>
         ${message}
-        <div class="cr-field">
-          <label class="cr-field-label" for="cr-first-run-harness">${t('firstRun.harnessLabel')}</label>
+        <cr-form-field>
+          <label slot="label" for="cr-first-run-harness">${t('firstRun.harnessLabel')}</label>
           <cr-bar-select
             id="cr-first-run-harness"
             aria-label=${t('firstRun.harnessLabel')}
@@ -243,11 +243,11 @@ class CrFirstRunSetup extends LitElement {
             .value=${this.harness}
             @cr-change=${this._onHarnessChange}
           ></cr-bar-select>
-        </div>
+        </cr-form-field>
         <p class="cr-hint">${t(getHarnessUiMeta(this.harness)?.firstRunHintKey || 'firstRun.hintOpenRouter')}</p>
         ${getHarnessUiMeta(this.harness)?.firstRunKeyKinds ? html`
-          <div class="cr-field">
-            <label class="cr-field-label" for="cr-first-run-opencode-kind">${t('firstRun.opencodeKeyKindLabel')}</label>
+          <cr-form-field>
+            <label slot="label" for="cr-first-run-opencode-kind">${t('firstRun.opencodeKeyKindLabel')}</label>
             <cr-bar-select
               id="cr-first-run-opencode-kind"
               aria-label=${t('firstRun.opencodeKeyKindLabel')}
@@ -258,11 +258,11 @@ class CrFirstRunSetup extends LitElement {
               .value=${this.opencodeKeyKind}
               @cr-change=${this._onOpenCodeKeyKindChange}
             ></cr-bar-select>
-          </div>
+          </cr-form-field>
         ` : null}
         ${this.harness === 'codex' ? html`
-          <div class="cr-field">
-            <label class="cr-field-label" for="cr-first-run-codex-kind">${t('firstRun.codexAuthKindLabel')}</label>
+          <cr-form-field>
+            <label slot="label" for="cr-first-run-codex-kind">${t('firstRun.codexAuthKindLabel')}</label>
             <cr-bar-select
               id="cr-first-run-codex-kind"
               aria-label=${t('firstRun.codexAuthKindLabel')}
@@ -273,11 +273,11 @@ class CrFirstRunSetup extends LitElement {
               .value=${this.codexAuthKind}
               @cr-change=${this._onCodexAuthKindChange}
             ></cr-bar-select>
-          </div>
+          </cr-form-field>
         ` : null}
         ${this.harness === 'codex' && this.codexAuthKind === 'chatgpt' ? null : html`
-        <div class="cr-field">
-          <label class="cr-field-label" for="cr-first-run-key">${t('firstRun.keyLabel')}</label>
+        <cr-form-field>
+          <label slot="label" for="cr-first-run-key">${t('firstRun.keyLabel')}</label>
           <cr-bar-input
             id="cr-first-run-key"
             type="password"
@@ -287,7 +287,7 @@ class CrFirstRunSetup extends LitElement {
             .value=${this.keyValue}
             @input=${this._onKeyInput}
           ></cr-bar-input>
-        </div>
+        </cr-form-field>
         `}
         <div slot="actions">
           <cr-bar-button ?disabled=${this.submitting} @click=${this._dismissChat}>
@@ -306,12 +306,12 @@ class CrFirstRunSetup extends LitElement {
       ? html`<div class="message" data-tone="error">${this.error}</div>`
       : null;
     return html`
-      <cr-dialog ?open=${true} ?persistent=${true} heading=${t('firstRun.workspaceHeading')}>
+      <cr-dialog size="form" ?open=${true} ?persistent=${true} heading=${t('firstRun.workspaceHeading')}>
         <span slot="icon" class="mdi mdi-folder-plus-outline" aria-hidden="true"></span>
         <p class="cr-hint" slot="subheading">${t('firstRun.workspaceSubheading')}</p>
         ${message}
-        <div class="cr-field">
-          <label class="cr-field-label" for="cr-first-run-folder">${t('firstRun.workspaceLabel')}</label>
+        <cr-form-field>
+          <label slot="label" for="cr-first-run-folder">${t('firstRun.workspaceLabel')}</label>
           <div class="cr-row">
             <cr-bar-input
               id="cr-first-run-folder"
@@ -331,7 +331,7 @@ class CrFirstRunSetup extends LitElement {
               <span class="mdi mdi-folder-search-outline" aria-hidden="true"></span>
             </cr-icon-button>
           </div>
-        </div>
+        </cr-form-field>
         <p class="cr-hint">${t('firstRun.workspaceHint')}</p>
         <div slot="actions">
           <cr-bar-button ?disabled=${this.submitting} @click=${this._dismissWorkspace}>

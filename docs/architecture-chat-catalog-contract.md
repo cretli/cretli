@@ -46,8 +46,10 @@ widget `pinnedTo`). Differences that remain by design:
 - Default `archived=tree` equals the live-only full list (archived ancestors of live rows are kept);
   `archived=exclude` is strict and drops them. Invalid values are 400.
 - `archivedCounts` follows the request scope; non-widget `GET /api/chats` counts globally.
-- `workspaceFolder`/`workspaceFile` narrow the page; `GET /api/chats` has no such filter (it uses
-  `archiveWorkspace` for archive windows, which the page does not support).
+- `workspaceFolder`/`workspaceFile` narrow the page; `GET /api/chats` has no such filter.
+- Both routes take an archive window (`archiveWorkspace`, `archiveWorkspaceFolder`, `archiveFolderOnly=1`
+  for a clone group). On the page it replaces the workspace scope (the widget installation scope still
+  applies) and filters before the limit; `archivedCounts` then covers the installation scope only.
 - `pinnedTo` (widget only, full rows only): `linkedChat` is a separate body field, not a page row. It is looked up
   with `findChatPinnedToPageUrl` among the chats of the widget installation that pass the same controller scope
   (`widgetChatListScope`) as the page, but with archived rows included, and it is independent of

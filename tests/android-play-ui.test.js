@@ -8,6 +8,10 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { PlayVault } from '../lib/android/play/vault.js';
 import { AutoApprove, trustScope } from '../lib/android/play/auto-approve.js';
+async function pick(page, field, value) {
+  await field.click();
+  await page.locator(`[role="option"][data-value="${value}"]:visible`).click();
+}
 const bundle = process.env.CRETLI_ANDROID_UI_BUNDLE;
 test('Play UI shows unconfigured/connected/review/unknown states and clears workspace credentials', { skip: !bundle, timeout: 60000 }, async t => {
   let status = { configured: false, connected: false, signingConfigured: false }, submitted = 0, applyCount = 0, previewCount = 0, applyBody;
@@ -44,7 +48,7 @@ test('Play UI shows unconfigured/connected/review/unknown states and clears work
   assert.equal(await card.count(), 0);
   await page.getByRole('button', { name: 'Read Play tracks and version codes' }).click();
   await page.waitForFunction(() => document.querySelector('cr-play-panel').querySelector('[name=versionCode]')?.value === '24');
-  assert.equal(await page.locator('[name=track]').inputValue(), 'internal');
+  assert.equal(await page.locator('[name=track]').evaluate(el => el.value), 'internal');
   assert.equal(await page.locator('[name=packageName]').locator('input').inputValue(), 'pl.example.app');
   assert.equal(await page.locator('[name=pl]').locator('textarea').inputValue(), 'Domyślne PL');
   await page.getByText('Import from server', { exact: true }).click();
@@ -279,13 +283,13 @@ test('Play UI renders source labels, override/reset flow, always-on disconnect a
 
   // 6. Import target selector transmits chosen oauthTarget ('installation' and 'folder') and shows partial result
   await panel.getByText('Import from server', { exact: true }).click();
-  await panel.locator('[name=importOauthTarget]').selectOption('installation');
+  await pick(page, panel.locator('[name=importOauthTarget]'), 'installation');
   await panel.getByRole('button', { name: 'Preview import', exact: true }).click();
   await panel.locator('[data-import-review]').waitFor();
   assert.equal(previewCalls.at(-1).oauthTarget, 'installation');
   assert.match(await panel.locator('[data-import-review]').innerText(), /Target: installation defaults/);
 
-  await panel.locator('[name=importOauthTarget]').selectOption('folder');
+  await pick(page, panel.locator('[name=importOauthTarget]'), 'folder');
   await panel.getByRole('button', { name: 'Preview import', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('cr-play-panel')?.s?.importPreview?.previewId === 'p-2');
   assert.equal(previewCalls.at(-1).oauthTarget, 'folder');
@@ -338,15 +342,15 @@ test('Play UI never approves a stale import preview after a target change or fai
   const preview = panel.getByRole('button', { name: 'Preview import', exact: true });
 
   // F1: changing the target drops the reviewed preview, so the old id cannot be approved.
-  await panel.locator('[name=importOauthTarget]').selectOption('installation');
+  await pick(page, panel.locator('[name=importOauthTarget]'), 'installation');
   await preview.click();
   await panel.locator('[data-import-review]').waitFor();
-  await panel.locator('[name=importOauthTarget]').selectOption('folder');
+  await pick(page, panel.locator('[name=importOauthTarget]'), 'folder');
   assert.equal(await apply.count(), 0);
   assert.equal(await page.evaluate(() => document.querySelector('cr-play-panel').s.importPreview), null);
 
   // A failed re-preview must not leave the earlier preview approvable either.
-  await panel.locator('[name=importOauthTarget]').selectOption('installation');
+  await pick(page, panel.locator('[name=importOauthTarget]'), 'installation');
   await preview.click();
   await panel.locator('[data-import-review]').waitFor();
   failPreview = true;
@@ -359,7 +363,7 @@ test('Play UI never approves a stale import preview after a target change or fai
   let release; holdPreview = new Promise(resolve => { release = resolve; });
   await preview.click();
   await page.waitForFunction(() => document.querySelector('cr-play-panel').s.busy);
-  await panel.locator('[name=importOauthTarget]').selectOption('folder');
+  await pick(page, panel.locator('[name=importOauthTarget]'), 'folder');
   release(); holdPreview = null;
   await page.waitForFunction(() => !document.querySelector('cr-play-panel').s.busy);
   assert.equal(await page.evaluate(() => document.querySelector('cr-play-panel').s.importPreview), null);
@@ -436,13 +440,14 @@ test('Play UI auto-approval: counter, "Turn off now" during busy, unconfirmed ch
   const app = express(); app.use(express.json());
   app.get('/api/auth-status', (_req, res) => res.json({ authenticated: true, csrfToken: 'ui-test' }));
   app.get('/api/devices/android/play/status', (_req, res) => res.json({ ok: true, configured: true, connected: true, signingConfigured: true }));
-  app.get('/api/devices/android/play/release-defaults', (_req, res) => res.json({ ok: true, packageName: 'pl.example.app', notes: {}, notesTooLong: [] }));
+  app.get('/api/devices/android/play/projects', (_req, res) => res.json({ ok: true, projects: [{ folder: '/second', packageName: 'pl.example.second' }] }));
+  app.get('/api/devices/android/play/release-defaults', (req, res) => res.json({ ok: true, packageName: req.query.workspaceFolder === '/second' ? 'pl.example.second' : 'pl.example.app', notes: {}, notesTooLong: [] }));
   app.get('/api/devices/android/play/import/sources', (_req, res) => res.json({ ok: true, available: false }));
   app.get('/api/devices/android/play/auto-approve', (_req, res) => res.json({ ok: true, ...auto, serverTime: Date.now() }));
   app.put('/api/devices/android/play/auto-approve', (req, res) => {
     bodies.push(['PUT', req.body]);
     if (failPut) return res.status(failPut).json({ ok: false, error: 'secret-store-write-unconfirmed' });
-    auto = { ...auto, mode: req.body.mode === 'permanent' ? 'permanent' : 'timed', active: true, expiresAt: Date.now() + 30 * 60 * 1000 };
+    auto = { ...auto, mode: ['permanent', 'prepare5s'].includes(req.body.mode) ? req.body.mode : 'timed', active: true, expiresAt: Date.now() + 30 * 60 * 1000 };
     res.json({ ok: true, ...auto, serverTime: Date.now() });
   });
   app.delete('/api/devices/android/play/auto-approve', (req, res) => { bodies.push(['DELETE', req.body]); auto = { ...auto, mode: 'off', active: false, expiresAt: undefined }; res.json({ ok: true, ...auto, serverTime: Date.now() }); });
@@ -469,7 +474,23 @@ test('Play UI auto-approval: counter, "Turn off now" during busy, unconfirmed ch
   assert.match(await section.innerText(), /monorepo/i);
   assert.equal(await section.getByRole('button', { name: 'Turn off now' }).isDisabled(), true);
 
-  await section.locator('[name=autoMode]').selectOption('30m');
+  assert.equal(await panel.locator('select').count(), 0);
+  assert.equal(await panel.locator('cr-play-stats').count(), 0);
+  await panel.locator('.play-views [value=global]').click();
+  assert.equal(await section.isVisible(), false);
+  assert.equal(await panel.locator('[data-play-view=global]').isVisible(), true);
+  await panel.locator('.play-views [value=project]').click();
+  const picker = panel.locator('button[name=playProject]');
+  await pick(page, picker, '/second');
+  await page.waitForFunction(() => document.querySelector('[name=autoPackage]').value === 'pl.example.second');
+  await pick(page, picker, '/project');
+  await page.waitForFunction(() => document.querySelector('[name=autoPackage]').value === 'pl.example.app');
+  assert.equal(bodies.length, 0);
+  assert.equal(await section.locator('[name=autoMode]').evaluate(el => el.value), 'prepare5s');
+  await section.getByRole('button', { name: 'Turn on auto-approval' }).click();
+  await section.getByText(/Publication requires separate approval/).waitFor();
+  assert.deepEqual(bodies.at(-1), ['PUT', { packageName: 'pl.example.app', mode: 'prepare5s' }]);
+  await pick(page, section.locator('[name=autoMode]'), '30m');
   await section.getByRole('button', { name: 'Turn on auto-approval' }).click();
   await section.locator('[data-auto-counter]').waitFor();
   assert.deepEqual(bodies.at(-1), ['PUT', { packageName: 'pl.example.app', mode: '30m' }]);
@@ -485,7 +506,7 @@ test('Play UI auto-approval: counter, "Turn off now" during busy, unconfirmed ch
   await page.evaluate(() => { const p = document.querySelector('cr-play-panel'); p.s.busy = false; p.requestUpdate(); });
 
   // Permanent shows its warning.
-  await section.locator('[name=autoMode]').selectOption('permanent');
+  await pick(page, section.locator('[name=autoMode]'), 'permanent');
   await section.getByRole('button', { name: 'Turn on auto-approval' }).click();
   await section.locator('[data-auto-permanent-warning]').waitFor();
   await section.getByRole('button', { name: 'Turn off now' }).click();

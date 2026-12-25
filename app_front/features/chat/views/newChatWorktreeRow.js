@@ -28,6 +28,8 @@ export async function syncNewChatWorktreeRow({ keepSelection = false } = {}) {
   row.hidden = true;
   select.replaceChildren();
   syncNewChatLocationPicker();
+  // Fixed-target todo pickers hide the location field and never read a worktree choice.
+  if (newChatModalState.todoAgentModalSubmit && !newChatModalState.todoAgentModalAllowWorkspacePick) return;
   if (!folder) return;
   let data = null;
   try {

@@ -26,7 +26,7 @@ import { buildReviewerPoolInstruction } from '../lib/todo-execution-prompt.js';
 
 let counter = 0;
 const folder = () => `${ISOLATED_DATA_DIR}/ws-${++counter}`;
-const A = { harness: 'claude', model: 'claude-opus-5-5' };
+const A = { harness: 'claude', model: 'claude-opus-5-6' };
 const B = { harness: 'codex', model: 'gpt-6-astra' };
 
 test('migration matrix: every enabled/strict/members combination maps explicitly', () => {
@@ -101,7 +101,7 @@ test('policy validation rejects incomplete, duplicate-model, unknown-subject and
   const ws = folder();
   const bad = [
     { plan: { selection: 'fixed_pair', members_source: 'configured', members: [A] } },
-    { plan: { selection: 'fixed_pair', members_source: 'configured', members: [A, { ...A, model: 'claude-opus-5-5::effort=high' }] } },
+    { plan: { selection: 'fixed_pair', members_source: 'configured', members: [A, { ...A, model: 'claude-opus-5-6::effort=high' }] } },
     { other: { selection: 'auto', session: 'fresh' } },
     { plan: { selection: 'auto', session: 'forever' } },
     { plan: { selection: 'pair' } },
@@ -159,7 +159,7 @@ test('prompt resolver gives every start path the same plan + code policies', () 
     policies: first.policies,
     workPolicies: first.workPolicies,
   });
-  assert.match(text, /plan review: fixed pair claude\/claude-opus-5-5, codex\/gpt-6-astra; sessions: one chat per reviewer within a subtask/);
+  assert.match(text, /plan review: fixed pair claude\/claude-opus-5-6, codex\/gpt-6-astra; sessions: one chat per reviewer within a subtask/);
   assert.match(text, /code review: automatic reviewer selection; sessions: a new chat for every review/);
   // Work sessions continue across the orchestration by default, including the delegated planner.
   assert.match(text, /delegated planner: reuse a compatible chat across this orchestration/);
@@ -186,7 +186,7 @@ test('policy snapshot round-trips and normalizes garbage', () => {
 // ---- session gate: scope, phase, contamination ----
 
 const PARENT = 'ctl';
-const MODEL = 'claude-opus-5-5::effort=low';
+const MODEL = 'claude-opus-5-6::effort=low';
 const row = (id, over = {}) => ({
   sessionContinuityConfirmed: true,
   id, parentChatId: PARENT, childChatId: `chat-${id}`, leafId: 'leaf-1', assignment: 'review', reviewSubject: 'code',
@@ -268,18 +268,18 @@ test('manual TODO, full mode and Watcher prompts carry identical policy lines (p
 // F1 regression: a Claude moving alias and the numbered id it resolves to are
 // ONE reviewer, in matching, learned pairs, configured-pair validation and the
 // session-resume config gate.
-test('model aliases canonicalize so claude/sonnet and claude/claude-sonnet-5-5 are one reviewer', () => {
-  assert.equal(isSameReviewer({ harness: 'claude', model: 'sonnet' }, { harness: 'claude', model: 'claude-sonnet-5-5' }), true);
+test('model aliases canonicalize so claude/sonnet and claude/claude-sonnet-5-6 are one reviewer', () => {
+  assert.equal(isSameReviewer({ harness: 'claude', model: 'sonnet' }, { harness: 'claude', model: 'claude-sonnet-5-6' }), true);
   assert.equal(isSameReviewer(
     { harness: 'claude', model: 'sonnet::effort=high' },
-    { harness: 'claude', model: 'claude-sonnet-5-5::effort=low' },
+    { harness: 'claude', model: 'claude-sonnet-5-6::effort=low' },
   ), true);
-  assert.equal(isSameReviewer({ harness: 'claude', model: 'opus' }, { harness: 'claude', model: 'claude-opus-5-5' }), true);
+  assert.equal(isSameReviewer({ harness: 'claude', model: 'opus' }, { harness: 'claude', model: 'claude-opus-5-6' }), true);
   assert.equal(isSameReviewer({ harness: 'codex', model: 'gpt-6-astra' }, { harness: 'codex', model: 'gpt-6-astra::effort=low' }), true);
   assert.equal(isSameReviewer({ harness: 'codex', model: 'gpt-6' }, { harness: 'claude', model: 'gpt-6' }), false);
   // Learned pair: the alias is the same member, never a second slot.
   addReviewerPairMember('ctl-alias', { harness: 'claude', model: 'sonnet' }, 'code');
-  assert.equal(addReviewerPairMember('ctl-alias', { harness: 'claude', model: 'claude-sonnet-5-5' }, 'code'), false);
+  assert.equal(addReviewerPairMember('ctl-alias', { harness: 'claude', model: 'claude-sonnet-5-6' }, 'code'), false);
   assert.equal(readReviewerPairMembers('ctl-alias', undefined, 'code').length, 1);
   // Configured-pair validation rejects the alias duplicate.
   const ws = folder();
@@ -289,7 +289,7 @@ test('model aliases canonicalize so claude/sonnet and claude/claude-sonnet-5-5 a
         code: {
           selection: 'fixed_pair',
           members_source: 'configured',
-          members: [{ harness: 'claude', model: 'sonnet' }, { harness: 'claude', model: 'claude-sonnet-5-5' }],
+          members: [{ harness: 'claude', model: 'sonnet' }, { harness: 'claude', model: 'claude-sonnet-5-6' }],
         },
       },
     }, { dataDir: ISOLATED_DATA_DIR }),
@@ -303,11 +303,11 @@ test('model aliases canonicalize so claude/sonnet and claude/claude-sonnet-5-5 a
   };
   assert.equal(findPairResumeSource({
     delegations: [aliasRow], parentChatId: PARENT, reviewSubject: 'code', leafId: 'leaf-1', reviewMode: 'closure',
-    executor: { transport: 'claude', model: 'claude-sonnet-5-5::effort=low' },
+    executor: { transport: 'claude', model: 'claude-sonnet-5-6::effort=low' },
   }), 'alias-1');
   assert.equal(findPairResumeSource({
     delegations: [aliasRow], parentChatId: PARENT, reviewSubject: 'code', leafId: 'leaf-1', reviewMode: 'closure',
-    executor: { transport: 'claude', model: 'claude-sonnet-5-5::effort=high' },
+    executor: { transport: 'claude', model: 'claude-sonnet-5-6::effort=high' },
   }), '', 'a different effort is still a different session config');
 });
 
@@ -326,7 +326,7 @@ test('policy revision canonicalizes configured members (alias + effort)', () => 
   saveDelegationSettings(wsNumbered, {
     reviewer_pair_enabled: true,
     reviewer_pair_members: [
-      { harness: 'claude', model: 'claude-sonnet-5-5::effort=high' },
+      { harness: 'claude', model: 'claude-sonnet-5-6::effort=high' },
       { harness: 'codex', model: 'gpt-6-astra::effort=low' },
     ],
   }, { dataDir: ISOLATED_DATA_DIR });

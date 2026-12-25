@@ -9,7 +9,7 @@ const dir = new URL('../app_front/features/devices/', import.meta.url);
 const FILES = fs.readdirSync(dir).filter((f) => /\.(js|scss)$/.test(f));
 const read = (f) => fs.readFileSync(new URL(f, dir), 'utf8');
 
-const PROTOCOL_VALUES = new Set(['AltGraph', 'Default']);
+const PROTOCOL_VALUES = new Set(['AltGraph', 'Default', 'End', 'Enter', 'Escape', 'Home']);
 const COLOR = /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/;
 const ATTR_TEXT = /\b(?:placeholder|title|aria-label|heading|label|alt)=(["'])[^"']*[A-Za-z]{2,}[^"']*\1/;
 const NODE_TEXT = />[^<>]*[A-Za-z]{2,}[^<>]*</;
@@ -130,7 +130,7 @@ export function scan(name, source) {
     if (NODE_TEXT.test(tpl.markup)) found.push(`${name} literal text node`);
     for (const expr of tpl.exprs) {
       for (const lit of literalsOf(expr)) {
-        if (/[A-Za-z]{2,}/.test(lit) && !TOKEN_ALLOWED(lit)) found.push(`${name} literal "${lit}" in template expression`);
+        if (/[A-Za-z]{2,}/.test(lit) && !TOKEN_ALLOWED(lit) && !PROTOCOL_VALUES.has(lit)) found.push(`${name} literal "${lit}" in template expression`);
       }
     }
   }

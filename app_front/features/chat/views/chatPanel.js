@@ -53,6 +53,7 @@ import { createChatView } from '../chatView.js';
 import { createChatController } from '../chatController.js';
 import { createChatArchiveCatalog } from '../chatArchiveCatalog.js';
 import { registerChatSessionBoundaryListFreshnessHook } from '../chatSessionBoundary.js';
+import { chatArchivePaging } from '../services/chatArchivePaging.js';
 import { getChatMetadataIdbOperationEpoch } from '../chatMetadataIdb.js';
 import { getChatActivityStore } from '../chatActivityStore.js';
 import { getChatPersistenceQueue } from '../chatPersistenceQueue.js';
@@ -504,7 +505,10 @@ const chatController = createChatController({
   invalidateArchiveCatalog: () => chatArchiveCatalog.invalidateIdbCache(),
 });
 
-registerChatSessionBoundaryListFreshnessHook(() => chatController.invalidateListLoadFreshness());
+registerChatSessionBoundaryListFreshnessHook(() => {
+  chatController.invalidateListLoadFreshness();
+  chatArchivePaging.reset();
+});
 const chatMetadataPersistenceAdapter = installChatMetadataPersistence({ getChatController: () => chatController });
 
 /** After a header workspace change — refresh the chat list and maybe switch the active chat. */

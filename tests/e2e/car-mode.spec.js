@@ -88,9 +88,11 @@ test('car mode: pick, confirm, stop, listening keeps controls free, type instead
   const topmost = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[data-testid]')?.dataset.testid, stopCenter);
   expect(topmost).toBe('car-stop');
 
-  // Stop is really clicked and the cancel reaches the chat.
+  // A tap must not interrupt the agent; holding Stop for a second sends the cancel to the chat.
   const framesBefore = await page.evaluate(() => window.__sentFrames.length);
   await page.getByTestId('car-stop').click();
+  await expect(page.getByTestId('car-stop')).toHaveAttribute('data-phase', 'idle');
+  await page.getByTestId('car-stop').click({ delay: 1_300 });
   await expect.poll(() => page.evaluate((from) => window.__sentFrames.slice(from).some((frame) => (frame.includes('\u0003') || /\\u0003|cancel|interrupt|stop/i.test(frame))), framesBefore)).toBe(true);
   await page.getByTestId('voice-listen-stop').click();
 

@@ -21,7 +21,7 @@ export const CAR_TOUCH = 'touch';
 /** A pick that is not confirmed within this window is dropped. */
 export const CAR_CONFIRM_TTL_MS = 30000;
 const SHORT_LABEL_CHARS = 28;
-export const HUMAN_ONLY_KINDS = new Set(['plan_approval', 'integration', 'policy_upgrade', 'doc_proposal']);
+export const HUMAN_ONLY_KINDS = new Set(['plan_approval', 'integration', 'policy_upgrade', 'doc_proposal', 'settings_change']);
 
 /**
  * @param {string} label

@@ -94,7 +94,7 @@ test('MV3 popup gets status while Options is open, without JavaScript errors', {
   }
 });
 
-test('real Chrome rejects capture without a user gesture', { timeout: 30000, skip: chromeUnavailable }, async () => {
+test('real Chrome groups agent tabs and rejects capture without a user gesture', { timeout: 30000, skip: chromeUnavailable }, async () => {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-capture-profile-'));
   const tmpExtDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-capture-extension-'));
   let context;
@@ -145,6 +145,15 @@ test('real Chrome rejects capture without a user gesture', { timeout: 30000, ski
     const agentTab = await fx.bridge.execute(ctxFor(), 'open_url', { url: 'https://example.com/' });
     assert.equal(agentTab.ok, true, JSON.stringify(agentTab));
     assert.ok(routeHits > 0, 'Playwright route should intercept the extension-created agent tab');
+    const second = await fx.bridge.execute(ctxFor(), 'open_url', { url: 'https://example.com/second', reuseTab: false });
+    assert.equal(second.ok, true, JSON.stringify(second));
+    assert.notEqual(second.data.tabId, agentTab.data.tabId);
+    await options.waitForFunction(async ids => {
+      const [first, next] = await Promise.all(ids.map(id => chrome.tabs.get(id)));
+      if (first.groupId < 0 || first.groupId !== next.groupId) return false;
+      const group = await chrome.tabGroups.get(first.groupId);
+      return group.title === 'Cretli' && group.color === 'blue' && (await chrome.tabs.getCurrent()).groupId === -1;
+    }, [agentTab.data.tabId, second.data.tabId], { timeout: 5000 });
     const focused = await fx.bridge.execute(ctxFor(), 'focus_tab', { tabId: agentTab.data.tabId });
     assert.equal(focused.ok, true, JSON.stringify(focused));
     const noGesture = await fx.bridge.execute(ctxFor(), 'capture_tab', { tabId: agentTab.data.tabId });
@@ -313,6 +322,106 @@ test('real Chrome: read/wireframe then agent click on blob invoice buttons deliv
     assert.ok(!pageLog.includes('unexpected-activation'), pageLog.join('\n'));
     assert.deepEqual(chromeDownloads, [], 'Chrome download manager never started');
     assert.deepEqual(fs.readdirSync(downloadsPath), [], 'no file (or .crdownload) in the profile download directory');
+
+    // A framework control ignores synthetic events. One command must never trigger two clicks.
+    await agentPage.evaluate(() => {
+      window.clicks = [];
+      document.querySelector('#noop').onclick = (event) => {
+        window.clicks.push(event.isTrusted);
+        if (event.isTrusted) document.body.append(document.createElement('dialog'));
+      };
+    });
+    const click = () => fx.bridge.execute(ctxFor(), 'click', { tabId, selector: '#noop' });
+    const synthetic = await click();
+    assert.equal(synthetic.data?.effect, 'none', JSON.stringify(synthetic));
+    assert.equal(synthetic.data.input, 'synthetic');
+    // Seed only this disposable profile. Popup sender checks are covered in chrome-ext-agent-stop.
+    await worker.evaluate(() => chrome.storage.local.set({ advancedEnabled: true }));
+    const trusted = await click();
+    assert.equal(trusted.data?.effect, 'dom', JSON.stringify(trusted));
+    assert.equal(trusted.data.input, 'debugger');
+    assert.equal(trusted.data.target_received, true);
+    assert.deepEqual(await agentPage.evaluate(() => window.clicks), [false, true]);
+
+    await agentPage.evaluate(() => {
+      document.body.insertAdjacentHTML('beforeend', `
+        <material-radio role="radio" aria-checked="false" style="display:block;width:160px">
+          <input type="radio" id="category" hidden>Category
+        </material-radio>
+        <material-checkbox role="checkbox" aria-checked="false" style="display:block;width:160px">
+          <input type="checkbox" id="terms" hidden>Terms
+        </material-checkbox>
+        <label for="other">Other choice</label><input id="other" type="checkbox" hidden>
+        <div role="option" aria-selected="false">Option</div>
+        <button id="next" aria-disabled="true" aria-expanded="false">Next</button>
+        <button id="off" disabled>Disabled</button><button id="zero" hidden>Hidden</button>`);
+      for (const host of document.querySelectorAll('material-radio, material-checkbox')) {
+        host.onclick = (event) => {
+          if (!event.isTrusted) return;
+          const input = host.querySelector('input');
+          input.checked = input.type === 'radio' || !input.checked;
+          host.setAttribute('aria-checked', String(input.checked));
+          document.querySelector('#next').setAttribute('aria-disabled', String(!document.querySelector('#category').checked || !document.querySelector('#terms').checked));
+        };
+      }
+      document.querySelector('[role=option]').onclick = (event) => {
+        if (event.isTrusted) event.currentTarget.setAttribute('aria-selected', 'true');
+      };
+    });
+    const activate = (selector) => fx.bridge.execute(ctxFor(), 'click', { tabId, selector });
+    const list = async (selector) => (await fx.bridge.execute(ctxFor(), 'list_elements', { tabId, selector })).data.elements[0];
+    const next = await list('#next');
+    assert.equal(next.disabled, true);
+    assert.equal(next['aria-disabled'], 'true');
+    assert.equal(next['aria-expanded'], 'false');
+    for (const [selector, reason] of [['#off', 'disabled'], ['#next', 'aria_disabled'], ['#zero', 'zero_box']]) {
+      const out = await activate(selector);
+      assert.equal(out.error?.reason, reason, JSON.stringify(out));
+    }
+    for (const selector of ['#category', '#terms', '#other', '[role=option]']) {
+      const out = await activate(selector);
+      assert.equal(out.data?.input, 'debugger', JSON.stringify(out));
+      assert.equal(out.data.selection_changed, true, JSON.stringify(out));
+      if (selector === '[role=option]') assert.equal(out.data['aria-selected'], 'true');
+      else assert.equal(out.data.checked, true);
+    }
+    assert.equal((await activate('#category')).data.selection_changed, false);
+    assert.equal((await list('#next')).disabled, false);
+    const terms = await list('material-checkbox');
+    assert.equal(terms.checked, true);
+    assert.equal(terms['aria-checked'], 'true');
+    const toggle = await fx.bridge.execute(ctxFor(), 'click', { tabId, ref: terms.ref });
+    assert.equal(toggle.data.checked, false);
+    assert.equal(toggle.data.selection_changed, true);
+    const enter = await fx.bridge.execute(ctxFor(), 'type_text', { tabId, selector: '#noop', keys: ['Enter'] });
+    assert.equal(enter.data?.keys, 1, JSON.stringify(enter));
+    assert.deepEqual(await agentPage.evaluate(() => window.clicks), [false, true]);
+    await agentPage.evaluate(() => {
+      document.body.insertAdjacentHTML('beforeend', `
+        <button id="moving" style="position:fixed;left:100px;top:200px">Move</button>
+        <console-table id="lazy"><ess-table><ess-particle-table></ess-particle-table></ess-table></console-table>`);
+      const moving = document.querySelector('#moving');
+      moving.addEventListener('pointerenter', () => { moving.style.left = '400px'; }, { once: true });
+    });
+    const moved = await activate('#moving');
+    assert.equal(moved.data?.target_received, true, JSON.stringify(moved));
+    assert.equal(await agentPage.evaluate(() => document.querySelector('#moving').style.left), '400px');
+    const readGrid = (mode) => fx.bridge.execute(ctxFor(), 'page_read', { tabId, mode, selector: '#lazy' });
+    const empty = await readGrid('wireframe');
+    assert.equal(empty.data?.tables_pending, true, JSON.stringify(empty));
+    assert.ok(empty.data.nodes.length);
+    await agentPage.evaluate(() => setTimeout(() => {
+      document.querySelector('ess-particle-table').innerHTML = '<div role="row"><div role="cell">Available</div></div>';
+    }, 250));
+    const loaded = await readGrid('text');
+    assert.match(loaded.data.text, /Available/);
+    assert.equal(loaded.data.tables_pending, undefined);
+    await agentPage.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:0">overlay</div>'));
+    const covered = await activate('#noop');
+    assert.equal(covered.error?.reason, 'covered');
+    assert.equal(covered.error.hit_tag, 'div');
+
+    await worker.evaluate(() => chrome.storage.local.set({ advancedEnabled: false }));
 
     // Regression: page keydown capture listeners registered before arming (plain, stopImmediatePropagation,
     // stopImmediatePropagation + activation consumed by window.open) on tabs without prior activation.

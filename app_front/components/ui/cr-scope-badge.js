@@ -1,3 +1,4 @@
+import './cr-badge.js';
 import { LitElement, css, html } from 'lit';
 
 class CrScopeBadge extends LitElement {
@@ -10,13 +11,6 @@ class CrScopeBadge extends LitElement {
 
   static styles = css`
     :host { display: block; max-width: 100%; margin-block: var(--cr-space-2); }
-    .badge {
-      display: inline-block; max-width: 100%; box-sizing: border-box;
-      padding: var(--cr-space-1) var(--cr-space-2);
-      border: 1px solid var(--cr-border); border-radius: var(--cr-radius-sm);
-      color: var(--cr-text-muted); background: var(--cr-surface);
-      font: var(--cr-font-size-sm) var(--cr-font-ui); overflow-wrap: anywhere;
-    }
   `;
 
   constructor() {
@@ -29,7 +23,7 @@ class CrScopeBadge extends LitElement {
 
   render() {
     const scoped = this.scope === 'workspace' || this.scope === 'folder';
-    return html`<span class="badge">${this.label}${scoped ? html`: ${this.name.trim() || this.emptyLabel}` : ''}</span>`;
+    return html`<cr-badge outlined>${this.label}${scoped ? html`: ${this.name.trim() || this.emptyLabel}` : ''}</cr-badge>`;
   }
 }
 

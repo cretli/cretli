@@ -12,6 +12,8 @@ import { voiceSessionStatus, isVoiceSessionActive } from './voiceSessionState.js
 import { isBrowserSpeechAvailable } from './browserSpeechInput.js';
 import { browserVoiceState } from './browserVoiceState.js';
 import { initCarModeButton } from '../car/carModeButton.js';
+import { MOBILE_FEATURES_EVENT } from '../../core/mobileBridge.js';
+import { isNativeMicBlocked } from './recorder.js';
 
 const BUTTON_ID = 'header-voice-mode-btn';
 
@@ -20,6 +22,8 @@ const BUTTON_ID = 'header-voice-mode-btn';
  * @returns {void}
  */
 function syncButton(button) {
+  // Voice mode is useless in an app that cannot give the page a microphone.
+  button.style.display = isNativeMicBlocked() ? 'none' : '';
   const browserActive = browserVoiceState.get().active;
   const active = isVoiceSessionActive() || browserActive;
   button.classList.toggle('is-live', active);
@@ -102,6 +106,7 @@ export function initVoiceModeButton() {
   subscribe(voiceSessionStatus, () => syncButton(button));
   subscribe(browserVoiceState, () => syncButton(button));
   window.addEventListener('cr-lang-changed', () => syncButton(button));
+  window.addEventListener(MOBILE_FEATURES_EVENT, () => syncButton(button));
   configurationState.onCredentialsChanged('openai', () => syncButton(button));
   configurationState.onCredentialsChanged('gemini', () => syncButton(button));
 }

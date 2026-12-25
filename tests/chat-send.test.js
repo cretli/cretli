@@ -3,6 +3,7 @@ import express from 'express';
 import { registerDecisionsRoutes } from '../lib/routes/decisions-routes.js';
 import { classifyDeckOptions } from '../app_front/features/decisions/decisionDeckModel.js';
 import assert from 'node:assert/strict';
+import { getChatByIdAsync, updateChatAsync } from '../lib/persist/chats-persist.js';
 import { addChat } from '../lib/persist/chats-legacy-store.js';
 import { createInProcessMcpClient } from '../lib/mcp/mcp-inprocess-client.js';
 import { createCretliMcpToolHandlers } from '../lib/mcp/mcp-builtin-tools.js';
@@ -45,7 +46,11 @@ try {
   const card = await getDecision(dataDir, pending.structuredContent.decision_id);
   assert.equal(card.humanOnly, true);
   assert.equal(card.summary, args.text);
-  assert.equal((await chat_send(args)).structuredContent.decision_id, card.id);
+  const retry = await chat_send(args);
+  assert.equal(retry.structuredContent.decision_id, card.id);
+  assert.equal(retry.content[0].text, pending.content[0].text);
+  assert.equal((await executeDecision(card, 'send', dataDir, '', human)).reason, 'stale');
+  assert.equal(getMockChatRunStartCount(), 0);
   assert.equal((await chat_send({ ...args, text: 'changed' })).isError, true);
   assert.equal((await executeDecision(card, 'send', dataDir)).reason, 'human_required');
   assert.equal(classifyDeckOptions(card).mode, 'list');
@@ -67,6 +72,30 @@ try {
   assert.ok(run.prompt.includes(from.id) && run.prompt.includes(args.text));
   assert.equal((await executeDecision(card, 'send', dataDir, '', human)).response.messageId, result.response.messageId);
   assert.equal(getMockChatRunStartCount(), 1);
+
+  // An archived recipient is offered a restore instead of an error; the restore happens only on the human's answer.
+  const parked = makeChat('Parked', dataDir, 'antigravity');
+  assert.ok(await updateChatAsync(parked.id, { archived: true }));
+  const archivedSend = await chat_send({ ...args, chat: parked.id.slice(0, 8), idempotency_key: 'parked' });
+  assert.equal(archivedSend.structuredContent.status, 'pending');
+  const archivedCard = await getDecision(dataDir, archivedSend.structuredContent.decision_id);
+  assert.deepEqual(archivedCard.options.map(option => option.id), ['restore_send', 'cancel']);
+  assert.equal((await executeDecision(archivedCard, 'send', dataDir, '', human)).ok, false);
+  assert.ok((await getChatByIdAsync(parked.id)).archivedAt);
+  // Invalidating the sender must also prevent the preliminary unarchive side effect.
+  const alternate = makeChat('Alternate', dataDir, 'claude');
+  const alternateSession = { ...session, chatId: alternate.id };
+  const alternateTools = createCretliMcpToolHandlers(createInProcessMcpClient(alternateSession), alternateSession);
+  const proposal = await alternateTools.chat_send({ ...args, chat: parked.id, idempotency_key: 'parked' });
+  const abandoned = await getDecision(dataDir, proposal.structuredContent.decision_id);
+  assert.notEqual(abandoned.id, archivedCard.id);
+  await updateChatAsync(alternate.id, { archived: true });
+  assert.equal((await answer(abandoned, 'restore_send')).status, 409);
+  assert.ok((await getChatByIdAsync(parked.id)).archivedAt);
+  const restored = await answer(archivedCard, 'restore_send');
+  assert.equal(restored.status, 200);
+  assert.equal((await restored.json()).decision.response.delivery, 'delivered');
+  assert.ok(!(await getChatByIdAsync(parked.id)).archivedAt);
 } finally {
   await new Promise(resolve => server.close(resolve));
   await closeDecisionStores();

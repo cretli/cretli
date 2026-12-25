@@ -14,6 +14,8 @@ assert.equal(isWorkspaceWatcherRead('/api/workspace-watcher', { method: 'POST', 
 assert.equal(isWorkspaceWatcherRead('/api/todos'), false);
 assert.equal(isWorkspaceWatcherRead('/api/workspace-watcher/blocked'), true);
 assert.equal(isWorkspaceWatcherRead('/api/workspace-watcher/blocked?workspaceFolder=%2Fw'), true);
+assert.equal(isWorkspaceWatcherRead('/api/workspace-watcher/duplicate-review?workspaceFolder=%2Fw'), true);
+assert.equal(isWorkspaceWatcherRead('/api/workspace-watcher/duplicate-review/abc/decision', { method: 'POST', body: {} }), false);
 assert.equal(isWorkspaceWatcherRead('/api/workspace-watcher/runtime-control'), true);
 assert.equal(isWorkspaceWatcherRead('/api/workspace-watcher/runtime-control', { method: 'PATCH', body: {} }), false);
 assert.equal(isWorkspaceWatcherRead('/api/workspace-watcher/stats'), false);

@@ -34,6 +34,7 @@
     "store.auth-sessions",
     "store.worktree-registry",
     "store.sidebar-layout",
+    "store.message-bookmarks",
     "store.workspace-watcher-cycles",
     "store.model-pick-decisions",
     "store.model-pick-explore",
@@ -46,6 +47,7 @@
     "store.approval-audit",
     "store.harness-usage-limits",
     "store.apps-state",
+    "store.android-helper-key",
     "store.devices",
     "store.deviceRuns",
     "store.esp32-ota",
@@ -53,7 +55,8 @@
     "store.androidTestRuns",
     "store.port-exposures",
     "store.browser-policy",
-    "store.docs-state"
+    "store.docs-state",
+    "store.chat-operations"
   ],
   "inventoryGaps": [
     {
@@ -749,6 +752,35 @@
       }
     },
     {
+      "id": "store.message-bookmarks",
+      "domainOwner": "lib/persist/message-bookmarks-persist.js",
+      "backend": { "kind": "json-document", "schemaVersion": 1, "file": "message-bookmarks.json" },
+      "bootstrapMarker": { "path": "message-bookmarks.json", "detect": "file-exists" },
+      "managedPaths": ["message-bookmarks.json"],
+      "retainedPaths": [],
+      "lockOrderRank": 155,
+      "locks": ["in-process"],
+      "buffers": { "inMemoryCache": false, "flushStrategy": "atomic rename" },
+      "secrets": { "classification": "conversation-content", "exportBoundary": "include" },
+      "rawValidator": "versioned bookmark list",
+      "adapters": {
+        "export": "logical-json",
+        "snapshot": "stop-server-copy",
+        "flush": "atomic-rename",
+        "restore": "atomic-replace",
+        "migration": "planned-cretli-sqlite"
+      },
+      "durability": { "mode": "atomic-rename" },
+      "ackClasses": ["post-commit"],
+      "writers": {
+        "known": [
+          { "channel": "http", "module": "message bookmarks API" },
+          { "channel": "background", "module": "lib/persist/chat-history-service.js" }
+        ],
+        "unknownGaps": []
+      }
+    },
+    {
       "id": "store.workspace-watcher-cycles",
       "domainOwner": "lib/persist/workspace-watcher-cycle-metrics-persist.js",
       "backend": { "kind": "json-document", "schemaVersion": 1, "file": "workspace-watcher-cycles.json" },
@@ -1125,6 +1157,34 @@
       "writers": { "known": [], "unknownGaps": [] }
     },
     {
+      "id": "store.android-helper-key",
+      "domainOwner": "lib/android/helper-key.js",
+      "backend": { "kind": "json-document", "schemaVersion": 1, "file": "android-helper-key.json" },
+      "bootstrapMarker": { "path": "android-helper-key.json", "detect": "file-exists" },
+      "managedPaths": ["android-helper-key.json"],
+      "retainedPaths": [],
+      "lockOrderRank": 274,
+      "locks": ["in-process"],
+      "buffers": { "inMemoryCache": true, "flushStrategy": "exclusive create, never rewritten" },
+      "secrets": { "classification": "token-secret-in-document", "exportBoundary": "encrypted opt-in backup only" },
+      "rawValidator": "schemaVersion 1; privateKey is a PKCS#8 PEM of an EC P-256 key (mode 0600)",
+      "adapters": {
+        "export": "logical-json",
+        "snapshot": "stop-server-copy",
+        "flush": "none",
+        "restore": "atomic-replace",
+        "migration": "none"
+      },
+      "durability": { "mode": "atomic-rename" },
+      "ackClasses": ["post-commit"],
+      "writers": {
+        "known": [
+          { "channel": "http", "module": "device helper key (lib/android/helper-key.js)" }
+        ],
+        "unknownGaps": []
+      }
+    },
+    {
       "id": "store.devices",
       "domainOwner": "lib/devices/store.js",
       "backend": { "kind": "json-document", "schemaVersion": 2, "file": "devices.json" },
@@ -1135,7 +1195,7 @@
       "locks": ["in-process"],
       "buffers": { "inMemoryCache": true, "flushStrategy": "atomic rename" },
       "secrets": { "classification": "operational", "exportBoundary": "include" },
-      "rawValidator": "schemaVersion 2; devices array of registered test devices, including boolean separateProfile (default false); android entries add formFactor (phone|tablet|auto, default auto), testPool (default false), personal (default true) and sanitized androidFacts (model, androidVersion, sdk, abis, width, height, density, smallestWidthDp, battery, refreshedAt)",
+      "rawValidator": "schemaVersion 2; devices array of registered test devices, including boolean separateProfile (default false); android entries add formFactor (phone|tablet|auto, default auto), testPool (default false), personal (default true) and sanitized androidFacts (model, androidVersion, sdk, abis, width, height, density, smallestWidthDp, battery, refreshedAt); optional adbHelper (serial, mode tcpip|wireless|null)",
       "adapters": {
         "export": "logical-json",
         "snapshot": "stop-server-copy",
@@ -1291,6 +1351,35 @@
       "writers": {
         "known": [
           { "channel": "http", "module": "lib/routes/docs-routes.js via lib/docs/docs-state-store.js" }
+        ],
+        "unknownGaps": []
+      }
+    },
+    {
+      "id": "store.chat-operations",
+      "domainOwner": "lib/chat-operations/chat-operations-store.js",
+      "backend": { "kind": "sqlite-wal-full", "schemaVersion": 1, "file": "chat-operations.sqlite" },
+      "bootstrapMarker": { "path": "chat-operations.sqlite", "detect": "file-exists" },
+      "managedPaths": ["chat-operations.sqlite", "chat-operations.sqlite-wal", "chat-operations.sqlite-shm"],
+      "retainedPaths": [],
+      "lockOrderRank": 310,
+      "locks": ["single DatabaseSync per process", "primary key (principal, operation_id)"],
+      "buffers": { "inMemoryCache": false, "flushStrategy": "sqlite-commit-full" },
+      "secrets": { "classification": "metadata-only-no-prompts", "exportBoundary": "include-in-app-backup" },
+      "rawValidator": "chat_operations and chat_operations_meta tables",
+      "adapters": {
+        "export": "sqlite-backup-api",
+        "snapshot": "sqlite-backup-api-or-clean-close",
+        "flush": "transaction-commit",
+        "restore": "file-replace-plus-integrity-check",
+        "migration": "none"
+      },
+      "durability": { "mode": "synchronous=FULL", "wal": true },
+      "ackClasses": ["post-commit-chat-operation"],
+      "writers": {
+        "known": [
+          { "channel": "http", "module": "lib/routes/chats-routes.js and lib/routes/chat-operations-routes.js via lib/chat-operations/chat-operations-service.js" },
+          { "channel": "http", "module": "lib/persist/chats-runtime.js deleteChatAsync (rejects unfinished rows)" }
         ],
         "unknownGaps": []
       }

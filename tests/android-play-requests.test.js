@@ -18,9 +18,9 @@ import { PlayService } from '../lib/android/play/service.js';
 import { buildPlayResultPrompt, createPlayRequests, PLAY_CONSENT_KIND } from '../lib/android/play/requests.js';
 import { registerPlayRoutes } from '../lib/android/play/routes.js';
 import { createPlayMcpTools } from '../lib/mcp/builtin/play-tools.js';
-import { createConsentWidgetBridge } from '../lib/chat-widgets/types/consent.js';
+import { consentWidgetPresentation, createConsentWidgetBridge } from '../lib/chat-widgets/types/consent.js';
 import { validateChatWidget } from '../lib/chat-widgets/registry.js';
-import { consentAnswerRequest } from '../app_front/features/chat/widgets/consent/consentWidgetModel.js';
+import { consentAnswerRequest, consentWidgetView } from '../app_front/features/chat/widgets/consent/consentWidgetModel.js';
 import { PlayState } from '../app_front/features/devices/playState.js';
 
 const PACKAGE = 'com.example.myapp';
@@ -34,7 +34,7 @@ function initRepo(folder) {
 }
 
 /** A Play account with one completed release (11) and an optional internal draft. */
-function fixture(t, { draft = null, duringBuild = null, clock = null, gate = null, builder = null, bundles = [{ versionCode: 11 }], vaultFs = null } = {}) {
+function fixture(t, { draft = null, internal = null, beta = null, duringBuild = null, clock = null, gate = null, builder = null, bundles = [{ versionCode: 11 }], vaultFs = null } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'play-requests-')); fs.chmodSync(root, 0o700);
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const directory = path.join(root, 'vault'), keyFile = path.join(root, 'master'), folder = path.join(root, 'work', 'my-app');
@@ -42,7 +42,7 @@ function fixture(t, { draft = null, duringBuild = null, clock = null, gate = nul
   initRepo(folder); fs.writeFileSync(path.join(folder, 'gradlew'), ''); git(folder, 'add', 'gradlew'); git(folder, 'commit', '-qm', 'wrapper');
   const vault = new PlayVault({ directory, keyFile, ...(vaultFs ? { fsImpl: vaultFs(directory) } : {}) });
   const calls = [], built = [], bytes = Buffer.from('signed-test-bundle');
-  const tracks = [{ track: 'production', releases: [{ status: 'completed', versionCodes: ['11'] }] }, { track: 'internal', releases: draft ? [draft] : [] }];
+  const tracks = [{ track: 'production', releases: [{ status: 'completed', versionCodes: ['11'] }] }, { track: 'internal', releases: internal || (draft ? [draft] : []) }, ...(beta ? [{ track: 'beta', releases: beta }] : [])];
   const service = new PlayService({
     vault,
     oauth: { token: async () => 'secret-token' },
@@ -68,7 +68,7 @@ function fixture(t, { draft = null, duringBuild = null, clock = null, gate = nul
   });
   const commits = () => calls.filter(([url]) => url.includes(':commit')).length;
   const uploads = () => calls.filter(([url]) => url.includes('uploadType')).length;
-  return { requests, service, vault, folder, built, calls, commits, uploads, posted, autoApprove, root, scope: 'owner\n' + folder };
+  return { tracks, bundles, requests, service, vault, folder, built, calls, commits, uploads, posted, autoApprove, root, scope: 'owner\n' + folder };
 }
 
 const approve = (requests, id, chatId = 'chat-1') => requests.answer(id, { chatId, decision: 'approve', owner: 'owner' });
@@ -109,7 +109,8 @@ test('nothing is built, uploaded or published until the human approves each card
   approve(f.requests, submit.requestId);
   assert.equal((await f.requests.wait(submit.requestId, 'chat-1', 5000)).result.state, 'submitted');
   assert.equal(f.commits(), 1);
-  assert.deepEqual(events.map((event) => `${event.type}:${event.outcome || ''}`), ['create:', 'settle:approve', 'create:', 'settle:approve']);
+  assert.deepEqual(events.filter((event) => event.type !== 'result').map((event) => `${event.type}:${event.outcome || ''}`), ['create:', 'settle:approve', 'create:', 'settle:approve']);
+  assert.deepEqual(events.filter((event) => event.type === 'result').map((event) => event.result), ['running', 'done', 'running', 'done']);
 });
 
 test('prepare requires clean Git repos, snapshots their commits and rechecks after approval', async (t) => {
@@ -253,6 +254,94 @@ test('an existing draft is published only after approval, with the version codes
   assert.equal(f.commits(), 1);
   await assert.rejects(f.service.publishDraft('owner\n' + f.folder, { packageName: PACKAGE, track: 'internal', versionCodes: ['13'] }), /draft-changed/);
   assert.equal(f.commits(), 1);
+});
+
+const promotable = () => ({
+  internal: [{ status: 'completed', name: '1.2', versionCodes: ['12'], releaseNotes: [{ language: 'pl-PL', text: 'Wewnętrzne' }, { language: 'en-US', text: 'Internal' }] }],
+  beta: [{ status: 'draft' }, { status: 'completed', name: '0.9', versionCodes: ['6'] }],
+  bundles: [{ versionCode: 6, sha256: 'a'.repeat(64) }, { versionCode: 12, sha256: 'b'.repeat(64) }],
+});
+const promotion = { packageName: PACKAGE, versionCode: 12, notesPl: 'Otwarte', notesEn: 'Open' };
+const proposePromotion = (f, args = {}) => f.requests.propose({ chatId: 'chat-1', folder: f.folder, action: 'promote', args: { ...promotion, ...args } });
+
+test('promote releases an internal version to open testing only after approval, without a build or upload', async (t) => {
+  const f = fixture(t, promotable());
+  const request = await proposePromotion(f);
+  assert.equal(request.state, 'pending');
+  const card = f.requests.get(request.requestId);
+  assert.deepEqual([card.track, card.versionCode, card.versionName, card.replaces, card.hash], ['beta', 12, '1.2', '0.9 (6)', 'b'.repeat(64)]);
+  assert.deepEqual(card.notes, { 'pl-PL': 'Otwarte', 'en-US': 'Open' });
+  assert.equal(f.commits(), 0);
+  assert.equal(f.calls.some(([, options]) => options?.method === 'PUT'), false);
+  approve(f.requests, request.requestId);
+  const result = await f.requests.wait(request.requestId, 'chat-1', 5000);
+  assert.equal(result.state, 'done');
+  assert.equal(result.result.track, 'beta');
+  const puts = f.calls.filter(([, options]) => options?.method === 'PUT');
+  assert.equal(puts.length, 1);
+  assert.ok(puts[0][0].endsWith('/tracks/beta'));
+  assert.deepEqual(JSON.parse(puts[0][1].body), { track: 'beta', releases: [{ name: '1.2', versionCodes: ['12'], status: 'completed', releaseNotes: [{ language: 'pl-PL', text: 'Otwarte' }, { language: 'en-US', text: 'Open' }] }] });
+  assert.ok(f.calls.some(([url]) => url.endsWith(':commit?changesInReviewBehavior=ERROR_IF_IN_REVIEW')));
+  assert.deepEqual([f.commits(), f.uploads(), f.built.length], [1, 0, 0]);
+});
+
+test('promote is always a card, also with permanent auto-approval, and defaults to the internal notes', async (t) => {
+  const f = fixture(t, promotable());
+  f.autoApprove.put(f.scope, PACKAGE, 'permanent');
+  const request = await proposePromotion(f, { notesPl: undefined, notesEn: undefined });
+  assert.equal(request.state, 'pending');
+  assert.deepEqual(f.requests.get(request.requestId).notes, { 'pl-PL': 'Wewnętrzne', 'en-US': 'Internal' });
+  f.requests.answer(request.requestId, { chatId: 'chat-1', decision: 'deny', owner: 'owner' });
+  assert.equal(f.commits(), 0);
+});
+
+test('promote refuses what Play or the human could not expect before raising a card', async (t) => {
+  const cases = [
+    [{}, { track: 'internal' }, /invalid-release-track/],
+    [{}, { track: 'production' }, /invalid-release-track/],
+    [{}, { versionCode: 13 }, /version-not-released-internally/],
+    [{ internal: [{ status: 'draft', name: '1.2', versionCodes: ['12'] }] }, {}, /version-not-released-internally/],
+    [{ bundles: [{ versionCode: 6 }] }, {}, /version-not-released-internally/],
+    [{ internal: [{ status: 'completed', name: '1.2', versionCodes: ['11', '12'] }] }, {}, /multi-bundle-release-unsupported/],
+    [{ beta: [{ status: 'completed', versionCodes: ['12'] }] }, {}, /version-code-not-higher-than-track/],
+    [{ beta: [{ status: 'draft', versionCodes: ['7'] }] }, {}, /beta-release-needs-console-reconciliation/],
+    [{ beta: [{ status: 'inProgress', versionCodes: ['7'] }] }, {}, /beta-release-needs-console-reconciliation/],
+    [{ beta: [{ status: 'halted', versionCodes: ['7'] }] }, {}, /beta-release-needs-console-reconciliation/],
+    [{}, { notesPl: 'x'.repeat(501) }, /release-notes-required/],
+  ];
+  for (const [state, args, error] of cases) {
+    const f = fixture(t, { ...promotable(), ...state });
+    await assert.rejects(proposePromotion(f, args), error);
+    assert.equal(f.calls.some(([, options]) => options?.method === 'PUT'), false);
+  }
+  // prepare and publish_draft still cannot reach open testing.
+  const f = fixture(t, promotable());
+  await assert.rejects(f.requests.propose({ chatId: 'chat-1', folder: f.folder, action: 'prepare', args: { ...proposal, versionCode: 13, track: 'beta' } }), /invalid-release-track/);
+  await assert.rejects(f.requests.propose({ chatId: 'chat-1', folder: f.folder, action: 'publish_draft', args: { packageName: PACKAGE, track: 'beta' } }), /invalid-release-track/);
+});
+
+test('promote stops when the track or the bundle changed after the card, and removes only its own edit', async (t) => {
+  for (const change of [
+    (f) => { f.tracks.find((entry) => entry.track === 'beta').releases[1].versionCodes = ['8']; },
+    (f) => { f.bundles[1].sha256 = 'c'.repeat(64); },
+  ]) {
+    const f = fixture(t, promotable());
+    const request = await proposePromotion(f);
+    change(f);
+    approve(f.requests, request.requestId);
+    const result = await f.requests.wait(request.requestId, 'chat-1', 5000);
+    assert.deepEqual([result.state, result.error], ['failed', 'track-changed-since-approval']);
+    assert.equal(f.calls.some(([, options]) => options?.method === 'PUT'), false);
+    assert.equal(f.commits(), 0);
+    assert.equal(f.calls.at(-1)[1].method, 'DELETE');
+  }
+});
+
+test('the consent bridge passes the replaced release of a promotion to the card', async (t) => {
+  const f = fixture(t, promotable());
+  const request = await proposePromotion(f);
+  const data = consentWidgetPresentation(PLAY_CONSENT_KIND, f.requests.get(request.requestId));
+  assert.deepEqual([data.action, data.track, data.replaces], ['promote', 'beta', '0.9 (6)']);
 });
 
 test('the request raises a consent card of its chat with display data only', async (t) => {
@@ -708,7 +797,7 @@ test('auto prepare then submit: builder runs, submit commits once, checks stay i
   assert.equal(f.commits(), 1);
   // second submit: nothing is ready any more, even with auto on
   await assert.rejects(f.requests.propose({ chatId: 'chat-1', folder: f.folder, action: 'submit' }), /release-not-ready-or-already-submitted/);
-  assert.deepEqual(events, ['create:', 'settle:auto', 'create:', 'settle:completed', 'create:', 'settle:auto', 'create:', 'settle:completed']);
+  assert.deepEqual(events.filter((event) => !event.startsWith('result:')), ['create:', 'settle:auto', 'create:', 'settle:completed', 'create:', 'settle:auto', 'create:', 'settle:completed']);
   const prompt = buildPlayResultPrompt({ requestId: 'r', action: 'prepare', state: 'done', auto: { mode: 'timed', expiresAt: Date.UTC(2026, 0, 1) } });
   assert.match(prompt, /approved automatically/); assert.doesNotMatch(prompt, /The human answered/);
 });
@@ -837,6 +926,54 @@ const resetRelease = (f) => { const bag = f.vault.read(f.scope); delete bag.rele
 const prepareIn = (f, buildFolder, extra = {}) => { resetRelease(f); return prepareRaw(f, buildFolder, extra); };
 const prepareRaw = (f, buildFolder, extra = {}) => f.requests.propose({ chatId: 'chat-1', folder: f.folder, action: 'prepare', args: { ...proposal, buildFolder, ...extra } });
 
+test('trust_folder may name another known project, nothing else may leave the workspace', async (t) => {
+  const f = fixture(t);
+  const project = path.join(path.dirname(f.folder), 'other-project');
+  const lib = path.join(path.dirname(project), 'other-lib');
+  for (const dir of [project, lib]) { initRepo(dir); fs.writeFileSync(path.join(dir, 'gradlew'), ''); fs.writeFileSync(path.join(dir, 'settings.gradle'), ''); git(dir, 'add', '.'); git(dir, 'commit', '-qm', 'x'); }
+  const known = async (folder) => folder === project;
+  const tools = Object.fromEntries(createPlayMcpTools({ requests: f.requests, waitMs: 0, knownProject: known }).map((tool) => [tool.name, tool]));
+  const context = { session: { chatId: 'chat-1', workspaceFolder: f.folder } };
+  const refused = await tools.play_request.handler({ action: 'trust_folder', folder: lib, build_folder: lib }, context);
+  assert.equal(refused.structuredContent.error, 'folder-outside-workspace');
+  const submit = await tools.play_request.handler({ action: 'submit', folder: project }, context);
+  assert.equal(submit.structuredContent.error, 'folder-outside-workspace');
+  const created = await tools.play_request.handler({ action: 'trust_folder', folder: project, build_folder: lib, worktrees: true }, context);
+  assert.equal(created.structuredContent.state, 'pending');
+  const card = f.requests.get(created.structuredContent.requestId);
+  assert.equal(card.folder, project);
+  assert.equal(card.trustFolder, fs.realpathSync(lib));
+});
+
+test('a module attached through projectDir must be clean and trusted; local.properties wins over the default', async (t) => {
+  const f = fixture(t);
+  const release = releaseFolder(f);
+  const parent = path.dirname(f.folder);
+  const repo = (name) => { const dir = path.join(parent, name); initRepo(dir); fs.mkdirSync(path.join(dir, 'ui')); fs.writeFileSync(path.join(dir, 'ui', 'build.gradle'), ''); git(dir, 'add', '.'); git(dir, 'commit', '-qm', 'ui'); return fs.realpathSync(dir); };
+  const unused = repo('ui-default'); fs.writeFileSync(path.join(unused, 'dirty.txt'), 'x');
+  const used = repo('ui-release');
+  fs.writeFileSync(path.join(release, 'settings.gradle'), 'include(":ui")\nproject(":ui").projectDir = file(local.getProperty("ui.dir", "../ui-default/ui"))\n');
+  fs.writeFileSync(path.join(release, '.gitignore'), 'local.properties\n');
+  git(release, 'add', '.'); git(release, 'commit', '-qm', 'module');
+  fs.writeFileSync(path.join(release, 'local.properties'), 'ui.dir=../ui-release/ui\n');
+  f.autoApprove.put(f.scope, PACKAGE, 'permanent');
+  f.autoApprove.addTrust(f.scope, f.folder, { path: release });
+
+  fs.writeFileSync(path.join(used, 'dirty.txt'), 'x');
+  await assert.rejects(prepareIn(f, release), /build-folder-dirty/);
+  fs.rmSync(path.join(used, 'dirty.txt'));
+
+  const card = await prepareIn(f, release);
+  assert.equal(card.state, 'pending');
+  assert.equal(f.requests.get(card.requestId).autoBlockedFolder, used);
+  f.requests.answer(card.requestId, { chatId: 'chat-1', decision: 'deny', owner: 'owner' });
+
+  f.autoApprove.addTrust(f.scope, f.folder, { path: used });
+  const auto = await prepareIn(f, release);
+  assert.equal(auto.state, 'running');
+  assert.equal((await waitDone(f, auto.requestId)).state, 'done');
+});
+
 test('trust_folder stores the folder only after the human approves the card, also with auto-approval on', async (t) => {
   const f = fixture(t);
   const release = releaseFolder(f);
@@ -848,6 +985,48 @@ test('trust_folder stores the folder only after the human approves the card, als
   approve(f.requests, request.requestId);
   assert.equal((await waitDone(f, request.requestId)).state, 'done');
   assert.deepEqual(f.autoApprove.trustEntries(f.scope).map((entry) => [entry.path, entry.worktrees]), [[release, true]]);
+});
+
+test('approve_trust on a blocked card trusts the main repository of a release worktree, so the next release is automatic', async (t) => {
+  const f = fixture(t);
+  const main = releaseFolder(f, 'main-app');
+  const worktree = (version) => { const dir = path.join(path.dirname(main), 'app-' + version); git(main, 'worktree', 'add', '-q', dir, '-b', 'release-' + version); return dir; };
+  f.autoApprove.put(f.scope, PACKAGE, 'permanent');
+  const card = await prepareIn(f, worktree('1'));
+  const offer = [{ path: main, worktrees: true }];
+  const view = consentWidgetPresentation(PLAY_CONSENT_KIND, f.requests.get(card.requestId));
+  assert.deepEqual(view.trustOffer, offer);
+  assert.deepEqual(consentWidgetView({ props: { kind: PLAY_CONSENT_KIND, consent_id: card.requestId }, consent: view }).decisions, ['approve', 'approve_trust', 'deny']);
+  assert.equal(f.autoApprove.trustEntries(f.scope).length, 0, 'an offer alone stores nothing');
+  assert.throws(() => f.requests.answer(card.requestId, { chatId: 'chat-1', decision: 'approve_trust', owner: '' }), /owner-session-required/);
+  assert.equal(f.autoApprove.trustEntries(f.scope).length, 0);
+  f.requests.answer(card.requestId, { chatId: 'chat-1', decision: 'approve_trust', owner: 'owner' });
+  assert.deepEqual(f.autoApprove.trustEntries(f.scope), offer);
+  assert.equal((await waitDone(f, card.requestId)).state, 'done');
+  // The next version lives in a worktree that did not exist when the owner answered.
+  assert.equal(f.autoApprove.covers(f.scope, f.folder, worktree('2')).ok, true);
+});
+
+test('approve_trust offers a plain folder itself, keeps the card when storing fails and is refused without an offer', async (t) => {
+  const f = fixture(t);
+  const release = releaseFolder(f);
+  const answer = (id, decision) => f.requests.answer(id, { chatId: 'chat-1', decision, owner: 'owner' });
+  const plain = await prepareIn(f, release);
+  assert.equal(f.requests.get(plain.requestId).trustOffer, undefined, 'auto-approval is off');
+  assert.throws(() => answer(plain.requestId, 'approve_trust'), /invalid-decision/);
+  answer(plain.requestId, 'deny');
+
+  f.autoApprove.put(f.scope, PACKAGE, 'permanent');
+  const card = await prepareIn(f, release);
+  assert.deepEqual(f.requests.get(card.requestId).trustOffer, [{ path: release, worktrees: false }]);
+  const { addTrust } = f.autoApprove;
+  f.autoApprove.addTrust = () => { throw new Error('trust-list-full'); };
+  assert.throws(() => answer(card.requestId, 'approve_trust'), /trust-list-full/);
+  f.autoApprove.addTrust = addTrust;
+  assert.ok(f.requests.get(card.requestId), 'the card still waits for an answer');
+  assert.equal(f.built.length, 0);
+  answer(card.requestId, 'deny');
+  assert.equal(f.autoApprove.trustEntries(f.scope).length, 0);
 });
 
 test('trusted folder: build inside it is auto with trustedBy; neighbours with a shared name prefix, other includeBuild and symlink escapes are cards', async (t) => {
@@ -1208,7 +1387,7 @@ test('a DELETE answered 503 is reported by the route when fsync fails', async (t
 test('MCP has no tool that writes auto-approval, and play_status shows only mode, expiry and path-free digest', async (t) => {
   const f = fixture(t);
   const tools = createPlayMcpTools({ requests: f.requests, waitMs: 0 });
-  assert.deepEqual(tools.map((tool) => tool.name).sort(), ['play_request', 'play_status', 'play_wait']);
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), ['play_install_stats', 'play_listing', 'play_request', 'play_status', 'play_wait']);
   const request = tools.find((tool) => tool.name === 'play_request');
   assert.equal(JSON.stringify(request.inputSchema).includes('auto'), false, 'play_request has no auto argument');
   assert.match(request.description, /auto-approval/);
@@ -2124,4 +2303,42 @@ test('FU1 round 9: backslashes outside strings refuse ordinary and automatic req
       assert.equal(f.autoApprove.status(f.scope, PACKAGE).used, 0);
     }
   }
+});
+
+test('prepare5s waits five seconds, settles one card and leaves submission manual', async (t) => {
+  const f = fixture(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  f.autoApprove.put(f.scope, PACKAGE, 'prepare5s');
+  const events = [];
+  f.requests.observe(e => events.push(e.type + ':' + (e.outcome || '')));
+  const input = { chatId: 'chat-1', folder: f.folder, action: 'prepare', args: proposal };
+  const { requestId } = await f.requests.propose(input);
+  assert.ok(f.requests.get(requestId).autoAt);
+  t.mock.timers.tick(4999);
+  assert.ok(f.requests.get(requestId));
+  t.mock.timers.tick(1);
+  assert.equal(f.requests.get(requestId), null);
+  assert.equal((await waitDone(f, requestId)).state, 'done');
+  assert.equal(events.filter(e => e === 'create:').length, 2);
+  assert.ok(events.includes('settle:auto'));
+  const submit = await f.requests.propose({ chatId: 'chat-1', folder: f.folder, action: 'submit' });
+  assert.equal(submit.state, 'pending');
+  assert.equal(f.requests.get(submit.requestId).autoAt, undefined);
+  assert.equal(f.commits(), 0);
+});
+
+test('prepare5s honours denial and revocation without consuming quota', async (t) => {
+  const f = fixture(t);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  f.autoApprove.put(f.scope, PACKAGE, 'prepare5s');
+  const input = { chatId: 'chat-1', folder: f.folder, action: 'prepare', args: proposal };
+  const first = await f.requests.propose(input);
+  f.requests.answer(first.requestId, { chatId: 'chat-1', owner: 'owner', decision: 'deny' });
+  t.mock.timers.tick(5000);
+  const second = await f.requests.propose(input);
+  f.autoApprove.clear(f.scope, PACKAGE);
+  t.mock.timers.tick(5000);
+  assert.ok(f.requests.get(second.requestId));
+  assert.equal(f.autoApprove.status(f.scope, PACKAGE).used, 0);
+  assert.equal(f.built.length, 0);
 });

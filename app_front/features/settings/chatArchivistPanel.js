@@ -6,13 +6,14 @@ import { apiFetchJson } from '../../core/api/runtime.js';
 import { completionReason } from '../chat/services/chatCompletionCheck.js';
 
 export class CrChatArchivist extends LitElement {
-  static properties = { report: { state: true }, busy: { state: true }, message: { state: true }, idleDays: { state: true } };
+  static properties = { project: { state: true }, historyMode: { state: true }, report: { state: true }, busy: { state: true }, message: { state: true }, idleDays: { state: true } };
   static styles = css`
     :host { display: block; margin-top: var(--cr-space-5); font-size: var(--cr-font-size-sm); }
     h3 { font-size: var(--cr-font-size-lg); }
     h4 { font-size: var(--cr-font-size-md); }
     p, small { color: var(--cr-text-muted); }
     .controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-space-2); }
+    cr-bar-select { max-width: 100%; }
     cr-bar-input { width: 6rem; }
     .rows { max-height: 28rem; overflow: auto; margin-top: var(--cr-space-3); }
     article { padding: var(--cr-space-3) 0; border-bottom: 1px solid var(--cr-border); overflow-wrap: anywhere; }
@@ -22,6 +23,8 @@ export class CrChatArchivist extends LitElement {
   `;
   constructor() {
     super();
+    this.project = '*';
+    this.historyMode = 'all';
     this.report = null;
     this.busy = false;
     this.message = '';
@@ -106,6 +109,11 @@ export class CrChatArchivist extends LitElement {
     const items = this.report?.items || [];
     const latest = new Map();
     for (const item of items) if (item.kind === 'assessment' && !latest.has(item.chatId)) latest.set(item.chatId, item);
+    const projects = [...new Set(items.map(item => item.project || ''))].sort();
+    const projectName = path => path?.split(/[\\/]/).filter(Boolean).pop() || this.label('UnknownProject');
+    const names = projects.map(projectName);
+    const history = items.filter(item => (this.project === '*' || (item.project || '') === this.project)
+      && (this.historyMode === 'all' || (item.status === 'archived' && ['archive', 'followups'].includes(item.kind))));
     return html`
       <h3>${this.label('Title')}</h3>
       <p>${this.label('Intro')}</p>
@@ -141,12 +149,25 @@ export class CrChatArchivist extends LitElement {
         }) : html`<p>${this.label('Empty')}</p>`}</div>
         <h4>${this.label('History')}</h4>
         <p>${this.label('HistoryHint')}</p>
-        <div class="rows">${items.length ? items.map((item) => html`<article>
+        <div class="controls">
+          <cr-bar-select aria-label=${this.label('Project')} .value=${this.project}
+            .options=${[{ value: '*', label: this.label('AllProjects') }, ...projects.map((path, i) =>
+              ({ value: path, label: names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : path }))]}
+            @cr-change=${e => { this.project = e.detail.value; }}></cr-bar-select>
+          <cr-bar-select aria-label=${this.label('History')} .value=${this.historyMode}
+            .options=${[{ value: 'all', label: this.label('AllEvents') }, { value: 'archived', label: this.label('ArchivedOnly') }]}
+            @cr-change=${e => { this.historyMode = e.detail.value; }}></cr-bar-select>
+          <small>${history.length}</small>
+        </div>
+        <div class="rows">${history.length ? history.map((item) => html`<article>
+          <small title=${item.project || ''}>${projectName(item.project)}</small>
           <strong class="title">${item.title || item.chatId}</strong>
-          <small>${item.createdAt} · ${this.label(`Status_${item.status || item.verdict}`)}</small>
+          <small>${new Date(item.createdAt).toLocaleString()} · ${this.label(`Status_${item.status || item.verdict}`)}
+            ${typeof item.automatic === 'boolean' ? ' · ' + this.label(item.automatic ? 'Automatic' : 'Manual') : ''}
+            ${item.model ? ' · ' + [item.provider, item.model].filter(Boolean).join(' / ') : ''}</small>
           ${item.kind === 'followups' ? html`<p>${this.label('Status_followups')} · ${this.label('FollowupsCount')}: ${Object.keys(item.todoIds || {}).length}</p>` : ''}
           ${item.reason ? html`<p>${this.reason(item.reason)}</p>` : ''}
-          ${item.members?.length ? html`<p>${item.members.map((member) => member.title || member.id).join(' · ')}</p>` : ''}
+          ${item.members?.length > 1 ? html`<p>${item.members.map((member) => member.title || member.id).join(' · ')}</p>` : ''}
           ${['archive', 'followups'].includes(item.kind) && item.status === 'archived' && !items.some((row) => row.archiveId === item.id && row.status === 'restored') ? html`<cr-bar-button ?disabled=${this.busy} @click=${() => this.run('restore', { actionId: item.id })}>${this.label('Restore')}</cr-bar-button>` : ''}
         </article>`) : html`<p>${this.label('Empty')}</p>`}</div>
       ` : ''}

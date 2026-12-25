@@ -1,5 +1,6 @@
 /**
- * Header label next to the hamburger icon: workspace marker and active chat title.
+ * Header label next to the hamburger icon: workspace marker and active chat title. On a phone the
+ * workspace name is a separate line above the title (CSS hides it on wider screens).
  * Full workspace and chat names remain available in the tooltip and accessible name.
  */
 import { bindHeaderChatSwipe } from './headerChatSwipe.js';
@@ -94,14 +95,20 @@ export function createHeaderContextTitle({ getActiveChatId, getChats, onActivate
     const parts = [workspaceLabel, chatTitle].filter(Boolean);
     let marker = /** @type {HTMLElement | null} */ (el.querySelector('.header-context-workspace'));
     let title = /** @type {HTMLElement | null} */ (el.querySelector('.header-context-chat'));
-    if (!marker || !title) {
+    let name = /** @type {HTMLElement | null} */ (el.querySelector('.header-context-name'));
+    if (!marker || !title || !name) {
       marker = document.createElement('span');
       marker.className = 'header-context-workspace';
       marker.setAttribute('aria-hidden', 'true');
       title = document.createElement('span');
       title.className = 'header-context-chat';
       title.setAttribute('aria-hidden', 'true');
-      el.replaceChildren(marker, title);
+      name = document.createElement('span');
+      name.setAttribute('aria-hidden', 'true');
+      const text = document.createElement('span');
+      text.className = 'header-context-text';
+      text.append(name, title);
+      el.replaceChildren(marker, text);
     }
     const markerKey = JSON.stringify([workspace?.icon || '', workspace?.color || '']);
     if (marker.dataset.markerKey !== markerKey) {
@@ -111,6 +118,9 @@ export function createHeaderContextTitle({ getActiveChatId, getChats, onActivate
       marker.dataset.markerKey = markerKey;
     }
     marker.hidden = !workspaceLabel;
+    name.className = `header-context-name${workspace?.color ? ` ws-color-${workspace.color}` : ''}`;
+    name.textContent = workspaceLabel;
+    name.hidden = !workspaceLabel;
     title.textContent = chatTitle;
     title.hidden = !chatTitle;
     el.removeAttribute('data-i18n-title');

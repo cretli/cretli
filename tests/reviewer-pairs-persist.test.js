@@ -28,7 +28,7 @@ test('a learned member can be rolled back (canonical alias included)', () => {
   assert.equal(addReviewerPairMember('p3', { harness: 'claude', model: 'sonnet' }, 'code'), true);
   assert.equal(readReviewerPairMembers('p3', [], 'code').length, 1);
   // The alias names the same member, so it is the one removed.
-  assert.equal(removeReviewerPairMember('p3', { harness: 'claude', model: 'claude-sonnet-5-5' }, 'code'), true);
+  assert.equal(removeReviewerPairMember('p3', { harness: 'claude', model: 'claude-sonnet-5-6' }, 'code'), true);
   assert.equal(readReviewerPairMembers('p3', [], 'code').length, 0);
   assert.equal(removeReviewerPairMember('p3', { harness: 'claude', model: 'sonnet' }, 'code'), false, 'already gone');
   // The legacy (no subject) partition rolls back too.

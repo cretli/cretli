@@ -575,7 +575,7 @@ test('tcpip failure -> tcpip-switch-failed, no port-5555 registry entry, leases 
   assert.equal(h.leases.list().length, 0);
 });
 
-test('existing registry entry: same workspace updates only facts (no duplicate); foreign workspace -> one global entry, flags kept', async () => {
+test('existing registry entry: same workspace updates only facts (no duplicate); foreign workspace -> one shared entry, flags kept', async () => {
   const h = createHarness({ model: 'Pixel 9' });
   const existing = h.devices.create({
     name: 'My Pool Phone', platform: 'android', kind: 'adb-wifi', host: '192.168.1.50', port: 5555,
@@ -593,7 +593,7 @@ test('existing registry entry: same workspace updates only facts (no duplicate);
   assert.equal(updated.workspace, WS);
   assert.equal(updated.androidFacts.model, 'Pixel 9');
 
-  // Pairing again from another project makes the same entry global (no duplicate, flags kept).
+  // Pairing again from another project shares the same entry (no duplicate, flags kept).
   const foreign = h.devices.create({
     name: 'Other WS Phone', platform: 'android', kind: 'adb-wifi', host: '192.168.1.99', port: 5555,
     serial: '192.168.1.99:5555', workspace: OTHER_WS, testPool: false, personal: true,
@@ -603,7 +603,7 @@ test('existing registry entry: same workspace updates only facts (no duplicate);
   assert.equal(r2.state, 'done');
   assert.equal(h.store.list().filter((d) => d.host === '192.168.1.99').length, 1);
   const shared = h.store.get(foreign.device.id);
-  assert.deepEqual([shared.workspace, shared.name, shared.testPool, shared.personal], ['', 'Other WS Phone', false, true]);
+  assert.deepEqual([shared.workspace, shared.sharedWith, shared.name, shared.testPool, shared.personal], [OTHER_WS, [WS], 'Other WS Phone', false, true]);
 });
 
 test('TTL (3 min inactivity -> expired, secret zeroed), cancellation and 2-session workspace cap (3rd -> 429)', async () => {

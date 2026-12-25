@@ -138,3 +138,31 @@ test('settings PATCH stores the global dictation engine', async () => {
   assert.equal('dictationEngine' in settings, false);
   assert.deepEqual(await applySettingsPatch({ body: { dictationEngine: 'evil' } }, settings), { changed: false });
 });
+
+test('reports the transcript that lands after the stop tap, not typing or a late paste', () => {
+  const micBtn = fakeElement();
+  const input = Object.assign(fakeElement(), { value: '' });
+  let time = 0;
+  let dictated = 0;
+  attachCrejtVoiceMic({
+    micBtn,
+    getInputElement: () => input,
+    isEnabled: () => true,
+    launch: () => {},
+    now: () => time,
+    onDictated: () => { dictated += 1; },
+  });
+  const edit = (value) => { input.value = value; input.dispatchEvent(new Event('input')); };
+  click(micBtn);
+  click(micBtn);
+  edit('a');
+  assert.equal(dictated, 0, 'one typed character');
+  edit('a spoken words');
+  assert.equal(dictated, 1);
+  edit('a spoken words and a paste');
+  assert.equal(dictated, 1, 'the transcript was already delivered');
+  click(micBtn);
+  time += 11 * 60 * 1000;
+  edit('something pasted much later than the tap');
+  assert.equal(dictated, 1);
+});

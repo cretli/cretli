@@ -43,7 +43,7 @@ test('approval API uses existing decision route with captured workspace, CAS rev
 const source = fs.readFileSync(new URL('../app_front/features/docs/cr-doc-proposals.js', import.meta.url), 'utf8').replace(/^import .*;\n/gm, '');
 globalThis.__proposalDeps = { proposalActions, proposalPreview, proposalStatusKey };
 const prelude = `const { proposalActions, proposalPreview, proposalStatusKey } = globalThis.__proposalDeps;
-const LitElement = class { dispatchEvent() {} }; const CustomEvent = class {};
+const disclosureStyles = ''; const LitElement = class { dispatchEvent() {} }; const CustomEvent = class {};
 const html = () => ''; const css = () => ''; const nothing = ''; const t = (key) => key;
 const customElements = { get: () => true };`;
 const { CrDocProposals } = await import(`data:text/javascript;base64,${Buffer.from(prelude + source).toString('base64')}`);

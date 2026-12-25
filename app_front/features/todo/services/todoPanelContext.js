@@ -57,9 +57,10 @@ export function resolveTodoStartHarness(item) {
  * @param {string} msg
  * @param {boolean} isErr
  * @param {object | null} [prepareDetails]
+ * @param {Function | null} [retry]
  */
-export function setStatus(msg, isErr, prepareDetails = null) {
-  if (msg && isErr) showTodoError(msg, prepareDetails);
+export function setStatus(msg, isErr, prepareDetails = null, retry = null) {
+  if (msg && isErr) showTodoError(msg, prepareDetails, retry);
   // The page-level status line sits behind the editor modal, so mirror messages
   // into the modal while it is open.
   if (msg && S.editorTodoId) setEditorSaveState(isErr ? 'error' : 'saved', isErr ? t('todo.error') : msg);

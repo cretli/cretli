@@ -98,7 +98,7 @@ function subscriptionCard(row, t) {
       ${planWindowsCell(windows, t)}
     </div>
     ${links.length
-      ? html`<details class="billing-summary-links"><summary>${t('billingLinks.title')}</summary>${renderBillingLinkList(links, t)}</details>`
+      ? html`<details class="billing-summary-links cr-disclosure"><summary>${t('billingLinks.title')}</summary>${renderBillingLinkList(links, t)}</details>`
       : nothing}
   </article>`;
 }

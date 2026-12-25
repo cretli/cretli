@@ -134,6 +134,15 @@ export function acceptRoomPrompt(
 }
 
 /**
+ * Snapshot frozen with the chat's pin. A direct WS prompt has no resolved run
+ * profile, and without one its usage would count as the host login's.
+ */
+function pinnedProfileOf(chat: Record<string, any> | null | undefined, transport: string): Record<string, any> | null {
+  const frozen = chat?.credentialProfileSnapshot;
+  return frozen && frozen.id === chat?.credentialProfileId && frozen.harness === transport ? frozen : null;
+}
+
+/**
  * Wrap a room's direct WS prompt and cancel methods with recovery evidence.
  */
 export function bindRoomRecoveryLifecycle({ room, chat, transport }: { room: Room, chat: Record<string, any>, transport: string }): void {
@@ -160,7 +169,7 @@ export function bindRoomRecoveryLifecycle({ room, chat, transport }: { room: Roo
         mode: mode || 'agent',
         store: room.recoveryStore,
       });
-      stageRunProfile(room, record?.run?.credentialProfile);
+      stageRunProfile(room, record?.run?.credentialProfile || pinnedProfileOf(room._recoveryChat, room._recoveryTransport));
       const launch = prompt.apply(this, args);
       if (record) recordChatRunAccepted({ record, runId: room.currentRun?.id, store: room.recoveryStore });
       if (launch && typeof launch.catch === 'function') {

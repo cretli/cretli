@@ -1,8 +1,9 @@
 import '../../features/docs/cr-doc-links.js';
+import { renderTodoProgress, renderTodoTreeStatus } from '../../features/todo/views/todoProgressView.js';
 import { resolveTodoStatusIcon } from '../../features/todo/todoStatusIcon.js';
 import { isTodoDeferredOverdue } from '../../features/todo/todoTreeView.js';
-import { LitElement, html, nothing } from 'lit';
-import { unsafeHTML } from 'lit/directives/unsafe-html.js';
+import { keyed } from 'lit/directives/keyed.js';
+import { LitElement, html, nothing } from 'lit'; import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { t } from '../../i18n/index.js';
 import { emitTodoExecutionModeChange, renderTodoPriorityField } from '../../features/todo/views/todoPriorityField.js';
 import { VALID_TRANSPORTS } from '../../../lib/agent-transport.js';
@@ -22,10 +23,10 @@ import {
 } from '../../features/todo/todoRecoveryView.js';
 import { renderMarkdownHtml } from '../../lib/render-markdown.js';
 import { isWorkspaceWatcherRetryableBlockedTodo } from '../../../lib/workspace-watcher-blocked-reason.js';
-import { isTodoAwaitingIntegration, isTodoIntegrationBlockedByReview, resolveTodoIntegrationNextAction } from '../../../lib/todo-integration-state.js';
+import { isTodoAwaitingIntegration, isTodoIntegrationBlockedByReview, isTodoNoCodeIntegrated, resolveTodoIntegrationNextAction } from '../../../lib/todo-integration-state.js';
 import './cr-todo-review-badge.js';
 import './cr-todo-review-findings.js';
-import { buildTodoStageView } from '../../features/todo/todoStageView.js';
+import { renderTodoStageStepper } from '../../features/todo/views/todoStageStepperView.js';
 import { shouldOfferPlanApproval } from '../../features/todo/planApprovalVisibility.js';
 import { resolveTodoReviewParentChatId } from '../../features/todo/todoReviewStart.js';
 import './cr-bar-select.js';
@@ -43,6 +44,7 @@ class CrTodoCard extends LitElement {
   static properties = {
     item: { type: Object },
     hasChildren: { type: Boolean },
+    progress: { attribute: false },
     copyMenuOpen: { type: Boolean },
     bodyPreview: { type: Boolean },
     newChatHarness: { type: String },
@@ -59,6 +61,7 @@ class CrTodoCard extends LitElement {
     super();
     this.item = null;
     this.hasChildren = false;
+    this.progress = null;
     this.copyMenuOpen = false;
     this.bodyPreview = false;
     this.newChatHarness = '';
@@ -180,6 +183,8 @@ class CrTodoCard extends LitElement {
   }
 
   _integrationLabel(item) {
+    // A confirmed no-code result reports `state: unconfirmed`; its detail is the real outcome.
+    if (isTodoNoCodeIntegrated(item)) return t('todo.integrationNoCodeDetail');
     const state = String(item?.integrationSummary?.state || 'unconfirmed');
     return t(`todo.integrationFilter${state.charAt(0).toUpperCase()}${state.slice(1)}`);
   }
@@ -277,9 +282,9 @@ class CrTodoCard extends LitElement {
       { id: 'plan', label: t('todo.tabPlan') },
       { id: 'notes', label: t('todo.tabNotes') },
       { id: 'chats', label: t('todo.tabChats', { count: String(chatsCount) }) },
-      { id: 'history', label: historyCount == null ? t('todo.tabHistoryPlain') : t('todo.tabHistory', { count: String(historyCount) }) },
-      { id: 'usage', label: t('todo.tabUsage') },
-      { id: 'settings', label: t('todo.tabSettings') },
+      { id: 'history', icon: 'mdi-history', label: historyCount == null ? t('todo.tabHistoryPlain') : t('todo.tabHistory', { count: String(historyCount) }) },
+      { id: 'usage', icon: 'mdi-chart-bar', label: t('todo.tabUsage') },
+      { id: 'settings', icon: 'mdi-cog-outline', label: t('todo.tabSettings') },
     ];
   }
 
@@ -439,11 +444,12 @@ class CrTodoCard extends LitElement {
     const awaiting = isTodoAwaitingIntegration(item), reviewBlocked = isTodoIntegrationBlockedByReview(item);
     const summary = item.integrationSummary || {};
     const integrationLabel = reviewBlocked ? t('todo.integrationReviewFailed') : awaiting ? t('todo.integrationReady') : this._integrationLabel(item);
-    const integrationTone = reviewBlocked ? 'error' : awaiting ? 'accent' : summary.state === 'integrated' ? 'success' : 'muted';
+    const integrationTone = reviewBlocked ? 'error' : awaiting ? 'accent' : summary.state === 'integrated' || isTodoNoCodeIntegrated(item) ? 'success' : 'muted';
     const gitBranch = String(item?.integration?.branch || '').trim();
     const showGit = item?.executionMode === 'worktree' || !!gitBranch;
     return html`
       <div class="todo-item-stateline">
+        ${this.progress ? renderTodoTreeStatus(item, this._ageLabel(item.updatedAt)) : nothing}
         <span class="todo-item-idbadge" title=${id}>#${shortId}</span>
         <span class="todo-item-copy-wrap">
           <button
@@ -472,7 +478,7 @@ class CrTodoCard extends LitElement {
               </div>`
             : nothing}
         </span>
-        <button
+        ${!this.progress || awaiting || reviewBlocked ? html`<button
           type="button"
           class="todo-item-state-chip todo-item-integration-chip"
           data-tone=${integrationTone}
@@ -480,8 +486,8 @@ class CrTodoCard extends LitElement {
           @click=${() => this._selectTab('overview')}
         >
           <span class="mdi mdi-source-merge" aria-hidden="true"></span><span>${integrationLabel}</span>
-        </button>
-        ${item.review
+        </button>` : nothing}
+        ${item.review && !this.progress
           ? html`<cr-todo-review-badge compact class="todo-item-state-review" .item=${item} .hasChildren=${this.hasChildren}></cr-todo-review-badge>`
           : nothing}
         <span class="todo-save-state" role="status" aria-live="polite" hidden></span>
@@ -495,27 +501,7 @@ class CrTodoCard extends LitElement {
             ><span class="mdi mdi-source-branch" aria-hidden="true"></span><span>${gitBranch || t('todo.gitBadgeGeneric')}</span></button>`
           : nothing}
       </div>
-      ${this._renderStageStepper(item)}
-    `;
-  }
-
-  /** Stage stepper: planning -> review -> implementation -> integration -> integrated. */
-  _renderStageStepper(item) {
-    const view = buildTodoStageView(item, { planInherited: this.planInherited });
-    return html`
-      <ol class="todo-stage todo-stage--card" aria-label=${t('todo.stageLabel')} data-current=${view.current}>
-        ${view.steps.map((step) =>
-          step.id === 'integrated' && view.isIntegrated
-            ? html`<li class="todo-stage-badge">${t('todo.stageBadgeIntegrated')}</li>`
-            : html`<li
-                class="todo-stage-step todo-stage-step--labelled"
-                data-state=${step.state}
-                data-step=${step.id}
-                title=${step.title}
-                aria-current=${step.id === view.current ? 'step' : 'false'}
-              ><span class="todo-stage-dot" aria-hidden="true"></span><span class="todo-stage-label">${step.label}${step.hint ? html` <span class="todo-stage-hint">(${step.hint})</span>` : nothing}</span></li>`
-        )}
-      </ol>
+      ${this.progress ? nothing : renderTodoStageStepper(item, this.planInherited)}
     `;
   }
 
@@ -772,13 +758,16 @@ class CrTodoCard extends LitElement {
               id=${`todo-tab-${tab.id}`}
               role="tab"
               data-tab=${tab.id}
+              title=${tab.label}
+              aria-label=${tab.label}
               aria-selected=${this.activeTab === tab.id ? 'true' : 'false'}
               aria-controls=${`todo-tabpanel-${tab.id}`}
               tabindex=${this.activeTab === tab.id ? '0' : '-1'}
               @click=${this._onTabClick}
               @keydown=${this._onTabKeydown}
             >
-              ${tab.label}
+              ${tab.icon ? html`<span aria-hidden="true" class="todo-tab-icon mdi ${tab.icon}"></span>` : nothing}
+              <span>${tab.label}</span>
             </button>
           `
         )}
@@ -824,16 +813,9 @@ class CrTodoCard extends LitElement {
     `;
   }
 
-  _renderOverviewPanel(item) {
-    const id = item?.id ? String(item.id) : '';
+  _renderOverviewDetails(item, id) {
     return html`
-      <section
-        class="todo-item-tabpanel todo-item-tabpanel--overview"
-        id="todo-tabpanel-overview"
-        role="tabpanel"
-        aria-labelledby="todo-tab-overview"
-        ?hidden=${this.activeTab !== 'overview'}
-      >
+        ${this.progress ? renderTodoStageStepper(item, this.planInherited) : nothing}
         <div class="todo-overview-metarow">
           ${this._renderMeta(item)}
           ${this.hasChildren
@@ -845,7 +827,7 @@ class CrTodoCard extends LitElement {
                 aria-label=${t('todo.statusFromChildren')}
               ></span>`
             : nothing}
-        </div><cr-todo-scope-request .todoId=${id} .revision=${item?.updatedAt ? String(item.updatedAt) : ''} .request=${item?.scopeRequest}></cr-todo-scope-request>
+        </div>
         ${!isTodoAwaitingIntegration(item) ? this._renderIntegrationCard(item, id) : nothing}
         ${!isTodoAwaitingIntegration(item) && this._canPrepareManualIntegration(item) ? html`
           <section class="todo-overview-card todo-integration-alert todo-integration-prepare" role="status" aria-live="polite">
@@ -865,6 +847,26 @@ class CrTodoCard extends LitElement {
             ${!this.hasChildren && item?.id ? html`<cr-todo-review-findings .todoId=${String(item.id)}></cr-todo-review-findings>` : nothing}
           </section>
         ` : nothing}
+    `;
+  }
+
+  _renderOverviewPanel(item) {
+    const id = item?.id ? String(item.id) : '';
+    return html`
+      <section
+        class="todo-item-tabpanel todo-item-tabpanel--overview"
+        id="todo-tabpanel-overview"
+        role="tabpanel"
+        aria-labelledby="todo-tab-overview"
+        ?hidden=${this.activeTab !== 'overview'}
+      >
+        <cr-todo-scope-request .todoId=${id} .revision=${item?.updatedAt ? String(item.updatedAt) : ''} .request=${item?.scopeRequest}></cr-todo-scope-request>
+        ${renderTodoProgress(id, this.progress, { onOpen: (stepId) => this._emit('todo-open-step', { id: stepId }), ageLabel: (iso) => this._ageLabel(iso) })}
+        ${this.progress ? keyed(id, html`
+          <details class="cr-disclosure todo-progress-details" ?open=${isTodoIntegrationBlockedByReview(item)}>
+            <summary>${t('todo.progressDetails')}</summary>
+            <div class="todo-progress-extra">${this._renderOverviewDetails(item, id)}</div>
+          </details>`) : this._renderOverviewDetails(item, id)}
         ${this._renderManualModeHint(item)}
       </section>
     `;
@@ -1083,14 +1085,14 @@ class CrTodoCard extends LitElement {
     const status = item.status ? String(item.status) : 'idea';
     const statusIcon = this.statusIcon || resolveTodoStatusIcon(item);
     const statusLocked = this.hasChildren && (status === 'doing' || status === 'done');
-    const statusOptions = this.hasChildren
+    const statusOptions = this.hasChildren && !statusLocked
       ? getTodoStatusOptions().filter((option) => option.value === 'idea' || option.value === 'ready' || option.value === 'deferred')
       : getTodoStatusOptions();
 
     return html`
-      <article class="todo-item todo-item--${status}" data-id=${id} data-status=${status}>
+      <article class="todo-item todo-item--${status}" data-id=${id} data-status=${status} ?data-tree=${!!this.progress}>
         <div class="todo-item-head">
-          <div class="todo-item-status-wrap">
+          ${this.progress && statusLocked ? nothing : html`<div class="todo-item-status-wrap">
             <span class="todo-item-status-icon mdi ${statusIcon.icon}${statusIcon.spinning ? ' mdi-spin' : ''}" title=${t(statusIcon.labelKey, { title: statusIcon.title })} aria-hidden="true"></span>
             <cr-bar-select
               class="todo-item-status-select"
@@ -1103,7 +1105,7 @@ class CrTodoCard extends LitElement {
               title=${this.hasChildren ? t('todo.statusFromChildren') : t('todo.statusLabel')}
               @cr-change=${this._onStatusChange}
             ></cr-bar-select>
-          </div>
+          </div>`}
           <cr-bar-textarea
             class="todo-field-input todo-item-title"
             data-id=${id}
@@ -1127,7 +1129,7 @@ class CrTodoCard extends LitElement {
             ` : nothing}
           </section>
         ` : nothing}
-        ${status === 'doing' && this.recoveryState ? html`
+        ${status === 'doing' && this.recoveryState && !(this.progress && this.recoveryState.reason === 'aggregates_children') ? html`
           <section class="todo-recovery-alert todo-attention" role="status" aria-live="polite">
             <div><strong>${todoRecoveryStateLabel(this.recoveryState)}</strong>
               <p>${todoRecoveryDetailText(this.recoveryState)}</p>

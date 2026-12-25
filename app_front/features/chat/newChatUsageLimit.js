@@ -1,14 +1,17 @@
 import { decodeModelValue } from '../../../lib/model-catalog.js';
+import { lockoutPoolCovers, wholeHarnessLockoutRows } from '../../../lib/usage/quota-pool.js';
 
 /** Find an active provider lockout for this selection, excluding workspace startup failures. */
 export function resolveNewChatUsageLimit(lockouts, harness, model, now = Date.now()) {
   const modelId = model ? decodeModelValue(String(model)).modelId.toLowerCase() : '';
-  return (Array.isArray(lockouts) ? lockouts : []).find((row) => {
-    if (!row || row.harness !== harness || row.code === 'startup_failure') return false;
-    if (!(Date.parse(row.resetAt) > now)) return false;
-    const limitedModel = row.model ? decodeModelValue(String(row.model)).modelId.toLowerCase() : '';
-    return !limitedModel || limitedModel === modelId;
-  }) || null;
+  const active = (Array.isArray(lockouts) ? lockouts : []).filter((row) => (
+    row && row.harness === harness && row.code !== 'startup_failure' && Date.parse(row.resetAt) > now
+  ));
+  // A harness-level question (no model) is blocked only by rows covering every model.
+  if (!modelId) return wholeHarnessLockoutRows(active)[0] || null;
+  return active.find((row) => (row.model
+    ? decodeModelValue(String(row.model)).modelId.toLowerCase() === modelId
+    : lockoutPoolCovers(row, modelId))) || null;
 }
 
 /** Only expose a reset time explicitly confirmed by the provider. */

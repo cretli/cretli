@@ -14,8 +14,8 @@ const harnesses = [{ id: 'claude', enabled: true, ready: true, can_delegate: tru
 const models = {
   favorites_configured: true,
   items: [
-    { id: 'claude-sonnet-5-5', label: 'Sonnet', favorite: true },
-    { id: 'claude-opus-5-5', label: 'Opus', favorite: true },
+    { id: 'claude-sonnet-5-6', label: 'Sonnet', favorite: true },
+    { id: 'claude-opus-5-6', label: 'Opus', favorite: true },
   ],
 };
 const client = {
@@ -37,12 +37,12 @@ async function pick(role, orchestratorModel) {
 
 test('MCP model_pick excludes the orchestrator base model for review (alias + effort)', async () => {
   const out = await pick('review', 'sonnet::effort=medium');
-  assert.equal(out, 'claude-opus-5-5');
+  assert.equal(out, 'claude-opus-5-6');
 });
 
 test('MCP model_pick does not exclude the orchestrator model for implement', async () => {
   const out = await pick('implement', 'sonnet::effort=medium');
-  assert.equal(out, 'claude-sonnet-5-5');
+  assert.equal(out, 'claude-sonnet-5-6');
 });
 
 test('MCP model_pick text output carries the pick id for text-only MCP clients', async () => {

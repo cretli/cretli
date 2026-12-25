@@ -10,17 +10,18 @@ for (const transport of ['sdk', 'codex', 'claude', 'opencode', 'openrouter']) {
   test(`empty ${transport} history uses only a supported API fallback`, async () => {
     let apiCalls = 0;
     let completed = false;
+    const steps = [];
     const context = vm.createContext({
       api: { getChatSdkMessages: async () => { apiCalls++; return { ok: true, formatted: '' }; } },
-      readSdkChatHistoryStateAsync: async () => null,
-      preloadMarkdownEngine: async () => null,
-      setTimeout,
+      readSdkChatHistoryStateAsync: async () => { steps.push('local'); return null; },
+      preloadMarkdownEngine: () => { steps.push('markdown'); return new Promise(() => {}); },
+      setTimeout: () => assert.fail('an empty cache must not wait for markdown'),
       hydrateSdkRichViewFromLocalCache: async () => ({ hydratedRecords: [], structuredReplayDone: false }),
       shouldArmCachedHistorySyncIndicator: () => false,
       shouldLogColdBootCachedRender: () => false,
       chatShell: {},
       captureHydrationHttpBoundary: () => ({}),
-      pullChatHistoryFromServer: async () => ({ headSeq: 0, events: [] }),
+      pullChatHistoryFromServer: async () => { steps.push('server'); return { headSeq: 0, events: [] }; },
       isHydrationHttpBoundaryCurrent: () => true,
       CHAT_HISTORY_INITIAL_TAIL: 100,
       waitForHistoryReplaySettled: async () => {},
@@ -36,6 +37,7 @@ for (const transport of ['sdk', 'codex', 'claude', 'opencode', 'openrouter']) {
     });
     vm.runInContext(source, context);
     await context.hydrateOpenedChat({ id: 'empty-chat', agentTransport: transport });
+    assert.deepEqual(steps, ['markdown', 'local', 'server']);
     assert.equal(apiCalls, transport === 'sdk' ? 1 : 0);
     assert.equal(completed, true, 'empty history still finishes hydration');
   });

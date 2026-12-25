@@ -668,6 +668,27 @@ test('status-tail for a local transport never reads the PTY session buffer', asy
   }
 });
 
+test('POST /api/chats accepts the first message exactly once without a browser socket', async () => {
+  const mock = await import('../lib/chat-run/mock-adapter.ts');
+  const { unregisterChatRunAdapter } = await import('../lib/chat-run-service.js');
+  await seedChatRows([]);
+  process.env[HARNESS_PLUGIN_ROOT_ENV] = pluginRoot;
+  invalidateHarnessSnapshotCache();
+  saveSettings({ enabledLocalHarnesses: ['alpha'] });
+  mock.resetMockChatRuns();
+  mock.registerMockChatRunAdapter('alpha');
+  try {
+    const prompt = 'First line\nSecond line';
+    const { body } = await postJson('/api/chats', { agentTransport: 'alpha', initialMessage: prompt });
+    assert.equal(body.initialRun?.started, true);
+    assert.equal(mock.getMockChatRunStartCount(), 1);
+    assert.equal(mock.getMockChatRun(body.chat.id)?.prompt, prompt);
+  } finally {
+    unregisterChatRunAdapter('alpha');
+    mock.resetMockChatRuns();
+  }
+});
+
 test('DELETE /api/chats disposes a live pinned local plugin session', async () => {
   await seedChatRows([]);
   process.env[HARNESS_PLUGIN_ROOT_ENV] = pluginRoot;

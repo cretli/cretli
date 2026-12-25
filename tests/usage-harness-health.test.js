@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { buildClaudeNoticePayload } from '../lib/claude/claude-agent-ws.ts';
+import { buildClaudeNoticePayload, getClaudeProfileQuery } from '../lib/claude/claude-agent-ws.ts';
 import { buildClaudeRateLimitNotice } from '../lib/agent-harness/claude-event-normalizer.ts';
 import { createAgentRoomKernel } from '../lib/agent-harness/room-kernel.ts';
 import {
@@ -77,6 +77,17 @@ async function callRoute(method, route, input = {}) {
 function tempDataDir() {
   return mkdtempSync(path.join(tmpdir(), 'cretli-harness-health-'));
 }
+
+test('live quota control requests match the active Claude process and identity generation', () => {
+  const rooms = new Map();
+  for (const [key, alive] of [['legacy', true], ['a@g1', true], ['b@g2', true], ['c@g2', false], ['a@g2', true]]) {
+    rooms.set(key, { _claudeSession: { alive, query: { key }, startKey: { authSignature: `mode=subscription|profile=${key}` } } });
+  }
+  assert.equal(getClaudeProfileQuery('a@g2', rooms)?.key, 'a@g2');
+  assert.equal(getClaudeProfileQuery('c@g2', rooms), null);
+  assert.equal(getClaudeProfileQuery('a@g3', rooms), null);
+  assert.equal(getClaudeProfileQuery('b@g1', rooms), null);
+});
 
 test('claude rate_limit_info extraction normalizes SDK fractions to shared percentages', () => {
   const notice = buildClaudeRateLimitNotice({
@@ -990,6 +1001,25 @@ test('an older or earlier-window observation never overwrites a newer snapshot',
   }
 });
 
+test('a direct usage read replaces a later reset stored from another login', () => {
+  const dataDir = tempDataDir();
+  const base = { harness: 'claude', authMode: 'subscription', rateLimitType: 'seven_day', dataDir };
+  const read = { ...base, source: 'claude-sdk-usage', utilization: 34, resetsAt: '2026-10-02T15:00:00.000Z' };
+  try {
+    noteHarnessPlanLimit({ ...base, source: 'claude-sdk-rate-limit-event', status: 'allowed', resetsAt: '2026-10-07T20:00:00.000Z', observedAt: '2026-10-01T12:00:00.000Z' });
+    // An older read still loses to the newer observation.
+    noteHarnessPlanLimit({ ...read, observedAt: '2026-10-01T11:00:00.000Z' });
+    const query = { dataDir, authMode: 'subscription', now: Date.parse('2026-10-01T12:40:00.000Z') };
+    assert.equal(readHarnessPlanLimits('claude', query)[0].utilization, undefined);
+    noteHarnessPlanLimit({ ...read, observedAt: '2026-10-01T12:30:00.000Z' });
+    const [row] = readHarnessPlanLimits('claude', query);
+    assert.equal(row.utilization, 34);
+    assert.equal(row.resetsAt, '2026-10-02T15:00:00.000Z');
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test('only rejected on a plan window creates a lockout; reset source is recorded', () => {
   const dataDir = tempDataDir();
   try {
@@ -1028,6 +1058,102 @@ test('only rejected on a plan window creates a lockout; reset source is recorded
       assert.equal('utilization' in snap, true);
       assert.equal(snap.utilization, 95);
     });
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+/** Weekly window readings given as `[ISO time, percent]` pairs. */
+function weeklyWindow(pairs, { now, resetsAt, rateLimitType = 'seven_day' }) {
+  return forecastPlanWindows({
+    now: Date.parse(now),
+    readings: pairs.map(([observedAt, utilization]) => ({
+      harness: 'claude', rateLimitType, resetsAt, utilization, observedAt,
+    })),
+  })[0];
+}
+
+const WEEKLY_RESET = '2026-12-27T15:00:00Z';
+
+test('weekly forecast averages the last day instead of a single rounded step', () => {
+  const row = weeklyWindow([
+    ['2026-12-24T12:54:03Z', 24],
+    ['2026-12-24T23:43:36Z', 30],
+    ['2026-12-25T11:13:10Z', 38],
+    ['2026-12-25T11:35:19Z', 39],
+  ], { now: '2026-12-25T11:36:00Z', resetsAt: WEEKLY_RESET });
+  assert.ok(Math.abs(row.forecast.percentPerHour - 0.617) < 0.001, String(row.forecast.percentPerHour));
+  assert.equal(row.forecast.beforeReset, false);
+  assert.equal(row.forecast.exhaustsAt.slice(0, 10), '2026-12-29');
+  assert.equal(row.confidence, 'high');
+});
+
+test('weekly forecast needs a long baseline and growth beyond rounding', () => {
+  const options = { now: '2026-12-25T11:36:00Z', resetsAt: WEEKLY_RESET };
+  const shortBase = weeklyWindow([['2026-12-25T11:13:10Z', 38], ['2026-12-25T11:35:19Z', 39]], options);
+  assert.equal(shortBase.forecast, null);
+  assert.equal(shortBase.confidence, 'none');
+  // A large jump over a short baseline is not extrapolated either.
+  assert.equal(weeklyWindow([['2026-12-25T06:35:19Z', 20], ['2026-12-25T11:35:19Z', 39]], options).forecast, null);
+  const onePoint = weeklyWindow([['2026-12-25T03:35:19Z', 38], ['2026-12-25T11:35:19Z', 39]], options);
+  assert.equal(onePoint.forecast, null);
+  assert.equal(onePoint.confidence, 'none');
+});
+
+test('weekly forecast still reports real fast use, also for prefixed window types', () => {
+  for (const rateLimitType of ['seven_day', 'seven_day_opus', 'gemini:seven_day']) {
+    const row = weeklyWindow([
+      ['2026-12-25T00:00:00Z', 40], ['2026-12-25T06:00:00Z', 52], ['2026-12-25T12:00:00Z', 64],
+    ], { now: '2026-12-25T12:00:00Z', resetsAt: WEEKLY_RESET, rateLimitType });
+    assert.equal(row.forecast.beforeReset, true, rateLimitType);
+    assert.ok(Math.abs(row.forecast.percentPerHour - 23 / 12) < 1e-9);
+    assert.equal(row.confidence, 'high');
+  }
+});
+
+test('weekly confidence follows the baseline used for the rate', () => {
+  const options = { now: '2026-12-25T12:00:00Z', resetsAt: WEEKLY_RESET };
+  const mid = weeklyWindow([
+    ['2026-12-25T04:00:00Z', 40], ['2026-12-25T08:00:00Z', 45], ['2026-12-25T12:00:00Z', 50],
+  ], options);
+  assert.equal(mid.confidence, 'low');
+  // Readings older than the baseline limit do not raise the confidence.
+  const oldHistory = weeklyWindow([
+    ['2026-12-23T04:00:00Z', 30], ['2026-12-23T08:00:00Z', 35],
+    ['2026-12-25T04:00:00Z', 40], ['2026-12-25T08:00:00Z', 45], ['2026-12-25T12:00:00Z', 50],
+  ], options);
+  assert.equal(oldHistory.confidence, 'low');
+  assert.equal(oldHistory.forecast.percentPerHour, mid.forecast.percentPerHour);
+});
+
+test('frequent weekly readings keep a day of samples within the cap', () => {
+  const dataDir = tempDataDir();
+  const start = Date.parse('2026-12-24T00:00:00Z');
+  // Ends past the full hour, so the newest reading is not the first of its hour.
+  const count = 26 * 6 + 1;
+  try {
+    let stored;
+    for (let i = 0; i <= count; i += 1) {
+      stored = noteHarnessPlanLimit({ harness: 'qwen', rateLimitType: 'seven_day', utilization: 10 + Math.floor(i / 6),
+        observedAt: new Date(start + i * 600_000).toISOString(), resetsAt: WEEKLY_RESET, dataDir });
+    }
+    const last = start + count * 600_000;
+    assert.ok(stored.samples.length <= 32, String(stored.samples.length));
+    assert.equal(Date.parse(stored.samples.at(-1).observedAt), last);
+    assert.ok(stored.samples.some((row) => {
+      const age = last - Date.parse(row.observedAt);
+      return age >= 23 * 3_600_000 && age <= 24 * 3_600_000;
+    }));
+    const row = readHarnessPlanLimits('qwen', { dataDir, now: last })[0];
+    assert.equal(row.confidence, 'high');
+    assert.ok(Math.abs(row.forecast.percentPerHour - 22 / (139 / 6)) < 1e-9);
+
+    // A five-hour window keeps every reading, as before.
+    for (let i = 0; i < 12; i += 1) {
+      stored = noteHarnessPlanLimit({ harness: 'qwen', rateLimitType: 'five_hour', utilization: 10 + i,
+        observedAt: new Date(start + i * 600_000).toISOString(), resetsAt: '2026-12-24T05:00:00Z', dataDir });
+    }
+    assert.equal(stored.samples.length, 12);
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }

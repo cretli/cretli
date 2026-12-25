@@ -89,6 +89,21 @@ test('pending list is an index range on workspace + status and never scans the t
   assert.ok(!details.some((d) => /^SCAN decisions\b/.test(d)), details.join(' | '));
 });
 
+test('one worker call projects pending views in requested order using the workspace index', () => {
+  const { sql, ctx } = recordingCtx();
+  const views = queries['decisions.pendingViews'];
+  const { lists } = views(ctx, { homes: [other, workspace], view: 'badges' });
+  assert.deepEqual(lists[0], []);
+  assert.equal(lists[1].length, OPEN);
+  assert.deepEqual(lists[1][0], { id: 'open-0', kind: 'question', status: 'pending' });
+  assert.equal(sql.length, 1);
+  assert.ok(plan(sql[0]).some(detail => detail.includes('USING INDEX decisions_by_workspace')));
+  const [rows] = views(ctx, { homes: [workspace], view: 'pending' }).lists;
+  assert.equal(rows[1].subject.chatId, 'open-chat-1');
+  assert.ok(rows.every(row => !('options' in row) && !('recommended' in row)));
+  assert.deepEqual(views(ctx, { homes: [], view: 'pending' }).lists, []);
+});
+
 test('history summary matches the full-history computation and is served from the projection afterwards', () => {
   const mine = docs.filter((d) => d.workspaceFolder === workspace);
   const planTodoIds = ['todo-0', 'todo-4', 'todo-8', 'todo-missing'];

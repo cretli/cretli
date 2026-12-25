@@ -1,3 +1,4 @@
+import { apiKeyTag } from '../usage/api-key-tag.js';
 /**
  * Billing accounts: durable registry, credential fingerprints and harness bindings.
  *
@@ -459,7 +460,7 @@ export function linkProfileToBillingAccount(accountId, binding, proof: Partial<{
  * @param {{ dataDir?: string, filePath?: string, accountsFilePath?: string, secretFilePath?: string, hmac?: Record<string, any>, autoRegister?: boolean }} [ctx]
  * @returns {{ accountId?: string, billingClass?: string, identityStatus?: string }}
  */
-export function resolveBillingAccountForUsage(partial: Record<string, any> = {}, ctx: Partial<{ dataDir?: string, filePath?: string, accountsFilePath?: string, secretFilePath?: string, hmac?: Record<string, any>, autoRegister?: boolean }> = {}): { accountId?: string, billingClass?: string, identityStatus?: string, rateTableKey?: any } {
+export function resolveBillingAccountForUsage(partial: Record<string, any> = {}, ctx: Partial<{ dataDir?: string, filePath?: string, accountsFilePath?: string, secretFilePath?: string, hmac?: Record<string, any>, autoRegister?: boolean }> = {}): { accountId?: string, billingClass?: string, identityStatus?: string, rateTableKey?: any, keyTag?: string } {
   const harness = String(partial.harness || '').trim().toLowerCase();
   if (!harness) return {};
   if (isProfileScopedUsage(partial)) return resolveProfileBillingAccountForUsage(partial, harness, ctx);
@@ -535,6 +536,13 @@ export function resolveBillingAccountForUsage(partial: Record<string, any> = {},
     provider: cred.provider,
     reportedUsd: partial.reportedUsd,
   });
+  const usageIdentity = (row) => {
+    const billingClass = billingClassFor(row);
+    return {
+      billingClass,
+      ...(billingClass === 'api_metered' && cred.credentialMaterial ? { keyTag: apiKeyTag(cred.credentialMaterial) } : {}),
+    };
+  };
   // A pending account on the same binding owns the returning credential: the
   // previously confirmed fingerprint is back, so the wallet identity is proven
   // again (transient key swap), not a new account.
@@ -555,7 +563,7 @@ export function resolveBillingAccountForUsage(partial: Record<string, any> = {},
         persistBillingAccounts(doc, secretState.secretId, persistCtx);
         return {
           accountId: revived.accountId,
-          billingClass: billingClassFor(revived),
+          ...usageIdentity(revived),
           identityStatus: revived.identityStatus,
           rateTableKey: revived.rateTableKey,
         };
@@ -576,7 +584,7 @@ export function resolveBillingAccountForUsage(partial: Record<string, any> = {},
   // must not chain the new series onto the old account's balance.
   if (account && account.identityStatus === 'pending_identity') {
     return {
-      billingClass: billingClassFor(account),
+      ...usageIdentity(account),
       identityStatus: account.identityStatus,
       rateTableKey: account.rateTableKey,
     };
@@ -590,7 +598,7 @@ export function resolveBillingAccountForUsage(partial: Record<string, any> = {},
     )) || null;
     if (pending) {
       return {
-        billingClass: billingClassFor(pending),
+        ...usageIdentity(pending),
         identityStatus: pending.identityStatus,
         rateTableKey: pending.rateTableKey,
       };
@@ -615,7 +623,7 @@ export function resolveBillingAccountForUsage(partial: Record<string, any> = {},
   if (!account) return {};
   return {
     accountId: account.accountId,
-    billingClass: billingClassFor(account),
+    ...usageIdentity(account),
     identityStatus: account.identityStatus,
     rateTableKey: account.rateTableKey,
   };
@@ -642,6 +650,7 @@ export function applyBillingAccountToUsagePartial(partial: Record<string, any> =
     : partial;
   return {
     ...base,
+    ...(resolved.keyTag ? { keyTag: resolved.keyTag } : {}),
     ...(resolved.accountId ? { accountId: resolved.accountId } : {}),
     ...(resolved.billingClass ? { billingClass: resolved.billingClass } : {}),
     ...(resolved.identityStatus ? { billingAccountIdentityStatus: resolved.identityStatus } : {}),

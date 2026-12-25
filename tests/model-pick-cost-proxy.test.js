@@ -16,6 +16,7 @@ import {
   leaveOneOutCalibrationError,
   loadCostProxyConfig,
   normalizeCostProxyConfig,
+  resolveTokenVolume,
 } from '../lib/model-pick-cost-proxy.js';
 import { normalizeCostProxy } from '../lib/model-pick-cost-proxy-record.js';
 import { pickAndPersistModelForPurpose } from '../lib/model-pick-service.js';
@@ -38,12 +39,12 @@ test('alias map matches the numbered Claude catalog ids', () => {
   for (const id of Object.values(CLAUDE_ALIAS_CURRENT_ID)) assert.ok(ids.has(id), id);
 });
 
-test('opus alias, effort variant and numbered id share the 5/25 rate', () => {
+test('opus alias, effort variant and numbered id share the 4/20 rate', () => {
   const a = estimateTokenRates('opus::effort=low', 'other');
-  const b = estimateTokenRates('claude-opus-5-5::effort=low', 'other');
+  const b = estimateTokenRates('claude-opus-5-6::effort=low', 'other');
   assert.deepEqual(a, b);
-  assert.equal(a.textInput, 5);
-  assert.equal(a.textOutput, 25);
+  assert.equal(a.textInput, 4);
+  assert.equal(a.textOutput, 20);
   const proxy = estimateCostProxy({ harness: 'claude', model: 'opus::effort=low', role: 'implement', samples: emptySamples });
   assert.equal(proxy.basis, 'rate');
 });
@@ -51,7 +52,7 @@ test('opus alias, effort variant and numbered id share the 5/25 rate', () => {
 test('sonnet alias is a rate; default alias has no rate and uses the tier table', () => {
   const sonnet = estimateCostProxy({ harness: 'claude', model: 'sonnet::effort=medium', role: 'review', samples: emptySamples });
   assert.equal(sonnet.basis, 'rate');
-  assert.equal(sonnet.rates.input, 3);
+  assert.equal(sonnet.rates.input, 2);
   assert.equal(estimateTokenRates('default', 'other'), null);
 });
 
@@ -71,7 +72,7 @@ test('exact OpenRouter catalog pricing is a rate', () => {
 });
 
 test('token source: history, then role, then constant', () => {
-  const model = 'claude-sonnet-5-5';
+  const model = 'claude-sonnet-5-6';
   const history = collectTokenSamples(rows(5, model, 'implement', 'standard', 1000, 200), roleOfRow);
   const hit = estimateCostProxy({ harness: 'claude', model, role: 'implement', level: 'standard', samples: history });
   assert.equal(hit.tokenSource, 'history');
@@ -86,8 +87,8 @@ test('token source: history, then role, then constant', () => {
 
 test('same effort factor for rate and tier_table; none for history volumes', () => {
   const rate = (model) => estimateCostProxy({ harness: 'claude', model, role: 'implement', samples: emptySamples });
-  const low = rate('claude-sonnet-5-5::effort=low');
-  const high = rate('claude-sonnet-5-5::effort=high');
+  const low = rate('claude-sonnet-5-6::effort=low');
+  const high = rate('claude-sonnet-5-6::effort=high');
   const factor = high.tokens.input / low.tokens.input;
   assert.ok(factor > 1);
   assert.equal(high.rates.input, low.rates.input);
@@ -96,8 +97,8 @@ test('same effort factor for rate and tier_table; none for history volumes', () 
   assert.equal(tierHigh.basis, 'tier_table');
   assert.equal(tierHigh.tokens.input / tierLow.tokens.input, factor);
   assert.deepEqual(tierHigh.rates, tierLow.rates);
-  const hist = collectTokenSamples(rows(5, 'claude-sonnet-5-5::effort=high', 'implement', 'standard', 500, 100), roleOfRow);
-  const h = estimateCostProxy({ harness: 'claude', model: 'claude-sonnet-5-5::effort=high', role: 'implement', level: 'standard', samples: hist });
+  const hist = collectTokenSamples(rows(5, 'claude-sonnet-5-6::effort=high', 'implement', 'standard', 500, 100), roleOfRow);
+  const h = estimateCostProxy({ harness: 'claude', model: 'claude-sonnet-5-6::effort=high', role: 'implement', level: 'standard', samples: hist });
   assert.deepEqual(h.tokens, { input: 500, output: 100 });
 });
 
@@ -108,13 +109,13 @@ test('auto/default has no tier and no rate: basis empty, value null', () => {
 });
 
 test('value is in RCU and never carries a usd field', () => {
-  const proxy = estimateCostProxy({ harness: 'claude', model: 'claude-opus-5-5', role: 'review', samples: emptySamples });
+  const proxy = estimateCostProxy({ harness: 'claude', model: 'claude-opus-5-6', role: 'review', samples: emptySamples });
   assert.equal(proxy.unit, 'rcu');
   assert.ok(!('usd' in proxy));
-  const expected = (proxy.tokens.input * 5 + proxy.tokens.output * 25) / 1e6;
+  const expected = (proxy.tokens.input * 4 + proxy.tokens.output * 20) / 1e6;
   assert.ok(Math.abs(proxy.value - expected) < 1e-9);
   const block = buildCostProxyForPick({
-    pickResult: { picks: [{ harness: 'claude', model: 'claude-opus-5-5' }], candidates: [{ harness: 'claude', model: 'claude-sonnet-5-5' }] },
+    pickResult: { picks: [{ harness: 'claude', model: 'claude-opus-5-6' }], candidates: [{ harness: 'claude', model: 'claude-sonnet-5-6' }] },
     role: 'review', level: 'standard', rows: [], roleOfRow,
   });
   assert.ok(!JSON.stringify(block).includes('usd'));
@@ -141,10 +142,10 @@ test('leave-one-out is undetermined below n=5 and numeric above', () => {
 });
 
 test('quality report: shares, empty and calibration', () => {
-  const s = collectTokenSamples(rows(5, 'claude-sonnet-5-5', 'implement', 'standard', 1000, 100), roleOfRow);
+  const s = collectTokenSamples(rows(5, 'claude-sonnet-5-6', 'implement', 'standard', 1000, 100), roleOfRow);
   const estimates = [
-    estimateCostProxy({ harness: 'claude', model: 'claude-sonnet-5-5', role: 'implement', level: 'standard', samples: s }),
-    estimateCostProxy({ harness: 'claude', model: 'claude-opus-5-5', role: 'implement', level: 'standard', samples: s }),
+    estimateCostProxy({ harness: 'claude', model: 'claude-sonnet-5-6', role: 'implement', level: 'standard', samples: s }),
+    estimateCostProxy({ harness: 'claude', model: 'claude-opus-5-6', role: 'implement', level: 'standard', samples: s }),
     estimateCostProxy({ harness: 'openrouter', model: 'acme/x', role: 'implement', level: 'standard', samples: s }),
     estimateCostProxy({ harness: 'claude', model: 'default', role: 'implement', samples: s }),
   ];
@@ -185,7 +186,7 @@ test('pick journals cost_proxy with basis/tokenSource and does not alter selecti
 });
 
 test('(model, role) history is reachable even without a persisted level', () => {
-  const model = 'claude-sonnet-5-5';
+  const model = 'claude-sonnet-5-6';
   // Rows written before the level was journaled have no `complexity`.
   const noLevel = Array.from({ length: 5 }, () => ({
     role: 'implement',
@@ -206,20 +207,20 @@ test('(model, role) history is reachable even without a persisted level', () => 
 test('selected marks the real pick and is null when the primary pair is unusable', () => {
   const picked = buildCostProxyForPick({
     pickResult: {
-      pick: { harness: 'claude', model: 'claude-opus-5-5' },
-      picks: [{ harness: 'claude', model: 'claude-opus-5-5' }],
-      candidates: [{ harness: 'claude', model: 'claude-sonnet-5-5' }],
+      pick: { harness: 'claude', model: 'claude-opus-5-6' },
+      picks: [{ harness: 'claude', model: 'claude-opus-5-6' }],
+      candidates: [{ harness: 'claude', model: 'claude-sonnet-5-6' }],
     },
     role: 'review', level: 'standard', rows: [], roleOfRow,
   });
-  assert.equal(picked.selected.candidateId, 'claude/claude-opus-5-5');
+  assert.equal(picked.selected.candidateId, 'claude/claude-opus-5-6');
   const noPrimary = buildCostProxyForPick({
-    pickResult: { picks: [{ harness: '', model: '' }], candidates: [{ harness: 'claude', model: 'claude-sonnet-5-5' }] },
+    pickResult: { picks: [{ harness: '', model: '' }], candidates: [{ harness: 'claude', model: 'claude-sonnet-5-6' }] },
     role: 'review', level: 'standard', rows: [], roleOfRow,
   });
   assert.equal(noPrimary.selected, null);
   assert.equal(noPrimary.candidates.length, 1);
-  assert.equal(noPrimary.candidates[0].candidateId, 'claude/claude-sonnet-5-5');
+  assert.equal(noPrimary.candidates[0].candidateId, 'claude/claude-sonnet-5-6');
 });
 
 test('quality report from persisted records collects candidates and falls back to selected', () => {
@@ -231,7 +232,7 @@ test('quality report from persisted records collects candidates and falls back t
         level: 'standard',
         selected: null,
         candidates: [
-          { candidateId: 'claude/claude-opus-5-5', value: 1, basis: 'rate', tokenSource: 'history', tier: 4 },
+          { candidateId: 'claude/claude-opus-5-6', value: 1, basis: 'rate', tokenSource: 'history', tier: 4 },
           { candidateId: 'openrouter/acme/x', value: 1, basis: 'tier_table', tokenSource: 'role', tier: 3 },
         ],
       },
@@ -241,7 +242,7 @@ test('quality report from persisted records collects candidates and falls back t
       costProxy: {
         unit: 'rcu',
         level: '',
-        selected: { candidateId: 'claude/claude-sonnet-5-5', value: 1, basis: 'rate', tokenSource: 'history', tier: 2 },
+        selected: { candidateId: 'claude/claude-sonnet-5-6', value: 1, basis: 'rate', tokenSource: 'history', tier: 2 },
         candidates: [],
       },
     },
@@ -256,9 +257,9 @@ test('quality report from persisted records collects candidates and falls back t
 
 test('quality report from records hydrates exact rates so leave-one-out is measurable', () => {
   const candidates = [
-    ['claude/claude-opus-5-5', 4],
+    ['claude/claude-opus-5-6', 4],
     ['claude/opus', 4],
-    ['claude/claude-sonnet-5-5', 2],
+    ['claude/claude-sonnet-5-6', 2],
     ['claude/sonnet', 2],
     ['claude/claude-haiku-5-5', 1],
     ['claude/haiku', 1],
@@ -303,4 +304,18 @@ test('a throwing openrouter pricing getter degrades to no costProxy and keeps th
   assert.equal(throwing.ok, true, 'a proxy failure never fails the pick');
   assert.equal(throwing.costProxy, null);
   assert.deepEqual(throwing.pick, ok.pick);
+});
+
+test('a remembered median follows samples appended later', () => {
+  const samples = collectTokenSamples(rows(9, 'model-x', 'implement', 'standard', 100, 10), roleOfRow);
+  const key = { model: 'model-x', role: 'implement', level: 'standard' };
+  const config = normalizeCostProxyConfig(null);
+  assert.equal(resolveTokenVolume(key, samples, config).input, 100);
+  assert.equal(resolveTokenVolume(key, samples, config).input, 100);
+  const bucket = samples.byModelRoleLevel.get('model-x|implement|standard');
+  for (let i = 0; i < 20; i += 1) {
+    bucket.input.push(500);
+    bucket.output.push(50);
+  }
+  assert.equal(resolveTokenVolume(key, samples, config).input, 500);
 });

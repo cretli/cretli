@@ -63,16 +63,16 @@ const dataDir = path.join(dir, 'data');
 const projects = path.join(dir, 'projects');
 
 const PROJECTS = {
-  'acme-shop': 'A small online shop front end.\n',
-  'acme-api': 'The shop backend API.\n',
+  'acme-notes': 'A small notes front end.\n',
+  'acme-api': 'The notes backend API.\n',
   notes: 'Meeting notes and ideas.\n',
 };
 
 const TODOS = [
-  { title: 'Fix failing login test', status: 'doing', body: 'The login form test fails on a clean checkout.' },
+  { title: 'Fix failing filter test', status: 'doing', body: 'The filter form test fails on a fresh clone.' },
   { title: 'Add dark mode toggle', status: 'ready', body: 'Respect the system setting, allow a manual override.' },
   { title: 'Document the REST endpoints', status: 'ready', body: 'List routes, request bodies and error codes.' },
-  { title: 'Speed up product search', status: 'idea', body: 'Measure first, then add an index.' },
+  { title: 'Speed up note search', status: 'idea', body: 'Measure first, then add an index.' },
   { title: 'Update dependencies', status: 'done', body: 'All minor updates applied, tests green.' },
 ];
 
@@ -134,14 +134,14 @@ async function seedTodos(base, workspaceFolder) {
     return created.json.item;
   }
   for (const todo of TODOS) await create(todo);
-  const parent = await create({ title: "Checkout redesign", status: "doing", body: "Improve the checkout experience." });
+  const parent = await create({ title: "Editor redesign", status: "doing", body: "Improve the editing experience." });
   for (const [i, status] of ["done", "doing", "ready"].entries()) {
-    await create({ title: ["Design checkout form", "Implement validation", "Test checkout flow"][i], status, parent_id: parent.id });
+    await create({ title: ["Design editor form", "Implement validation", "Test editing flow"][i], status, parent_id: parent.id });
   }
 }
 
 const workspaceFile = seedFiles();
-const seeded = spawnSync(process.execPath, [path.join(ROOT, "scripts/lib/demo-seed.mjs"), workspaceFile, path.join(projects, "acme-shop")], { env: { PATH: process.env.PATH, HOME: dir, CRETLI_DATA_DIR: dataDir }, stdio: "inherit" });
+const seeded = spawnSync(process.execPath, [path.join(ROOT, "scripts/lib/demo-seed.mjs"), workspaceFile, path.join(projects, "acme-notes")], { env: { PATH: process.env.PATH, HOME: dir, CRETLI_DATA_DIR: dataDir }, stdio: "inherit" });
 if (seeded.status !== 0) process.exit(seeded.status || 1);
 console.log(`[demo] files in ${dir}`);
 if (seedOnly) process.exit(0);
@@ -168,7 +168,7 @@ for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(
 
 try {
   await waitUp(base);
-  await seedTodos(base, path.join(projects, 'acme-shop'));
+  await seedTodos(base, path.join(projects, 'acme-notes'));
   console.log(`[demo] ready: ${base}  (password: ${PASSWORD})`);
   console.log('[demo] Fictional demo content is ready. Ctrl-C to stop.');
 } catch (err) {

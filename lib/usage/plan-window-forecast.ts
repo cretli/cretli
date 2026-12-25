@@ -19,6 +19,14 @@ export const PLAN_WINDOW_STALE_MS = 6 * 60 * 60 * 1000;
 export const PLAN_WINDOW_HIGH_CONFIDENCE_POINTS = 3;
 /** Time span needed before a forecast is considered well supported. */
 export const PLAN_WINDOW_HIGH_CONFIDENCE_SPAN_MS = 10 * 60 * 1000;
+/** Weekly windows move slowly: a shorter baseline only measures rounding. */
+export const PLAN_WINDOW_WEEKLY_MIN_BASELINE_MS = 6 * 60 * 60 * 1000;
+/** Weekly growth is averaged over at most the last day. */
+export const PLAN_WINDOW_WEEKLY_MAX_BASELINE_MS = 24 * 60 * 60 * 1000;
+/** Baseline needed before a weekly forecast is considered well supported. */
+export const PLAN_WINDOW_WEEKLY_HIGH_CONFIDENCE_SPAN_MS = 12 * 60 * 60 * 1000;
+/** Providers report whole percents, so a difference can overstate growth by this much. */
+export const PLAN_WINDOW_WEEKLY_ROUNDING_PP = 1;
 /** Allowed confidence levels, lowest first. */
 export const PLAN_WINDOW_CONFIDENCE = Object.freeze(['none', 'low', 'high']);
 
@@ -121,19 +129,54 @@ function tokensInWindow(group, tokenSamples, now) {
 }
 
 /**
- * How trustworthy a computed forecast is: `none` when no forecast exists,
- * `high` only with enough points spread over enough time, otherwise `low`.
+ * True for a seven-day window, including model families (`seven_day_opus`) and
+ * bucket-prefixed types (`<limitId>:seven_day`).
+ *
+ * @param {unknown} rateLimitType
+ * @returns {boolean}
+ */
+export function isWeeklyPlanWindow(rateLimitType) {
+  const raw = text(rateLimitType).toLowerCase();
+  return /^seven_day(_|$)/.test(raw.slice(raw.lastIndexOf(':') + 1));
+}
+
+/** Baseline limits of one window type. */
+type ForecastPolicy = {
+  minBaselineMs: number;
+  maxBaselineMs: number;
+  highConfidenceSpanMs: number;
+  roundingPp: number;
+};
+
+const DEFAULT_POLICY: ForecastPolicy = Object.freeze({
+  minBaselineMs: PLAN_WINDOW_MIN_BASELINE_MS,
+  maxBaselineMs: PLAN_WINDOW_STALE_MS,
+  highConfidenceSpanMs: PLAN_WINDOW_HIGH_CONFIDENCE_SPAN_MS,
+  roundingPp: 0,
+});
+
+const WEEKLY_POLICY: ForecastPolicy = Object.freeze({
+  minBaselineMs: PLAN_WINDOW_WEEKLY_MIN_BASELINE_MS,
+  maxBaselineMs: PLAN_WINDOW_WEEKLY_MAX_BASELINE_MS,
+  highConfidenceSpanMs: PLAN_WINDOW_WEEKLY_HIGH_CONFIDENCE_SPAN_MS,
+  roundingPp: PLAN_WINDOW_WEEKLY_ROUNDING_PP,
+});
+
+/**
+ * How trustworthy a computed forecast is: `high` only with enough points
+ * spread over a long enough baseline, otherwise `low`. Only readings from the
+ * baseline onwards count: older ones did not take part in the rate.
  *
  * @param {{ observedMs: number }[]} points
+ * @param {number} baselineMs
  * @param {number} observedMs
- * @returns {'none'|'low'|'high'}
+ * @param {ForecastPolicy} policy
+ * @returns {'low'|'high'}
  */
-function confidenceFor(points, observedMs) {
-  const usable = points.filter((point) => point.observedMs <= observedMs);
-  if (usable.length < 2) return 'none';
-  const span = observedMs - usable[0].observedMs;
-  return usable.length >= PLAN_WINDOW_HIGH_CONFIDENCE_POINTS
-    && span >= PLAN_WINDOW_HIGH_CONFIDENCE_SPAN_MS
+function confidenceFor(points, baselineMs, observedMs, policy: ForecastPolicy) {
+  const used = points.filter((point) => point.observedMs >= baselineMs && point.observedMs <= observedMs);
+  return used.length >= PLAN_WINDOW_HIGH_CONFIDENCE_POINTS
+    && observedMs - baselineMs >= policy.highConfidenceSpanMs
     ? 'high'
     : 'low';
 }
@@ -141,8 +184,10 @@ function confidenceFor(points, observedMs) {
 /**
  * Linear estimate from measured utilization growth. The window must be live,
  * the latest reading must be present and not stale, utilization must grow
- * monotonically, and a baseline at least `PLAN_WINDOW_MIN_BASELINE_MS` old is
- * required. Any of those failing yields null rather than an invented number.
+ * monotonically, and a baseline within the policy's age limits is required.
+ * Any of those failing yields null rather than an invented number. The policy's
+ * rounding allowance is subtracted from the growth, so a weekly window is
+ * extrapolated from growth that rounding cannot explain.
  *
  * @param {{
  *   points: { utilization: number, observedMs: number }[],
@@ -152,11 +197,15 @@ function confidenceFor(points, observedMs) {
  *   stale: boolean,
  *   expired: boolean,
  *   now: number,
+ *   policy: ForecastPolicy,
  * }} input
- * @returns {{ exhaustsAt: string, beforeReset: boolean, percentPerHour: number, remainingMs: number }|null}
+ * @returns {{
+ *   forecast: { exhaustsAt: string, beforeReset: boolean, percentPerHour: number, remainingMs: number },
+ *   baselineMs: number,
+ * }|null}
  */
 function computeForecast(input) {
-  const { points, utilization, observedMs, resetMs, stale, expired, now } = input;
+  const { points, utilization, observedMs, resetMs, stale, expired, now, policy } = input;
   if (utilization == null || stale || expired) return null;
   if (!Number.isFinite(resetMs) || resetMs <= now) return null;
   if (!Number.isFinite(observedMs) || observedMs > now) return null;
@@ -166,20 +215,23 @@ function computeForecast(input) {
     if (points[i].utilization < points[i - 1].utilization) return null;
   }
   const baseline = points.find((point) =>
-    observedMs - point.observedMs >= PLAN_WINDOW_MIN_BASELINE_MS
-    && observedMs - point.observedMs <= PLAN_WINDOW_STALE_MS
+    observedMs - point.observedMs >= policy.minBaselineMs
+    && observedMs - point.observedMs <= policy.maxBaselineMs
     && point.utilization < utilization);
   if (!baseline) return null;
   const elapsed = observedMs - baseline.observedMs;
-  const rate = (utilization - baseline.utilization) / elapsed;
+  const rate = (utilization - baseline.utilization - policy.roundingPp) / elapsed;
   if (!(rate > 0)) return null;
   const exhaustionMs = observedMs + Math.max(0, 100 - utilization) / rate;
   if (!Number.isFinite(exhaustionMs) || Math.abs(exhaustionMs) > 8.64e15) return null;
   return {
-    exhaustsAt: new Date(exhaustionMs).toISOString(),
-    beforeReset: exhaustionMs < resetMs,
-    percentPerHour: rate * 3_600_000,
-    remainingMs: Math.max(0, exhaustionMs - now),
+    forecast: {
+      exhaustsAt: new Date(exhaustionMs).toISOString(),
+      beforeReset: exhaustionMs < resetMs,
+      percentPerHour: rate * 3_600_000,
+      remainingMs: Math.max(0, exhaustionMs - now),
+    },
+    baselineMs: baseline.observedMs,
   };
 }
 
@@ -206,7 +258,8 @@ function buildWindow(group, tokenSamples, now) {
   const points = [...byTime.entries()]
     .map(([at, value]) => ({ observedMs: at, utilization: value }))
     .sort((a, b) => a.observedMs - b.observedMs);
-  const forecast = computeForecast({ points, utilization, observedMs, resetMs, stale, expired, now });
+  const policy = isWeeklyPlanWindow(group.rateLimitType) ? WEEKLY_POLICY : DEFAULT_POLICY;
+  const computed = computeForecast({ points, utilization, observedMs, resetMs, stale, expired, now, policy });
   return {
     harness: group.harness,
     rateLimitType: group.rateLimitType,
@@ -219,8 +272,8 @@ function buildWindow(group, tokenSamples, now) {
     expired,
     resetInMs: Number.isFinite(resetMs) ? Math.max(0, resetMs - now) : null,
     tokensInWindow: tokensInWindow(group, tokenSamples, now),
-    forecast,
-    confidence: forecast ? confidenceFor(points, observedMs) : 'none',
+    forecast: computed ? computed.forecast : null,
+    confidence: computed ? confidenceFor(points, computed.baselineMs, observedMs, policy) : 'none',
   };
 }
 

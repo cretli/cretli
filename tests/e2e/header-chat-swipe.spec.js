@@ -117,7 +117,11 @@ for (const touch of [false, true]) test.describe(`header chat navigation with ${
     await expect(page.locator('#header-context-title .header-context-chat')).toHaveText('Zulu');
     await expect(page.locator('#header-context-title')).toHaveAttribute('aria-label', 'Acme · Zulu');
     await expect(page.locator('#header-context-title')).toHaveAttribute('title', 'Acme · Zulu');
-    await expect(page.locator('#header-context-title')).not.toContainText('Acme');
+    await expect(page.locator('#header-context-title .header-context-name')).toHaveText('Acme');
+    await expect(page.locator('#header-context-title .header-context-name')).toBeVisible();
+    await page.setViewportSize({ width: 1024, height: 844 });
+    await expect(page.locator('#header-context-title .header-context-name')).toBeHidden();
+    await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => window.swipeFixture.ids())).toEqual(['a', 'b', 'c', 'd', 'e']);
     await drag(page, touch, [-14, -28, -42, -28, -14, 0, 56]);
     expect(await page.evaluate(() => window.selected)).toEqual(['b', 'c', 'd', 'c', 'b', 'a']);

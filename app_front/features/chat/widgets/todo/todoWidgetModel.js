@@ -2,7 +2,7 @@
  * Pure view model of the `todo` chat widget. DOM-free so the card states can be unit tested in
  * node; the Lit component only renders what this module derives from the lean Todo list.
  */
-import { isTodoAwaitingIntegration, resolveTodoIntegrationNextAction } from '../../../../../lib/todo-integration-state.js';
+import { isTodoAwaitingIntegration, isTodoNoCodeIntegrated, resolveTodoIntegrationNextAction } from '../../../../../lib/todo-integration-state.js';
 import { canConfirmIntegrationFromMenu, canIntegrateWorktree } from '../../../todo/services/todoIntegrationRules.js';
 import { parseScopeRequest } from '../../../../../lib/todo-parallel-scope.js';
 import { isFeedbackDerivedTodo } from '../../../../../lib/feedback-marker.js';
@@ -191,7 +191,10 @@ export function buildTodoWidgetCard(items, ref, meta) {
     feedback: isFeedbackDerivedTodo(list, item),
     reviewPlanState: text(item.review?.plan?.state) || 'none',
     activeStart: item.activeStart && typeof item.activeStart === 'object' ? item.activeStart : null,
-    integrationState: text(item.integrationState) || text(item.integrationSummary?.state) || text(item.integration?.state),
+    // A confirmed no-code result reports `state: unconfirmed` with `detail: no_code_changes`; it is
+    // finished integration, so the stage bar must not show it as the current step.
+    integrationState: isTodoNoCodeIntegrated(item) ? 'no_code_changes'
+      : text(item.integrationState) || text(item.integrationSummary?.state) || text(item.integration?.state),
     integrationAction: resolveTodoWidgetIntegrationAction(list, item),
     runChatId: text(item.orchestratorChatId) || text(item.chatId),
     item,
@@ -215,7 +218,7 @@ export function buildTodoWidgetCard(items, ref, meta) {
  */
 function resolveTodoWidgetIntegrationAction(items, item) {
   if (resolveTodoIntegrationNextAction(item) === 'merge_running') return '';
-  if (text(item.integrationSummary?.detail) === 'no_code_changes') return '';
+  if (isTodoNoCodeIntegrated(item)) return '';
   if (canIntegrateWorktree(item)) {
     return text(item.status) === 'done' || isTodoAwaitingIntegration(item) ? 'smartMerge' : '';
   }
@@ -642,4 +645,13 @@ export function hasExpiredTodoApproval(item) {
   const revision = Date.parse(item.plan.markdownUpdatedAt || item.plan.updatedAt || '');
   return (item.changelog || []).some((entry) => entry.kind === 'note'
     && String(entry.text || '').startsWith('[plan-approved]') && Date.parse(entry.at) < revision);
+}
+
+/** Shared by the chat widget and the Todo preview sheet. */
+export function todoStatusTone(status) {
+  return status === 'done' ? 'success' : status === 'doing' ? 'info' : 'neutral';
+}
+
+export function todoPlanTone(plan) {
+  return plan === 'approved' ? 'success' : plan === 'draft' ? 'plan' : 'neutral';
 }

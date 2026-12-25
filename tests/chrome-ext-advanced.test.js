@@ -147,3 +147,69 @@ test('CPU capture rejects a trace beyond its event bound and ends tracing', asyn
   assert.equal(f.calls.filter(([method]) => method === 'Tracing.end').length, 1);
   assert.equal(f.controller.busy(), false);
 });
+
+test('rendering is forced with focus emulation and released when emulation and recording do not need the debugger', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fixture();
+  assert.equal(await f.controller.keepRendering(7), true);
+  assert.ok(f.calls.some(([name, , args]) => name === 'Emulation.setFocusEmulationEnabled' && args.enabled === true));
+  assert.equal(f.controller.isKeptRendering(7), true);
+  t.mock.timers.tick(89_000);
+  await f.controller.keepRendering(7);
+  t.mock.timers.tick(89_000);
+  assert.equal(f.controller.busy(), true);
+  t.mock.timers.tick(1_000);
+  await tick();
+  assert.equal(f.controller.busy(), false);
+  assert.equal(f.calls.filter(([name]) => name === 'attach').length, 1);
+  assert.equal(f.calls.filter(([name]) => name === 'detach').length, 1);
+});
+
+test('rendering is not forced without advanced access', async () => {
+  const f = fixture({ enabled: false });
+  assert.equal(await f.controller.canKeepRendering(), false);
+  assert.equal(await f.controller.keepRendering(7), false);
+  assert.ok(!f.calls.some(([name]) => name === 'attach'));
+});
+
+test('button input requires advanced access, interact and the same document', async () => {
+  const doc = { tabId: 7, domain: 'example.com', documentId: 'doc-1' };
+  const prepare = async () => ({ point: { x: 25, y: 30 }, ref: 'e12345678-1' });
+  const denied = fixture({ enabled: false });
+  assert.equal((await denied.controller.clickButton(doc, prepare)).error, 'E_ADVANCED_DISABLED');
+  const f = fixture();
+  assert.equal((await f.controller.clickButton({ ...doc, documentId: 'old' }, prepare)).error, 'E_STALE_REF');
+  assert.equal((await f.controller.clickButton(doc, prepare, AbortSignal.abort())).error, 'E_CANCELLED');
+  assert.equal((await f.controller.clickButton(doc, prepare)).clicked, true);
+  assert.ok(f.calls.filter(([name]) => name === 'validate').every(([, , interact]) => interact));
+  assert.deepEqual(f.calls.filter(([name]) => name === 'Input.dispatchMouseEvent').map(([, , p]) => p.type),
+    ['mouseMoved', 'mousePressed', 'mouseReleased']);
+  assert.equal(f.controller.busy(), false);
+});
+
+test('display sleep recovery resumes lifecycle and refreshes focus on the same agent tab', async () => {
+  const f = fixture();
+  try {
+    await f.controller.keepRendering(7);
+    assert.equal(await f.controller.keepRendering(7, true), true);
+    assert.deepEqual(f.calls.filter(([name]) => name.startsWith('Page.') || name.startsWith('Emulation.')), [
+      ['Emulation.setFocusEmulationEnabled', 7, { enabled: true }],
+      ['Page.setWebLifecycleState', 7, { state: 'active' }],
+      ['Emulation.setFocusEmulationEnabled', 7, { enabled: false }],
+      ['Emulation.setFocusEmulationEnabled', 7, { enabled: true }],
+    ]);
+    assert.equal(f.calls.filter(([name]) => name === 'attach').length, 1);
+  } finally { await f.controller.cancelAll(); }
+});
+
+test('debugger input uses the final viewport after a 56px shrink', async () => {
+  const f = fixture();
+  const doc = { tabId: 7, domain: 'example.com', documentId: 'doc-1' };
+  const out = await f.controller.clickButton(doc, async (hover) => {
+    const height = hover ? 1049 : 993;
+    return { point: { x: 80, y: height - 100 } };
+  });
+  assert.equal(out.clicked, true);
+  assert.deepEqual(f.calls.filter(([name]) => name === 'Input.dispatchMouseEvent').map(([, , p]) => p.y),
+    [949, 893, 893]);
+});

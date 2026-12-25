@@ -1,3 +1,4 @@
+import { renderKeyReport } from '../app_front/features/chat/widgets/usage/keyReportView.js';
 import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -73,7 +74,7 @@ assert.equal(describeUsageWidgetFallback(buildUsageWidgetModel(summary, { ok: tr
   assert.ok(markup.includes(en.chatWidgets.usage.title));
   assert.match(markup, /data-usage-kpi="chatWidgets.usage.range7d"/);
   assert.match(markup, /data-usage-kpi="chatWidgets.usage.today"/);
-  assert.match(markup, /aria-valuenow="42"/);
+  assert.match(markup, /<cr-meter \.value="42"/);
   assert.match(markup, /data-level="high"/);
   assert.ok(markup.includes('resets T(2026-11-28T15:00:00.000Z)'));
   assert.ok(markup.includes(en.chatWidgets.usage.unknownPercent));
@@ -112,4 +113,39 @@ try {
   assert.match(degraded.content[0].text, /Usage totals unavailable\nPlan limits unavailable/);
 } finally {
   fs.rmSync(dataDir, { recursive: true, force: true });
+}
+
+{
+  const row = { provider: 'openai', keyTag: 'key-example', model: 'example-model', feature: 'quick-replies',
+    day: '2026-03-19', micros: 150, missing: 0, tokens: 100 };
+  const report = flattenLit(renderKeyReport({ today: '2026-03-20',
+    rows: [row, { ...row, day: '2026-02-28', micros: 9000000 }],
+    recent: [{ ...row, includesTitle: true, at: '2026-03-19T10:00:00Z', usd: 0.00015 }] }));
+  assert.ok(report.includes(en.usage.keyMonth));
+  assert.ok(report.includes(en.usage.keyToday));
+  assert.match(report, /100%/);
+  assert.ok(report.includes(en.quickReplies.combinedCost));
+  assert.match(report, /OpenAI/);
+  assert.match(report, /key-example/);
+  assert.match(report, /0\.00015/);
+  assert.doesNotMatch(report, /9\.00015/);
+  assert.ok(flattenLit(renderKeyReport(null)).includes(en.usage.loadFailed));
+  assert.ok(flattenLit(renderKeyReport({ today: '2026-03-20', rows: [] })).includes(en.usage.keyEmpty));
+}
+
+{
+  const now = Date.UTC(2026, 2, 20);
+  const resetsAt = new Date(now + 3.5 * 86400000).toISOString();
+  const weekly = { rateLimitType: 'pool:seven_day', resetsAt, utilization: 60, harness: 'example' };
+  const render = patch => flattenLit(renderUsageWidgetBody({ now, model:
+    buildUsageWidgetModel(null, { planLimits: [{ ...weekly, ...patch }] }) }));
+  assert.match(render({}), /data-pace="behind"/);
+  assert.match(render({}), /aria-valuenow="40"/);
+  assert.match(render({}), /17.1%.*14.3%/);
+  assert.match(render({ utilization: 30 }), /data-pace="ahead"/);
+  assert.match(render({ utilization: 50 }), /data-pace="even"/);
+  for (const patch of [{ stale: true }, { expired: true }, { resetsAt: '' }, { scopeMismatch: true },
+    { resetsAt: new Date(now - 1000).toISOString() }, { utilization: null }, { rateLimitType: 'five_hour' }]) {
+    assert.doesNotMatch(render(patch), /data-pace=/);
+  }
 }

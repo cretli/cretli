@@ -56,7 +56,7 @@ export function shouldSkipDisconnectedBackgroundRender(chat) {
  *   raf?: (cb: FrameRequestCallback) => number,
  *   caf?: (id: number) => void,
  * }} [timers]
- * @returns {{ schedule: () => void, flush: () => void, isScheduled: () => boolean }}
+ * @returns {{ schedule: (options?: { afterPaint?: boolean }) => void, flush: () => void, isScheduled: () => boolean }}
  */
 export function createRafDebouncer(run, timers = {}) {
   const raf = typeof timers.raf === 'function'
@@ -71,17 +71,27 @@ export function createRafDebouncer(run, timers = {}) {
       : (id) => clearTimeout(id);
   let handle = 0;
   let scheduled = false;
-  function schedule() {
+  let yieldFrame = false;
+  function onFrame() {
+    // A notification already queued for this frame must also yield to a new pane.
+    if (yieldFrame) {
+      yieldFrame = false;
+      handle = raf(onFrame);
+      return;
+    }
+    scheduled = false;
+    run();
+  }
+  function schedule({ afterPaint = false } = {}) {
+    if (afterPaint) yieldFrame = true;
     if (scheduled) return;
     scheduled = true;
-    handle = raf(() => {
-      scheduled = false;
-      run();
-    });
+    handle = raf(onFrame);
   }
   function flush() {
     if (!scheduled) return;
     scheduled = false;
+    yieldFrame = false;
     caf(handle);
     run();
   }

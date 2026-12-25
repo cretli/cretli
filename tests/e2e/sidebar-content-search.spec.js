@@ -195,8 +195,8 @@ test('sidebar content search: modes, results, filters, rebuild, scroll to seq an
     await archiveToggle.uncheck();
     await expect(items).toHaveCount(2);
     expect(searches.at(-1)?.get('archived')).toBe('exclude');
-    // All workspaces switches the scope.
-    await panel.getByRole('checkbox', { name: 'Wszystkie workspace’y' }).check();
+    // All projects switches the scope.
+    await panel.getByRole('checkbox', { name: 'Wszystkie projekty' }).check();
     await expect.poll(() => searches.at(-1)?.get('scope')).toBe('all');
 
     // Rebuild only calls the admin route; the status is refreshed afterwards.

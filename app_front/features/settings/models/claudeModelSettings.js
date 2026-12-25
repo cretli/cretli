@@ -1,3 +1,4 @@
+import { withSavedClaudeVariants } from '../../chat/savedClaudeVariants.js';
 import { configurationState } from '../../../state/index.js';
 /**
  * Settings UI: Claude Agent SDK model catalog and chat visibility toggles.
@@ -341,16 +342,16 @@ async function loadClaudeModelSettingsData() {
       }
       return;
     }
-    settingsModelCatalog = enrichCatalogEntryMetaList(
-      buildCatalogFromClaudeModels(
-        Array.isArray(modelsData.catalog) && modelsData.catalog.length > 0
-          ? modelsData.catalog
-          : modelsData.models,
-      ),
-    );
     const enabledFromSettings = Array.isArray(settingsData?.claudeChatEnabledModels)
       ? settingsData.claudeChatEnabledModels
       : (Array.isArray(modelsData?.chatEnabledModels) ? modelsData.chatEnabledModels : []);
+    settingsModelCatalog = enrichCatalogEntryMetaList(
+      withSavedClaudeVariants(buildCatalogFromClaudeModels(
+        Array.isArray(modelsData.catalog) && modelsData.catalog.length > 0
+          ? modelsData.catalog
+          : modelsData.models,
+      ), enabledFromSettings),
+    );
     if (enabledFromSettings.length > 0) {
       setDraftEnabledKeys(enabledFromSettings);
     } else if (!settingsLoaded) {

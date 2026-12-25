@@ -32,7 +32,9 @@ import {
 import { __resetAgentPresenceHooksForTest } from '../lib/agent-presence-hooks.js';
 import {
   bumpChatHistoryRevision,
+  clearChatHasPendingDelegation,
   clearChatHistoryRevision,
+  markChatHasPendingDelegation,
 } from '../lib/persist/chat-history-revisions.js';
 import { createHistoryRevisionPusher } from '../lib/ws/history-revision-push.js';
 
@@ -107,6 +109,16 @@ assert.equal(revFrame.revisions['chat-b'].headSeq, 2);
 const widgetRev = widget.messages.filter((row) => row.type === 'chatHistoryRevisions').at(-1);
 assert.deepEqual(Object.keys(widgetRev.revisions), ['chat-a'], 'widget sees only its allowlisted chats');
 assert.deepEqual(pusher.sweep(), { changed: 0, sent: 0 }, 'nothing changed, nothing sent');
+markChatHasPendingDelegation('chat-b');
+markChatHasPendingDelegation('chat-b');
+assert.equal(pusher.sweep().changed, 1, 'a pending delegation is a change');
+assert.equal(session.messages.at(-1).revisions['chat-b'].hasPendingDelegation, true);
+markChatHasPendingDelegation('chat-b');
+assert.equal(pusher.sweep().changed, 0, 'repeating the mark is not');
+clearChatHasPendingDelegation('chat-b');
+bumpChatHistoryRevision('chat-gone', 1);
+clearChatHistoryRevision('chat-gone');
+assert.equal(pusher.sweep().changed, 1, 'a chat deleted meanwhile is left out');
 // No subscriber: the sweep does no work and drops the baseline.
 __clearChatListUpdateClientsForTest();
 bumpChatHistoryRevision('chat-a', 5);

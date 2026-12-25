@@ -16,6 +16,7 @@ import {
 } from './watcherStatus.js';
 import { watcherFragment } from '../settings/watcher/safeHtml.js';
 import { getWorkspaceWatcherView, whenWatcherTabVisible } from './watcherGetCoalesce.js';
+import '../../components/ui/index.js';
 import './watcher-panel.scss';
 
 /**
@@ -73,8 +74,8 @@ export function mountWatcherSettingsEmbed(root, options = {}) {
   const bar = document.createElement('div');
   bar.className = 'todo-watcher-bar';
   bar.dataset.watcherEmbedBar = '';
-  const errorEl = document.createElement('p');
-  errorEl.className = 'cr-hint';
+  const errorEl = document.createElement('cr-alert');
+  errorEl.setAttribute('tone', 'error');
   errorEl.dataset.watcherEmbedError = '';
   errorEl.setAttribute('role', 'alert');
   errorEl.hidden = true;
@@ -116,7 +117,7 @@ export function mountWatcherSettingsEmbed(root, options = {}) {
     }
     // The shared string renderers escape their values; watcherFragment also strips anything executable.
     bar.replaceChildren(watcherFragment(renderWatcherBarHtml(view, { whyOpen })));
-    bar.querySelectorAll('select, button').forEach((control) => {
+    bar.querySelectorAll('cr-bar-select, cr-bar-button').forEach((control) => {
       if (busy && !control.hasAttribute('data-watcher-why')) /** @type {HTMLButtonElement} */ (control).disabled = true;
     });
     why.hidden = !whyOpen;
@@ -189,8 +190,8 @@ export function mountWatcherSettingsEmbed(root, options = {}) {
 
   const onChange = (/** @type {Event} */ event) => {
     const target = event.target;
-    if (!(target instanceof HTMLSelectElement) || !target.matches('[data-watcher-mode]')) return;
-    const mode = String(target.value || '');
+    if (!(target instanceof Element) || !target.matches('[data-watcher-mode]')) return;
+    const mode = String(/** @type {HTMLSelectElement} */ (target).value || '');
     if (!WATCHER_MODES.includes(mode)) return;
     void mutate('/api/workspace-watcher', { method: 'PATCH', body: { mode } });
   };

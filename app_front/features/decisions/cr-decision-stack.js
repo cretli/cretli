@@ -1,3 +1,4 @@
+import { disclosureStyles } from '../../components/ui/cr-disclosure.js';
 import { LitElement, css, html } from 'lit';
 import '../../components/ui/cr-bar-button.js';
 import '../../components/ui/cr-bar-input.js';
@@ -22,7 +23,7 @@ const SETTLED_HIDE_MS = 60_000;
 class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
   /** @type {import('lit').PropertyDeclarations} */
   static properties = { loaded: { state: true }, reviewActive: { state: true }, review: { state: true }, reviewCount: { state: true }, cards: { state: true }, expanded: { state: true }, metrics: { state: true }, history: { state: true }, explainSettings: { state: true }, viewMode: { state: true }, searchQuery: { state: true }, sortMode: { state: true }, newAbove: { state: true } };
-  static styles = [decisionCardStyles, css`
+  static styles = [decisionCardStyles, disclosureStyles, css`
     :host { display:block; height:100%; overflow:auto; overflow-anchor:none; color:var(--cr-text); font-family:var(--cr-font-ui); }
     .wrap { max-width:45rem; margin:auto; padding:var(--cr-space-4); }
     .panel-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--cr-space-2); margin:0 0 var(--cr-space-3); }
@@ -45,9 +46,7 @@ class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
     .search-empty { display:flex; flex-direction:column; align-items:center; gap:var(--cr-space-3); text-align:center; padding:var(--cr-space-5) var(--cr-space-4); margin-bottom:var(--cr-space-3); background:var(--cr-surface); border:1px dashed var(--cr-border-strong); border-radius:var(--cr-radius-lg); color:var(--cr-text-muted); }
     .search-empty p { margin:0; font-size:var(--cr-font-size-sm); }
     /* Notices float over the bottom of the panel instead of sitting above the cards, so they never push them down. */
-    .notice-banner { position:sticky; bottom:var(--cr-space-3); z-index:3; display:flex; align-items:center; gap:var(--cr-space-2); padding:var(--cr-space-2) var(--cr-space-3); margin:var(--cr-space-3) 0 0; box-shadow:0 4px 16px rgb(0 0 0 / 0.25); background:var(--cr-surface); border:1px solid var(--cr-border-strong); border-inline-start:3px solid var(--cr-accent); border-radius:var(--cr-radius-md); font-size:var(--cr-font-size-sm); color:var(--cr-text); }
-    .notice-banner[data-tone="success"] { border-inline-start-color:var(--cr-success); }
-    .notice-banner[data-tone="error"] { border-inline-start-color:var(--cr-error); }
+    .notice-banner { position:sticky; bottom:var(--cr-space-3); z-index:3; display:flex; align-items:center; gap:var(--cr-space-2); padding:var(--cr-space-2) var(--cr-space-3); margin:var(--cr-space-3) 0 0; box-shadow:0 4px 16px rgb(0 0 0 / 0.25); background:var(--cr-surface); border:1px solid var(--cr-border-strong); border-radius:var(--cr-radius-md); font-size:var(--cr-font-size-sm); color:var(--cr-text); }
     .notice-icon { flex:0 0 auto; display:inline-flex; align-items:center; color:var(--cr-accent); }
     .notice-banner[data-tone="success"] .notice-icon { color:var(--cr-success); }
     .notice-banner[data-tone="error"] .notice-icon { color:var(--cr-error); }
@@ -196,6 +195,7 @@ class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
    * @param {any[]} cards
    */
   setCards(cards) {
+    this.badgeRows = null;
     const list = Array.isArray(cards) ? cards : [];
     const now = Date.now();
     for (const [id, at] of this.settledIds) {
@@ -265,12 +265,22 @@ class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
     return (Array.isArray(this.cards) ? this.cards : [])
       .filter((card) => card?.status === 'pending' && !this.isAnswerInProgress(card.id)).length;
   }
+  /** @type {Array<{id: string, status: string}> | null} */
+  badgeRows = null;
+
+  /** Keep background counts separate from actionable cards. */
+  setBadgeRows(rows) {
+    this.badgeRows = rows;
+    this.syncHeaderBadge();
+  }
+
   /** Mirrors `openCardCount` into the header Decisions badge; runs after every render. */
   syncHeaderBadge() {
-    if (!this.loaded) return;
+    if (!this.loaded && !this.badgeRows) return;
     const badge = document.getElementById('header-decisions-badge');
     if (!badge) return;
-    const count = this.openCardCount;
+    const count = this.badgeRows?.filter((row) => row.status === 'pending' && !this.isAnswerInProgress(row.id)
+      && Date.now() - (this.settledIds.get(row.id) || 0) > SETTLED_HIDE_MS).length ?? this.openCardCount;
     const label = count > 99 ? '99+' : String(count);
     if (badge.textContent !== label) badge.textContent = label;
     badge.hidden = count === 0;
@@ -279,6 +289,7 @@ class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
     this.newAbove = 0;
     this.scrollTo?.({ top: 0, behavior: 'smooth' });
   }
+  onAnswerSettled(id, decision) { if (decision) this.onDecisionResolved({ id }, decision); }
   onDecisionStale(card) { this.cards = this.cards.filter((item) => item.id !== card.id); }
   onDecisionResolved(card, decision) { this.cards = this.cards.map((item) => item.id === card.id ? { ...item, ...decision } : item); }
   async loadAnsweredDecision(id) {
@@ -444,7 +455,7 @@ class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
       ${this.autonomy?.nextIsControl ? html`<p class="meta">${t('decisions.controlCard')}</p>` : ''}
       ${this.autonomy && this.autonomy.gesturesLeft <= 0 ? html`<p class="meta">${t('decisions.gestureLimit')}</p>` : ''}
       ${this.viewMode === 'deck'
-        ? html`<details class="deck-footer-drawer" data-deck-footer-drawer>
+        ? html`<details class="deck-footer-drawer cr-disclosure" data-deck-footer-drawer>
             <summary>${t('decisions.deck.historyDrawer')}</summary>
             ${this.renderFooterSections()}
           </details>`
@@ -454,7 +465,7 @@ class CrDecisionStack extends DecisionCardHostMixin(LitElement) {
           ? html`<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>`
           : html`<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`}</span>
         <span class="notice-text">${this.notice}</span>
-        ${this.noticeTone === 'error' && this.lastFailedCard ? html`<cr-bar-button data-decision-notice-dismiss-card @click=${() => this.dismissDecision(this.lastFailedCard)}>${t('decisions.dismiss')}</cr-bar-button>` : ''}
+        ${this.noticeTone === 'error' && this.lastFailedCard ? html`<cr-bar-button data-decision-notice-dismiss-card @click=${() => this.dismissDecision(this.cards.find((item) => item.id === this.lastFailedCard?.id) || this.lastFailedCard)}>${t('decisions.dismiss')}</cr-bar-button>` : ''}
         <button type="button" class="notice-dismiss" aria-label=${t('decisions.close')} @click=${() => this.clearNotice()}>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>

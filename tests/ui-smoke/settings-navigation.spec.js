@@ -495,3 +495,78 @@ for (const width of [360, 1280]) {
     }
   }
 }
+
+test('settings search opens a lazy cleanup section from the diagnostics path', async ({ browser }) => {
+  const { context, page } = await openSettings(browser);
+  try {
+    expect(await ensureSidebarOpen(page)).toBe(true);
+    const search = page.locator('#sidebar-settings-search input');
+    const results = page.locator('#settings-search-results button');
+    await search.fill('Diag');
+    await expect(results.filter({ hasText: 'Wydajność' }).first()).toBeVisible();
+    await search.fill('Ustawienia → Diagnostyka → Wydajność');
+    await expect(results.first().locator('strong')).toHaveText('Wydajność');
+    await search.fill('automatyczne sprzatanie');
+    await expect(results.first().locator('strong')).toHaveText('Pliki tymczasowe');
+    await search.press('Enter');
+    await expectTab(page, 'diagnostics-performance');
+    await expect(page.locator('cr-temp-files-settings.settings-search-highlight')).toBeInViewport();
+  } finally {
+    await context.close();
+  }
+});
+
+test('settings search highlights translated controls and remembers only selected results', async ({ browser }) => {
+  const { context, page } = await openSettings(browser);
+  try {
+    expect(await ensureSidebarOpen(page)).toBe(true);
+    const search = page.locator('#sidebar-settings-search input');
+    const rows = page.locator('#settings-search-results button');
+    await search.fill('oczekujacych akcji');
+    await expect(rows.first().locator('mark').first()).toHaveText('oczekujących');
+    await search.press('Enter');
+    await expectTab(page, 'chat-widgets');
+    await expect(page.locator('#chat-widget-pending-bar.settings-search-highlight')).toBeInViewport();
+    await search.fill('');
+    await expect(rows).toHaveCount(1);
+    await page.getByRole('button', { name: 'Wyczyść historię', exact: true }).click();
+    await expect(rows).toHaveCount(0);
+    await search.fill('a');
+    await expect(rows).toHaveCount(30);
+    await page.locator('.settings-search-more').click();
+    await expect(rows).toHaveCount(60);
+    await search.press('Escape');
+    await expect(page.locator('#sidebar-settings-tree')).toBeVisible();
+  } finally { await context.close(); }
+});
+
+test('settings search on a narrow phone accepts typos and opens the selected field', async ({ browser }) => {
+  const { context, page } = await openSettings(browser, { width: 360, height: 780, tab: 'workspace' });
+  try {
+    await page.locator('#header-menu-btn').click();
+    const search = page.locator('#sidebar-settings-search input');
+    const first = page.locator('#settings-search-results button').first();
+    await search.fill('wydajnsc');
+    await expect(first.locator('strong')).toHaveText('Wydajność');
+    await search.fill('rozmiar czcionki');
+    await expect(first.locator('mark').first()).toHaveText('Rozmiar');
+    expect(await first.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await first.click();
+    await expectTab(page, 'interface-terminal');
+    await expect(page.locator('[data-i18n="settings.fontSize"].settings-search-highlight')).toBeInViewport();
+  } finally { await context.close(); }
+});
+
+test('settings search locates deferred delegation controls without toggling them', async ({ browser }) => {
+  const { context, page } = await openSettings(browser);
+  try {
+    expect(await ensureSidebarOpen(page)).toBe(true);
+    const search = page.locator('#sidebar-settings-search input');
+    await search.fill('zwrot nieudanego verify');
+    await search.press('ArrowDown');
+    await expect(page.locator('#settings-search-results button').first()).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expectTab(page, 'delegations-limits');
+    await expect(page.locator('[data-delegation-field="auto_verify_handoff"].settings-search-highlight')).toBeInViewport();
+  } finally { await context.close(); }
+});

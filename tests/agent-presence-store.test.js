@@ -414,11 +414,10 @@ test('the store is never persisted and keeps the shared presence identity', () =
     'a cached busy row would be worse than a momentary absence');
 
   // One identity function for every presence producer (WS, HTTP, push-inbox).
-  const pollSource = readFileSync(
-    path.join(root, 'app_front/features/chat/chatHistorySyncPoll.js'),
-    'utf8'
-  );
-  assert.doesNotMatch(pollSource, /export function agentRunStateDedupeKey/,
-    'the dedupe key must not be redefined outside the store');
+  for (const file of ['chatHistorySyncPoll.js', 'agentPresenceSync.js']) {
+    const source = readFileSync(path.join(root, 'app_front/features/chat', file), 'utf8');
+    assert.doesNotMatch(source, /export function agentRunStateDedupeKey/,
+      'the dedupe key must not be redefined outside the store');
+  }
   assert.equal(applySnapshot({}, 1), 1);
 });

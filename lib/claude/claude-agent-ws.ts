@@ -91,7 +91,7 @@ import { bindRoomRecoveryLifecycle, registerKernelChatRunAdapter } from '../chat
 import { drainOnePendingPrompt } from '../agent-harness/pending-prompt-drain.ts';
 import { registerMcpOwnerSource } from '../mcp/mcp-owner-registry.js';
 import { registerPendingPromptRoomSource } from '../agent-harness/pending-prompt-resume.ts';
-import { canAcceptNewRun } from '../update-gate.js';
+import { canAcceptNewRun, isServerShuttingDown } from '../update-gate.js';
 import { msg } from '../messages.js';
 import {
   STEER_ACK_DELIVERED,
@@ -110,6 +110,11 @@ import {
 } from './claude-profile.ts';
 import { applyClaudeChatCompactionEnv, buildClaudeCompactionSignature } from './claude-cache-settings.ts';
 import { ensureClaudeWorkspaceTrust, withClaudeTrustHint } from './claude-workspace-trust.ts';
+import {
+  ensureWslWindowsMountHealthy,
+  isClaudeWslMountEioError,
+  withClaudeWslMountHint,
+} from './claude-wsl-mount.ts';
 import { loadClaudeSdk, type ClaudeSdkModule } from './claude-sdk.ts';
 import { readClaudeContextBreakdown } from './claude-context-breakdown.ts';
 import { recordClaudePeerMessage, resolveClaudeSessionName } from './claude-peer-message.ts';
@@ -127,8 +132,12 @@ import {
   resolveDefaultClaudeModel,
   setClaudeSessionModelCatalog,
 } from './claude-models.ts';
+import { assertExecutorLaunchAllowed } from '../executor-launch-gate.js';
+import { openWithMemoryRetry } from '../executor-memory-retry.ts';
+import { decodeModelValue, encodeModelValue } from '../model-catalog.js';
 import { buildMcpRuntimeContext, markMcpConfigApplied, prepareHarnessMcp } from '../mcp/mcp-session.js';
 import { CONTEXT_RESTART_REASON, advanceRoomContextEpoch, recordContextRestart } from '../usage/context-restarts.ts';
+import { inheritRunProfile } from '../usage/run-profile.js';
 import { INSTRUCTION_EPOCH_REASON, bumpInstructionEpoch, noteNativeSession } from '../context/instruction-epoch.ts';
 import { buildProviderWindowError, isProviderWindowError } from '../context/context-budget.ts';
 import {
@@ -259,6 +268,8 @@ interface ClaudePromptRunnerHooks {
   markMcpApplied?: (prepared: { mcpContext: unknown; mcpPrep: unknown }) => void;
   resolveModel?: (modelId: string) => string;
   persistModel?: (model: string) => void;
+  /** Test-only backoff of the memory check before a process start. */
+  memoryRetryWaits?: number[];
   streamingEnabled?: () => boolean;
   sessionIdleMs?: () => number;
   enforceOneShotMcpGate?: typeof enforceWatcherOrchestratorMcpGate;
@@ -1079,6 +1090,17 @@ export function syncClaudeRoomModelFromChat(
 }
 
 /**
+ * The normalizer has no UI language, so a model fallback notice gets its
+ * user-facing text here. Other notices pass through unchanged.
+ */
+export function localizeClaudeNotice(notice: Record<string, unknown>): Record<string, unknown> {
+  if (notice?.noticeType !== 'model_fallback') return notice;
+  const vars = { original: String(notice.originalModel || ''), fallback: String(notice.fallbackModel || '') };
+  const key = notice.scope === 'local' ? 'claude.modelFallbackLocal' : 'claude.modelFallbackSession';
+  return { ...notice, message: msg(null, key, vars) };
+}
+
+/**
  * Payload for an informational, non-fatal event (permission denial, SDK retry,
  * session reset). `sdkRunProgress` is the existing WS channel the front treats
  * as progress: it does not reset the stream or flip the run to an error.
@@ -1130,6 +1152,9 @@ export function buildClaudeNoticePayload(
     payload.authMode = meta.authMode;
   }
   if (typeof notice?.trigger === 'string' && notice.trigger) payload.trigger = notice.trigger;
+  for (const key of ['originalModel', 'fallbackModel', 'scope', 'refusalCategory']) {
+    if (typeof notice?.[key] === 'string' && notice[key]) payload[key] = notice[key];
+  }
   for (const key of ['preTokens', 'postTokens']) {
     const value = Number(notice?.[key]);
     if (Number.isFinite(value)) payload[key] = value;
@@ -1345,9 +1370,31 @@ export function createClaudePromptRunner({
       advanceRoomContextEpoch(room, 'compact_boundary');
       room._claudeContextObservation = null;
     }
-    broadcast(buildClaudeNoticePayload(notice, runId, { authMode: getAuthMode() }), {
-      log: notice.noticeType === 'background_tasks',
+    if (notice?.noticeType === 'model_fallback') adoptFallbackModel(notice);
+    broadcast(buildClaudeNoticePayload(localizeClaudeNotice(notice), runId, { authMode: getAuthMode() }), {
+      log: notice.noticeType === 'background_tasks' || notice.noticeType === 'model_fallback',
     });
+  }
+
+  /**
+   * After a session-scoped refusal fallback the CLI already runs on another model. Follow it, so the chat
+   * shows the real model and picking the original one again really switches back.
+   */
+  function adoptFallbackModel(notice: Record<string, unknown>): void {
+    const fallback = String(notice.fallbackModel || '').trim();
+    if (notice.scope === 'local' || !fallback) return;
+    const session = (room._activeTurn?.session || room._claudeSession || null) as ClaudeSession;
+    // The user may have picked another model during this run; it applies from the next turn and wins.
+    const pickedMeanwhile = Boolean(session?.model) && resolveModel(room.modelId) !== session.model;
+    if (session) session.model = fallback;
+    if (pickedMeanwhile) return;
+    const previousModelId = room.modelId;
+    // The effort suffix stays: the running process keeps it, and dropping it would restart the session.
+    const modelId = encodeModelValue(fallback, decodeModelValue(previousModelId).params);
+    if (modelId === previousModelId) return;
+    persistModel(modelId);
+    // Not logged: a replayed switch could overwrite a model picked later.
+    broadcast({ type: 'sdkModelFallback', previousModelId, modelId, reason: 'refusal' }, { log: false });
   }
 
   function applyApiError(message: string): boolean {
@@ -1855,6 +1902,7 @@ export function createClaudePromptRunner({
     }
 
     if (!session) {
+      await waitForClaudeLaunchMemory();
       const abortController = new AbortController();
       const options = buildClaudeQueryOptions(room, input.mode, {
         model: input.model,
@@ -1894,6 +1942,17 @@ export function createClaudePromptRunner({
     room._abortController = session.abortController;
     primeClaudeSessionModelCatalog(session);
     return session;
+  }
+
+  /** The process spawn has the same gate; asking first keeps a short memory shortage from failing the turn. */
+  async function waitForClaudeLaunchMemory(): Promise<void> {
+    await openWithMemoryRetry(
+      () => assertExecutorLaunchAllowed({ type: 'harness-cli', label: 'claude' }),
+      room._profileLockAbort?.signal || new AbortController().signal,
+      isServerShuttingDown,
+      'Claude',
+      hooks.memoryRetryWaits,
+    );
   }
 
   function sendTurn(session: ClaudeSession, message: Record<string, unknown>): Promise<{ reason: string; error?: string }> {
@@ -1969,6 +2028,7 @@ export function createClaudePromptRunner({
    * prompt and `resume`.
    */
   async function runOneShotTurn(input: ClaudeOneShotTurnInput): Promise<void> {
+    await waitForClaudeLaunchMemory();
     const abortController = new AbortController();
     room._abortController = abortController;
     const options = buildClaudeQueryOptions(room, input.mode, {
@@ -2015,9 +2075,13 @@ export function createClaudePromptRunner({
         room._lastSessionError,
         readLastClaudeStderrLine(room),
       );
-      const errorMessage = withClaudeTrustHint(
-        String(outcomeMessages[0] || 'Claude session ended unexpectedly.'),
-        readClaudeStderrTail(room),
+      const stderrTail = readClaudeStderrTail(room);
+      const errorMessage = withClaudeWslMountHint(
+        withClaudeTrustHint(
+          String(outcomeMessages[0] || 'Claude session ended unexpectedly.'),
+          stderrTail,
+        ),
+        stderrTail,
       );
       return {
         status: 'error',
@@ -2253,6 +2317,7 @@ export function createClaudePromptRunner({
       },
     };
     room._activeTurn = turn;
+    inheritRunProfile(room);
     broadcast({
       type: 'sdkPromptStarted',
       runId,
@@ -2354,6 +2419,7 @@ export function createClaudePromptRunner({
       releaseUnstartedRun();
       return;
     }
+    if (fromQueue === true) inheritRunProfile(room);
     broadcast({
       type: 'sdkPromptStarted',
       runId,
@@ -2442,8 +2508,14 @@ export function createClaudePromptRunner({
         errorMessages = errorMessage ? [errorMessage] : [];
       } else {
       let attempt = 0;
+      let wslMountRetried = false;
       for (;;) {
         attempt += 1;
+        // On WSL2, recover a stale `/mnt/c` drvfs mount (EIO) before spawning
+        // Claude Code so its managed-settings check does not fail closed.
+        if (!room._claudeSession?.alive) {
+          await ensureWslWindowsMountHealthy();
+        }
         room._lastResult = null;
         room._turnContentSeen = false;
         room._lastApiError = '';
@@ -2539,6 +2611,28 @@ export function createClaudePromptRunner({
               : (err ? String(err) : readLastClaudeStderrLine(room));
             errorMessages = errorMessage ? [errorMessage] : [];
           }
+        }
+        const stderrTailAfterTurn = readClaudeStderrTail(room);
+        if (
+          !room.cancelled
+          && status === 'error'
+          && !wslMountRetried
+          && isClaudeWslMountEioError(errorMessage, stderrTailAfterTurn)
+        ) {
+          const mountCheck = await ensureWslWindowsMountHealthy({ force: true });
+          if (mountCheck.ok) {
+            wslMountRetried = true;
+            if (streaming) closeClaudeRoomSession(room, undefined);
+            broadcast({
+              type: 'sdkRunProgress',
+              runId,
+              phase: 'setup',
+              transport: 'claude',
+            }, { log: false });
+            continue;
+          }
+          errorMessage = withClaudeWslMountHint(errorMessage, stderrTailAfterTurn);
+          if (errorMessages.length) errorMessages[0] = errorMessage;
         }
         const staleResume = shouldRetryClaudeRunWithoutResume({
           attempt,
@@ -2837,6 +2931,15 @@ registerKernelChatRunAdapter({
 export function getClaudeRoomQuery(sessionKey: string): ClaudeQuery | null {
   const session = claudeRooms.get(sessionKey)?._claudeSession;
   return session && session.alive === true ? session.query : null;
+}
+
+// Match the immutable process start key, even if the chat's current profile changed.
+export function getClaudeProfileQuery(profileKey: string, rooms: Map<string, ClaudeRoom> = claudeRooms): ClaudeQuery | null {
+  for (const room of rooms.values()) {
+    const session = room._claudeSession;
+    if (session?.alive && session.startKey?.authSignature?.endsWith(`|profile=${profileKey}`)) return session.query;
+  }
+  return null;
 }
 
 export function getClaudeRoomDiag(sessionKey: string): Record<string, unknown> | null {

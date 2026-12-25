@@ -420,7 +420,7 @@ export function syncRichViewPlainBuffer(chat) {
  * @param {unknown[]} records
  * @returns {unknown[]} the slice that was handed to the view
  */
-export function takeSdkHistoryWindow(chat, records) {
+export function takeSdkHistoryWindow(chat, records, tail = CHAT_HISTORY_INITIAL_TAIL) {
   const list = Array.isArray(records) ? records : [];
   // A bare tail cut can land mid-run and drop the run's leading Thinking block, which
   // splits its Activity tray on replay. Expand the window to the user turn that opens
@@ -428,7 +428,7 @@ export function takeSdkHistoryWindow(chat, records) {
   // mounted slice so one long run cannot blow past UI freeze budgets (stage 4).
   const resolved = resolveTurnAlignedHistoryWindow(
     list,
-    CHAT_HISTORY_INITIAL_TAIL,
+    tail,
     UI_FREEZE_CHAT_MOUNTED_RECORD_CAP,
   );
   chat._historyOlderLocal = resolved.parked;
@@ -463,7 +463,9 @@ export async function hydrateSdkRichViewFromLocalCache(chat, localState, session
     await replaceSdkChatHistoryRecords(chat.id, sessionKey, localState.events);
   }
   const chronological = sortRecordsByCreatedAt(localState.events);
-  const windowed = takeSdkHistoryWindow(chat, chronological);
+  // Fast first pass only. The HTTP merge still covers the full window and
+  // offline scrollback consumes the parked prefix before requesting older rows.
+  const windowed = takeSdkHistoryWindow(chat, chronological, Math.min(24, CHAT_HISTORY_INITIAL_TAIL));
   rememberHistoryWindowStart(chat, windowed, { reset: true });
   syncViewAppliedSessionKey(chat.id, chat, sessionKey);
   await replaySdkRichViewHistory(chat, windowed, { instant: true, source: 'local' });

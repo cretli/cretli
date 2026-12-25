@@ -158,6 +158,10 @@ and in every attempt snapshot of that job (§5.1).
   review) once the prompt/skill leaf lands. The server default is the safety net
   for ad-hoc starts, not the normal path.
 
+Repo skills (`cretli-todo`, `cretli-todo-refine-loop`, `cretli-multi-harness`)
+never write `review` or `plan.approvedAt`; they read `review` with `todo_show`
+and keep plan review and code review apart.
+
 ### 3.4 Separate snapshots — SETTLED
 
 `review.code` and `review.plan` are independent snapshots. A later plan PASS

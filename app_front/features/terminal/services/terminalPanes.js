@@ -1,3 +1,5 @@
+import { mountJumpToBottom } from '../views/terminalTools.js';
+import { adminShortcut } from './adminShortcut.js';
 /**
  * Terminal panes: creating an xterm instance per session and disposing it.
  */
@@ -45,6 +47,7 @@ export function createTerminalPane(joinSessionId) {
   const fitAddon = new FitAddon();
   term.loadAddon(fitAddon);
   term.open(container);
+  mountJumpToBottom(term, viewportWrap);
   term.loadAddon(new CanvasAddon());
   safeFit(term, fitAddon, container);
 
@@ -56,6 +59,8 @@ export function createTerminalPane(joinSessionId) {
     fitAddon,
     pane,
     ws: null,
+    onStatus: updateTerminalSelect,
+    refit: () => safeFit(term, fitAddon, container),
   };
   terminals.push(t);
 
@@ -77,7 +82,7 @@ export function createTerminalPane(joinSessionId) {
   });
 
   if (typeof window !== 'undefined') {
-    window.addEventListener('resize', () => safeFit(term, fitAddon, container));
+    window.addEventListener('resize', t.refit);
     if (isMobile()) {
       // No ResizeObserver on mobile: it causes flicker. Fit only on open and on
       // window resize (e.g. device rotation).
@@ -98,6 +103,8 @@ export function showTerminalMain() {
 
 function disposeTerminalPane(terminal) {
   if (!terminal) return;
+  window.removeEventListener('resize', terminal.refit);
+  adminShortcut(terminal, null);
   if (terminal._reconnectTimer != null) {
     clearTimeout(terminal._reconnectTimer);
     terminal._reconnectTimer = null;
@@ -118,6 +125,7 @@ export function disposeAllTerminalPanes() {
   for (const terminal of [...terminals]) {
     disposeTerminalPane(terminal);
   }
+  terminalState.sendBar?.setValue?.('', {focus:false});
   terminals.length = 0;
   terminalState.activeId = null;
   updateTerminalSelect();

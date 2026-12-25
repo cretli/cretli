@@ -51,7 +51,7 @@ test('a schemaVersion 1 file loads without data loss and gains Android fleet def
   const store = createDevicesStore({ file });
   const phone = store.get('a1');
   for (const [key, value] of Object.entries(v1.devices[0])) assert.deepEqual(phone[key], value, key);
-  assert.equal(phone.formFactor, 'auto'); assert.equal(phone.testPool, false); assert.equal(phone.personal, true); assert.equal(phone.usedByMe, false); assert.equal(phone.androidFacts, null); assert.equal(phone.agentRelease, null);
+  assert.equal(phone.formFactor, 'auto'); assert.equal(phone.testPool, false); assert.equal(phone.personal, true); assert.equal(phone.usedByMe, false); assert.equal(phone.keepAwake, false); assert.equal(phone.androidFacts, null); assert.equal(phone.agentRelease, null);
   const mac = store.get('m1');
   for (const [key, value] of Object.entries(v1.devices[1])) assert.deepEqual(mac[key], value, key);
   assert.equal('testPool' in mac, false);
@@ -72,6 +72,8 @@ test('Android fleet fields are validated and facts are sanitized', () => {
   assert.equal(store.create({ ...valid, testPool: 'true' }).ok, false);
   assert.equal(store.create({ ...valid, personal: 1 }).ok, false);
   assert.equal(store.create({ ...valid, usedByMe: 'yes' }).ok, false);
+  assert.equal(store.create({ ...valid, keepAwake: 'yes' }).ok, false);
+  assert.equal(store.create({ name: 'Mac', platform: 'macos', kind: 'chrome-cdp', host: '192.168.1.30', port: 9222, keepAwake: true }).ok, false);
   assert.equal(store.create({ name: 'Mac', platform: 'macos', kind: 'chrome-cdp', host: '192.168.1.30', port: 9222, testPool: true }).ok, false);
   assert.equal(store.create({ name: 'Mac', platform: 'macos', kind: 'chrome-cdp', host: '192.168.1.30', port: 9222, usedByMe: true }).ok, false);
   const file = tmp();

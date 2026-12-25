@@ -1,6 +1,7 @@
 /**
  * Real DOM harness for `<cr-sidebar-workspace>` (Lit children, archive, drag, escaping).
  */
+import { createChatArchivePager } from '../../app_front/features/chat/chatArchivePager.js';
 import '../../app_front/features/sidebar/cr-sidebar-workspace.js';
 import { createSidebarView } from '../../app_front/features/sidebar/sidebarView.js';
 import '../../app_front/features/sidebar/cr-sidebar-subchat-group.ts';
@@ -1213,7 +1214,23 @@ window.__runSidebarLazyArchiveHarness = async () => {
   const chats = [{ id: 'live', title: 'Live', workspaceFile: '/acme' }];
   let completeLoad;
   let requestedScope;
+  let pageRequests = 0;
   const loaded = new Promise((resolve) => { completeLoad = resolve; });
+  const archived = Array.from({ length: 8 }, (_, i) => ({
+    id: `lazy-${i}`, title: `Archived ${i}`, workspaceFolder: '/acme', archivedAt: '2026-01-01',
+  }));
+  // Two pages: the short first one makes the section ask for the second by itself.
+  const archivePaging = createChatArchivePager({
+    getChats: () => chats,
+    fetchPage: async ({ file, folder, cursor }) => {
+      requestedScope = { file, folder };
+      pageRequests += 1;
+      await loaded;
+      return cursor
+        ? { ok: true, nextCursor: null, chats: archived.slice(4) }
+        : { ok: true, nextCursor: 'next', chats: archived.slice(0, 4) };
+    },
+  });
   const view = createSidebarView({
     getWorkspaces: () => [{ name: 'Acme', workspaceFile: '/acme' }],
     getChats: () => chats,
@@ -1228,18 +1245,17 @@ window.__runSidebarLazyArchiveHarness = async () => {
     escapeHtml: (value) => String(value ?? ''),
     selectChat: () => {},
     switchWorkspace: async () => true,
-    requestLoadArchivedChats: (file, folder) => { requestedScope = { file, folder }; return loaded; },
+    archivePaging,
   });
   view.render();
   await waitForLitPaint();
   document.querySelector('.sidebar-archive-header').click();
   await waitForLitPaint();
   const expanded = document.querySelector('.sidebar-archive-header').getAttribute('aria-expanded');
-  for (let i = 0; i < 8; i++) chats.push({
-    id: `lazy-${i}`, title: `Archived ${i}`, workspaceFolder: '/acme', archivedAt: '2026-01-01',
-  });
   completeLoad();
-  view.render();
-  await waitForLitPaint();
-  return { expanded, requestedScope, rows: document.querySelectorAll('.sidebar-archive-list .sidebar-chat-item').length };
+  const countRows = () => document.querySelectorAll('.sidebar-archive-list .sidebar-chat-item').length;
+  for (let i = 0; i < 100 && countRows() < 8; i++) await waitForLitPaint();
+  // Room for a runaway loop to show up as extra requests.
+  for (let i = 0; i < 10; i++) await waitForLitPaint();
+  return { expanded, requestedScope, pageRequests, rows: countRows() };
 };

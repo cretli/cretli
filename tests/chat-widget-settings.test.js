@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  SETTINGS_WIDGET_SECTIONS, describeNetworkSettingsLine, describeSettingsWidgetSections, describeWatcherSettingsLine, readSettingsWidgetProps,
+  SETTINGS_WIDGET_SECTIONS, describeNetworkSettingsLine, describePlayAutoSettingsLine, describePlayImportSettingsLine, describeSettingsWidgetSections, describeWatcherSettingsLine, readPlayAutoProposal, readSettingsWidgetProps,
 } from '../lib/chat-widgets/types/settings.js';
 import { listChatWidgetTypes, validateChatWidget } from '../lib/chat-widgets/registry.js';
 import { WIDGET_MCP_TOOLS } from '../lib/mcp/builtin/widget-tools.js';
@@ -25,7 +25,37 @@ assert.equal(validateChatWidget('settings', {}).ok, false);
 assert.equal(validateChatWidget('settings', { section: 'connection-network', extra: 1 }).ok, false);
 assert.deepEqual(readSettingsWidgetProps({ section: ' connection-network ' }), { section: 'connection-network', tab: 'status', supported: true });
 assert.equal(readSettingsWidgetProps({ section: 'connection-network', tab: 'diagnostics' }).tab, 'diagnostics');
-assert.match(describeSettingsWidgetSections(), /^connection-network \(tab: status\|exposures\|diagnostics\|policy\); watcher \(tab: status\)$/);
+assert.match(describeSettingsWidgetSections(), /^connection-network \(tab: status\|exposures\|diagnostics\|policy\); watcher \(tab: status\); android-play \(tab: import\|auto\); connection-devices \(tab: connect\); harness-claude-keys \(tab: anthropic\); interface-voice-engines \(tab: openai\)$/);
+for (const [section, tab] of [['harness-claude-keys', 'anthropic'], ['interface-voice-engines', 'openai']]) {
+  assert.deepEqual(readSettingsWidgetProps({ section }), { section, tab, supported: true });
+  assert.equal(validateChatWidget('settings', { section, tab: tab === 'openai' ? 'anthropic' : 'openai' }).ok, false);
+  assert.equal(validateChatWidget('settings', { section, apiKey: 'forbidden' }).ok, false);
+}
+assert.deepEqual(readSettingsWidgetProps({ section: 'connection-devices' }), { section: 'connection-devices', tab: 'connect', supported: true });
+assert.equal(validateChatWidget('settings', { section: 'connection-devices', tab: 'usb' }).ok, false);
+assert.equal(validateChatWidget('settings', { section: 'android-play' }).ok, true);
+assert.equal(validateChatWidget('settings', { section: 'android-play', tab: 'status' }).ok, false);
+assert.deepEqual(readSettingsWidgetProps({ section: 'android-play' }), { section: 'android-play', tab: 'import', supported: true });
+// Play `auto` tab: an agent proposal is validated, never trusted.
+const auto = (extra) => validateChatWidget('settings', { section: 'android-play', tab: 'auto', ...extra });
+assert.equal(auto({}).ok, true);
+assert.equal(auto({ packageName: 'com.example.app', mode: 'prepare5s', buildFolder: '/path/to/project' }).ok, true);
+for (const mode of ['30m', '1h', '4h', 'eod', 'permanent']) assert.equal(auto({ mode }).ok, true, mode);
+for (const bad of [{ packageName: 'nodots' }, { packageName: 'com.example app' }, { packageName: 7 }, { mode: 'forever' }, { mode: 'timed' },
+  { buildFolder: 'relative/dir' }, { buildFolder: '/path/../etc' }, { buildFolder: '/path/a\0b' }, { buildFolder: '' }, { buildFolder: 3 }, { extra: 1 }]) {
+  assert.equal(auto(bad).ok, false, JSON.stringify(bad));
+}
+// Proposal props are refused on any other tab or section.
+assert.equal(validateChatWidget('settings', { section: 'android-play', tab: 'import', packageName: 'com.example.app' }).ok, false);
+assert.equal(validateChatWidget('settings', { section: 'android-play', packageName: 'com.example.app' }).ok, false);
+assert.equal(validateChatWidget('settings', { section: 'watcher', mode: 'permanent' }).ok, false);
+assert.deepEqual(readPlayAutoProposal({ section: 'android-play', tab: 'auto', packageName: 'com.example.app', mode: '1h' }), { packageName: 'com.example.app', mode: '1h', buildFolder: '' });
+assert.equal(readPlayAutoProposal({ section: 'android-play', tab: 'import' }), null);
+// The fallback names no folder path and no secret.
+const autoLine = describePlayAutoSettingsLine({ packageName: 'com.example.app', mode: 'prepare5s', buildFolder: '/path/to/project' });
+assert.match(autoLine, /proposed package: com\.example\.app; proposed mode: prepare5s; proposed trusted build folder \(shown in the card\)/);
+assert.ok(!autoLine.includes('/path/to/project'));
+assert.match(describePlayAutoSettingsLine(null), /no proposal/);
 assert.equal(validateChatWidget('settings', { section: 'watcher' }).ok, true);
 assert.equal(validateChatWidget('settings', { section: 'watcher', tab: 'policy' }).ok, false);
 assert.deepEqual(readSettingsWidgetProps({ section: 'watcher' }), { section: 'watcher', tab: 'status', supported: true });
@@ -37,6 +67,7 @@ for (const spec of Object.values(SETTINGS_WIDGET_SECTIONS)) {
 }
 for (const dict of [en, pl]) {
   for (const key of ['title', 'open', 'unsupported', 'watcherLoadError', 'watcherActionError']) assert.ok(dict.chatWidgets.settingsWidget[key], key);
+  for (const key of ['proposalHint', 'stateOn', 'broadWarning', 'broadConfirm', 'loadTrust']) assert.ok(dict.chatWidgets.playAuto[key], key);
   // The prefs page strings under chatWidgets.settings stay intact.
   assert.ok(dict.chatWidgets.settings.title);
 }
@@ -51,6 +82,14 @@ for (const dict of [en, pl]) {
     'Settings > Network (tab status); Windows helper: helper_missing (not installed); no findings; no open exposures');
   assert.equal(describeNetworkSettingsLine({ platform: 'linux', issues: [] }, null, 'policy'), 'Settings > Network (tab policy); no findings');
   assert.equal(describeNetworkSettingsLine(null, null, 'status'), 'Settings > Network (tab status); network report unavailable');
+}
+
+// Play import fallback line: only the app folder names, never a file.
+{
+  assert.equal(describePlayImportSettingsLine(null), 'Settings > Google Play > bulk key import; import folder unavailable; the human checks the folder and approves');
+  assert.equal(describePlayImportSettingsLine({ available: false, reason: 'import-not-configured' }), 'Settings > Google Play > bulk key import; import folder unavailable (import-not-configured); the human checks the folder and approves');
+  assert.equal(describePlayImportSettingsLine({ available: true, apps: ['crejt-baby', 'crejt-shot'] }), 'Settings > Google Play > bulk key import; apps in the import folder: crejt-baby, crejt-shot; the human checks the folder and approves');
+  assert.equal(describePlayImportSettingsLine({ available: true, apps: [] }), 'Settings > Google Play > bulk key import; no apps in the import folder; the human checks the folder and approves');
 }
 
 // Watcher fallback line: mode, pause, stop reason, live cycles (legacy slot 0 too), ready count.
@@ -92,6 +131,15 @@ for (const dict of [en, pl]) {
   await assert.rejects(handler({ type: 'settings', props: { section: 'account' } }, { session }), /unknown section or tab\. Available: connection-network/);
   await assert.rejects(handler({ type: 'settings', props: { section: 'connection-network', tab: 'x' } }, { session }), /unknown section or tab/);
   assert.equal(createChatWidgetStore({ dataDir }).list('chat-1').length, 1);
+
+  for (const [section, provider] of [['harness-claude-keys', 'Claude'], ['interface-voice-engines', 'OpenAI']]) {
+    const card = await handler({ type: 'settings', props: { section } }, { session });
+    assert.match(card.content[0].text, new RegExp(provider + ' API key and connection test'));
+    assert.match(card.content[0].text, /cretli-widget id=[A-Za-z0-9-]+$/);
+  }
+  const devices = await handler({ type: 'settings', props: { section: 'connection-devices' } }, { session });
+  assert.match(devices.content[0].text, /Settings > Android: install the device helper over USB/);
+  assert.equal(reads.length, 2);
 
   // A failed read degrades the fallback, never the tool.
   setBuiltinMcpRuntimeDeps({ netEnvReport: async () => { throw new Error('down'); }, portExposureService: { async list() { throw new Error('down'); } } });

@@ -8,6 +8,7 @@ import { chats, chatRuntime, removedChatIds } from '../state/chatRuntimeState.js
 import { resolveWorkspaceTargetForChat } from '../../sidebar/workspaceChatMatch.js';
 import { applyVoiceWorkspaceSwitch } from './voiceWorkspaces.js';
 import * as api from '../../../core/api/index.js';
+import { afterChatFrame, probeStart } from '../chatPaint.js';
 import { probeSync } from '../../../lib/perfProbe.js';
 import { scheduleChatSendBarReserveSync } from '../chatSendBarLayout.js';
 import { isSdkOpenTerminalHydrating } from '../sdkEventReplayGuard.js';
@@ -28,6 +29,7 @@ import { chatHost } from './chatHost.js';
 import { createChatByIdOpener } from '../openChatById.js';
 import { crAlert } from '../../../lib/crDialogs.js';
 import { t } from '../../../i18n/index.js';
+import { rememberSelectedLocalChat, startLocalChatSync } from './chatLocalCreate.js';
 import { readEmbedChatMode, setEmbedNoChatState } from '../views/embedNoChatState.js';
 
 /**
@@ -194,7 +196,7 @@ export function alignActiveWorkspaceWithChat(chat) {
 export function markChatSeenIfUnread(chatId) {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
   const chat = chats.find((entry) => entry.id === chatId);
-  if (!chat || !chat.lastFinishedAt) return;
+  if (!chat || chat._localCreate || !chat.lastFinishedAt) return;
   if (chat.lastSeenAt && chat.lastSeenAt >= chat.lastFinishedAt) return;
   chat.lastSeenAt = new Date().toISOString();
   scheduleChatListStateRefresh([chatId]);
@@ -213,7 +215,7 @@ const CHAT_OPEN_STAMP_MIN_MS = 60_000;
 export function markChatOpened(chatId) {
   if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
   const chat = /** @type {Record<string, any> | undefined} */ (chats.find((entry) => entry.id === chatId));
-  if (!chat) return;
+  if (!chat || chat._localCreate) return;
   const unread = Boolean(chat.lastFinishedAt) && !(chat.lastSeenAt && chat.lastSeenAt >= chat.lastFinishedAt);
   if (!unread && Date.now() - Date.parse(chat.lastSeenAt || '') < CHAT_OPEN_STAMP_MIN_MS) return;
   chat.lastSeenAt = new Date().toISOString();
@@ -237,6 +239,11 @@ export function performSelectChatBody(id) {
   }
   if (chat) setEmbedNoChatState(false);
   const reselectingActive = chatRuntime.activeChatId === id;
+  const mountedStream = !reselectingActive && chat?.pane?.isConnected
+    ? chat.pane.querySelector?.('.sdk-rich-stream') : null;
+  if (mountedStream?.firstElementChild) {
+    afterChatFrame(mountedStream, probeStart('chat.history.returnFrame'));
+  }
   const prevActiveChatId = chatRuntime.activeChatId;
   const previousChat = chats.find((entry) => entry.id === prevActiveChatId);
   if (previousChat?._sdkRichView) {
@@ -268,7 +275,14 @@ export function performSelectChatBody(id) {
       scheduleChatListStateRefresh([chat.id]);
     }).catch(() => {});
   }
+  rememberSelectedLocalChat(chat);
   if (chat) chatHost.openTerminal(chat);
+  // A chat that is still being created has nothing on the server to read or sync.
+  if (chat?._localCreate) {
+    alignActiveWorkspaceWithChat(chat);
+    notifySidebarSelectionOnly();
+    return;
+  }
   if (chat) alignActiveWorkspaceWithChat(chat);
   if (chat) syncChatTodoChip(chat);
   if (chat) void checkChatResumeAdvice(chat);
@@ -312,7 +326,10 @@ export function loadWorkspaces() {
 }
 
 export function loadChatsFromServer(query = {}) {
+  // Before the request, so queued chats show up even while the list is slow.
+  startLocalChatSync();
   return chatHost.chatController.loadChatsFromServer(query).then(() => {
+    startLocalChatSync();
     if (removedChatIds.size === 0) return;
     let didRemove = false;
     for (let i = chats.length - 1; i >= 0; i -= 1) {

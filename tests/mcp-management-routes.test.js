@@ -8,6 +8,7 @@ import { loadMcpDocument } from '../lib/persist/mcp-persist.js';
 import { appendMcpAccess } from '../lib/mcp/mcp-access-log.js';
 import { recordMcpServerEvent } from '../lib/mcp/mcp-server-log.js';
 import { loadSettings, saveSettings } from '../lib/persist/settings.js';
+import { addChatAsync } from '../lib/persist/chats-persist.js';
 
 const ALPHA = '/projects/alpha.code-workspace';
 
@@ -43,6 +44,16 @@ test('availability, access-log filters/summary and logs routes', async () => {
     const elsewhere = await get(`/api/mcp/servers/${id}/availability?workspace=${encodeURIComponent('/projects/other')}`);
     assert.equal(elsewhere.rows[0].harnesses.find((row) => row.harness === 'claude').reason, 'scope_excluded');
     assert.equal((await fetch(`${base}/api/mcp/servers/${id}/availability?chatId=missing-chat`)).status, 404);
+
+    const chat = { id: 'chat-availability' };
+    await addChatAsync(chat.id, 'Availability', ALPHA, '', undefined, { id: chat.id, agentTransport: 'claude' });
+    const usable = await get(`/api/mcp/chat-availability?chatId=${chat.id}`);
+    for (const row of loadMcpDocument().servers) {
+      const single = await get(`/api/mcp/servers/${row.id}/availability?chatId=${chat.id}`);
+      assert.equal(usable.serverIds.includes(row.id), single.chat.available, row.id);
+    }
+    assert.ok(usable.serverIds.includes(id));
+    assert.equal((await fetch(`${base}/api/mcp/chat-availability?chatId=missing-chat`)).status, 404);
 
     const filtered = await get(`/api/mcp/access-log?serverId=${id}&outcome=error`);
     assert.deepEqual(filtered.entries.map((row) => row.tool), ['write']);

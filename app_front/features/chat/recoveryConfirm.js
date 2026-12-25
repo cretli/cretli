@@ -58,17 +58,10 @@ export function confirmRecoveryUnknownResume() {
     dialog.appendChild(actions);
 
     const onClose = () => finish(false);
-    const onKeyDown = (event) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      finish(false);
-    };
 
     function finish(confirmed) {
       if (settled) return;
       settled = true;
-      document.removeEventListener('keydown', onKeyDown, true);
       dialog.removeEventListener('cr-dialog-close', onClose);
       if (dialog.open) dialog.hide();
       dialog.remove();
@@ -76,7 +69,6 @@ export function confirmRecoveryUnknownResume() {
     }
 
     dialog.addEventListener('cr-dialog-close', onClose);
-    document.addEventListener('keydown', onKeyDown, true);
     document.body.appendChild(dialog);
     dialog.show();
     void cancelButton.updateComplete.then(() => cancelButton.focus());

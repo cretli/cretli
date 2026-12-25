@@ -1,3 +1,4 @@
+import { AndroidLiveActions } from './androidLiveActions.js';
 import { DesktopGestures } from './desktopGestures.js';
 
 const FPS_OPTIONS = Object.freeze([2, 4, 8, 12, 15, 24, 30]);
@@ -17,6 +18,7 @@ export class AndroidLiveState {
     this.width = 0; this.height = 0; this.rtt = 0; this.frames = 0; this.fpsActual = 0;
     this.loop = 0; this.sequence = 0; this.controller = null; this.inputStarted = 0; this.inputOrigin = null; this.aspect = 0;
     this.reconnectAttempt = 0;
+    this.actions = new AndroidLiveActions(); this.actionTimer = 0; this.eventsTimer = 0;
     this.gestures = new DesktopGestures({ send: event => this.gesture(event), longPress: point => this.sendInput({ type: 'hold', ...point, ms: 650 }), changed, bounds: () => this.bounds?.() || { left: 0, top: 0, width: 1, height: 1 } });
   }
   changedNow() { this.changed(); }
@@ -127,7 +129,7 @@ export class AndroidLiveState {
       const data = await (await this.call('live/start', { serial: this.serial, quality: this.quality, ...(this.mode === 'observe' ? { mode: 'observe' } : {}) }, { signal: this.controller.signal })).json();
       if (seq !== this.sequence) { await this.stopSession(data.id, workspace); return; }
       this.session = data.id; this.connected = true; this.connecting = false; this.control = false; this.gestures.enabled = false; this.frames = 0; this.reconnectAttempt = 0; this.fpsWindow = this.now();
-      void this.frame(seq);
+      void this.frame(seq); void this.events(seq);
     } catch (error) {
       if (seq === this.sequence && !this.controller?.signal.aborted) {
         this.error = error.message; this.changedNow();
@@ -137,6 +139,32 @@ export class AndroidLiveState {
         if (seq === this.sequence && this.workspace && this.serial && !this.controller?.signal.aborted) void this.connect();
       }
     }
+    this.changedNow();
+  }
+  /** Follows what the agent, a test or a human does; the picture works the same when this is unavailable. */
+  async events(seq) {
+    const session = this.session, signal = this.controller?.signal;
+    const current = () => seq === this.sequence && session === this.session && !signal?.aborted;
+    const pause = delay => new Promise(resolve => { this.eventsTimer = setTimeout(resolve, delay); });
+    let after = 0;
+    while (current()) {
+      const started = this.now();
+      try {
+        const { events } = await (await this.call('live/events', { id: session, after }, { signal })).json();
+        if (!current() || !Array.isArray(events)) return;
+        if (events.length) { after = events.at(-1).seq; this.actions.apply(events, this.now()); this.showActions(); }
+        else if (this.now() - started < 250) await pause(250);
+      } catch (error) {
+        if (!current() || ['session-expired', 'device-not-in-pool', 'forbidden', 'HTTP 404'].includes(error.message)) return;
+        await pause(1000);
+      }
+    }
+  }
+  /** Redraws now and once more when a marker or the glow is due to disappear. */
+  showActions() {
+    clearTimeout(this.actionTimer);
+    const now = this.now(), { next } = this.actions.view(now);
+    if (Number.isFinite(next)) this.actionTimer = setTimeout(() => this.showActions(), Math.max(16, next - now + 5));
     this.changedNow();
   }
   async frame(seq) {
@@ -163,6 +191,7 @@ export class AndroidLiveState {
         this.error = error.message;
         const oldSession = this.session;
         this.session = ''; this.connected = false; this.connecting = true; this.control = false; this.gestures.enabled = false;
+        clearTimeout(this.eventsTimer); clearTimeout(this.actionTimer); this.actions.clear();
         if (this.image) this.urls.revokeObjectURL(this.image); this.image = '';
         this.mode = 'observe';
         if (oldSession) await this.stopSession(oldSession, this.workspace);
@@ -225,6 +254,7 @@ export class AndroidLiveState {
   }
   async stopLive() {
     const id = this.session; this.sequence++; clearTimeout(this.loop); this.retryResolve?.(undefined); this.retryResolve = null; this.controller?.abort(); this.controller = null;
+    clearTimeout(this.eventsTimer); clearTimeout(this.actionTimer); this.actions.clear();
     this.controlRequest++; this.busy = false; this.connecting = false;
     this.session = ''; this.connected = false; this.control = false; this.gestures.enabled = false; this.gestures.cancel();
     if (this.image) this.urls.revokeObjectURL(this.image); this.image = '';

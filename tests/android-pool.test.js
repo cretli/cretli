@@ -83,6 +83,10 @@ function createClock(start = 1_700_000_000_000) {
  * Full deterministic harness with controlled clock, fake emulator processes,
  * fake ADB, persistent registry file, leases, fleet, policy, live, MCP tools and pool.
  */
+// Both modes are explicit, so the run does not depend on the process environment.
+const FLAG_MODES = [['off', {}], ['on', { CRETLI_GUI_USE_ENABLED: '1' }]];
+const apkFacts = async () => ({ package: 'com.example.app', versionName: '1', versionCode: '1', minSdk: 24, nativeAbis: [], launchActivity: '.Main' });
+
 function createHarness({
   avds = ['Pixel_A', 'Pixel_B'],
   poolSettings = ANDROID_POOL_DEFAULTS,
@@ -95,6 +99,7 @@ function createHarness({
   liveRunnerOverride = null,
   clock = createClock(),
   starvationSkipLimit = 2,
+  flagEnv = {},
 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-android-pool-'));
   const regFile = registryFile || path.join(dir, 'android-emulators.json');
@@ -251,6 +256,8 @@ function createHarness({
     policy,
     fleet,
     leases,
+    env: flagEnv,
+    apkInfo: apkFacts,
   }).map((t) => [t.name, t]));
 
   const cleanup = () => {
@@ -300,8 +307,8 @@ test('pool settings defaults and validation enforce trial policy bounds', () => 
   assert.equal(validateAndroidPoolPatch({ idleShutdownMinutes: 241 }, null).ok, false);
 });
 
-test('3a: android_acquire uses shared mcp:<chatId> lease, preserves 30 min android_lease, auto-renews own active ops, and keeps preview read-only', async (t) => {
-  const h = createHarness({ avds: ['Pixel_A'] });
+for (const [mode, flagEnv] of FLAG_MODES) test(`3a: android_acquire uses shared mcp:<chatId> lease, preserves 30 min android_lease, auto-renews own active ops, and keeps preview read-only [GUI Use ${mode}]`, async (t) => {
+  const h = createHarness({ avds: ['Pixel_A'], flagEnv });
   t.after(h.cleanup);
   const wsA = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-a-'));
   t.after(() => fs.rmSync(wsA, { recursive: true, force: true }));
@@ -490,7 +497,7 @@ test('3a: stale release, lease expiry, chat loss, and serial/generation reuse bl
   assert.equal(h.leases.holds(gen2.serial, 'mcp:chat3'), true);
 });
 
-test('isolation: foreign project knowing serial is blocked across REST, MCP, Live and test runner after release AND after restart', async (t) => {
+for (const [mode, flagEnv] of FLAG_MODES) test(`isolation: foreign project knowing serial is blocked across REST, MCP, Live and test runner after release AND after restart [GUI Use ${mode}]`, async (t) => {
   const wsA = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-iso-a-'));
   const wsB = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-iso-b-'));
   t.after(() => {
@@ -500,7 +507,7 @@ test('isolation: foreign project knowing serial is blocked across REST, MCP, Liv
   fs.writeFileSync(path.join(wsB, 'app.apk'), 'apk');
 
   // Include one external emulator (emulator-5560) to prove external emulators keep existing rules!
-  const h = createHarness({ avds: ['Pixel_A', 'Pixel_B'], externalSerials: ['emulator-5560'], externalAvds: { 'emulator-5560': 'Ext_AVD' } });
+  const h = createHarness({ avds: ['Pixel_A', 'Pixel_B'], externalSerials: ['emulator-5560'], externalAvds: { 'emulator-5560': 'Ext_AVD' }, flagEnv });
   t.after(h.cleanup);
 
   // Project A acquires Pixel_A on emulator-5554, then releases its lease.
@@ -629,6 +636,7 @@ test('isolation: foreign project knowing serial is blocked across REST, MCP, Liv
         return Buffer.from('Success');
       },
       getAdbPath: () => 'adb',
+      env: flagEnv,
     });
     const runExplicit = await runner.start({ workspace: wsB, suite: 's', devices: ['emulator-5554'], source: 'rest', consentHash: 'h1' });
     const doneExplicit = await runExplicit.done;
@@ -680,6 +688,8 @@ test('isolation: foreign project knowing serial is blocked across REST, MCP, Liv
     policy: policy2,
     fleet: fleet2,
     leases: leases2,
+    env: flagEnv,
+    apkInfo: apkFacts,
   }).map((x) => [x.name, x]));
   t.after(() => { pool2.dispose(); live2.dispose(); });
 
@@ -1135,4 +1145,22 @@ test('Codex/F2: MCP release rejects missing and stale guards without releasing',
     await h.tools.android_release.handler({ serial: a.serial, ...guards }, { session: { chatId: 'mcpguards', workspaceFolder: '/mcpguards' } });
     assert.equal(h.leases.get(a.serial).allocationId, a.allocationId);
   }
+});
+
+test('acquire on unassigned AVDs answers avd-unassigned until the owner approves one', async () => {
+  const emulator = createAndroidEmulatorService({
+    env: { ANDROID_HOME: '/sdk' },
+    fsModule: readyFs,
+    getAdbPath: () => 'adb',
+    platform: 'linux',
+    runner: async () => 'Pixel_A\nPixel_B\n',
+    adbRunner: async () => Buffer.from('List of devices attached\n'),
+    findProcesses: () => [],
+  });
+  const pool = createAndroidEmulatorPool({ emulator, leases: createDeviceLeaseManager(), autoSweep: false });
+  for (const extra of [{}, { avd: 'Pixel_A' }]) {
+    await assert.rejects(() => pool.acquire({ chatId: 'c1', workspace: '/projects/a', ...extra }), { code: 'avd-unassigned', status: 403, message: /Settings/ });
+  }
+  await emulator.approveAvd('Pixel_A', { mode: 'project', project: '/projects/b' });
+  await assert.rejects(() => pool.acquire({ chatId: 'c1', workspace: '/projects/a', avd: 'Pixel_A' }), { code: 'device-not-in-pool' });
 });

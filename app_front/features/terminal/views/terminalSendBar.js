@@ -1,3 +1,5 @@
+import { mountTerminalKeys } from './terminalTools.js';
+import { getTerminalReadOnly } from '../services/terminalSettings.js';
 /**
  * The shared send bar of the terminal panel.
  */
@@ -16,6 +18,7 @@ export function initTerminalSendBar() {
   if (!wrap || wrap.children.length > 0) return;
 
   function sendToActive(text) {
+    if (getTerminalReadOnly()) return false;
     const target = findTerminal(terminalState.activeId) ?? null;
     const toSend = text ? text + '\r' : '\r';
     return sendSequenceToTerminalState(target, toSend, { focus: false });
@@ -25,18 +28,15 @@ export function initTerminalSendBar() {
     placeholder: t('terminal.commandPlaceholder'),
     showToggleExtra: true,
     getExtraBarWrap: () => document.getElementById('chat-extra-bar-wrap'),
-    showArrows: true,
-    showStop: true,
+    showArrows: false,
+    showStop: false,
     keepInputFocus: true,
     onSend: sendToActive,
-    // @ts-ignore -- option consumed by the send bar at runtime
-    onArrowUp: () => sendToActive('\x1b[A'),
-    onArrowDown: () => sendToActive('\x1b[B'),
-    onStop: () => sendToActive('\x03'),
     setSpecialCharsBarVisibility,
   });
   terminalState.sendBar = sendBar;
   wrap.appendChild(sendBar.root);
+  mountTerminalKeys(wrap, sendBar);
   const sendBarObserver = getChatSendBarResizeObserver();
   if (sendBarObserver) sendBarObserver.observe(wrap);
   scheduleChatSendBarReserveSync();
@@ -44,7 +44,7 @@ export function initTerminalSendBar() {
 
 /**
  * Returns the terminal panel send bar, used to toggle multiline mode.
- * @returns {{ setMultiline: (b: boolean) => void, isMultiline: () => boolean } | null}
+ * @returns {typeof terminalState.sendBar}
  */
 export function getTerminalSendBar() {
   return terminalState.sendBar;

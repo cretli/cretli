@@ -21,9 +21,19 @@ const events = [];
 globalThis.window = /** @type {any} */ ({ dispatchEvent: (event) => { events.push(event.type); return true; }, localStorage: globalThis.localStorage });
 
 const {
-  consentAnswerRequest, consentWidgetView, pendingActionsView, resolvedWidgetView, resolutionLabelKey,
+  adminFrameAllowed, consentAnswerRequest, consentWidgetView, pendingActionsView, resolvedWidgetView, resolutionLabelKey,
 } = await import('../app_front/features/chat/widgets/consent/consentWidgetModel.js');
 const prefs = await import('../app_front/features/chat/chatSettingsPrefs.js');
+
+describe('Cretli Admin frame parent', () => {
+  it('allows the inline frame only on the configured origin', () => {
+    assert.equal(adminFrameAllowed('', 'https://your-pc:3011'), false, 'nothing configured');
+    assert.equal(adminFrameAllowed(undefined, 'https://your-pc:3011'), false);
+    assert.equal(adminFrameAllowed('', ''), false);
+    assert.equal(adminFrameAllowed('https://your-pc:3011', 'https://127.0.0.1:3011'), false);
+    assert.equal(adminFrameAllowed('https://your-pc:3011', 'https://your-pc:3011'), true);
+  });
+});
 
 describe('consent answer requests', () => {
   it('uses the existing REST route and decisions of each kind', () => {
@@ -44,7 +54,12 @@ describe('consent answer requests', () => {
     assert.equal(consentAnswerRequest('android_test_run', 'a-1', 'chat-1', 'allow'), null, 'android_test_run has no permanent grant');
     assert.deepEqual(consentAnswerRequest('android_device_access', 'ad-1', 'chat-1', 'once'), { url: '/api/devices/android/access-consents/ad-1', body: { chatId: 'chat-1', decision: 'once' } });
     assert.deepEqual(consentAnswerRequest('android_device_access', 'ad-1', 'chat-1', 'session'), { url: '/api/devices/android/access-consents/ad-1', body: { chatId: 'chat-1', decision: 'session' } });
-    assert.equal(consentAnswerRequest('android_device_access', 'ad-1', 'chat-1', 'allow'), null, 'android_device_access has no permanent chat grant');
+    assert.equal(consentAnswerRequest('android_device_access', 'ad-1', 'chat-1', 'allow'), null);
+    for (const decision of ['hours8', 'hours24', 'permanent']) {
+      assert.deepEqual(consentAnswerRequest('android_device_access', 'ad-1', 'chat-1', decision),
+        { url: '/api/devices/android/access-consents/ad-1', body: { chatId: 'chat-1', decision } });
+      assert.equal(resolutionLabelKey(decision, 'android_device_access'), decision === 'permanent' ? 'chatWidgets.resolution.allow' : 'chatWidgets.resolution.approve');
+    }
     assert.deepEqual(consentAnswerRequest('android_device_remove', 'ar-1', 'chat-1', 'approve'), { url: '/api/devices/android/remove-consents/ar-1', body: { chatId: 'chat-1', decision: 'approve' } });
     assert.deepEqual(consentAnswerRequest('android_device_remove', 'ar-1', 'chat-1', 'deny'), { url: '/api/devices/android/remove-consents/ar-1', body: { chatId: 'chat-1', decision: 'deny' } });
     assert.deepEqual(consentAnswerRequest('android_device_adopt', 'aa-1', 'chat-1', 'approve'), { url: '/api/devices/android/adopt-consents/aa-1', body: { chatId: 'chat-1', decision: 'approve' } });
@@ -80,7 +95,7 @@ describe('settled result view', () => {
 describe('pending actions shortcut', () => {
   const live = { id: 'w1', type: 'consent', state: 'live' };
   it('appears for a live consent card out of view and points at it', () => {
-    assert.deepEqual(pendingActionsView([live, { id: 'w2', type: 'todo', state: 'live' }], new Set(), true), { visible: true, count: 1, targetId: 'w1' });
+    assert.deepEqual(pendingActionsView([live, { id: 'w2', type: 'todo', state: 'live' }], new Set(), true), { visible: true, count: 1, targetIds: ['w1'] });
   });
   it('hides when the card is in view, after resolution, and when the toggle is off', () => {
     assert.equal(pendingActionsView([live], new Set(['w1']), true).visible, false);
@@ -127,7 +142,7 @@ describe('surfaces', () => {
       for (const kind of ['port_expose', 'browser_nav', 'chrome_ext_domain', 'chrome_ext_upload', 'device_run', 'android_test_run', 'android_device_access', 'android_device_remove', 'widget_trust']) assert.equal(typeof w.consent.title[kind], 'string');
       for (const key of ['chromeExtDomainText', 'chromeExtDomainHint', 'chromeExtDomainAllow', 'chromeExtDomainAllowHint', 'chromeExtDomainInteract', 'chromeExtDomainInteractHint', 'chromeExtDomainDeny', 'chromeExtDomainDenyHint']) assert.equal(typeof lang.chat[key], 'string');
       for (const key of ['androidTestConsentText', 'androidTestConsentHash', 'androidTestConsentCommands', 'androidTestConsentDevices', 'androidTestConsentPool', 'androidTestConsentUnsandboxed', 'androidTestConsentOnce', 'androidTestConsentDeny']) assert.equal(typeof lang.chat[key], 'string');
-      for (const key of ['androidDeviceAccessText', 'androidDeviceAccessBusyText', 'androidDeviceAccessHint', 'androidDeviceAccessOnce', 'androidDeviceAccessOnceHint', 'androidDeviceAccessSession', 'androidDeviceAccessSessionHint', 'androidDeviceAccessDeny', 'androidDeviceAccessDenyHint']) assert.equal(typeof lang.chat[key], 'string');
+      for (const key of ['androidDeviceAccess8h', 'androidDeviceAccess24h', 'androidDeviceAccessPermanent', 'androidDeviceAccessPermanentHint', 'androidDeviceAccessText', 'androidDeviceAccessBusyText', 'androidDeviceAccessHint', 'androidDeviceAccessOnce', 'androidDeviceAccessOnceHint', 'androidDeviceAccessSession', 'androidDeviceAccessSessionHint', 'androidDeviceAccessDeny', 'androidDeviceAccessDenyHint']) assert.equal(typeof lang.chat[key], 'string');
       for (const key of ['once', 'session', 'allow', 'interact', 'deny', 'timeout', 'unavailable', 'other']) assert.equal(typeof w.resolution[key], 'string');
       for (const key of ['portExposeConsentOnce', 'portExposeConsentSession', 'portExposeConsentAlways', 'portExposeConsentDeny']) assert.equal(typeof lang.chat[key], 'string');
       for (const key of ['count', 'go']) assert.equal(typeof w.pending[key], 'string');

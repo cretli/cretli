@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
   applyCretliBootEnv,
   applyEnvFileToProcess,
+  applyGradleIdleDefault,
   applyHttpsDefault,
   parseEnvFileContent,
 } from '../lib/boot-env.js';
@@ -38,6 +39,15 @@ assert.equal(shouldGenerateDefaultTlsCerts({
 const defaults = {};
 applyHttpsDefault(defaults);
 assert.equal(defaults.USE_HTTPS, '1');
+
+assert.equal(fromFile.GRADLE_OPTS, '-Dorg.gradle.daemon.idletimeout=300000');
+const gradleExtra = { GRADLE_OPTS: '-Xmx64m' };
+assert.equal(applyGradleIdleDefault(gradleExtra), true);
+assert.equal(gradleExtra.GRADLE_OPTS, '-Xmx64m -Dorg.gradle.daemon.idletimeout=300000');
+assert.equal(applyGradleIdleDefault(gradleExtra), false);
+const gradleOwn = { GRADLE_OPTS: '-Dorg.gradle.daemon.idletimeout=5000' };
+assert.equal(applyGradleIdleDefault(gradleOwn), false);
+assert.equal(gradleOwn.GRADLE_OPTS, '-Dorg.gradle.daemon.idletimeout=5000');
 
 fs.rmSync(path.dirname(envFile), { recursive: true, force: true });
 console.log('All boot-env tests passed.');

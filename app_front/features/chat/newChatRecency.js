@@ -99,6 +99,17 @@ export function buildNewChatRecency(chats, workspaces = []) {
   return { workspace, model, folder, worktree };
 }
 
+/** Model sorting needs no workspace ownership, prompt or worktree calculations. */
+export function buildModelRecency(chats) {
+  const model = new Map();
+  for (const chat of chats) {
+    if (!chat?.model || chat.archived) continue;
+    const harness = String(chat.agentTransport || 'sdk').trim().toLowerCase();
+    bump(model, `${harness}\u0000${chat.model}`, usedMs(chat));
+  }
+  return { model };
+}
+
 /** Cheap change detector for memoized option lists. */
 export function newChatRecencyStamp(chats) {
   let newest = 0;
@@ -139,19 +150,23 @@ export function sortModelOptionsByRecency(rows, recency) {
     const choice = decodeNewChatModelChoice(row.value);
     return choice ? recency.model.get(`${choice.harness}\u0000${choice.model}`) || 0 : 0;
   };
-  const modelKey = (row) => row.variantOf || row.value;
-  const maxBy = (list, key) => {
-    const best = new Map();
-    for (const row of list) best.set(key(row), Math.max(best.get(key(row)) || 0, rowScore(row)));
-    return best;
-  };
-  const groupScore = maxBy(rows, (row) => row.group);
-  const modelScore = maxBy(rows, modelKey);
-  const groups = sortByRecency([...new Set(rows.map((row) => row.group))], (g) => groupScore.get(g));
-  return groups.flatMap((group) => {
-    const inGroup = rows.filter((row) => row.group === group);
-    const models = sortByRecency([...new Set(inGroup.map(modelKey))], (key) => modelScore.get(key));
-    return models.flatMap((key) => inGroup.filter((row) => modelKey(row) === key));
+  // Bucket once, retaining catalog order for ties and for variants within a model.
+  const groups = new Map();
+  const groupScore = new Map();
+  const modelScore = new Map();
+  for (const row of rows) {
+    const key = row.variantOf || row.value;
+    const score = rowScore(row);
+    groupScore.set(row.group, Math.max(groupScore.get(row.group) || 0, score));
+    modelScore.set(key, Math.max(modelScore.get(key) || 0, score));
+    if (!groups.has(row.group)) groups.set(row.group, new Map());
+    const models = groups.get(row.group);
+    if (!models.has(key)) models.set(key, []);
+    models.get(key).push(row);
+  }
+  return sortByRecency([...groups.keys()], (g) => groupScore.get(g)).flatMap((group) => {
+    const models = groups.get(group);
+    return sortByRecency([...models.keys()], (key) => modelScore.get(key)).flatMap((key) => models.get(key));
   });
 }
 

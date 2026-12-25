@@ -20,6 +20,13 @@ test('open shadow roots: text, wireframe, refs, selectors, slots and privacy gua
         <div id="scroller" style="height:40px;overflow:auto"><div style="height:500px">Scroll products</div></div></section>`;
       const product = root.querySelector('x-product').attachShadow({ mode: 'open' });
       product.innerHTML = '<button id="buy">Buy mug</button><button class="duplicate">One</button><button class="duplicate">Two</button><input type="password" value="PASSWORD_SECRET">';
+      // A component library may place a dialog behind dozens of layout wrappers.
+      const panel = document.createElement('div');
+      panel.setAttribute('role', 'dialog');
+      panel.append(...product.childNodes);
+      let wrapper = product;
+      for (let i = 0; i < 48; i++) wrapper = wrapper.appendChild(document.createElement('div'));
+      wrapper.append(panel);
       product.querySelector('#buy').onclick = () => { document.body.dataset.clicked = 'yes'; };
       const hidden = document.createElement('x-hidden');
       hidden.hidden = true;
@@ -71,4 +78,42 @@ test('open shadow roots: text, wireframe, refs, selectors, slots and privacy gua
   } finally {
     await browser.close();
   }
+});
+
+test('single button activation, observed effects and trusted Chrome input', { skip: unavailable, timeout: 30000 }, async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<button id="submit">Review</button><button disabled id="off">Disabled</button>');
+    await page.addScriptTag({ path: 'extensions/cretli-chrome/content-script.js' });
+    await page.evaluate(() => {
+      window.events = [];
+      const button = document.querySelector('#submit');
+      for (const type of ['pointerdown', 'mousedown', 'focus', 'pointerup', 'mouseup', 'click']) {
+        button.addEventListener(type, (e) => {
+          window.events.push(type);
+          if (e.isTrusted && type === 'click') document.body.append(document.createElement('dialog'));
+        });
+      }
+    });
+    const click = (checkId, nativeButton = false, selector = '#submit') =>
+      page.evaluate((opts) => globalThis.__cretliExt.click(opts), { selector, nativeButton, checkId });
+    const effect = (id) => page.evaluate((key) => globalThis.__cretliExt.clickEffect(key), id);
+    assert.equal((await click(1)).clicked, true);
+    assert.deepEqual(await page.evaluate(() => window.events), ['pointerdown', 'mousedown', 'focus', 'pointerup', 'mouseup', 'click']);
+    assert.equal(await effect(1), 'none');
+    assert.equal((await click(2, false, '#off')).error, 'E_NOT_CLICKABLE');
+    const { point } = await click(3, true);
+    const session = await page.context().newCDPSession(page);
+    for (const type of ['mousePressed', 'mouseReleased']) {
+      await session.send('Input.dispatchMouseEvent', { ...point, type, button: 'left', clickCount: 1, buttons: type === 'mousePressed' ? 1 : 0 });
+    }
+    assert.deepEqual(await effect(3), { effect: 'dom', target_received: true });
+    await click(5, true);
+    assert.deepEqual(await effect(5), { effect: 'none', target_received: false });
+    assert.equal(await page.locator('dialog').count(), 1);
+    assert.equal(await page.evaluate(() => window.events.filter((type) => type === 'click').length), 2);
+    await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:0"></div>'));
+    assert.equal((await click(4, true)).error, 'E_NOT_CLICKABLE');
+  } finally { await browser.close(); }
 });

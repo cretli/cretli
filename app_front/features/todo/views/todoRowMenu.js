@@ -465,6 +465,8 @@ export function openVerifyIntegrationPicker(item) {
   if (!id) return;
   openTodoAgentStartModal({
     harness: resolveTodoStartHarness(item),
+    heading: t('todo.verifyIntegration'),
+    submitLabel: t('chat.passMessageCreate'),
     onStart: ({ harness, model }) => runVerifyIntegration(id, { harness, model }),
   });
 }
@@ -555,6 +557,8 @@ export function openSmartMergePicker(item, conflicts) {
   if (!id) return;
   openTodoAgentStartModal({
     harness: resolveTodoStartHarness(item),
+    heading: t('todo.smartMerge'),
+    submitLabel: t('chat.passMessageCreate'),
     onStart: ({ harness, model }) => runSmartMerge(id, { harness, model, conflicts }),
   });
 }

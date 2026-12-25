@@ -263,6 +263,17 @@ test('watcher cycle stores orchestrator and executor profiles before the chat ex
   assert.equal(ok.cycleAtChat.credentialProfileId, 'profile:a1', 'persisted on the cycle before the chat');
   assert.deepEqual(ok.cycleAtChat.credentialProfileMap, { [A]: 'profile:a1', [B]: 'profile:b1' });
 
+  const expired = await run('expired-pin', {
+    mutateWorkspaceWatcherRow: (folder, mutate, options) => {
+      upsertWorkspaceWatcher(folder, { activeCycle: null, activeCycles: [] }, options);
+      return { ok: false, reason: 'cas_conflict' };
+    },
+  });
+  assert.equal(expired.result.reason, 'cycle_vanished');
+  assert.equal(expired.chats.length, 0);
+  assert.equal(getWorkspaceWatcher(expired.cwd, { dataDir: ISOLATED_DATA_DIR }).stopReason, '');
+  assert.equal(getTodoById(ISOLATED_DATA_DIR, expired.cwd, expired.todoId).status, 'ready');
+
   const failedPin = await run('failed-pin', { mutateWorkspaceWatcherRow: () => ({ ok: false, reason: 'cas_conflict' }) });
   assert.equal(failedPin.result.error.code, 'profile_cycle_pin_failed');
   assert.equal(failedPin.chats.length, 0);
@@ -427,4 +438,25 @@ test('A3: public analysis-fork route inherits mapped profiles and refuses an unm
   const denied = await invoke(unmapped.id, { analyze: true, agentTransport: 'codex' });
   assert.equal(denied.status, 409);
   assert.equal(denied.code, 'profile_cross_harness_unmapped');
+});
+
+test('auto selects cross-harness quota before enqueue and leaves the parent map intact', async () => {
+  process.env[GATE] = '1';
+  seedRegistry();
+  const { noteHarnessPlanLimit } = await import('../lib/usage/harness-health.ts');
+  const parent = newPinnedChat(A);
+  const svc = service();
+  for (const [credentialProfileId, accountId, utilization] of [
+    ['profile:b1', 'acct-confirmed', 85], ['profile:b2', '', 20],
+  ]) noteHarnessPlanLimit({
+    harness:B, rateLimitType:'five_hour', utilization, credentialProfileId, accountId,
+    credentialProfileGeneration:1, authMethod:'oauth', dataDir:ISOLATED_DATA_DIR,
+    resetsAt:new Date(Date.now()+3600000).toISOString(),
+  });
+  const result = await startChild(svc, parent, {transport:B, credentialProfileId:'auto'}, 'quota-auto');
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(getDelegationById(result.delegation.id).executor.credentialProfileId,'profile:b2');
+  assert.equal(getChatById(parent.id).credentialProfileMap[B],'profile:b1');
+  const conflict = await startChild(svc, parent, {transport:B, credentialProfileId:'profile:b1'}, 'quota-auto');
+  assert.equal(conflict.code,'idempotency_conflict');
 });

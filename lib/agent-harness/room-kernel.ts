@@ -298,6 +298,16 @@ export function mapWsPayloadToHistoryRecord(
     if (!message) return null;
     return { rec: { kind: 'meta', variant: 'error', payload: message, ...source }, flushNow: true };
   }
+  if (type === 'sdkRunProgress' && payload.noticeType === 'model_fallback') {
+    const message = typeof payload.message === 'string' ? payload.message.trim() : '';
+    if (!message) return null;
+    return {
+      rec: {
+        kind: 'meta', variant: 'notice', payload: message, noticeType: 'model_fallback', createdAt: new Date().toISOString(), ...source,
+      },
+      flushNow: true,
+    };
+  }
   if (type === 'sdkQueueRemoved') {
     const text = typeof payload.text === 'string' ? payload.text : '';
     if (!text) return null;

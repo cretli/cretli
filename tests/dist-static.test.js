@@ -92,3 +92,22 @@ test('dev mode is never cached; missing files and traversal are 404', () => with
   assert.equal((await get('/dist/app/nope.js')).status, 404);
   assert.equal((await get('/dist/app/..%2f..%2fetc%2fpasswd')).status, 404);
 }));
+
+test('cold cache revalidation avoids reading the bundle and respects the selected encoding', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dist-revalidate-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'index.bundle.js');
+  fs.writeFileSync(file, 'a'.repeat(4096));
+  const { mtimeMs, size } = fs.statSync(file);
+  const serve = createDistStaticMiddleware({ dir, mode: 'prod' });
+  const read = t.mock.method(fs.promises, 'readFile');
+  const req = { method: 'GET', path: '/index.bundle.js', headers: {
+    'accept-encoding': 'br', 'if-none-match': `W/"${mtimeMs}-${size}-br"`,
+  } };
+  const res = { setHeader() {}, status(code) { return { end: () => code }; } };
+  assert.equal(await serve(req, res, assert.fail), 304);
+  assert.equal(read.mock.callCount(), 0);
+  req.headers['accept-encoding'] = 'gzip';
+  assert.equal(await serve(req, res, assert.fail), 200);
+  assert.equal(read.mock.callCount(), 1);
+});

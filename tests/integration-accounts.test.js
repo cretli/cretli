@@ -35,7 +35,7 @@ const mockAdapters = {
 
 const handlers = new Map();
 const app = new Proxy({}, { get: (_t, method) => (route, handler) => handlers.set(`${String(method).toUpperCase()} ${route}`, handler) });
-registerIntegrationProfilesRoutes(app, { adapters: mockAdapters });
+registerIntegrationProfilesRoutes(app, { adapters: mockAdapters, readClaudeLoginEmail: async () => 'home@example.com' });
 async function call(method, route, { body = {}, params = {}, extra = {} } = {}) {
   const out = { status: 200, json: null };
   const res = { status(code) { out.status = code; return res; }, json(value) { out.json = value; return res; } };
@@ -85,6 +85,9 @@ test('two profiles per harness, labels, states and no secret fields', async () =
   assert.equal(byId[work.id].state, 'ready');
   assert.equal(byId[home.id].state, 'disconnected');
   assert.equal(byId['legacy:claude'].state, 'legacy');
+  assert.equal(byId['legacy:claude'].loginEmail, 'home@example.com');
+  assert.equal(byId[home.id].loginEmail, undefined);
+  assert.equal(JSON.stringify(loadProfileRegistry()).includes('home@example.com'), false);
   assert.equal(listing.defaults.claude, 'legacy:claude');
   const serialized = JSON.stringify(listing);
   for (const forbidden of ['secretRef', 'endpoint', 'apiKey', 'token', ISOLATED_DATA_DIR]) assert.equal(serialized.includes(forbidden), false, forbidden);

@@ -16,7 +16,8 @@ import {
   resolveDelegationGlobalLimit,
   resolveDelegationWorkspaceWriteConflict,
 } from '../lib/delegation-workspace-guard.js';
-import { getDelegationById } from '../lib/persist/delegations-persist.js';
+import { getDelegationById, listDelegationsForController } from '../lib/persist/delegations-persist.js';
+import { isQueueableDelegationConflict } from '../lib/delegation-width.js';
 import { isTerminalDelegationStatus } from '../lib/delegation-status.js';
 import { toCretliMcpToolError, MCP_BUILTIN_ERROR_CODES } from '../lib/mcp/builtin/errors.js';
 import {
@@ -275,6 +276,73 @@ try {
     await service.drainQueue({ parentChatId: p.id });
     assert.equal(getDelegationById(parked.delegation.id).status !== 'queued', true);
     releaseRunning(getDelegationById(parked.delegation.id));
+  }
+
+  // (11) A parked start is accepted work: replaying it never adds a second row.
+  {
+    const p = parent('queue-no-duplicate');
+    const head = await startImplement(p, 'head', 'queue-nodup-head');
+    const parked = await startImplement(p, 'parked', 'queue-nodup-parked');
+    assert.equal(parked.queued, true);
+    const before = listDelegationsForController(p.id).length;
+    const replay = await startImplement(p, 'parked', 'queue-nodup-parked');
+    assert.equal(replay.delegation.id, parked.delegation.id);
+    assert.equal(listDelegationsForController(p.id).length, before);
+    releaseRunning(head);
+    releaseRunning(parked);
+  }
+
+  // (12) `completed` with the slot still held keeps the parent busy.
+  {
+    const p = parent('queue-slot-held');
+    const head = await startImplement(p, 'head', 'queue-held-head');
+    patchMockChatRun(head.delegation.childChatId, { busy: true });
+    finishDelegation(getDelegationById(head.delegation.id), {
+      status: 'completed',
+      report: 'done',
+      runStoppingAt: new Date().toISOString(),
+    });
+    const held = getDelegationById(head.delegation.id);
+    assert.equal(held.status, 'completed');
+    assert.equal(inspectDelegationSlot(held).occupied, true);
+    const next = await startImplement(p, 'next', 'queue-held-next');
+    assert.equal(next.queued, true);
+    await service.drainQueue({ parentChatId: p.id });
+    assert.equal(getDelegationById(next.delegation.id).status, 'queued');
+    patchMockChatRun(held.childChatId, { busy: false, waitingForInput: false });
+    releaseDelegationRunSlot(getDelegationById(held.id));
+    await service.drainQueue({ parentChatId: p.id });
+    assert.notEqual(getDelegationById(next.delegation.id).status, 'queued');
+    releaseRunning(getDelegationById(next.delegation.id));
+  }
+
+  // (13) External blockers are hard refusals: nothing is parked.
+  {
+    const owner = parent('queue-external-owner');
+    const stranger = parent('queue-external-stranger');
+    const head = await startImplement(owner, 'head', 'queue-external-head');
+    assert.equal(head.ok, true);
+
+    const busy = await startImplement(stranger, 'foreign', 'queue-external-foreign');
+    assert.equal(busy.ok, false);
+    assert.equal(busy.code, 'workspace_busy');
+    assert.equal(isQueueableDelegationConflict(busy.code), false);
+
+    const previousLimit = process.env.CRETLI_DELEGATION_GLOBAL_LIMIT;
+    process.env.CRETLI_DELEGATION_GLOBAL_LIMIT = '1';
+    try {
+      const capped = await startReview(stranger, 'capped', 'queue-external-capped');
+      assert.equal(capped.ok, false);
+      assert.equal(capped.code, 'global_limit');
+      assert.equal(isQueueableDelegationConflict(capped.code), false);
+    } finally {
+      if (previousLimit == null) delete process.env.CRETLI_DELEGATION_GLOBAL_LIMIT;
+      else process.env.CRETLI_DELEGATION_GLOBAL_LIMIT = previousLimit;
+    }
+
+    assert.equal(listDelegationsForController(stranger.id).length, 0);
+    assert.equal(isQueueableDelegationConflict('queue_full'), false);
+    releaseRunning(head);
   }
 
   // The parked row of a terminal parent is genuinely 'queued' (not active).

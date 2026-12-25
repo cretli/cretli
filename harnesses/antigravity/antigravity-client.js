@@ -117,16 +117,19 @@ export function createAntigravityEventNormalizer(onEvent) {
 }
 
 /**
- * Antigravity reports an exhausted account quota as the turn's only assistant
+ * Antigravity reports an exhausted account quota as the final assistant
  * text ("⚠ Individual quota reached. … Resets in 166h45m41s.") and still ends
  * the turn with `end_turn`. Returns that notice, or '' for a normal answer.
  *
- * @param {unknown} text the turn's whole assistant text
+ * @param {unknown} text assistant text since the last tool call
  * @returns {string}
  */
 export function readAntigravityQuotaNotice(text) {
   const notice = String(text || '').replace(/^(?:\s|⚠|️)+/u, '').trim();
-  return notice.length <= 500 && /\bquota\s+reached\b/i.test(notice) ? notice : '';
+  return notice.length <= 500 && (
+    /\bquota\s+reached\b/i.test(notice)
+    || /^(?:\d+-hour\s+)?third-party usage limit reached\b/i.test(notice)
+  ) ? notice : '';
 }
 
 /** @param {unknown} value @returns {number|null} */
@@ -273,7 +276,7 @@ export async function runAntigravityPrompt({ cwd, model, sessionId, prompt, mode
   let usageUpdate = null;
   let replayed = 0;
   let assistantText = '';
-  let toolCalls = 0;
+  let usedTools = false;
   let steerClosed = false;
   const normalize = createAntigravityEventNormalizer(onEvent);
   const mcpServerNames = Object.keys(mcpServers || {});
@@ -302,7 +305,10 @@ export async function runAntigravityPrompt({ cwd, model, sessionId, prompt, mode
         onUsageUpdate(params.update);
       } else {
         if (kind === 'agent_message_chunk' && params.update.content?.type === 'text') assistantText += params.update.content.text;
-        else if (kind === 'tool_call') toolCalls += 1;
+        else if (kind === 'tool_call') {
+          usedTools = true;
+          assistantText = '';
+        }
         normalize(params.update);
       }
     },
@@ -410,8 +416,10 @@ export async function runAntigravityPrompt({ cwd, model, sessionId, prompt, mode
     if (result.stopReason !== 'end_turn') throw new Error(`Antigravity stopped: ${result.stopReason || 'unknown reason'}`);
     // A quota notice is a provider refusal, not an answer: fail the run so the
     // shared usage-limit store locks the harness until the stated reset.
-    const quota = toolCalls === 0 ? readAntigravityQuotaNotice(assistantText) : '';
-    if (quota) throw new Error(`Antigravity usage limit: ${quota}`);
+    const quota = readAntigravityQuotaNotice(assistantText);
+    // After tool use, an explanation can quote quota errors. Require the provider's standalone notice.
+    const providerNotice = /^Individual quota reached\.\s+(?:Please upgrade your subscription to increase your limits\.\s+)?Resets in (?:\d+[hms]\s*)+\.?$/i;
+    if (quota && (!usedTools || providerNotice.test(quota))) throw new Error(`Antigravity usage limit: ${quota}`);
     return result;
   } finally {
     steerClosed = true;

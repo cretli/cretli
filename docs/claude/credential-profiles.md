@@ -52,10 +52,15 @@ without it the legacy flow is unchanged.
 
 ## Same-profile concurrency
 
-Parallel processes sharing one config dir (rotating refresh token) are not
-confirmed safe, so `parallelSameProfile = false`: process lifecycles of one profile are
-serialized FIFO (`acquireClaudeProfileRunLock`); other profiles never wait; a
-cancelled queued turn leaves the queue. Nonlegacy streaming sessions are closed and their consumers awaited before the lease is released; legacy sessions retain idle reuse.
+Runs of one profile are not serialized (`parallelSameProfile` follows `verified`).
+The Claude CLI serializes refresh of the rotating token in a shared config dir
+itself, with a cross-process auth refresh lock that takes over from a dead
+holder. Cretli used to queue whole runs per profile FIFO; that made every
+Claude chat wait behind any running chat, delegation or watcher cycle, and a
+run that died without releasing stalled the profile until a server restart.
+`acquireClaudeProfileRunLock` is kept as the single place for a future guard and
+only refuses a start that was already cancelled. Nonlegacy streaming sessions are
+still closed and their consumers awaited when a run ends; legacy sessions retain idle reuse.
 
 ## Capability / verification matrix
 

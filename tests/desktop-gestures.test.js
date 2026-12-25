@@ -70,3 +70,32 @@ test('zoomed touchpad follows the cursor near the edge without moving beyond the
   assert.equal(g.cursor.x, 1); assert.equal(g.panX, -800);
   g.cancel();
 });
+
+test('watching centres the cursor, leaves small moves alone and stays inside the picture', () => {
+  const { g } = fixture(); g.enabled = false; g.zoom(2);
+  const seen = () => [g.cursor.x * 800 + g.panX, g.cursor.y * 480 + g.panY];
+  g.cursor = { x: 0.7, y: 0.3 };
+  assert.equal(g.centerCursor(), true);
+  assert.deepEqual(seen().map(Math.round), [200, 120]);
+  g.cursor = { x: 0.72, y: 0.3 };
+  assert.equal(g.centerCursor(), false, 'a small move does not shake the picture');
+  g.cursor = { x: 1, y: 1 }; g.centerCursor();
+  assert.deepEqual([g.panX, g.panY], [-400, -240]);
+  g.fit(); assert.equal(g.centerCursor(), false, 'nothing to move at 100%');
+});
+
+test('in full screen a zoomed picture uses the whole display and a fitting side stays centred', () => {
+  // A 400x125 strip centred on a 400x800 phone screen.
+  const g = new DesktopGestures({ send() {}, changed() {}, bounds: () => ({ left: 0, top: 337.5, width: 400, height: 125, view: { width: 400, height: 800 } }) });
+  g.zoom(2);
+  assert.deepEqual([g.panX, g.panY], [-200, -62.5], 'still shorter than the screen: centred');
+  g.zoom(5); g.panX = 0; g.panY = 1000; g.constrain();
+  assert.equal(337.5 + g.panY + 625, 712.5 + 0, 'height 625 still fits and stays centred');
+  assert.ok(g.panX === 0);
+  assert.deepEqual(g.normalize(200, 400), { x: 0.1, y: 0.5 });
+  const wide = new DesktopGestures({ send() {}, changed() {}, bounds: () => ({ left: 0, top: 275, width: 400, height: 250, view: { width: 400, height: 800 } }) });
+  wide.zoom(4); wide.panY = 1000; wide.constrain();
+  assert.equal(wide.panY, -275, 'a taller picture may reach the top edge');
+  wide.panY = -5000; wide.constrain();
+  assert.equal(275 + wide.panY + 1000, 800, 'and the bottom edge');
+});

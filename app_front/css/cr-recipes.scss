@@ -2,6 +2,88 @@
 // Controls stay in Lit (cr-bar-*, cr-checkbox, cr-icon-button).
 // Do not set --cr-control-height on a scrolling container.
 
+// Opt in at a form or panel boundary. Keep scrolling containers independent
+// of the sizing overrides applied directly to single-line controls.
+.cr-uniform-controls,
+.panel-toolbar,
+.cr-form,
+cr-dialog {
+  --cr-tab-min-height: var(--cr-standard-control-height);
+
+  :is(cr-bar-input, cr-bar-select, cr-bar-button, cr-searchable-select) {
+    --cr-toolbar-control-height: var(--cr-standard-control-height);
+    --cr-searchable-select-height: var(--cr-standard-control-height);
+  }
+
+  :is(cr-bar-select, cr-searchable-select) {
+    --cr-dialog-field-size: var(--cr-form-value-size);
+  }
+
+  cr-bar-button { --cr-dialog-button-size: var(--cr-form-value-size); }
+  cr-icon-button,
+  cr-switch { --cr-control-height: var(--cr-standard-control-height); }
+
+  cr-radio:not(:empty),
+  cr-checkbox:not(:empty) { min-height: var(--cr-standard-control-height); }
+
+  cr-bar-button[size='small']::part(control) {
+    min-height: var(--cr-standard-control-height);
+    font-size: var(--cr-form-value-size);
+  }
+
+  cr-bar-select:is([size='sm'], [size='lg'])::part(control) {
+    height: var(--cr-standard-control-height);
+    font-size: var(--cr-form-value-size);
+  }
+
+  .cr-tabs > .cr-tab {
+    box-sizing: border-box;
+    min-height: var(--cr-standard-control-height);
+    padding-block: var(--cr-space-1);
+  }
+
+  input[type='file'] {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    font: inherit;
+    &::file-selector-button {
+      height: var(--cr-standard-control-height);
+      padding-inline: var(--cr-space-2);
+      border: 1px solid var(--cr-field-border);
+      border-radius: var(--cr-radius-sm);
+      color: var(--cr-text);
+      background: var(--cr-field-bg);
+      font: inherit;
+      cursor: pointer;
+    }
+  }
+}
+
+.cr-picker-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: var(--cr-standard-control-height);
+  padding: 0 var(--cr-space-2);
+  background: var(--cr-field-bg);
+  border: 1px solid var(--cr-field-border);
+  border-radius: var(--cr-radius-sm);
+  color: var(--cr-text);
+  font: inherit;
+  font-size: var(--cr-font-size-sm);
+  cursor: pointer;
+
+  &:hover { border-color: var(--cr-field-border-hover); }
+  &:disabled { opacity: 0.6; cursor: default; }
+  .sidebar-ws-marker.has-icon { width: 1.5rem; height: 1.5rem; font-size: var(--cr-font-size-lg); }
+  .cr-picker-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mdi { margin-inline-start: auto; }
+}
+
 .cr-page {
   display: flex;
   flex-direction: column;
@@ -40,6 +122,10 @@
   }
 }
 
+.cr-page-footer[data-settings-footer-for][data-dirty-form]:not([data-dirty]) {
+  display: none;
+}
+
 /* Settings footers are shown by settingsFooters.js (removes `hidden` for the
    active tab); every other .cr-page-footer stays hidden unless the page opts in. */
 .cr-page-footer[data-settings-footer-for]:not([hidden]) {
@@ -69,18 +155,41 @@
   }
 }
 
+cr-dialog {
+  .cr-field-label,
+  .settings-field-label,
+  .cr-field > label[for],
+  .chat-settings-form label[for] {
+    margin: 0;
+    font: var(--cr-dialog-label-font);
+    color: var(--cr-dialog-label-color);
+  }
+
+  .cr-field :is(input, select, textarea) {
+    font-size: var(--cr-dialog-field-size);
+  }
+
+  .cr-field-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--cr-space-2);
+  }
+}
+
 .cr-field-label,
 .settings-field-label {
-  font-size: var(--cr-font-size-legacy-08);
+  font: 600 var(--cr-font-size-sm)/1.4 var(--cr-font-ui);
   color: var(--cr-text-subtle);
 }
 
 .cr-hint,
 .settings-hint {
   margin: 0 0 var(--cr-space-2) 0;
-  font-size: var(--cr-font-size-legacy-08);
-  line-height: 1.35;
-  color: var(--cr-text-muted);
+  font-size: var(--cr-font-size-sm);
+  line-height: 1.4;
+  color: var(--cr-text-subtle);
 
   &:empty {
     display: none;
@@ -263,24 +372,14 @@
     }
   }
 
-  cr-searchable-select {
-    --cr-searchable-select-font-size: var(--cr-font-size-legacy-08);
-    --cr-searchable-select-height: var(--cr-toolbar-control-height);
+  .settings-section {
+    --cr-toolbar-control-height: var(--cr-standard-control-height);
+    --cr-control-height: var(--cr-standard-control-height);
   }
 
   @media (max-width: 768px) {
-    // Non-scrolling sections get 36px touch-friendly controls on mobile.
-    .settings-section {
-      --cr-control-height: 2.25rem;
-      --cr-toolbar-control-height: 2.25rem;
-    }
-
     // Button-backed selects and time pickers do not trigger iOS Safari auto-zoom,
     // so 0.875rem (14px) keeps balanced hierarchy beside card headings and labels.
-    cr-searchable-select {
-      --cr-searchable-select-font-size: var(--cr-font-size-legacy-0875);
-    }
-
     .cr-form input[type='time'] {
       font-size: var(--cr-font-size-legacy-0875);
     }
@@ -766,14 +865,14 @@ cr-bar-textarea + .cr-row {
       flex: 1 1 auto;
       min-width: 0;
       padding-inline: var(--cr-space-2);
-      min-height: 2.5rem;
+      min-height: var(--cr-tab-min-height, 2.5rem);
       white-space: normal;
       overflow-wrap: anywhere;
       font-size: var(--cr-font-size-sm);
     }
   }
 
-  :is(.settings-section, .devices-root, [data-settings-footer-for]) cr-bar-button::part(control) {
+  :is(.settings-section, .devices-root, [data-settings-footer-for]) cr-bar-button:not([size='small'])::part(control) {
     white-space: normal;
     overflow-wrap: anywhere;
     line-height: 1.25;
@@ -813,7 +912,7 @@ cr-tabs[variant='segmented'] {
 // No !important here: the legacy mobile rule that forces 16px on text/password
 // inputs is kept on purpose (iOS zoom prevention) and wins there by design.
 .cr-form {
-  --cr-form-control-height: var(--cr-control-height);
+  --cr-form-control-height: var(--cr-standard-control-height);
 
   input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']),
   select,
@@ -828,7 +927,7 @@ cr-tabs[variant='segmented'] {
     background: var(--cr-field-bg);
     color: var(--cr-text);
     font-family: inherit;
-    font-size: var(--cr-font-size-sm);
+    font-size: var(--cr-dialog-field-size, var(--cr-font-size-sm));
     line-height: 1.2;
     outline: none;
     transition:
@@ -836,7 +935,7 @@ cr-tabs[variant='segmented'] {
       background var(--cr-transition, 120ms ease);
 
     @media (max-width: 768px) {
-      font-size: var(--cr-font-size-legacy-16px);
+      font-size: var(--cr-dialog-field-size, var(--cr-font-size-legacy-16px));
     }
 
     &::placeholder {
@@ -895,7 +994,7 @@ body.theme-light .cr-form {
     input,
     select,
     textarea {
-      font-size: var(--cr-font-size-legacy-16px);
+      font-size: var(--cr-dialog-field-size, var(--cr-font-size-legacy-16px));
     }
   }
 }
@@ -989,30 +1088,30 @@ body.theme-light .cr-form {
   }
 }
 
+#settings-panel #ui-catalog {
+  margin-block: var(--cr-space-3);
 
-// Disclosure (details/summary) with one shared chevron instead of the native marker.
-details.cr-disclosure {
   > summary {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    list-style: none;
-    cursor: pointer;
-    user-select: none;
-
-    &::-webkit-details-marker { display: none; }
-
-    &::before {
-      content: '';
-      flex: 0 0 auto;
-      width: 0.4rem;
-      height: 0.4rem;
-      border-right: 2px solid currentColor;
-      border-bottom: 2px solid currentColor;
-      transform: rotate(-45deg);
-      transition: transform 0.12s ease;
-    }
+    min-height: var(--cr-standard-control-height);
+    font-weight: 600;
+    color: var(--cr-text);
   }
 
-  &[open] > summary::before { transform: rotate(45deg); }
+  .ui-catalog-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    align-items: start;
+    gap: var(--cr-space-3);
+    margin-block: var(--cr-space-2);
+  }
+
+  .cr-hint { grid-column: 1 / -1; margin: 0; }
+  .cr-card { min-width: 0; margin: 0; }
+  h4 { margin: 0; font-size: var(--cr-font-size-md); }
+  .ui-catalog-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--cr-space-2);
+  }
 }

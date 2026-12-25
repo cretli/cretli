@@ -28,6 +28,7 @@ Workspace Docs (root setup, external-root consent, state store and REST API) are
 | Module | Responsibility |
 |--------|----------------|
 | `auth.js` | Password (scrypt) + signed session cookie; Express + WS auth; agent-callback token |
+| `device-pair-codes.js` | Ephemeral in-memory single-use QR device-pairing codes (SHA-256 only, 5-min TTL, max 5 pending) and strict `CRETLI:PAIR:1:` payload codec |
 | `persist/settings.js` | `data/config.json` (lanHost, workspace registry, additionalCursorContextDirs, cursorApiKey, ...) |
 | `sdk/cursor-share.ts` | Runtime mirror of bundled `.cursor/skills` + `.cursor/agents` into `data/cursor-share` |
 | `sdk/shared-cursor-context.ts` | Extra `.cursor/` roots for SDK multi-cwd + alwaysApply prompt inject |
@@ -427,8 +428,9 @@ Model windows come from a static prefix table in `lib/sdk/sdk-context-advisory.t
 - Session ids are persisted in `data/sessions.json` with TTL, so server restarts do not
   force a new login (unless session expired or password changed).
 - `requireAuth` middleware gates `/api/*` (with explicit public exceptions: `/api/login`,
-  `/api/logout`, `/api/setup`, `/api/auth-status`, `/api/health`, and the agent callback
-  endpoints which authenticate via `AGENT_CALLBACK_TOKEN`).
+  `/api/logout`, `/api/setup`, `/api/auth-status`, `/api/health`, `/api/tls/ca.pem`,
+  `/api/auth/device-pair/consume`, `/api/companion/pair`, `/api/decisions/resolve-by-token`,
+  and the agent callback endpoints which authenticate via `AGENT_CALLBACK_TOKEN`).
 - The SPA shell (`/`, `/index.html`, `/embed.html`, `/chat`, `/settings/workspace`,
   and other allowlisted view paths from `lib/spa-routes.js`) redirects to `/login`
   when not authenticated. Static bundle assets remain public.
@@ -443,6 +445,28 @@ Model windows come from a static prefix table in `lib/sdk/sdk-context-advisory.t
   or a foreign redirect hop. Other clients still need the password, including
   LAN traffic forwarded onto localhost. The token is not stored and is redacted
   in Browser network output.
+- **QR device pairing** lets a signed-in human owner onboard another device over
+  HTTPS without typing the server address or password. `POST /api/auth/device-pair`
+  (owner browser session with CSRF only; companion, widget, MCP, agent, preview,
+  and agent-driven Browser page requests are refused) mints a 32-byte base64url
+  single-use code stored only as a SHA-256 hash in process memory (`5` min TTL,
+  max `5` pending codes, per-IP rate limit of `10` requests/min). The QR payload
+  is `CRETLI:PAIR:1:<origin>|<caSha256Hex>|<code>`, where `<origin>` is the
+  canonical `https://host[:port]` matched against the leaf certificate SAN
+  (DNS with single-level wildcard only, or IP; never CN fallback) and
+  `<caSha256Hex>` is the SHA-256 of the DER-encoded CA selected from the active
+  TLS chain (the last `CA:TRUE` certificate reachable from the leaf through
+  verified `checkIssued` + `verify` links; leaf-only or broken chains fail with
+  `409 noCaInChain`). Clients fetch that same public CA certificate from
+  `GET /api/tls/ca.pem` (never includes a private key) and exchange the code
+  once via `POST /api/auth/device-pair/consume` (public without CSRF, HTTPS
+  only, shared `checkAuthRateLimit`, synchronous take-and-delete before session
+  creation, always returns a normal human session with cookies and `csrfToken`,
+  ignoring `x-cretli-agent` and any client flags).
+  The web pairing dialog renders the QR code locally in the browser using the
+  in-repo dependency-free encoder (`app_front/features/settings/devicePairQr.js`)
+  because this repository has no external QR library dependency, so pairing
+  codes never leave the device.
 
 ## HTTP API (selection)
 
@@ -453,6 +477,9 @@ Model windows come from a static prefix table in `lib/sdk/sdk-context-advisory.t
 | GET | `/api/auth-status` | Auth state (public) |
 | POST | `/api/setup` | Set the password on first run |
 | POST | `/api/login` / `/api/logout` | Session login/logout |
+| POST | `/api/auth/device-pair` | Mint a QR device-pairing payload `{ ok, origin, caFingerprint, code, expiresAt, ttlMs, qrPayload }` with `Cache-Control: no-store` (owner human session + CSRF only; companion/widget/MCP/agent/preview/agent-page → `403`, rate limit `10`/min and max `5` pending → `429`, HTTP/missing cert → `409 httpsDisabled`, missing/unverified CA in chain → `409 noCaInChain`, `Host` outside leaf SAN → `409 hostNotInCertificate`) |
+| POST | `/api/auth/device-pair/consume` | Public single-use pairing-code login over HTTPS without CSRF (`{ code }` → `{ ok, csrfToken }` + session cookies, `Cache-Control: no-store`). Shares `checkAuthRateLimit` (`10`/min per IP → `429`), deletes the matched code synchronously before creating a normal human session (never `agentSession`/`browserPreview`, ignoring `x-cretli-agent`), burns any presented code synchronously even on rate-limited, failed, or non-HTTPS attempts (`409 httpsDisabled` when HTTPS is off, `403 httpsRequired` on unencrypted socket, `401 invalidCode` on unknown/expired/reused code, `400 setupRequired` if no password is configured) |
+| GET | `/api/tls/ca.pem` | Public download of the pinned CA certificate selected from the active TLS chain (re-encoded single public certificate, no private key, `Cache-Control: no-store`; `409 httpsDisabled` when HTTPS is off, `409 noCaInChain` when no `CA:TRUE` certificate verifies the leaf chain). Updates live after `POST /api/settings/tls/reload` |
 | GET | `/api/workspace` / `/api/workspaces` | Current workspace / registry (`?refresh=1` busts cache, `?scan=1` finds new files, `?sync=1` is the explicit "refresh from file": it adds folders of each imported `.code-workspace` that the stored workspace lacks) |
 | POST | `/api/workspace/refresh-from-file` | Explicit refresh of one imported workspace from its source `.code-workspace` (additive; never automatic) |
 | POST | `/api/workspace-file/folders` | Optional JSONC write-back of folders into a registered `.code-workspace` |
@@ -500,8 +527,11 @@ Model windows come from a static prefix table in `lib/sdk/sdk-context-advisory.t
 | GET | `/api/chats/:id/delegation-workflow` | Durable parent-loop state for the chat (role, round, verdict, stop reason, deadline, `materialRevision`) |
 | POST | `/api/chats/:id/delegation-workflow` | Update parent-loop state (`idempotencyKey` replay of any applied key / conflict; `materialRevision`; root-only `treeBudgetTokens` / `treeBudgetCostUsd`). Child chats are refused (`workflow_parent_required`) |
 | GET | `/api/chats/agent-states` | Compact busy/waiting/attention map (`?ids=` optional; omit for all allowed chats; idle omitted) |
-| GET | `/api/chats` / POST `/api/chats` | Chat list / create |
-| GET | `/api/chats/page` | Additive bounded keyset page of the chat list (`limit` default 50, clamped to 1..500, `cursor`, `archived=include\|exclude\|only\|tree`, `workspaceFolder`, `workspaceFile`, `view=list` for the lightweight DTO, widget-only `pinnedTo`: separate `linkedChat` field searched within the widget controller scope incl. archived rows, independent of paging, omitted with `view=list`). Scope (widget installation + controller scope, workspace) is applied before the limit. Cursors use `last_activity_at DESC, id DESC`, remain valid across revisions, and malformed cursors return **400**. Rows carry `onWorktree` like `GET /api/chats`; `harnessState` is resolved for persisted local transports (full rows only). Default `archived=tree` matches the live-only `GET /api/chats` (live rows plus archived ancestors of live rows, so the sidebar never shows orphaned children); `archived=exclude` is strict and drops those ancestors. `archivedCounts` is computed over the same scope (workspace/widget), whereas non-widget `GET /api/chats` counts globally. An invalid `archived` value is **400** `INVALID_ARGUMENT`. Details: [architecture-chat-catalog-contract.md](architecture-chat-catalog-contract.md). Response includes `sync` (`<epoch>.<seq>`). Contract: [architecture-list-sync-contract.md](architecture-list-sync-contract.md) |
+| GET | `/api/chats` / POST `/api/chats` | Chat list / create. With `operationId` the create is idempotent, see [Chat operations](#chat-operations-idempotent-create-and-send) |
+| POST | `/api/chats/:id/messages` | Idempotent message send (`operationId` required) |
+| GET | `/api/chat-operations/scope` | Capability and opaque session scope for the outbox |
+| GET | `/api/chat-operations/:operationId` | State of one operation |
+| GET | `/api/chats/page` | Additive bounded keyset page of the chat list (`limit` default 50, clamped to 1..500, `cursor`, `archived=include\|exclude\|only\|tree`, `workspaceFolder`, `workspaceFile`, `view=list` for the lightweight DTO, widget-only `pinnedTo`: separate `linkedChat` field searched within the widget controller scope incl. archived rows, independent of paging, omitted with `view=list`; `archiveWorkspace`, `archiveWorkspaceFolder`, `archiveFolderOnly=1`: the archive of one sidebar group, replacing the workspace scope, used with `archived=only` by the paged sidebar archive). Scope (widget installation + controller scope, workspace) is applied before the limit. Cursors use `last_activity_at DESC, id DESC`, remain valid across revisions, and malformed cursors return **400**. Rows carry `onWorktree` like `GET /api/chats`; `harnessState` is resolved for persisted local transports (full rows only). Default `archived=tree` matches the live-only `GET /api/chats` (live rows plus archived ancestors of live rows, so the sidebar never shows orphaned children); `archived=exclude` is strict and drops those ancestors. `archivedCounts` is computed over the same scope (workspace/widget), whereas non-widget `GET /api/chats` counts globally. An invalid `archived` value is **400** `INVALID_ARGUMENT`. Details: [architecture-chat-catalog-contract.md](architecture-chat-catalog-contract.md). Response includes `sync` (`<epoch>.<seq>`). Contract: [architecture-list-sync-contract.md](architecture-list-sync-contract.md) |
 | GET | `/api/chats/search` | Ranked full-text chat search on the chat search index (same contract and scope rules as MCP `chat_find`; widget access limited to its own chats; `400 VALIDATION_ERROR`, `403 OUT_OF_SCOPE`, `503 index_unavailable`). `GET /api/chats/content-search` (voice) answers from the same index when it is ready and falls back to the bounded scan. See [chat-search.md](chat-search.md) |
 | GET | `/api/chats/sync` | Delta since `since=<epoch>.<seq>`: `mode` `delta` (upserted DTOs + removed ids, <= 100 rows and <= 128 KiB), `noop`, or explicit `resync` (`no-since`, `epoch`, `gap`, `ahead`, `too-large`) after which the client walks `/api/chats/page?view=list`. Same scope policy as `/api/chats/page`; read-only |
 | PATCH | `/api/chats/:id` | Update chat fields (`archived`, `title`, `model`, ...; CSRF header required) |
@@ -548,6 +578,143 @@ Model windows come from a static prefix table in `lib/sdk/sdk-context-advisory.t
 | POST | `/api/workspace-watcher/reset-plan-requests` | Clear the anti-loop plan memory (all, or one `todoId`) |
 | POST | `/api/workspace-watcher/findings` | Record a review findings hash for the same-findings guard |
 | POST | `/api/workspace-watcher/save-plan` | Save draft todo plan with CAS; changed text requires human reapproval |
+
+## Chat operations (idempotent create and send)
+
+Server side of the browser outbox (`lib/chat-operations/`, `lib/routes/chat-operations-routes.js`).
+Clients negotiate with `chatOperations: { version, retentionMs, maxIntentAgeMs }` in
+`GET /api/settings`; without it the server has no operation support. Requests without
+`operationId` on `POST /api/chats` behave as before.
+
+Only a signed-in human owner may use operations (widget, MCP and agent sessions get **403**
+`operation_forbidden`), including the status read. `GET /api/chat-operations/scope` returns
+`installationId` (random, stored in the operations database), `scopeId` (stable for one login
+session, also across server restarts; grants no access) and `messageTransports`.
+
+Request fields, in addition to the legacy body:
+
+| Field | Meaning |
+|-------|---------|
+| `operationId` | 8-128 characters `[A-Za-z0-9_-]`, one per user action |
+| `intentCreatedAt` | Required. Epoch ms or ISO time of the user action; must stay the same on every retry |
+| `operationScopeId` | Optional. A value other than the current `scopeId` gets **409** `operation_scope_mismatch` |
+
+`POST /api/chats/:id/messages` takes `prompt` plus optional `displayText`, `mode`,
+`selectedSkillIds`. `mode` is `agent`, `plan` or `ask` (default: the chat's mode), otherwise
+**400** `invalid_mode`. The request (without `operationId` and `operationScopeId`) is hashed; the
+same ID with other content, chat or kind gets **409** `operation_conflict`.
+
+Both endpoints accept optional `appPointers` (at most 10): what the message points at in an app, as
+resolved by the phone bubble (`package`, `version`, `site`, `view`, `label`, `resourceId`, `role`,
+`context`, `mark`, `image`). Once the message is `accepted`, the chat keeps the latest 20 distinct
+ones in `appPointers` and a short `appPointerLabel` for lists. Invalid pointers are dropped and never
+refuse the message (`lib/chat-app-pointers.js`).
+
+Responses carry `operation: { operationId, kind, state, chatId, runId, errorCode, retryable,
+createdAt, updatedAt }` and `replayed`.
+
+| State | Meaning |
+|-------|---------|
+| `pending` | Reserved, nothing confirmed. Retry with the same ID |
+| `chat_created` | Chat exists, first message not accepted. A retry only sends, into that chat |
+| `starting` | Written before the prompt is handed to the executor |
+| `accepted` | Chat created and, when there is a message, taken by the executor |
+| `needs_review` | The executor may or may not have received the prompt. Never re-executed |
+| `rejected` | Permanently refused; the executor never received the prompt. Use a new ID after fixing the cause |
+
+`POST /api/chats/:id/messages` answers `ok: true` (**200**) only for `accepted`. Otherwise it is
+`ok: false` with `code` and `operation`:
+
+- `needs_review`: **409** `code: "needs_review"`, no `Retry-After`.
+- Transient, state `pending`, `retryable: true`, with `Retry-After`: **409** `recipient_busy`;
+  **503** `adapter_unavailable`, `update_in_progress`, `server_shutting_down`, `launch_blocked`.
+  There is no server-side queue, so a busy agent is never acknowledged.
+- Permanent, state `rejected`, `retryable: false`, no `Retry-After`: **404** `chat_not_found`;
+  **409** `chat_archived`, `harness_plugin_disabled`, `profile_*`, `integration_profiles_*`
+  (except `profile_registry_unavailable`, `profile_internal_error`, `profile_scan_active`,
+  `profile_daily_budget`, which stay transient).
+
+A create whose chat exists answers **200** with `chat` and `initialRun` as before;
+`operation.state` and `initialRun.started` tell whether the message was accepted
+(`initialRun.code` is `needs_review` or the refusal code). Reusing a pinned chat never sends the
+first message: the operation is `rejected` with `initial_message_not_sent`, and the client sends
+it with `POST /api/chats/:id/messages` under a new ID. A create rejected without a chat (refused
+profile, or the chat was removed) answers `ok: false` with that code. Deleting a chat rejects its
+unfinished operations. Other errors: **400** `invalid_operation_id`, `intent_created_at_required`,
+`intent_in_future`, `prompt_required`, `invalid_mode`; **410** `intent_expired` (older than 7
+days); **404** `operation_not_found`.
+
+Durability: `data/chat-operations.sqlite` (WAL, `synchronous=FULL`, key
+`(principal, operationId)`, no message text). The chat ID is reserved in the row before the chat
+is written, so a retry after a crash finds the existing chat. A row left in `starting` is settled
+from the recovery registry: proven acceptance gives `accepted`, anything else `needs_review`.
+Rows are kept 8 days, longer than the accepted intent age. This does not promise a single
+external effect inside a harness.
+
+### Browser outbox (client)
+
+`app_front/features/chat/chatOutbox*.js`. Ordinary sends use it only with the browser flag
+`localStorage['cretli-chat-outbox-send'] = '1'` (reload after changing it) and when the scope
+endpoint lists the chat's transport. Creating a plain chat from the new-chat dialog uses it by default
+for those transports (`services/chatLocalCreate.js`; `localStorage['cretli-chat-outbox-create'] = '0'`
+opts out, widgets never use it): until the server answers, the chat is a `local:<uuid>`
+row derived from the stored `createChat` operation, with its own pane and no socket or history; later
+messages queue behind it, and the server row replaces it without moving a user who looks elsewhere.
+Fork, build-plan, delegation and todo-agent creation keep the direct path. Unconfirmed messages show
+in `cr-chat-outbox-bar`; the transcript entry comes from the server, and history user records carry
+`operationId` / `messageId`. Steering, slash commands, spoken replies, fork/seed prompts, terminal
+and the manual queue keep the socket path. Data lives in
+the IndexedDB database `cretli-chat-outbox` v1 (`operations`, `conversations`, `attachments`,
+`meta`), separate from the metadata cache. API: `getChatOutbox()` returns `start`, `enqueue`,
+`list`, `getConversation`, `countUnsent`, `subscribe`, `noteAccepted`, `markReconciled`, `retry`, `resendAsNew`,
+`discard`.
+
+- `enqueue` resolves only after the transaction completes; on rejection (`quota`, `aborted`,
+  `locked`, ...) nothing was stored and the draft must be kept.
+- Only the oldest unaccepted operation of a conversation is sent. Tabs share it through a 45 s
+  lease; an ambiguous result or expired lease is checked with `GET /api/chat-operations/:id`
+  before the same ID is sent again, and a stale owner's response is discarded.
+- Retries back off from 1 to 60 s (honouring `Retry-After`); after 24 h a resend needs `retry()`.
+  `rejected` can only be sent again with `resendAsNew()`; `needs_review` is never resent.
+- Nothing is readable or sent before `GET /api/chat-operations/scope` matches the stored scope.
+  One exception keeps the new-chat dialog from waiting for a slow server: when the check takes over
+  250 ms or the server is unreachable, a new chat without stored files is written under the last
+  verified session. Only the tab that wrote it can show it, and it is sent after the check. If the
+  session turns out to have ended, its text returns to the new-chat dialog. A refusal (4xx), a
+  sign-out or a browser that never verified a session uses the direct path.
+  `applyChatAuthSessionBoundary` (logout, 401, 4401, clear local data) locks every tab and
+  empties the database. A read or write that overlaps the boundary fails with `stale-session`
+  (`list` returns nothing).
+- **Files.** A file that already has a server path travels as that path. A file whose upload
+  failed stays in the composer (only when the outbox can take the message) or in the new-chat
+  draft, and is stored as a Blob in `attachments` in the same transaction as the operation; the
+  text refers to it as `[File: cretli-blob:<id>]`. Only after that transaction is the composer or
+  draft cleared. Limits: 16 MB per file, 32 MB and 10 files per message
+  (`attachment_too_large`, `too_many_attachments`; nothing is stored). Before the send, each file is
+  uploaded with `POST /api/upload-file` and `X-Cretli-Upload-Id: <id>` (a lowercase UUID), which
+  makes retries land on the same stored file (its name is derived from the ID, so an ID cannot
+  target another upload). The server writes to a temporary file and publishes it without ever
+  replacing: the same content succeeds again, other content under that ID gets **409**. A cut
+  upload leaves nothing under the final name. The message is sent only when every
+  file has a path: a network or server failure keeps it `pending` (`upload_failed`), 400/409/413/415
+  make it `rejected` (`attachment_rejected`). Stored Blobs are removed when the operation is
+  accepted or discarded, and orphans when a session is bound. Menu actions, steering and slash
+  commands refuse to send while such a file is in the composer. Images sent this way arrive as
+  `[File: ...]` references, without the screenshot resizing and inline preview.
+- **Turning it off** stops new outbox writes: without the send flag messages take the socket path,
+  and with creation opted out new chats take the direct path. A browser that had stored operations (`cretli-chat-outbox-used`) keeps running
+  the outbox to reconcile and deliver them under their original IDs; they are never resent over
+  the socket.
+- **Harnesses** (explicit list, `HISTORY_ID_TRANSPORTS` in `chatOutboxSend.js`): `sdk`, `claude`,
+  `codex`, `qwen`, `codebuddy`, `deepseek`, `opencode`. Verified from source that their history
+  record stores the request ID (`tests/chat-outbox-harnesses.test.js`), not by live runs.
+  Add a harness only together with that check. Skills reach a run by selected ID only: a typed
+  `@name` that was not picked is not activated on this path.
+- **Logs** carry timings and codes only (no text, file names or paths): `[chat-outbox] stored|upload|send`
+  in the browser console and `[chat-operations] kind= state= code= ms=` on the server.
+
+Browser tests: `npx playwright test -c playwright.chat-outbox.config.js` (store, files, composer,
+creation; includes the click-to-local-entry p95 check with a 3 s API delay).
 
 ## Chat management tooling (CLI + MCP)
 
@@ -915,7 +1082,7 @@ A sidebar row status moves through four stages, and only the last one touches th
    across sockets and `epoch` identifies the server process.
 2. **Presence store (client)** — `app_front/features/chat/agentPresenceStore.js`
    remembers the last state per chat id, including ids the chat list does not contain
-   yet. `ingestAgentPresenceMessage` (`chatHistorySyncPoll.js`) drops `(epoch, seq)`
+   yet. `ingestAgentPresenceMessage` (`agentPresenceSync.js`) drops `(epoch, seq)`
    duplicates, detects a gap, and applies a frame that arrives before the list is
    loaded; a full `GET /api/chats/agent-states` response shares the snapshot
    semantics. Every applied row stamps `_serverRunStateAt`, the watermark that
@@ -1264,6 +1431,7 @@ denied), so PTY rows are reasoned, not observed.
 | `harnesses/opencode/opencode-server-manager.js` `spawn(..., { detached: true })` | `opencode serve` (+ its group) | yes | OpenCode ownership registry, `begin/finishOpenCodeShutdown`, OpenCode startup sweep |
 | `lib/browser/session-manager.js` (Playwright) | Chromium | yes | `browserManager.closeAll` + `startupSweep` |
 | `lib/agent-harness/tool-executor.ts` (`bash -lc`; `rg` stays transient) | tool shell | can outlive a prompt | spawn hook + `trackChildProcess`, phase 1/2, sweep |
+| `lib/spawn-helper.js` `fork(spawn-helper-child.js)` | helper that starts short commands (`git`, `adb`, `ps`, `ss`), because a start costs more the more memory the parent uses | no: its IPC channel closes and it ends after the commands still running | intentionally not registered; ignores `SIGTERM`, so the server can still use Git while it stops |
 | `lib/self-update.js` `spawn('bash', [script])` | self-update | yes, and must finish | intentionally not registered |
 | `lib/routes/dev-actions-routes.js` `spawn(helper, { detached: true })` | restart helper | yes, by design | never registered; excluded by `isRestartHelperCmdline` |
 | `spawnSync` / `execFileSync` helpers (`git-cli`, `secret-scan`, `workspace-scout-git`, `worktree/git-worktree`, `delegation-metrics`, `github-token`, `sdk-history-isolation-probe`, …) | one-shot synchronous | no (done before the call returns) | not needed |

@@ -59,7 +59,6 @@ class CrTodoAttachments extends LitElement {
     this._todoId = '';
     /** @type {(HTMLElement & { heading: string, show: () => void, hide: () => void }) | null} */
     this._lightbox = null;
-    this._confirming = false;
     this._onPaste = (/** @type {ClipboardEvent} */ e) => this._handlePaste(e);
     this._onLangChanged = () => this.requestUpdate();
   }
@@ -180,17 +179,11 @@ class CrTodoAttachments extends LitElement {
   async _remove(meta) {
     const id = String(this.item?.id || '');
     if (!id || this.busy) return;
-    this._confirming = true;
-    let ok = false;
-    try {
-      ok = await crConfirm(t('todo.attachments.confirmRemove', { name: meta.filename || '' }), {
-        heading: t('todo.attachments.removeHeading'),
-        confirmLabel: t('todo.attachments.remove'),
-        danger: true,
-      });
-    } finally {
-      this._confirming = false;
-    }
+    const ok = await crConfirm(t('todo.attachments.confirmRemove', { name: meta.filename || '' }), {
+      heading: t('todo.attachments.removeHeading'),
+      confirmLabel: t('todo.attachments.remove'),
+      danger: true,
+    });
     if (!ok) return;
     this.busy = true;
     this.error = '';
@@ -245,6 +238,8 @@ class CrTodoAttachments extends LitElement {
   }
 
   updated() {
+    // The editor hides an idle strip outside the Notes tab.
+    this.toggleAttribute('data-idle', !this.attachments.length && !this.busy && !this.error);
     this._syncLightbox();
   }
 
@@ -266,13 +261,10 @@ class CrTodoAttachments extends LitElement {
       dialog.addEventListener('cr-dialog-close', () => {
         if (this._lightbox === dialog) this._lightbox = null;
         dialog.remove();
-        window.removeEventListener('keydown', this._onLightboxKey, true);
         this.preview = null;
       });
       document.body.appendChild(dialog);
       this._lightbox = dialog;
-      // Capture phase: Escape must close only the lightbox, not the editor below it.
-      window.addEventListener('keydown', this._onLightboxKey, true);
       dialog.show();
     }
     const dialog = this._lightbox;
@@ -299,19 +291,10 @@ class CrTodoAttachments extends LitElement {
     dialog.replaceChildren(img, info, remove, close);
   }
 
-  _onLightboxKey = (/** @type {KeyboardEvent} */ e) => {
-    // While the delete confirmation is open, Escape belongs to that dialog.
-    if (e.key !== 'Escape' || !this._lightbox || this._confirming) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    this._lightbox.hide();
-  };
-
   _closeLightbox() {
     const dialog = this._lightbox;
     if (!dialog) return;
     this._lightbox = null;
-    window.removeEventListener('keydown', this._onLightboxKey, true);
     dialog.remove();
   }
 

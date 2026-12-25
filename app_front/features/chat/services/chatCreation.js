@@ -14,6 +14,7 @@ import { crAlert } from '../../../lib/crDialogs.js';
 import { recoverChatAfterCompressionFailure } from '../chatContextCompressionRecovery.js';
 import { releaseViewContextRouteTarget } from '../../../app/appShell/viewContextBridge.js';
 import { openChatById, performSelectChat, selectChat } from './chatSelection.js';
+import { notifySidebar } from './chatSidebarHooks.js';
 import { renderChatList } from './chatSidebarState.js';
 import { getWorkspaceContextForChat } from './chatWorkspaceContext.js';
 import { closeChat } from './chatLifecycle.js';
@@ -80,18 +81,13 @@ export function adoptCreatedChat(chat) {
     });
   }
   const existing = chats.find((entry) => entry.id === chat.id);
-  if (existing) {
-    mergeCreatedChatRecord(existing, chat);
-    if (!existing.pane) chatHost.openTerminal(existing);
-    renderChatList();
-    selectNewlyCreatedChat(existing.id);
-    return existing;
-  }
-  chats.push(chat);
-  renderChatList();
-  chatHost.openTerminal(chat);
+  if (existing) mergeCreatedChatRecord(existing, chat);
+  else chats.push(chat);
+  // Selection mounts the pane and updates the toolbar. Only the sidebar needs
+  // a structural refresh, and it can wait until the pane has painted.
+  notifySidebar({ afterPaint: true });
   selectNewlyCreatedChat(chat.id);
-  return chat;
+  return existing || chat;
 }
 
 export function openCreatedChatWithPrompt(chat, initialPrompt, displayText) {

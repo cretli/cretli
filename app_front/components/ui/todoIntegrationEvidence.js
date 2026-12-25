@@ -67,7 +67,7 @@ export function renderTodoIntegrationCard(item, id, { label, onDecision }) {
         ${renderIntegrationEvidenceSub(summary)}
       </div>
       ${hasDetails
-        ? html`<details class="todo-overview-details">
+        ? html`<details class="todo-overview-details cr-disclosure">
             <summary>${t('todo.integrationDetails')}</summary>
             ${detail === 'legacy_confirmation' ? html`<p>${t('todo.integrationLegacyHint')}</p>` : nothing}
             ${detail === 'no_code_changes' ? html`<p>${t('todo.integrationNoCodeDetail')}: ${reason}</p>` : nothing}

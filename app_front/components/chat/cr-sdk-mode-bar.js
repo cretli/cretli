@@ -8,6 +8,7 @@ import { getHarnessUiMeta, listHarnessUiMeta } from '../../core/harness/harnessU
 import { formatContextRingCenterLabel } from '../../../lib/sdk/sdk-context-advisory.ts';
 import { getModelIconSrc } from '../../features/chat/modelIcon.js';
 import { effortBarCount, formatModelDisplay } from '../../features/chat/modelDisplay.js';
+import { revealAvailableModels, decodeNewChatModelChoice, encodeNewChatModelChoice } from '../../features/chat/newChatModelOptions.js';
 import { swipeNeighbour } from '../../features/chat/modelSwipeNav.js';
 import { attachModelSwipe } from '../../lib/modelSwipeGesture.js';
 import { statusIndicatorKind } from '../../features/chat/chatStatusIndicator.js';
@@ -27,6 +28,7 @@ class CrSdkModeBar extends LitElement {
     pickerOptions: { attribute: false },
     pickerHarnessLabels: { attribute: false },
     pickerHarness: { type: String },
+    pickerAccount: { type: String },
     pickerLabels: { attribute: false },
     contextPercent: { type: Number, attribute: 'context-percent' },
     contextLevel: { type: String, attribute: 'context-level' },
@@ -51,6 +53,8 @@ class CrSdkModeBar extends LitElement {
     this.pickerOptions = [];
     this.pickerHarnessLabels = {};
     this.pickerHarness = '';
+    /** Account of the chat when the picker lists accounts separately, else ''. */
+    this.pickerAccount = '';
     this.pickerLabels = {};
     this.statusLabel = '';
     this.statusTone = 'connecting';
@@ -74,6 +78,7 @@ class CrSdkModeBar extends LitElement {
     /** Model shown while a swipe is in progress, before it is committed. */
     this._swipePreview = '';
     this._swipePreviewHarness = '';
+    this._swipePreviewAccount = '';
     this._swipeDetach = null;
   }
 
@@ -93,7 +98,7 @@ class CrSdkModeBar extends LitElement {
   }
 
   updated(changed) {
-    if (changed?.has('model') || changed?.has('harness')) { this._swipePreview = ''; this._swipePreviewHarness = ''; }
+    if (changed?.has('model') || changed?.has('harness') || changed?.has('pickerAccount')) this.clearSwipePreview();
     this.ensureModelSwipe();
     this.ensureModeMenu();
     if (!this.showBuild) {
@@ -101,6 +106,23 @@ class CrSdkModeBar extends LitElement {
       return;
     }
     this.ensureBuildMenu();
+  }
+
+  clearSwipePreview() {
+    this._swipePreview = '';
+    this._swipePreviewHarness = '';
+    this._swipePreviewAccount = '';
+  }
+
+  /** Account shown on the trigger: the swiped one, else the chat's own. */
+  shownAccount() {
+    return this._swipePreviewHarness ? this._swipePreviewAccount : this.pickerAccount;
+  }
+
+  /** Whether the choice leaves the chat's harness or account; both need a new chat. */
+  leavesChat(harness, account) {
+    return this.normalizeBarHarness(harness, 'sdk') !== this.normalizeBarHarness(this.harness, 'sdk')
+      || Boolean(account && account !== this.pickerAccount);
   }
 
   /**
@@ -127,10 +149,11 @@ class CrSdkModeBar extends LitElement {
   swipeStep(axis, dir) {
     const harness = this._swipePreviewHarness || this.normalizeBarHarness(this.harness, 'sdk');
     const model = this._swipePreview || String(this.model || '').trim() || 'auto';
-    const next = swipeNeighbour(this._swipePickerEl?.filteredOptions?.() || this.pickerOptions, harness, model, axis, dir > 0 ? 1 : -1);
+    const next = swipeNeighbour(this._swipePickerEl?.filteredOptions?.() || this.pickerOptions, harness, model, axis, dir > 0 ? 1 : -1, this.shownAccount());
     if (!next) return false;
     this._swipePreview = next.model;
     this._swipePreviewHarness = next.harness;
+    this._swipePreviewAccount = next.account || '';
     this.requestUpdate();
     return true;
   }
@@ -138,14 +161,15 @@ class CrSdkModeBar extends LitElement {
   commitSwipe() {
     const model = this._swipePreview;
     const harness = this._swipePreviewHarness;
+    const account = this._swipePreviewAccount;
     if (!model) return;
-    const ownHarness = this.normalizeBarHarness(this.harness, 'sdk');
-    const clear = () => { this._swipePreview = ''; this._swipePreviewHarness = ''; this.requestUpdate(); };
-    if (model === this.model && harness === ownHarness) { clear(); return; }
-    // Same events as the dropdown: a harness change commits harness and model together.
-    if (harness && harness !== ownHarness) {
+    const clear = () => { this.clearSwipePreview(); this.requestUpdate(); };
+    const leaves = Boolean(harness) && this.leavesChat(harness, account);
+    if (model === this.model && !leaves) { clear(); return; }
+    // Same events as the dropdown: a harness or account change commits everything together.
+    if (leaves) {
       this.dispatchEvent(new CustomEvent('cr-sdk-harness-commit', {
-        detail: { harness, model }, bubbles: true, composed: true,
+        detail: { harness, model, account }, bubbles: true, composed: true,
       }));
     } else {
       this.dispatchEvent(new CustomEvent('cr-sdk-model-change', {
@@ -215,21 +239,16 @@ class CrSdkModeBar extends LitElement {
     );
   }
 
-  /** Grouped harness+model picker (same rows as the new-chat modal): [harness, model] JSON values. */
+  /** Grouped harness+model picker (same rows and values as the new-chat modal). */
   handleGroupedPickerChange(event) {
-    let pair = null;
-    try {
-      pair = JSON.parse(String(event?.detail?.value || ''));
-    } catch {
-      return;
-    }
-    if (!Array.isArray(pair) || pair.length !== 2 || !pair[0] || !pair[1]) return;
-    const [harness, model] = pair;
+    const choice = decodeNewChatModelChoice(String(event?.detail?.value || ''));
+    if (!choice?.harness || !choice.model) return;
+    const { harness, model, account = '' } = choice;
     const option = this.pickerOptions.find((row) => row.value === event.detail.value);
     if (!option || option.disabled) return;
-    if (this.normalizeBarHarness(harness, 'sdk') !== this.normalizeBarHarness(this.harness, 'sdk')) {
+    if (this.leavesChat(harness, account)) {
       this.dispatchEvent(new CustomEvent('cr-sdk-harness-commit', {
-        detail: { harness, model }, bubbles: true, composed: true,
+        detail: { harness, model, account }, bubbles: true, composed: true,
       }));
       return;
     }
@@ -628,9 +647,9 @@ class CrSdkModeBar extends LitElement {
       ? t('sdkBlock.pickerClosedLabel', { harness: selectedHarnessLabel, model: modelLabel })
       : '';
     const shownHarness = this._swipePreviewHarness || this.normalizeBarHarness(this.harness, 'sdk');
-    const groupedHarnessLabel = this.pickerHarnessLabels?.[shownHarness] || selectedHarnessLabel;
-    const groupedChoice = JSON.stringify([shownHarness, modelValue]);
+    const groupedChoice = encodeNewChatModelChoice(shownHarness, modelValue, this.shownAccount());
     const groupedSelected = (this.pickerOptions || []).find((row) => row.value === groupedChoice);
+    const groupedHarnessLabel = groupedSelected?.group || this.pickerHarnessLabels?.[shownHarness] || selectedHarnessLabel;
     const groupedHarnessId = shownHarness;
     const modelDisplay = formatModelDisplay(modelValue, groupedSelected?.name || selectedModel?.label || '');
     const modelIconSrc = getModelIconSrc(modelValue, groupedHarnessId);
@@ -723,7 +742,10 @@ class CrSdkModeBar extends LitElement {
             aria-label=${groupedPickerAria}
             @cr-change=${this.handleGroupedPickerChange}
             @cr-favorite-toggle=${this.handleGroupedFavoriteToggle}
-            @cr-open=${() => this.dispatchEvent(new CustomEvent('cr-sdk-picker-open', { bubbles: true, composed: true }))}
+            @cr-open=${(event) => {
+              revealAvailableModels(event.currentTarget);
+              this.dispatchEvent(new CustomEvent('cr-sdk-picker-open', { bubbles: true, composed: true }));
+            }}
           >
           </cr-searchable-select>` : html`<cr-searchable-select
             class="combined-picker"

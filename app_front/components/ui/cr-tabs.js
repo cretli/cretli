@@ -4,6 +4,7 @@ import './cr-segmented-control.js';
 /** Shared accessible tablist primitive. Child buttons remain in light DOM. */
 export class CrTabs extends LitElement {
   static properties = {
+    transient: { type: Boolean },
     storageKey: { attribute: 'storage-key' },
     workspaceKey: { attribute: 'workspace-key' },
     variant: { type: String, reflect: true },
@@ -19,6 +20,8 @@ export class CrTabs extends LitElement {
     this.scrollable = false;
     this.storageKey = '';
     this.workspaceKey = '';
+    /** @type {boolean | undefined} */
+    this.transient = undefined;
   }
 
   createRenderRoot() {
@@ -124,7 +127,7 @@ export class CrTabs extends LitElement {
 
   _restore() {
     let selected = '';
-    try { selected = localStorage.getItem(this._key()) || ''; } catch { /* Storage is optional. */ }
+    if (!this.transient) try { selected = localStorage.getItem(this._key()) || ''; } catch { /* Storage is optional. */ }
     const tabs = this._tabs;
     const candidate = tabs.find((tab) => tab.dataset.tab === selected || tab.dataset.todoTab === selected);
     const current = tabs.find((tab) => tab.getAttribute('aria-selected') === 'true');
@@ -153,7 +156,7 @@ export class CrTabs extends LitElement {
     });
     const value = tab.dataset.tab || tab.dataset.todoTab || '';
     if (this._segments) this._segments.value = value;
-    if (persist) try { localStorage.setItem(this._key(), value); } catch { /* Storage is optional. */ }
+    if (persist && !this.transient) try { localStorage.setItem(this._key(), value); } catch { /* Storage is optional. */ }
     if (emit) this.dispatchEvent(new CustomEvent('cr-tabs-change', {
       bubbles: true, composed: true, detail: { value, tab },
     }));

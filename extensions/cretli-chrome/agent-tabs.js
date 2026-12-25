@@ -50,6 +50,7 @@ function normalizeStoredEntries(raw) {
  *
  * @param {{
  *   storage?: { get: Function, set: Function, remove?: Function } | null,
+ *   chromeApi?: any,
  *   now?: () => number,
  *   openCorrelationTtlMs?: number,
  *   pendingChildTtlMs?: number,
@@ -57,6 +58,7 @@ function normalizeStoredEntries(raw) {
  */
 export function createAgentTabRegistry({
   storage = null,
+  chromeApi = null,
   now = () => Date.now(),
   openCorrelationTtlMs = DEFAULT_OPEN_CORRELATION_TTL_MS,
   pendingChildTtlMs = DEFAULT_PENDING_CHILD_TTL_MS,
@@ -106,6 +108,35 @@ export function createAgentTabRegistry({
     }
   }
 
+  // Serialize group creation independently so a slow Chrome API cannot block ownership checks.
+  const groupIds = new Map();
+  let grouping = Promise.resolve();
+  function groupNewTab(tabId) {
+    if (!chromeApi?.tabGroups || !chromeApi.tabs?.group) return;
+    const entry = entries.get(tabId);
+    grouping = grouping.then(async () => {
+      const { tabs, tabGroups } = chromeApi;
+      const { windowId } = await tabs.get(tabId);
+      // Never pick a personal group by name alone, even if an agent tab was moved into it.
+      const key = 'cretliGroup:' + windowId;
+      const saved = groupIds.get(windowId) ?? (await storage?.get?.(key))?.[key];
+      const target = Number.isInteger(saved) && (await tabGroups.query({ windowId, title: 'Cretli' }))
+        .find(group => group.id === saved);
+      const tab = await tabs.get(tabId);
+      if (entries.get(tabId) !== entry || tab.windowId !== windowId || tab.pinned || tab.groupId !== -1) return;
+      if (target) {
+        await tabs.group({ tabIds: [tabId], groupId: target.id });
+      } else {
+        const id = await tabs.group({ tabIds: [tabId], createProperties: { windowId } });
+        await tabGroups.update(id, { title: 'Cretli', color: 'blue' });
+        groupIds.set(windowId, id);
+        await storage?.set?.({ [key]: id });
+      }
+    }).catch(() => {
+      // A closed tab or a window that cannot host groups must not break browsing.
+    });
+  }
+
   /** Promotes any non-expired deferred child (and descendant) tabs of `rootTabId`. */
   function promotePendingChildren(rootTabId, currentTime) {
     pruneTimestamps(pendingChildren, currentTime, pendingChildTtlMs);
@@ -119,6 +150,7 @@ export function createAgentTabRegistry({
         observedCreated.delete(childId);
         if (childId === parentId || entries.has(childId)) continue;
         entries.set(childId, { tabId: childId, openerTabId: parentId, createdAt: child.createdAt });
+        groupNewTab(childId);
         frontier.push(childId);
         promoted += 1;
       }
@@ -180,6 +212,7 @@ export function createAgentTabRegistry({
         }
         pendingChildren.delete(tabId);
         entries.set(tabId, { tabId, openerTabId: null, createdAt: ts });
+        groupNewTab(tabId);
         promotePendingChildren(tabId, ts);
         await persist();
         return true;
@@ -224,6 +257,7 @@ export function createAgentTabRegistry({
         }
         if (openerTabId !== null && entries.has(openerTabId)) {
           entries.set(tabId, { tabId, openerTabId, createdAt: ts });
+          groupNewTab(tabId);
           pendingChildren.delete(tabId);
           observedCreated.delete(tabId);
           promotePendingChildren(tabId, ts);
@@ -293,6 +327,7 @@ export function createAgentTabRegistry({
           changed = true;
           if (isPositiveTabId(addedTabId)) {
             entries.set(addedTabId, { tabId: addedTabId, openerTabId: prev.openerTabId, createdAt: ts });
+            groupNewTab(addedTabId);
             promotePendingChildren(addedTabId, ts);
           }
         } else if (isPositiveTabId(addedTabId) && entries.delete(addedTabId)) {

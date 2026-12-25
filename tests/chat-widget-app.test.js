@@ -142,3 +142,24 @@ try {
   setBuiltinMcpRuntimeDeps({ appsService: undefined });
   fs.rmSync(dataDir, { recursive: true, force: true });
 }
+
+{
+  const shared = {
+    lanHost: 'your-pc',
+    apps: [{ id: 'preview', status: 'running', ports: [{ port: 4179, listening: true, role: 'http' }] }],
+    exposures: [{ port: 4179, state: 'active', expiresAt: new Date(Date.now() + 60000).toISOString() }],
+  };
+  const render = () => flattenLit(renderAppWidgetBody({ report: shared, appId: 'preview' }));
+  assert.ok(render().includes('href="http://your-pc:4179"'));
+  assert.ok(render().includes(en.chatWidgets.app.openLan));
+  assert.deepEqual(dataActions(render()), ['stop', 'restart']);
+  const warning = () => flattenLit(renderAppWidgetBody({ report: { ...shared, outsideLanSources: true }, appId: 'preview' }));
+  assert.ok(warning().includes(en.chatWidgets.app.vpnWarning));
+  assert.ok(!render().includes(en.chatWidgets.app.vpnWarning));
+  shared.exposures[0].state = 'closed';
+  assert.ok(!warning().includes(en.chatWidgets.app.vpnWarning));
+  assert.ok(!render().includes('your-pc'));
+  shared.exposures[0].state = 'active';
+  shared.exposures[0].expiresAt = new Date(0).toISOString();
+  assert.ok(!render().includes('your-pc'));
+}

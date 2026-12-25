@@ -138,18 +138,81 @@ test('POST /api/devices/android/fleet/register-tcpip enforces owner session, CSR
   assert.equal(data.registered, 'created');
   assert.equal(data.state, 'connected');
   assert.equal(data.endpoint, '192.168.1.42:5555');
+
+  // The owner picks the projects: a list, or all of them; nothing else is accepted.
+  let shown = ['/work/a'];
+  const patch = async (projects, workspace = '/work/a', expectedProjects = shown) => {
+    const response = await fetch(`${new URL(url).origin}/api/devices/android/fleet/${data.device.id}?workspaceFolder=${workspace}`, {
+      method: 'PATCH',
+      headers: { cookie: `cr_session=${token}`, [auth.AUTH_CSRF_HEADER]: csrf, 'content-type': 'application/json' },
+      body: JSON.stringify({ projects, expectedProjects }),
+    });
+    const body = await response.json();
+    if (response.ok) shown = body.device.projects;
+    return [response.status, body.error || body.device.projects];
+  };
+  assert.deepEqual(await patch(['/work/a', '/work/b']), [200, ['/work/a', '/work/b']]);
+  assert.deepEqual(await patch(['/work/b'], '/work/c'), [404, 'device-not-found']);
+  assert.deepEqual(await patch([], '/work/b'), [400, 'invalid-projects']);
+  // A view opened before /work/b was removed cannot bring it back.
+  assert.deepEqual(await patch(['/work/a'], '/work/a'), [200, ['/work/a']]);
+  assert.deepEqual(await patch(['/work/a', '/work/b', '/work/c'], '/work/a', ['/work/a', '/work/b']), [409, 'projects-changed']);
+  assert.deepEqual(await patch(['/work/a', '/work/c'], '/work/a', null), [409, 'projects-changed']);
+  assert.deepEqual(await patch('all', '/work/a'), [200, []]);
 });
 
-test('fleet.registerTcpip never widens or touches another workspace entry; it creates one in the caller workspace', async (t) => {
+test('fleet.registerTcpip shares another project entry only when the phone itself proves its serial', async (t) => {
+  let reachable = false;
   const { fleet, store } = makeFleetFixture(t, {
-    connectReply: (target) => `connected to ${target}\n`,
+    connectReply: (target) => (reachable ? `connected to ${target}\n` : `failed to connect to ${target}\n`),
     serialno: 'SHARED_SERIAL_F5',
   });
+  reachable = true;
   const a = await fleet.registerTcpip({ host: '172.16.7.77', port: 5555, name: 'Pad A' }, { workspace: '/work/a' });
   assert.equal(a.registered, 'created');
-  const b = await fleet.registerTcpip({ host: '172.16.7.77', port: 5555, name: 'Pad B', serialno: 'SHARED_SERIAL_F5' }, { workspace: '/work/b' });
-  assert.equal(b.registered, 'created');
-  assert.notEqual(b.device.id, a.device.id);
-  assert.equal(store.get(a.device.id).workspace, '/work/a', 'foreign entry keeps its workspace');
-  assert.equal(store.get(b.device.id).workspace, '/work/b');
+
+  // Only named by the caller: the foreign entry is neither touched nor widened.
+  reachable = false;
+  const claimed = await fleet.registerTcpip({ host: '172.16.7.78', port: 5555, serialno: 'SHARED_SERIAL_F5' }, { workspace: '/work/c' });
+  assert.equal(claimed.registered, 'created');
+  assert.deepEqual(store.get(a.device.id).sharedWith, []);
+
+  // Read from the connected phone: one entry, available in both projects, helper can be marked.
+  reachable = true;
+  const b = await fleet.registerTcpip({ host: '172.16.7.77', port: 5555, name: 'Pad B' }, { workspace: '/work/b' });
+  assert.equal(b.registered, 'updated');
+  assert.equal(b.device.id, a.device.id);
+  assert.deepEqual(b.device.projects, ['/work/a', '/work/b']);
+  assert.deepEqual([store.get(claimed.device.id).workspace, store.get(claimed.device.id).sharedWith], ['/work/c', []], 'an entry with a merely claimed serial is not shared');
+  // The unproven claim of a third project still blocks the helper until it is gone.
+  assert.throws(() => fleet.setHelper(b.device.id, { enabled: true, serial: 'SHARED_SERIAL_F5' }, { workspace: '/work/b' }), { code: 'helper-conflict' });
+  store.remove(claimed.device.id);
+  assert.equal(store.list().filter((d) => d.host === '172.16.7.77').length, 1);
+  assert.equal(fleet.setHelper(b.device.id, { enabled: true, serial: 'SHARED_SERIAL_F5' }, { workspace: '/work/b' }).device.adbHelper.serial, 'SHARED_SERIAL_F5');
+});
+
+test('fleet.registerTcpip refuses before any write: no project, a full project list, a helper conflict at the address', async (t) => {
+  const { fleet, store } = makeFleetFixture(t, { connectReply: (target) => `connected to ${target}\n`, serialno: 'PROVEN_S7' });
+  const mine = () => store.list().filter((d) => d.host.startsWith('172.16.8.'));
+  await assert.rejects(fleet.registerTcpip({ host: '172.16.8.1', port: 5555 }, {}), { code: 'workspace-required' });
+  assert.equal(mine().length, 0);
+
+  const { device } = await fleet.registerTcpip({ host: '172.16.8.1', port: 5555 }, { workspace: '/work/a' });
+  store.update(device.id, { sharedWith: Array.from({ length: 49 }, (_, n) => `/p${n}`) });
+  await assert.rejects(fleet.registerTcpip({ host: '172.16.8.1', port: 5555 }, { workspace: '/work/b' }), { code: 'project-limit' });
+  assert.equal(mine().length, 1, 'no duplicate instead of the refused share');
+
+  // Another phone of /work/b is registered at the address the helper phone uses now.
+  store.update(device.id, { sharedWith: [] });
+  store.setAdbHelper(device.id, { serial: 'PROVEN_S7', mode: null });
+  store.create({ platform: 'android', kind: 'adb-wifi', name: 'Other', host: '172.16.8.2', port: 5555, serial: '172.16.8.2:5555', workspace: '/work/b' });
+  await assert.rejects(fleet.registerTcpip({ host: '172.16.8.2', port: 5555 }, { workspace: '/work/b' }), { code: 'helper-conflict' });
+  assert.deepEqual(store.get(device.id).sharedWith, [], 'the refusal leaves no access behind');
+
+  // A third project only claims the serial, at another address: the helper would refuse as well.
+  store.remove(store.list().find((d) => d.host === '172.16.8.2').id);
+  const claim = store.create({ platform: 'android', kind: 'adb-wifi', name: 'Claim', host: '172.16.8.9', port: 5555, serial: '172.16.8.9:5555', workspace: '/work/c' });
+  assert.equal(store.setAndroidFacts(claim.device.id, { serialno: 'PROVEN_S7', refreshedAt: null }), true);
+  await assert.rejects(fleet.registerTcpip({ host: '172.16.8.2', port: 5555 }, { workspace: '/work/b' }), { code: 'helper-conflict' });
+  assert.deepEqual(store.get(device.id).sharedWith, [], 'nor does a hidden claim');
 });

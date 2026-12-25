@@ -57,9 +57,10 @@ export function accountStateTone(profile) {
   return 'muted';
 }
 
-/** Friendly name: legacy rows read "Host account", everything else the user's label. */
+/** The host login is a display name only. Routing still uses the profile id. */
 export function accountDisplayName(profile) {
   if (!profile) return '';
+  if (profile.id === 'legacy:claude' && profile.loginEmail) return profile.loginEmail;
   return profile.legacy ? t('accounts.hostAccount') : (profile.label || t('accounts.unnamed'));
 }
 
@@ -93,6 +94,19 @@ export function buildAccountOptions(listing, harness) {
       disabled: !p.usable,
       profile: p,
     }));
+}
+
+/**
+ * Usable accounts a picker lists separately, the default one first. Empty when there is nothing to
+ * choose between, so a single account keeps the plain harness group.
+ * @param {any} listing
+ * @param {string} harness
+ * @returns {any[]}
+ */
+export function splitAccountsOfHarness(listing, harness) {
+  if (!listing?.enabled || !isManagedHarness(listing, harness)) return [];
+  const rows = profilesOfHarness(listing, harness).filter((p) => p.status !== 'archived' && p.usable);
+  return rows.length < 2 ? [] : rows.sort((a, b) => Number(b.isDefault === true) - Number(a.isDefault === true));
 }
 
 /**

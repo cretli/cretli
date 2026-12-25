@@ -12,7 +12,7 @@ export const terminalState = {
   activeId: null,
   /** @type {ReturnType<typeof setInterval> | null} */
   pollInterval: null,
-  /** @type {{ setMultiline: (b: boolean) => void, isMultiline: () => boolean } | null} */
+  /** @type {{ input: HTMLInputElement | HTMLTextAreaElement | null, setValue?: (value:string, options?: {focus?:boolean}) => boolean, setMultiline: (b: boolean) => void, isMultiline: () => boolean } | null} */
   sendBar: null,
   /** @type {{ open: () => void, close: () => void, isOpen: () => boolean } | null} */
   dropdownApi: null,

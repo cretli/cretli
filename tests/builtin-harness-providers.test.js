@@ -237,3 +237,22 @@ test('ws-router dispatches built-ins through one registry branch before local an
 });
 
 console.log('builtin-harness-providers.test.js OK');
+
+test('OpenCode can defer workspace startup only after checking credentials', async () => {
+  const provider = getBuiltinHarnessProvider('opencode');
+  const ctx = { deferRuntimeHealth: true, resolveWorkspaceFolder: () => assert.fail('unexpected runtime probe') };
+  const names = ['OPENCODE_API_KEY', 'ZAI_API_KEY', 'ZAI_CODING_API_KEY', 'MIMO_API_KEY'];
+  const saved = names.map(name => process.env[name]);
+  try {
+    for (const name of names) delete process.env[name];
+    assert.match(await provider.checkCreateReady(ctx), /requires an API key/);
+    process.env.OPENCODE_API_KEY = 'sk-test-opencode-placeholder';
+    assert.equal(await provider.checkCreateReady(ctx), null);
+    assert.match(await provider.checkCreateReady({ resolveWorkspaceFolder: () => '' }), /Missing workspace folder/);
+  } finally {
+    names.forEach((name, i) => {
+      if (saved[i] === undefined) delete process.env[name];
+      else process.env[name] = saved[i];
+    });
+  }
+});

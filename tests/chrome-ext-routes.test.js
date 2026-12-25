@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
 import { requireAuth, setPassword, createSession, getCsrfTokenForSessionToken, getSessionIdFromRequest } from '../lib/auth.js';
+import { createChromeExtDomainConsent } from '../lib/browser/chrome-ext-domain-consent.js';
 import { createNavigationConsentRegistry } from '../lib/browser/navigation-consent.js';
 import { registerBrowserRoutes } from '../lib/browser/routes.js';
 import { createFixture, EXT_ID, OWNER } from './helpers/chrome-ext-fixture.js';
@@ -13,10 +14,10 @@ async function start(fx, { human = true, loopbackWsPort = null, navigationConsen
   const app = express();
   app.use(express.json());
   registerBrowserRoutes(app, {
-    browserManager: { getRuntimeStatus: () => ({}) }, dataDir: fx.root,
+    browserManager: { getRuntimeStatus: () => ({}), targetsSelfOrigin: (origin) => origin === 'https://localhost:3011' }, dataDir: fx.root,
     getOwnerSessionId: (req) => String(req.headers['x-owner'] || ''),
     isOwnerSessionActive: () => human, navigationConsent,
-    chromeExtBridge: fx.bridge, chromeExtStore: fx.store,
+    chromeExtDomainConsent: fx.registry, chromeExtBridge: fx.bridge, chromeExtStore: fx.store,
     ...(loopbackWsPort !== null ? { getChromeExtLoopbackPort: () => loopbackWsPort } : {}),
   });
   const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
@@ -128,7 +129,7 @@ test('diagnostics REST requires interactive login and real CSRF; audits successf
   const session = createSession();
   const agentSession = createSession({ agentSession: true });
   const app = express(); app.use(express.json()); app.use(requireAuth);
-  registerBrowserRoutes(app, { browserManager: { getRuntimeStatus: () => ({}) }, dataDir: fx.root, getOwnerSessionId: getSessionIdFromRequest, chromeExtBridge: fx.bridge, chromeExtStore: fx.store });
+  registerBrowserRoutes(app, { browserManager: { getRuntimeStatus: () => ({}) }, dataDir: fx.root, getOwnerSessionId: getSessionIdFromRequest, chromeExtDomainConsent: fx.registry, chromeExtBridge: fx.bridge, chromeExtStore: fx.store });
   const server = await new Promise((resolve) => { const instance = app.listen(0, '127.0.0.1', () => resolve(instance)); });
   const url = `http://127.0.0.1:${server.address().port}/api/browser/chrome-ext/diagnostics`;
   const call = (headers) => fetch(url, { method: 'PUT', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ enabled: true }) });
@@ -160,4 +161,66 @@ test('only an interactive login can share a Browser card with the extension', as
   assert.equal(await answer, 'allow');
   assert.deepEqual(fx.store.listDomains(OWNER).allowed, ['shop.example.com']);
   assert.deepEqual(fx.store.listDomains(OWNER).interact, []);
+});
+
+test('local retry checks the live extension again after the card reports ready', async () => {
+  const registry = createChromeExtDomainConsent();
+  const fx = await createFixture({ domainConsent: registry });
+  const api = await start({ ...fx, registry });
+  const chatId = 'local-access';
+  try {
+    const selfOrigin = 'https://localhost:3011';
+    const id = registry.prompt({ chatId, ownerId: OWNER, selfUrl: selfOrigin, domain: '' });
+    const path = `/domain-consents/${id}`;
+    const check = async () => (await api.call('GET', path + '?chatId=' + chatId)).body.access;
+    assert.equal((await api.call('GET', path + '?chatId=other')).status, 404);
+    assert.equal(await check(), 'offline');
+    const ext = await fx.pairedClient();
+    const update = async (origin) => {
+      ext.json({ type: 'extension.status', selfOrigin: origin });
+      ext.json({ type: 'ping' });
+      await ext.next('pong');
+    };
+    ext.json({ type: 'extension.status', chatOriginSupported: true });
+    ext.json({ type: 'ping' });
+    await ext.next('pong');
+    assert.equal(await check(), 'available');
+    const other = registry.prompt({ chatId, ownerId: OWNER, selfUrl: 'https://localhost:4000', domain: '' });
+    assert.equal((await api.call('POST', '/domain-consents/' + other + '/connect', { chatId })).status, 403);
+    assert.equal((await api.call('POST', path + '/connect', { chatId: 'other' })).status, 403);
+    assert.equal((await api.call('POST', path + '/connect', { chatId })).status, 200);
+    assert.equal((await ext.next('chat.selfOrigin')).origin, selfOrigin);
+    assert.ok(registry.get(id));
+    await update(selfOrigin);
+    assert.equal(await check(), 'ready');
+    await update('');
+    assert.equal((await api.call('POST', path, { chatId, decision: 'allow' })).status, 409);
+    assert.equal(await check(), 'setup');
+    assert.equal((await api.call('POST', path, { chatId, decision: 'deny' })).status, 200);
+  } finally { registry.clearChat(chatId); await api.close(); await fx.close(); }
+});
+
+test('phone pairing requires interactive approval and consumes the ticket once', async () => {
+  const fx = await createFixture();
+  const api = await start(fx);
+  const agent = await start(fx, { human: false });
+  try {
+    const waiting = fx.client();
+    await waiting.open();
+    waiting.json({ type: 'qr-wait' });
+    const { ticket } = await waiting.next('qr-ticket');
+    assert.match(ticket, /^[a-f0-9]{48}$/);
+    const approve = (client, value = ticket) => client.call('POST', '/pairing/approve', { ticket: value });
+    assert.equal((await approve(agent)).status, 403);
+    assert.equal((await approve(api, 'invalid')).status, 410);
+    assert.equal((await api.call('GET', '/status')).body.paired, false);
+    assert.deepEqual((await approve(api)).body, { ok: true });
+    assert.equal((await approve(api)).status, 410);
+    const { code } = await waiting.next('qr-approved');
+    const worker = fx.client();
+    await worker.open();
+    worker.json({ type: 'pair', code, extensionId: EXT_ID });
+    await worker.next('paired');
+    assert.equal((await api.call('GET', '/status')).body.connected, true);
+  } finally { await api.close(); await agent.close(); await fx.close(); }
 });

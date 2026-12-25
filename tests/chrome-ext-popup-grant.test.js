@@ -35,8 +35,10 @@ async function renderPopup(status, { grantReply, statusReplies = [], requestResu
     if (message.type === 'grant') return grantReply;
     return queue.length > 1 ? queue.shift() : queue[0];
   };
+  const gestures = [];
   const chrome = {
-    runtime: { onMessage: { addListener() {} }, sendMessage: async (message) => message.command === 'capture-gesture' ? undefined : askWorker(message), openOptionsPage() {} },
+    tabs: { query: async opts => { gestures.push(opts); return [{ id: 42 }]; } },
+    runtime: { onMessage: { addListener() {} }, sendMessage: async (message) => message.command === 'capture-gesture' ? gestures.push(message.tabId) : askWorker(message), openOptionsPage() {} },
     permissions: {
       request: async (arg) => { permissionCalls.push(['request', arg]); return requestResult; },
       remove: async (arg) => { permissionCalls.push(['remove', arg]); return removeResult; },
@@ -50,7 +52,7 @@ async function renderPopup(status, { grantReply, statusReplies = [], requestResu
   });
   const rows = () => elements.get('domains').children.map((li) => li.children[1]);
   const el = (id) => elements.get(id);
-  return { rows, el, asked, permissionCalls };
+  return { rows, el, asked, permissionCalls, gestures };
 }
 
 const base = { serverUrl: 'wss://x', paired: true, connected: true, killed: false, pending: [], version: '0.2.7' };
@@ -158,4 +160,9 @@ test('worker treats https://*/* as granted for allowed domains while still block
   const deniedResult = sent.find((m) => m.type === 'result' && m.id === 'cmd-2');
   assert.equal(deniedResult.ok, false);
   assert.equal(deniedResult.error.code, 'E_DOMAIN_NOT_ALLOWED');
+});
+
+test('popup binds its capture gesture to the active tab of its own window', async () => {
+  const { gestures } = await renderPopup(base);
+  assert.deepEqual(JSON.parse(JSON.stringify(gestures)), [{ active: true, currentWindow: true }, 42]);
 });

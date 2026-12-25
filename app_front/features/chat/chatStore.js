@@ -74,6 +74,20 @@ export function readChatDraft(id) {
   }
 }
 
+/** @param {string} idPrefix @returns {string[]} IDs starting with `idPrefix` that have a stored draft */
+export function listChatDraftIds(idPrefix) {
+  if (typeof localStorage === 'undefined') return [];
+  const keyPrefix = CHAT_DRAFT_LOCALSTORAGE_PREFIX + idPrefix;
+  const ids = [];
+  try {
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (key?.startsWith(keyPrefix)) ids.push(key.slice(CHAT_DRAFT_LOCALSTORAGE_PREFIX.length));
+    }
+  } catch (_) {}
+  return ids;
+}
+
 export function writeChatDraft(id, value) {
   if (!id || typeof localStorage === 'undefined') return;
   const normalized = typeof value === 'string' ? value : '';
@@ -84,6 +98,15 @@ export function writeChatDraft(id, value) {
     }
     writeStorageValueWithAlias(localStorage, CHAT_DRAFT_LOCALSTORAGE_PREFIX + id, normalized);
   } catch (_) {}
+}
+
+/** Persists the composer text of a chat pane on every `input` event. */
+export function bindChatDraftInput(pane, id, write = writeChatDraft) {
+  pane.addEventListener('input', (event) => {
+    const target = event.target;
+    if (!(target instanceof Element) || !target.classList.contains('send-keys-input')) return;
+    write(id, /** @type {HTMLInputElement} */ (target).value || '');
+  });
 }
 
 export function getSkipChatDeleteConfirm() {

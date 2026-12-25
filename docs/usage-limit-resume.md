@@ -96,7 +96,9 @@ First match wins: `disabled` (skip) -> `unconfirmed_reset` (block; only
 the active row for the pair that clears last; defer to that reset + margin + jitter; expire
 with `catch_up_window_missed` when that is past `dueAt + catchUpMs`) ->
 `catch_up_window_missed` (expire) -> `parent_busy` (defer; for a chat anything
-but a known idle liveness probe — busy **or unknown** — defers) ->
+but a known idle liveness probe — busy **or unknown** — defers; a chat without an
+in-memory room after a restart, `state_missing`, counts as idle when the durable
+run registry has no live run for it) ->
 `session_not_resumable` (block, no chat-run adapter) -> `delegations_disabled`
 (skip) -> `due` (resume).
 

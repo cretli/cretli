@@ -8,7 +8,8 @@ import { createAdvancedController } from './advanced.js';
 // The user can stop the agent (popup, glow badge, trusted Esc): the stop is kept in
 // chrome.storage.session and rejects commands until the user resumes in the popup.
 import { consoleCapture, perfCapture, resourceSizes, startNetworkCapture } from './diagnostics.js';
-import { ALL_HTTPS_ORIGIN, domainOfUrl, getSelfOrigin, isSelfScope, originsFor, setSelfOrigin } from './domains.js';
+import { fillHumanLogin } from './human-login.js';
+import { ALL_HTTPS_ORIGIN, domainOfUrl, getSelfOrigin, normalizeSelfOrigin, isSelfScope, originsFor, setSelfOrigin } from './domains.js';
 import { COMMAND_TYPE, DEFAULT_URL, STATUS_EVENT } from './messaging.js';
 import { fetchDocument } from './fetch-document.js';
 import { abortAll, awaitAbortable, bindSocketLifecycle } from './lifecycle.js';
@@ -113,6 +114,7 @@ const glow = createGlowController({
   },
 });
 const agentTabs = createAgentTabRegistry({
+  chromeApi: chrome,
   storage: chrome.storage?.session || null,
 });
 chrome.tabs?.onCreated?.addListener((tab) => { void agentTabs.handleCreated(tab); });
@@ -191,9 +193,10 @@ async function grantCaptureGesture(tabId) {
     await chrome.storage.session.set({ [gestureKey(tabId)]: { at: Date.now(), epoch } });
   });
 }
-chrome.commands?.onCommand?.addListener((command) => {
+chrome.commands?.onCommand?.addListener((command, tab) => {
   if (command !== 'capture-allow') return;
-  chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => grantCaptureGesture(tab?.id)).catch(() => {});
+  // Never transfer a shortcut to a different window if focus changed.
+  void grantCaptureGesture(tab?.id).catch(() => {});
 });
 chrome.tabs?.onActivated?.addListener(({ windowId }) => {
   activationSequences.set(windowId, (activationSequences.get(windowId) || 0) + 1);
@@ -770,11 +773,23 @@ async function pageRead({ tabId, mode, selector, viewport_only, offset, max_char
   const doc = await validatedDocument(tabId, signal);
   if (doc.error) return doc.error;
   await ensureContentScript(doc, signal);
+  const rendering = await ensureRendering(doc, signal);
   const [{ result }] = await inDoc(doc, {
-    func: (opts) => globalThis.__cretliExt.pageRead(opts),
+    func: async (opts) => {
+      const ext = globalThis.__cretliExt;
+      let read = ext.pageRead(opts);
+      // A virtual grid may mount its rows after the page shell has rendered.
+      for (const delay of [150, 350, 700]) {
+        if (!read.tables_pending) break;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        read = ext.pageRead(opts);
+      }
+      return read;
+    },
     args: [{ mode, selector, viewport_only, offset, max_chars, max_nodes }],
   }, signal);
   if (result?.error) return fail(result.error, 'Page read failed.');
+  if (rendering === false && result) result.rendering_stalled = true;
   return { ok: true, data: result || {} };
 }
 
@@ -871,6 +886,7 @@ async function showAgentCursor(doc, action, target, signal) {
     func: paintAgentCursor,
     args: [{ action: 'show', rect: found.rect || null, label: AGENT_CURSOR_LABELS[action] || '', rgb: GLOW_COLOR, moveMs: AGENT_CURSOR_MOVE_MS, click: action === 'click', motion: 'full' }],
   }, signal);
+  return found;
 }
 
 /** Removes the cursor and its label from the validated document, e.g. before a screenshot. */
@@ -878,25 +894,91 @@ async function hideAgentCursor(doc, signal) {
   await inDoc(doc, { func: paintAgentCursor, args: [{ action: 'hide' }] }, signal);
 }
 
+/** Runs in the page: false when it produces no animation frames (background or covered window). */
+function probeFrames(resuming = false, timeout = 500) {
+  if (!resuming && document.visibilityState !== 'visible') return false;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), timeout);
+    const ready = () => { clearTimeout(timer); resolve(true); };
+    // A resumed dialog can schedule its controls during the first frame.
+    requestAnimationFrame(() => resuming ? requestAnimationFrame(ready) : ready());
+  });
+}
+
+async function framesReady(doc, signal, resuming, timeout = 500) {
+  const [probe] = await inDoc(doc, { func: probeFrames, args: [resuming, timeout] }, signal);
+  return probe?.result === true;
+}
+
+// Recheck even a retained debugger session after the display goes to sleep.
+async function ensureRendering(doc, signal) {
+  if (!(await advanced?.canKeepRendering?.())) return;
+  const { tabId } = doc;
+  const kept = advanced.isKeptRendering(tabId);
+  if (!kept && await framesReady(doc, signal, false)) return true;
+  if (await advanced.keepRendering(tabId) && await framesReady(doc, signal, !kept, kept ? 1200 : 500)) return true;
+  return recoverFrames(doc, signal);
+}
+
+async function recoverFrames(doc, signal) {
+  throwIfCancelled(signal);
+  return await advanced.keepRendering(doc.tabId, true) && await framesReady(doc, signal, true, 2300);
+}
+
+let clickSequence = 0;
 async function interactCommand(tabId, method, payload, signal) {
   const doc = await validatedDocument(tabId, signal, { requireInteract: true });
   if (doc.error) return doc.error;
   const navOnly = isSelfScope(doc.domain);
   if (navOnly && ['fill', 'typeText', 'uploadFiles'].includes(method)) return fail('E_SELF_RESTRICTED', SELF_RESTRICTED_MESSAGE);
   await ensureContentScript(doc, signal);
+  const rendering = await ensureRendering(doc, signal);
+  if (method === 'click' && rendering === false) {
+    return fail('E_NOT_CLICKABLE', 'Page rendering stalled.', { reason: 'rendering_stalled' });
+  }
+  let cursorTarget;
   if (CURSOR_ACTIONS[method]) {
-    await showAgentCursor(doc, CURSOR_ACTIONS[method], { selector: payload.selector, ref: payload.ref }, signal);
+    cursorTarget = await showAgentCursor(doc, CURSOR_ACTIONS[method], { selector: payload.selector, ref: payload.ref }, signal);
   }
   const recent = CURSOR_ACTIONS[method] ? { at: Date.now(), url: doc.tab.url || '', observed: false } : null;
   if (recent) interactionNavigations.set(tabId, recent);
   try {
-    const [{ result }] = await inDoc(doc, {
-      func: (m, opts) => globalThis.__cretliExt[m](opts),
-      args: [method, { ...payload, navOnly }],
-    }, signal);
+    const checkId = method === 'click' && !navOnly ? ++clickSequence : null;
+    const nativeButton = !!(checkId && cursorTarget?.button && await advanced?.canKeepRendering?.());
+    const options = { ...payload, navOnly };
+    if (method === 'click') Object.assign(options, { checkId, nativeButton });
+    const perform = async (hoverOnly = false, hoverRef) => {
+      if (nativeButton) {
+        // A retained tab may only render once per second. It already resumed above.
+        const kept = advanced.isKeptRendering(tabId);
+        if (!await framesReady(doc, signal, !kept, kept ? 1200 : 500) && !await recoverFrames(doc, signal)) {
+          return { error: 'E_NOT_CLICKABLE', reason: 'rendering_stalled' };
+        }
+        Object.assign(options, { hoverOnly, hoverRef });
+      }
+      const [{ result }] = await inDoc(doc, {
+        func: (m, opts) => globalThis.__cretliExt[m](opts),
+        args: [method, options],
+      }, signal);
+      return result;
+    };
+    const result = nativeButton ? await advanced.clickButton(doc, perform, signal) : await perform();
     if (result?.error) {
       if (recent && interactionNavigations.get(tabId) === recent) interactionNavigations.delete(tabId);
-      return fail(result.error, 'Element interaction failed.');
+      return fail(result.error, 'Element interaction failed.', { reason: result.reason, hit_tag: result.hit_tag });
+    }
+    if (checkId && result?.observing) {
+      delete result.observing;
+      result.input = nativeButton ? 'debugger' : 'synthetic';
+      await awaitAbortable(new Promise((resolve) => setTimeout(resolve, 300)), signal, isConnected);
+      try {
+        const [check] = await inDoc(doc, { func: (id) => globalThis.__cretliExt.clickEffect(id), args: [checkId] }, signal);
+        if (check.result?.effect) Object.assign(result, check.result);
+        else result.effect = check.result || 'unknown';
+      } catch {
+        throwIfCancelled(signal);
+        result.effect = recent.observed ? 'navigation' : 'unknown';
+      }
     }
     return { ok: true, data: result || {} };
   } catch (err) {
@@ -1072,6 +1154,7 @@ async function waitRound(tabId, condition, signal) {
   const check = (opts) => (globalThis.__cretliExt?.waitCheck ? globalThis.__cretliExt.waitCheck(opts) : { missing: true });
   let probe;
   try {
+    await ensureRendering(doc, signal);
     [probe] = await inDoc(doc, { func: check, args: [condition] }, signal);
     if (probe?.result?.missing) {
       // A fresh document after a navigation: inject into the validated document only.
@@ -1242,6 +1325,9 @@ async function clickDownload(id, args, signal) {
   if (doc.error) return doc.error;
   if (isSelfScope(doc.domain)) return fail('E_SELF_RESTRICTED', SELF_RESTRICTED_MESSAGE);
   await ensureContentScript(doc, signal);
+  if (await ensureRendering(doc, signal) === false) {
+    return fail('E_NOT_CLICKABLE', 'Page rendering stalled.', { reason: 'rendering_stalled' });
+  }
   // The cursor is shown before arming, so its own timing never overlaps the capture window.
   await showAgentCursor(doc, 'click', target, signal);
   const token = randomHex();
@@ -1279,7 +1365,7 @@ async function clickDownload(id, args, signal) {
     capture.clicked = true;
     const [clickResult] = await inDoc(doc, { func: (opts) => globalThis.__cretliExt.downloadClick(opts), args: [{ token, ...target }] }, signal);
     const clicked = clickResult?.result;
-    if (clicked?.error) return fail(clicked.error, 'Element interaction failed.');
+    if (clicked?.error) return fail(clicked.error, 'Element interaction failed.', { reason: clicked.reason });
     if (clicked?.clicked !== true) return fail('E_INTERNAL', 'Element interaction failed.');
     restartCaptureTimer(capture);
     const outcome = await awaitAbortable(settled, signal, isConnected);
@@ -1386,6 +1472,17 @@ async function runCommand(message) {
   let outcome;
   try {
     if (message.name !== 'cancel' && (await isAgentStopped())) outcome = fail('E_STOPPED_BY_USER', STOPPED_MESSAGE);
+    else if (message.name === 'human_login') {
+      const { tabId, origin, username, password } = message.args;
+      const doc = await validatedDocument(tabId, controller.signal, { requireInteract: true });
+      if (doc.error || !doc.tab.active || isSelfScope(doc.domain) || new URL(doc.tab.url).origin !== origin) {
+        outcome = fail('E_PERMISSION_DENIED', 'Login tab changed.');
+      } else {
+        const [entry] = await inDoc(doc, { world: 'ISOLATED', func: fillHumanLogin,
+          args: [{ origin, username, password }] }, controller.signal);
+        outcome = { ok: true, data: { filled: entry.result === true } };
+      }
+    }
     else if (message.name === 'open_url') outcome = await openUrl(message.args || {}, controller.signal);
     else if (message.name === 'list_tabs') outcome = await listTabs(controller.signal);
     else if (message.name === 'focus_tab') outcome = await focusTab(message.args || {}, controller.signal);
@@ -1437,12 +1534,38 @@ async function runCommand(message) {
   sendJson({ type: 'result', id: message.id, ...outcome });
 }
 
+// A chat grant is bound to the authenticated socket and never written to storage.
+let sessionOrigin = '';
+let suggestedOrigin = '';
+function clearChatOrigin() {
+  if (sessionOrigin && getSelfOrigin() === sessionOrigin) setSelfOrigin('');
+  sessionOrigin = '';
+  suggestedOrigin = '';
+}
+
+async function applyChatOrigin(origin, socket) {
+  if (!authed || !socket || !origin || normalizeSelfOrigin(origin) !== origin || getSelfOrigin()) return;
+  const granted = await hasHostAccess(origin).catch(() => false);
+  if (await isAgentStopped() || ws !== socket || !authed || getSelfOrigin()) return;
+  if (granted) {
+    setSelfOrigin(origin);
+    sessionOrigin = origin;
+    suggestedOrigin = '';
+  } else {
+    // Only the popup can request additional Chrome permissions.
+    suggestedOrigin = origin;
+  }
+}
+
 async function onMessage(event) {
+  const socket = ws;
   if (typeof event.data !== 'string') return;
   let message;
   try { message = JSON.parse(event.data); } catch { return; }
   await selfOriginReady;
-  if (message.type === 'diagnostics' && message.enabled !== true) {
+  if (message.type === 'chat.selfOrigin') {
+    await applyChatOrigin(message.origin, socket);
+  } else if (message.type === 'diagnostics' && message.enabled !== true) {
     await advanced?.cancelAll('E_DEBUG_DISABLED');
   } else if (message.type === 'paired') {
     await store.set({ installId: message.installId, token: message.token });
@@ -1478,6 +1601,7 @@ async function connect(firstMessage) {
   if (!hello) return;
   const url = serverUrl || DEFAULT_URL;
   const socket = new WebSocket(url);
+  clearChatOrigin();
   ws = socket;
   authed = false;
   socket.onopen = () => { if (ws === socket) sendJson(hello); };
@@ -1494,6 +1618,7 @@ async function connect(firstMessage) {
   bindSocketLifecycle(socket, { running, onClosed: (event) => {
     if (ws !== socket) return;
     void advanced?.cancelAll('E_DISCONNECTED');
+    clearChatOrigin();
     ws = null;
     authed = false;
     finishPairing(closeMessage(event, url));
@@ -1507,6 +1632,7 @@ async function connect(firstMessage) {
 }
 
 function disconnect(pairingError = 'Pairing cancelled.') {
+  clearChatOrigin();
   void advanced?.cancelAll('E_DISCONNECTED');
   connectionGeneration += 1;
   clearTimeout(reconnectTimer);
@@ -1549,13 +1675,15 @@ async function status() {
     ? [...allowed]
     : allowed.filter((domain) => originsFor(domain).every((origin) => origins.includes(origin)));
   const stopped = await isAgentStopped();
-  return { paired: !!installId, connected: authed, killed: !!killed, stopped, stopWarning: stopPersistError, stateWarning, serverUrl: serverUrl || DEFAULT_URL, selfOrigin: getSelfOrigin(), allowed, pending, granted, allHostsGranted,
+  return { paired: !!installId, connected: authed, killed: !!killed, stopped, stopWarning: stopPersistError, stateWarning, serverUrl: serverUrl || DEFAULT_URL, selfOrigin: getSelfOrigin(), suggestedOrigin, allowed, pending, granted, allHostsGranted,
     webRequest, debugger: debuggerGranted, advancedEnabled: local?.advancedEnabled === true, version: chrome.runtime.getManifest().version, update: extensionUpdate || null, pairing, connectionError };
 }
 
 async function broadcastStatus() {
+  const socket = ws;
   const snapshot = await status();
-  sendJson({ type: 'extension.status', webRequest: snapshot.webRequest, debugger: snapshot.debugger, advancedEnabled: snapshot.advancedEnabled, version: snapshot.version, update: snapshot.update, selfOrigin: snapshot.selfOrigin });
+  if (socket !== ws) return;
+  sendJson({ type: 'extension.status', chatOriginSupported: true, suggestedOrigin, webRequest: snapshot.webRequest, debugger: snapshot.debugger, advancedEnabled: snapshot.advancedEnabled, version: snapshot.version, update: snapshot.update, selfOrigin: getSelfOrigin() });
   chrome.runtime.sendMessage({ type: STATUS_EVENT, status: snapshot }).catch(() => {});
 }
 
@@ -1572,9 +1700,8 @@ chrome.runtime.onMessage.addListener((request, sender, reply) => {
     return true;
   }
   if (request?.type === COMMAND_TYPE && request.command === 'capture-gesture') {
-    const operation = Number.isInteger(request.tabId)
-      ? grantCaptureGesture(request.tabId)
-      : chrome.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => grantCaptureGesture(tab?.id));
+    if (!isPopupSender(sender) || !Number.isInteger(request.tabId)) return false;
+    const operation = grantCaptureGesture(request.tabId);
     operation.then(() => reply?.({ ok: true })).catch(() => reply?.({ ok: false }));
     return true;
   }
@@ -1583,10 +1710,11 @@ chrome.runtime.onMessage.addListener((request, sender, reply) => {
   (async () => {
     if (message.type === 'status') return status();
     if (message.type === 'set-self-origin') {
-      // Only the human in the popup may open Cretli to the agent.
+      // Only the popup can change the persistent grant.
       if (!isPopupSender(sender)) return null;
       await selfOriginReady;
       await advanced?.cancelAll('E_PERMISSION_DENIED');
+      clearChatOrigin();
       setSelfOrigin(message.origin);
       await store.set({ selfOrigin: getSelfOrigin() });
       await broadcastStatus();

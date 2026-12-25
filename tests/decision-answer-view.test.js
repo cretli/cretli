@@ -20,7 +20,36 @@ describe('decision answer view', () => {
       { kind: 'play', action: 'publish_draft', state: 'failed', error: 'play-operation-failed' });
   });
 
+  it('reads an approved action that is still running', () => {
+    assert.deepEqual(parseDecisionAnswer('Google Play: submit — running'), { kind: 'play', action: 'submit', state: 'running', error: '' });
+  });
+
+  it('reads the result of an open testing promotion', () => {
+    assert.deepEqual(parseDecisionAnswer('Google Play: promote — done'), { kind: 'play', action: 'promote', state: 'done', error: '' });
+  });
+
   it('keeps a decision card choice as text', () => {
     assert.deepEqual(parseDecisionAnswer('Option A\nbut later'), { kind: 'choice', text: 'Option A\nbut later' });
+  });
+
+  it('extracts the human choice and Play status from legacy mailbox-stored prompts', () => {
+    const decisionPrompt = [
+      '[DECISION ANSWER]',
+      'The human resolved decision card 70c4ae88 in Cretli.',
+      'Question: Update tablet now or wait?',
+      'Chosen: Update now — Closes the app briefly.',
+      'Continue the work according to this answer.',
+    ].join('\n');
+    assert.deepEqual(parseDecisionAnswer(decisionPrompt), { kind: 'choice', text: 'Update now' });
+
+    const playPrompt = [
+      '[PLAY RESULT]',
+      'The Google Play request was approved automatically.',
+      'Action: prepare',
+      'State: done',
+      'Result: {"id":"1"}',
+      'Continue the work according to this result.',
+    ].join('\n');
+    assert.deepEqual(parseDecisionAnswer(playPrompt), { kind: 'play', action: 'prepare', state: 'done', error: '' });
   });
 });

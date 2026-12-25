@@ -1,3 +1,5 @@
+import { t } from '../../../i18n/index.js';
+import { buildTodoProgress } from '../todoProgress.js';
 import * as api from '../../../core/api/index.js';
 import { mergeCachedDetail } from '../todoDetailCache.js';
 import { getChatsList, getTerminalStateMetaPublic } from '../../chat/index.js';
@@ -14,12 +16,28 @@ import { closeEditor, openEditor } from '../views/todoEditor.js';
 import { renderList } from '../views/todoListRender.js';
 import { openLatestTodoChat } from '../views/todoRowMenu.js';
 
-/**
- * @param {string} id
- * @returns {object | null}
- */
+/** @param {Record<string, any>} row */
+function readLeafActivity(row) {
+  const { tone } = resolveTodoStatusIcon(row, S.latestItems, getChatsList(), getTerminalStateMetaPublic);
+  return tone === 'active' || tone === 'waiting' ? tone : '';
+}
+
+/** A subtask shows the way back to its parent instead of a generic heading. */
+function syncEditorHeading(item) {
+  const parent = item.parentId ? findItem(String(item.parentId)) : null;
+  const title = String(parent?.title || '').trim() || t('todo.progressHeading');
+  S.editorDialog.heading = parent ? '' : title;
+  if (!S.editorBack) return;
+  S.editorBack.hidden = !parent;
+  S.editorBack.dataset.id = String(parent?.id || '');
+  S.editorBack.title = t('todo.progressBack', { title });
+  S.editorBack.querySelector('.todo-editor-back-title').textContent = title;
+}
+
 /** Feeds the editor card with the origin todo and the follow-ups created from this one. */
 export function applyEditorRelatedTodos(item) {
+  S.editorCard.progress = S.editorCard.hasChildren ? buildTodoProgress(S.latestItems, item.id, readLeafActivity) : null;
+  syncEditorHeading(item);
   const sourceId = String(item?.sourceTodoId || '');
   const source = sourceId ? S.latestItems.find((row) => String(row?.id || '') === sourceId) : null;
   S.editorCard.sourceTodo = sourceId ? { id: sourceId, title: source?.title || '' } : null;
@@ -152,8 +170,20 @@ export async function ensureTodoLoaded(id) {
   if (cached) return cached;
   const folder = getTodoWorkspaceFolder();
   // Load the same scope the list shows: a single-workspace payload must not stand
-  // in for the combined list.
+  // in for the combined list. In server-paginated all-workspaces mode, try a
+  // lightweight point read first to avoid downloading every workspace's list.
   const allScope = isTodoAllWorkspacesScope();
+  if (allScope && S.serverPage?.enabled) {
+    try {
+      const single = await api.getTodo(todoId, folder);
+      if (single?.ok && single.item) {
+        rememberDetail(single.item);
+        // The editor reads the in-memory list, and this todo may be on a page not loaded yet.
+        if (!S.latestItems.some((row) => String(row?.id || '') === todoId)) S.latestItems = [...S.latestItems, single.item];
+        return single.item;
+      }
+    } catch { /* fall through to list fetch when item belongs to another workspace */ }
+  }
   const data = await api.getTodos(folder, { slim: true, scope: allScope ? 'all' : 'workspace' });
   if (!todoWorkspaceMatches(folder) || !data?.ok || !Array.isArray(data.items)) return null;
   if (isTodoAllWorkspacesScope() !== allScope) return null;
@@ -169,7 +199,9 @@ export async function ensureTodoLoaded(id) {
 }
 
 /**
- * Open the Todo panel on one task.
+ * Open one task in the editor dialog, over whatever is on screen. It never
+ * opens the sidebar: on a phone the drawer would cover the chat behind the
+ * dialog. A `/todo` route shows the sidebar list on its own.
  *
  * @param {string} id
  * @returns {Promise<boolean>}
@@ -177,8 +209,6 @@ export async function ensureTodoLoaded(id) {
 export async function openTodo(id) {
   const item = await ensureTodoLoaded(id);
   if (!item) return false;
-  // Route restoration already painted the panel; navigating again would restore the same task recursively.
-  if (!document.getElementById('todo-panel')?.classList.contains('active')) S.showPanelFn('todo');
   openEditor(String(item.id));
   return true;
 }
@@ -207,6 +237,11 @@ export async function loadTodoSummary(id) {
 
 export function syncEditorItem() {
   if (!S.editorCard || !S.editorTodoId) return;
+  const shown = S.editorCard.item;
+  if (S.serverPage?.enabled && String(shown?.id || '') === S.editorTodoId && !findItem(S.editorTodoId)) {
+    // A server page holds only part of the list, so a missing row does not mean a deleted todo.
+    S.latestItems = [...S.latestItems, shown];
+  }
   const item = findItem(S.editorTodoId);
   if (!item) {
     closeEditor();

@@ -5,7 +5,7 @@
 import { parseDecisionAnswer } from '../../../../../lib/decision-answer-view.js';
 import { t } from '../../../../i18n/index.js';
 
-const PLAY_TONES = Object.freeze({ done: 'ok', failed: 'err', denied: 'err', expired: 'muted' });
+const PLAY_TONES = Object.freeze({ running: 'info', done: 'ok', failed: 'err', denied: 'err', expired: 'muted' });
 
 /**
  * @param {string} className

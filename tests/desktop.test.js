@@ -19,7 +19,7 @@ test('desktop validates input and refuses executable or unbounded payloads', () 
   assert.deepEqual(validateInput({ type: 'text', text: 'Zażółć', ignored: 'value' }), { type: 'text', text: 'Zażółć' });
   assert.equal(validateInput({ type: 'pointer', x: 0.5, y: 1, action: 'wheel', delta: 999 }).delta, 120);
   for (const key of [91, 186, 222, 96]) assert.equal(validateInput({ type: 'key', key, down: true }).key, key);
-  assert.deepEqual(validateFrameOptions({ quality: 5, maxSize: 99999, force: 'yes' }), { quality: 20, maxSize: 2560, force: false });
+  assert.deepEqual(validateFrameOptions({ quality: 5, maxSize: 99999, force: 'yes' }), { quality: 20, maxSize: 3840, force: false });
   assert.deepEqual(validateFrameOptions({ quality: 'x' }), { quality: 70, maxSize: 1280, force: false });
 });
 

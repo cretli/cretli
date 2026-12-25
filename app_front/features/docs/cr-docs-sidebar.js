@@ -117,6 +117,7 @@ class CrDocsSidebar extends LitElement {
     window.addEventListener('cretli:sidebar-scope-changed', this.onScopeChanged);
     window.addEventListener('storage', this.onStorage);
     window.addEventListener('cr-lang-changed', this.onState);
+    window.addEventListener('cretli-workspace-updated', this.onState);
     window.addEventListener('focus', this.onFocus);
   }
 
@@ -129,6 +130,7 @@ class CrDocsSidebar extends LitElement {
     window.removeEventListener('cretli:sidebar-scope-changed', this.onScopeChanged);
     window.removeEventListener('storage', this.onStorage);
     window.removeEventListener('cr-lang-changed', this.onState);
+    window.removeEventListener('cretli-workspace-updated', this.onState);
     window.removeEventListener('focus', this.onFocus);
     this.teardownModeBarControls();
     super.disconnectedCallback();
@@ -300,7 +302,7 @@ class CrDocsSidebar extends LitElement {
       const currentScope = await docsScope();
       await refreshDocsPanel(currentScope);
       if (!this.panel?.config?.root || (this.panel.config.root.external && !this.panel.config.root.consented)) return;
-      this.panel.showDialog('create');
+      this.panel.showDialog('create', document.getElementById('sidebar-docs-new-btn'));
       this.closeOnMobile();
     } catch (error) { this.panel?.showError?.(error); }
   }
@@ -358,9 +360,8 @@ class CrDocsSidebar extends LitElement {
   renderTreeNodes(node, collapsed, parent = '') {
     return html`${repeat([...node.folders].sort(([a], [b]) => a.localeCompare(b)), ([name]) => name, ([name, folder]) => {
       const folderPath = `${parent}${name}/`;
-      return html`<details class="docs-tree-folder" ?open=${!collapsed.has(folderPath)} @toggle=${(event) => this.rememberFolder(event, folderPath, collapsed)}>
+      return html`<details class="docs-tree-folder cr-disclosure" ?open=${!collapsed.has(folderPath)} @toggle=${(event) => this.rememberFolder(event, folderPath, collapsed)}>
         <summary class="docs-tree-row" title=${name}>
-          <span class="docs-tree-chevron mdi mdi-chevron-right" aria-hidden="true"></span>
           <span class="docs-tree-icon mdi mdi-folder-outline" aria-hidden="true"></span>
           <span class="docs-tree-label">${name}</span>
           <span class="docs-tree-count">${folder.noteCount}</span>

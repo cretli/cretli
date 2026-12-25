@@ -189,11 +189,14 @@ test('todo_integration todo_ids settles each id independently with per-id result
     { id: 'aaaaaaaa-0002', title: 'Two', status: 'done', updatedAt: 'r2' },
     { id: 'aaaaaaaa-0003', title: 'Three', status: 'doing', updatedAt: 'r3' },
   ];
+  let yieldedBetweenWrites = false;
   const calls = [];
   const tool = TODO_MCP_TOOLS.find((row) => row.name === 'todo_integration');
   const client = {
     listTodos: async () => rows,
     recordTodoIntegration: async (input) => {
+      if (calls.length === 0) setImmediate(() => { yieldedBetweenWrites = true; });
+      else assert.equal(yieldedBetweenWrites, true);
       calls.push(input);
       const row = rows.find((item) => item.id === input.todoId);
       if (row.status !== 'done') return { ok: false, reason: 'not_done' };

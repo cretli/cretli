@@ -3,7 +3,9 @@
 // pointer events, lives in a closed shadow root and is removed after a short idle
 // period or when the page navigates away. The only interactive part is the
 // "Stop agent" button in the badge: it accepts trusted clicks only and can only
-// stop the agent (resuming is reserved for the extension popup).
+// stop the agent (resuming is reserved for the extension popup). Debugger input
+// is trusted too, so the badge moves to another corner when the agent aims at a
+// point under it: the click reaches the page and can never press "Stop agent".
 
 export const GLOW_IDLE_MS = 6000;
 export const GLOW_COLOR = '46, 204, 113';
@@ -18,6 +20,7 @@ export function paintGlow(on, rgb) {
   const existing = document.getElementById(ID);
   if (!on) {
     existing?.remove();
+    delete globalThis.__cretliAgentGlowDodge;
     return;
   }
   if (existing) return;
@@ -64,6 +67,22 @@ export function paintGlow(on, rgb) {
   badge.append(name, stop);
   root.append(style, frame, badge);
   (document.documentElement || document.body)?.appendChild(host);
+  // Called by content-script.js (same isolated world) before it hit-tests a click.
+  // It also leaves the point behind, so a badge painted afterwards starts clear of it.
+  const dodge = (x, y) => {
+    const corners = [['right', 'bottom'], ['left', 'bottom'], ['right', 'top'], ['left', 'top']];
+    const covers = () => {
+      const r = stop.getBoundingClientRect?.();
+      return !!r && x >= r.left - 4 && x <= r.right + 4 && y >= r.top - 4 && y <= r.bottom + 4;
+    };
+    for (let i = 0; i < corners.length && covers(); i += 1) {
+      const [h, v] = corners[(i + 1) % corners.length];
+      Object.assign(badge.style, { left: 'auto', right: 'auto', top: 'auto', bottom: 'auto', [h]: '12px', [v]: '12px' });
+    }
+  };
+  globalThis.__cretliAgentGlowDodge = dodge;
+  const avoid = globalThis.__cretliAgentAvoidPoint;
+  if (avoid) dodge(avoid.x, avoid.y);
 }
 
 /**

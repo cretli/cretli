@@ -8,6 +8,10 @@ import { fileURLToPath } from 'node:url';
 // Real child processes, synthetic temp projects only. Nothing here touches a real
 // Cretli installation, data/chat-history or native provider homes.
 
+// The tool distrusts group-writable code and proofs. Child processes inherit this, so a host umask of 0002
+// does not turn every synthetic file into an untrusted one.
+process.umask(0o022);
+
 export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SCRIPT = path.join(HERE, '..', '..', 'scripts', 'cretli-offline-snapshot.mjs');
 export const FIXTURE = path.join(HERE, 'offline-snapshot-server.js');
@@ -49,6 +53,7 @@ export async function makeWorld({ mode = '', extraEnv = {}, start = true } = {})
     path.join(data, 'sdk-agent-store'), path.join(data, 'delegation-owner.lock')]) fs.mkdirSync(d, { recursive: true });
   fs.chmodSync(out, 0o700);
   fs.copyFileSync(FIXTURE, path.join(project, 'server.js'));
+  fs.chmodSync(path.join(project, 'server.js'), 0o644); // a copy keeps the mode of the checkout
   fs.writeFileSync(path.join(project, '.env'), `TOKEN=${EXCLUDED_CANARY}\n`);
   fs.writeFileSync(path.join(data, 'chat-history', 'c1.jsonl'), `{"role":"user","text":"${CONVO}"}\n{"role":"assistant","text":"ok"}\n`);
   fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ title: CONVO }));

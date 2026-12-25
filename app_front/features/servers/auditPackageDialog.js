@@ -35,9 +35,6 @@ class CrAuditPackageDialog extends LitElement {
     article { border:1px solid var(--cr-border); border-radius:var(--cr-radius-md); padding:var(--cr-space-2); display:grid; gap:var(--cr-space-1); }
     h4 { margin:0; font-size:var(--cr-font-size-md); overflow-wrap:anywhere; }
     code { font-family:var(--cr-font-mono); font-size:var(--cr-font-size-xs); overflow-wrap:anywhere; }
-    .chip { border:1px solid var(--cr-border); border-radius:var(--cr-radius-sm); padding:0 var(--cr-space-1); font-size:var(--cr-font-size-xs); color:var(--cr-text-muted); }
-    .chip[data-state="stale"], .chip[data-state="blocked"] { color:var(--cr-warn); border-color:var(--cr-warn); }
-    .chip[data-state="current"] { color:var(--cr-success); border-color:var(--cr-success); }
     .actions { display:flex; gap:var(--cr-space-1); flex-wrap:wrap; justify-content:flex-end; }
     .message[data-tone="error"] { color:var(--cr-error); }
     .message[data-tone="warning"] { color:var(--cr-warn); }
@@ -115,8 +112,8 @@ class CrAuditPackageDialog extends LitElement {
     const bastionOnly = !pkg.target && pkg.bastionFor?.length;
     const roles = [pkg.target ? t('servers.audit.roleTarget') : '', pkg.bastionFor?.length ? t('servers.audit.roleBastion') : ''].filter(Boolean).join(' + ');
     return html`<article>
-      <h4>${pkg.identity} <span class="chip" data-state=${pkg.state}>${t(`servers.audit.state.${pkg.state}`)}</span>
-        ${pkg.bastionFor?.length ? html`<span class="chip">${pkg.jumpReady ? t('servers.audit.jumpReady') : t('servers.audit.jumpNotReady')}</span>` : ''}</h4>
+      <h4>${pkg.identity} <cr-badge tone=${pkg.state === 'current' ? 'success' : ['stale', 'blocked'].includes(pkg.state) ? 'warn' : 'neutral'} data-state=${pkg.state}>${t(`servers.audit.state.${pkg.state}`)}</cr-badge>
+        ${pkg.bastionFor?.length ? html`<cr-badge outlined>${pkg.jumpReady ? t('servers.audit.jumpReady') : t('servers.audit.jumpNotReady')}</cr-badge>` : ''}</h4>
       <p class="muted">${roles}${pkg.bastionFor?.length ? ` · ${t('servers.audit.bastionFor')}: ${pkg.bastionFor.join(', ')}` : ''}</p>
       <p class="muted">from=: ${pkg.from?.length ? pkg.from.join(', ') : '—'}</p>
       ${(pkg.blocked || []).map((b) => html`<p class="message" data-tone="warning">${t(`servers.audit.blocked.${BLOCK_REASONS.includes(b.reason) ? b.reason : 'from-addresses-empty'}`)}</p>`)}

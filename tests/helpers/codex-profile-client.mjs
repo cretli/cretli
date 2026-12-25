@@ -20,7 +20,9 @@ createInterface({ input: process.stdin }).on('line', line => {
   const request = JSON.parse(line);
   if (!request.id) return;
   fs.appendFileSync(path.join(process.env.CODEX_HOME, 'mock-rpc.jsonl'), JSON.stringify({ method: request.method, home: process.env.CODEX_HOME, hostKey: process.env.OPENAI_API_KEY, threadId: request.params?.threadId }) + '\n');
-  if (request.method === 'turn/start') {
+  if (request.method === 'account/rateLimits/read') {
+    send({ id: request.id, result: { rateLimits: { primary: { windowDurationMins: 300, usedPercent: 37 } } } });
+  } else if (request.method === 'turn/start') {
     send({ id: request.id, result: { turn: { id: 'turn' } } });
     setTimeout(() => send({ method: 'turn/completed', params: { threadId, turn: { id: 'turn', status: 'completed' } } }), request.params.input?.[0]?.text?.includes('slow') ? 150 : 30);
   } else if (request.method === 'thread/resume' && request.params.threadId !== threadId) {

@@ -1,7 +1,8 @@
 /**
  * One in-flight GET per watcher read path: the live view (`/api/workspace-watcher`),
- * the blocked groups (`/api/workspace-watcher/blocked`) and the server-wide
- * start gate (`/api/workspace-watcher/runtime-control`). Settings, the todo bar,
+ * the blocked groups (`/api/workspace-watcher/blocked`), the duplicate proposals
+ * (`/api/workspace-watcher/duplicate-review`) and the server-wide start gate
+ * (`/api/workspace-watcher/runtime-control`). Settings, the todo bar,
  * the sidebar toggle, a pinned-chat status check, a chat card and voice tools
  * share the response, and a successful answer is reused for a short window so a
  * tab switch re-reads it instead of refetching. Any API write clears the window.
@@ -20,6 +21,7 @@ let epoch = 0;
 
 const VIEW_PATH = '/api/workspace-watcher';
 const BLOCKED_PATH = '/api/workspace-watcher/blocked';
+const DUPLICATE_REVIEW_PATH = '/api/workspace-watcher/duplicate-review';
 const RUNTIME_CONTROL_PATH = '/api/workspace-watcher/runtime-control';
 
 onCretliApiWrite(() => {
@@ -45,7 +47,8 @@ export function isWorkspaceWatcherRead(path, options = {}) {
   const method = String(options.method || 'GET').toUpperCase();
   if (method !== 'GET' || options.body !== undefined) return false;
   const raw = String(path || '');
-  return matchesPath(raw, VIEW_PATH) || matchesPath(raw, BLOCKED_PATH) || matchesPath(raw, RUNTIME_CONTROL_PATH);
+  return matchesPath(raw, VIEW_PATH) || matchesPath(raw, BLOCKED_PATH)
+    || matchesPath(raw, DUPLICATE_REVIEW_PATH) || matchesPath(raw, RUNTIME_CONTROL_PATH);
 }
 
 /**

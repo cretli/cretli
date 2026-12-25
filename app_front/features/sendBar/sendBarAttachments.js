@@ -101,6 +101,7 @@ export function createSendBarAttachments(options) {
       if (attachment.kind === 'video') item.classList.add('is-video');
       if (attachment.kind === 'file') item.classList.add('is-file');
       if (attachment.uploading) item.classList.add('is-uploading');
+      if (attachment.blobId) item.classList.add('is-unsent');
 
       const thumb = document.createElement('div');
       thumb.className = 'send-keys-attachment-thumb';
@@ -171,6 +172,7 @@ export function createSendBarAttachments(options) {
         const displayTitle = attachment.name || attachment.path || '';
         thumb.title = openPreview ? t('filePreview.openFileOf', { name: displayTitle }) : displayTitle;
       }
+      if (attachment.blobId) thumb.title = t('sendBar.attachmentWillUpload');
       if (attachment.uploading) {
         const spinner = document.createElement('div');
         spinner.className = 'send-keys-attachment-spinner';
@@ -272,6 +274,22 @@ export function createSendBarAttachments(options) {
     renderAttachmentsBar();
   }
 
+  /** Keeps a file whose upload failed, so the outbox can store and upload it later. */
+  function keepFailedAttachment(id) {
+    const attachment = pendingAttachments.find((item) => item.id === id);
+    if (!attachment?.file) return false;
+    attachment.uploading = false;
+    attachment.blobId = crypto.randomUUID();
+    renderAttachmentsBar();
+    return true;
+  }
+
+  function getUnsentFiles() {
+    return pendingAttachments
+      .filter((attachment) => attachment.blobId)
+      .map((attachment) => ({ attachmentId: attachment.blobId, blob: attachment.file, name: attachment.name }));
+  }
+
   function getAttachmentSuffix() {
     return pendingAttachments
       .filter((attachment) => !!attachment.path)
@@ -281,13 +299,24 @@ export function createSendBarAttachments(options) {
 
   function getAttachmentPaths() {
     return pendingAttachments
-      .filter((attachment) => attachment.kind !== 'page-selection')
+      .filter((attachment) => attachment.kind !== 'page-selection' && !attachment.blobId)
       .map((attachment) => attachment.path);
+  }
+
+  function getAttachmentIds() {
+    return pendingAttachments.map((attachment) => attachment.id);
+  }
+
+  /** @param {Array<number | string>} ids */
+  function removeAttachments(ids) {
+    for (const id of ids) removePendingAttachment(id);
   }
 
   renderAttachmentsBar();
 
   return {
+    getAttachmentIds,
+    removeAttachments,
     hasUploadingAttachments,
     getAttachmentPlaceholder,
     renderAttachmentsBar,
@@ -297,6 +326,8 @@ export function createSendBarAttachments(options) {
     clearPendingAttachments,
     getAttachmentSuffix,
     getAttachmentPaths,
+    keepFailedAttachment,
+    getUnsentFiles,
     getPageSelectionContext,
     setPageSelectionAttachment,
     updateInputPlaceholder,

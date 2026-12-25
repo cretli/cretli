@@ -130,6 +130,8 @@ export function launchCrejtVoice(action = 'toggle', options = {}) {
  *   launch?: typeof launchCrejtVoice,
  *   listeningTitle?: () => string,
  *   idleTitle?: () => string,
+ *   onDictated?: () => void,
+ *   now?: () => number,
  * }} options
  * @returns {{ isListening: () => boolean, reset: () => void }}
  */
@@ -141,9 +143,14 @@ export function attachCrejtVoiceMic(options) {
     launch = launchCrejtVoice,
     listeningTitle = () => '',
     idleTitle = () => '',
+    onDictated = () => {},
+    now = Date.now,
   } = options;
   /** Local guess only: the recording can also be stopped from the bubble or the notification. */
   let listening = false;
+  /** Until when a bulk insertion counts as the transcript; it arrives after the stop tap. */
+  let expectTextUntil = 0;
+  let lastLength = 0;
 
   function setListening(value) {
     listening = value;
@@ -166,6 +173,8 @@ export function attachCrejtVoiceMic(options) {
     if (input) {
       watch(input);
       suppressKeyboard(input);
+      lastLength = String(input.value ?? '').length;
+      expectTextUntil = now() + EXPECT_TEXT_MS;
     }
     launch('toggle', { focusTarget: input || null });
     setListening(!listening);
@@ -179,6 +188,13 @@ export function attachCrejtVoiceMic(options) {
     // The dictated text arrives as an edit of the field: the recording is over by then.
     input.addEventListener('input', () => {
       if (listening) setListening(false);
+      const length = String(input.value ?? '').length;
+      // Typing adds one character per event; the transcript lands at once.
+      if (length - lastLength > 1 && now() < expectTextUntil) {
+        expectTextUntil = 0;
+        onDictated();
+      }
+      lastLength = length;
     });
     // Tapping the field means "I want to type": the keyboard comes back.
     input.addEventListener('pointerdown', () => restoreKeyboard(input));
@@ -190,6 +206,8 @@ export function attachCrejtVoiceMic(options) {
   };
 }
 
+/** Longest wait for a transcript after the last microphone tap. */
+const EXPECT_TEXT_MS = 10 * 60 * 1000;
 const SAVED_INPUT_MODE = 'crejtVoiceInputMode';
 
 /**

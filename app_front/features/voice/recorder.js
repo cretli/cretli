@@ -1,4 +1,5 @@
 import { prepareMobileAudio } from '../../core/mobileMediaPermissions.js';
+import { getMobileBridge } from '../../core/mobileBridge.js';
 import { t } from '../../i18n/index.js';
 /**
  * Microphone recorder for server-side transcription.
@@ -24,7 +25,13 @@ export const MAX_RECORDING_MS = 60_000;
 /** Matches the server cap (base64 must stay inside the 8 MB JSON body limit). */
 export const MAX_RECORDING_BYTES = 4 * 1024 * 1024;
 
+/** An Android app without the `media` group cannot open the microphone for the page. */
+export function isNativeMicBlocked(bridge = getMobileBridge()) {
+  return Boolean(bridge) && !bridge.supports('media');
+}
+
 export function isMediaRecorderAvailable() {
+  if (isNativeMicBlocked()) return false;
   if (typeof window === 'undefined') return false;
   if (typeof window.MediaRecorder !== 'function') return false;
   return typeof navigator?.mediaDevices?.getUserMedia === 'function';
@@ -104,6 +111,8 @@ export function createMicRecorder(options = {}) {
       epoch += 1;
       const myEpoch = epoch;
       try {
+        await getMobileBridge()?.settled();
+        if (isNativeMicBlocked()) return { ok: false, error: t('mobile.micUnavailable') };
         await prepareMobileAudio();
         stream = await navigator.mediaDevices.getUserMedia({
           audio: {

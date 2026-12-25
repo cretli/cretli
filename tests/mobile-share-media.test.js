@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createMobileShareFlow, createMobileDraftReceiver, registerMobileComposer, mobileComposer } from '../app_front/core/mobileShare.js';
-import { createMobileBridge } from '../app_front/core/mobileBridge.js';
+import { createMobileBridge, startMobileFeatures } from '../app_front/core/mobileBridge.js';
 import { uploadAttachment } from '../app_front/core/mobileFileUpload.js';
 import { initMobileMediaPermissions, prepareMobileAudio } from '../app_front/core/mobileMediaPermissions.js';
 
@@ -113,6 +113,26 @@ function transport() {
   } };
   return { win, calls };
 }
+test('the features of the Crejt Cretli app start its page-side initializers and clipboard reading', async () => {
+  const win = new EventTarget(); win.self = win.top = win; win.Event = Event;
+  win.location = { origin, protocol: 'https:' };
+  const features = ['configure', 'reconnect', 'openExternal', 'companion', 'notifications', 'media', 'clipboard', 'share'];
+  win.cretliMobileTransport = { onmessage: null, postMessage(raw) {
+    const call = JSON.parse(raw);
+    queueMicrotask(() => win.cretliMobileTransport.onmessage({ data: JSON.stringify({ id: call.id, origin, platform: 'android', protocol: 1, ok: true, features }) }));
+  } };
+  const bridge = createMobileBridge(win);
+  await bridge.activate();
+  const started = [];
+  await startMobileFeatures(bridge, ['notifications', 'share', 'media'].map((group) => [group, async () => () => { started.push(group); return () => {}; }]));
+  assert.deepEqual(started, ['notifications', 'share', 'media']);
+  assert.equal(typeof bridge.clipboardImages, 'function');
+  assert.equal(bridge.usbAdbStatus, undefined);
+  assert.equal(bridge.supports('adminPhone'), false);
+  assert.equal(bridge.supports('chromeScan'), false);
+  bridge.dispose();
+});
+
 test('audio authorization is on demand; a denied native call does not prevent later chat recovery', async () => {
   const { win, calls } = transport(), bridge = createMobileBridge(win);
   await bridge.activate(); assert.equal(calls.some((call) => call.command === 'mediaPrepare'), false);
@@ -223,4 +243,11 @@ test('session loss during upload cannot commit partial files or text into a draf
   });
   await assert.rejects(receive({ text: 'private', files: [new File(['pdf'], 'guide.pdf')], validate: async () => { if (!valid) throw new Error('session changed'); } }));
   assert.deepEqual(committed, []);
+});
+
+test('shared text with several lines keeps them in the single-line composer', () => {
+  // An <input> joins the lines of its value; setValue turns it into a textarea first.
+  const receiver = read('app_front/features/sendBar/views/sendBar.js').match(/appendText: \(text\) => \{[\s\S]*?\n {4}\},/)[0];
+  assert.match(receiver, /inputController\.setValue\(/);
+  assert.doesNotMatch(receiver, /input\.value \+=/);
 });

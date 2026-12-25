@@ -403,6 +403,8 @@ async function openMergeDialog(workspaceFolder, row) {
         handle.close();
         openTodoAgentStartModal({
           harness: '',
+          heading: t('worktrees.mergeTitle'),
+          submitLabel: t('chat.passMessageCreate'),
           onStart: (picked) => startMerge(workspaceFolder, row, text, picked),
         });
       }, { variant: 'primary', disabled: !canStartMerge(pre) }),

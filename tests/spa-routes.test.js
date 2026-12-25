@@ -623,6 +623,7 @@ test('connection sub-tab: certificates route parses and counts as a connection t
 test('chat-attachments is canonical and chat-uploads aliases cleanly across SPA route helpers', async () => {
   const { isChatSettingsTab } = await import('../lib/spa-routes.js');
   assert.equal(SPA_SETTINGS_TABS.includes('chat-attachments'), true);
+  assert.equal(isChatSettingsTab('chat-aux-ai'), false);
   assert.equal(isChatSettingsTab('chat-attachments'), true);
   assert.equal(isChatSettingsTab('chat-uploads'), true);
   assert.deepEqual(parseSpaPath('/settings/chat-attachments'), {
@@ -665,9 +666,9 @@ test('new 6-group settings routes and embedded ops/diagnostic tabs resolve in SP
     'workspace-docs', 'workspace-rules', 'workspace-browser',
     'interface-notifications-rules', 'interface-voice-authority', 'interface-voice-engines',
     'chat-quick-commands', 'chat-widgets', 'chat-attachments',
-    'usage-analytics', 'usage-billing', 'usage-limits', 'usage-delegations', 'usage-settings',
+    'usage-api-keys', 'usage-analytics', 'usage-billing', 'usage-limits', 'usage-delegations', 'usage-settings',
     'connection-autostart', 'connection-companion', 'connection-devices',
-    'integrations-ssh', 'integrations-fleet', 'integrations-devices',
+    'integrations-ssh', 'integrations-fleet',
     'maintenance-updates',
     'diagnostics-logs', 'diagnostics-instances', 'diagnostics-storage', 'diagnostics-performance', 'diagnostics-tests',
   ]) {

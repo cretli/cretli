@@ -20,6 +20,7 @@ const {
   buildChatTitleRequest,
   createChatTitleService,
   sanitizeGeneratedTitle,
+  parseTitleCompletion,
   getChatTitleService,
 } = await import('../lib/chat-title-service.js');
 
@@ -44,6 +45,26 @@ try {
   const long = sanitizeGeneratedTitle('backend: ' + 'słowo '.repeat(30));
   assert.ok(long.length <= 60 && long.endsWith('…'));
   assert.equal(sanitizeGeneratedTitle('[link](http://x.y) ok'), 'link ok');
+
+  for (const commentary of [
+    'Polish, so: "<area>: <what>" format. The user is working…',
+    '<area>: <what>',
+    'Polish user; the goal is about analyzing and improving…',
+    'Polish user, so Polish title. Area: verification of models',
+    'Polish language, so title in Polish. Area: maybe',
+    "Polish, user's language. Area + what is done, ≤60 chars.",
+    'Polish. Area: business model',
+    'We need a short title',
+  ]) {
+    assert.equal(parseTitleCompletion(commentary), '');
+    assert.equal(parseTitleCompletion(JSON.stringify({ title: commentary })), '');
+    assert.equal(sanitizeGeneratedTitle(commentary), '');
+  }
+  assert.equal(parseTitleCompletion('Explanation\nLogin: fix button'), '');
+  assert.equal(parseTitleCompletion('{"title":null}'), '');
+  assert.equal(parseTitleCompletion('{"title":"Login: fix button"'), '');
+  assert.equal(parseTitleCompletion('```json\n{"title":"Login: fix button"}\n```'), 'Login: fix button');
+  assert.equal(parseTitleCompletion('User settings: fix language selector'), 'User settings: fix language selector');
 
   // --- prompt: goal + tail + summaries + todo; injection is framed as data ---
   const prompt = buildChatTitleRequest({

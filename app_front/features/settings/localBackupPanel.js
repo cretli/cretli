@@ -92,17 +92,17 @@ class LocalBackupPanel extends LitElement {
   renderDialog() {
     if (!this.detail) return nothing;
     const file = this.detail.files.find((item) => item.path === this.selected);
-    return html`<cr-dialog open heading=${label('detailTitle')} closeLabel=${label('close')}
+    return html`<cr-dialog size="wide" open heading=${label('detailTitle')} closeLabel=${label('close')}
       @cr-dialog-close=${() => { this.detail = null; }}>
       <div class="cr-local-backup-detail cr-form">
         <p class="cr-hint">${date(this.detail.snapshot.createdAt)}</p>
         <p>${label('restoreHint')}</p>
         <p class="cr-hint">${label('downloadHint')}</p>
-        <div class="cr-field"><label class="cr-field-label">${label('chooseFile')}</label>
-          <cr-bar-select aria-label=${label('chooseFile')} .value=${this.selected}
+        <cr-form-field><label slot="label" for="backup-file-picker">${label('chooseFile')}</label>
+          <cr-bar-select id="backup-file-picker" aria-label=${label('chooseFile')} .value=${this.selected}
             .options=${this.detail.files.map((item) => ({ value: item.path, label: `${item.path} (${bytes(item.size)})${item.available ? '' : ` — ${label('missing')}`}`, disabled: !item.available }))}
             @cr-change=${(event) => { this.selected = event.detail.value; this.copied = false; }}></cr-bar-select>
-        </div>
+        </cr-form-field>
         <span class="cr-hint">${label('showing', { count: this.detail.files.length, total: this.detail.totalFiles })}</span>
         ${this.detail.nextOffset !== null ? html`<cr-bar-button ?disabled=${this.detailLoading}
           @click=${() => this.openDetails(this.detail.snapshot.id, this.detail.nextOffset)}>${label('more')}</cr-bar-button>` : nothing}

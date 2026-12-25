@@ -1,0 +1,29 @@
+/* Settings section inside a chat card: one vertical rhythm for every embedded form. */
+cr-settings-widget-section {
+  display: block;
+  min-width: 0;
+
+  .cr-form,
+  [data-play-auto-trust] {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cr-space-3);
+    min-width: 0;
+
+    > * { margin: 0; }
+    > cr-bar-button { align-self: flex-start; }
+  }
+
+  [data-play-auto-trust] {
+    padding-top: var(--cr-space-3);
+    border-top: 1px solid var(--cr-border);
+  }
+
+  .cr-row { flex-wrap: wrap; }
+
+  .cr-section-title,
+  .cr-hint { margin: 0; }
+
+  // An unset status line must not leave a gap.
+  .cr-status:empty { display: none; }
+}

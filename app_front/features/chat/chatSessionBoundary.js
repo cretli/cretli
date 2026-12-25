@@ -15,6 +15,8 @@ import {
   invalidateChatMetadataIdbSession,
   setChatMetadataIdbSessionScope,
 } from './chatMetadataIdb.js';
+import { invalidateChatOutboxSession } from './chatOutboxDb.js';
+import { clearStoredDecisionAnswers } from '../decisions/decisionAnswerStore.js';
 
 /** @type {() => void} */
 let listLoadFreshnessInvalidateHook = () => {};
@@ -41,6 +43,11 @@ export async function applyChatAuthSessionBoundary(options = {}) {
   const reason = typeof options.reason === 'string' ? options.reason : '';
   const persist = options.persistActivity !== false;
   invalidateChatPersistenceQueue({ clearBootRevision: true });
+  // Locks the outbox before the first await, so nothing is sent for the old session.
+  clearStoredDecisionAnswers(options.storage === undefined
+    ? (typeof localStorage !== 'undefined' ? localStorage : null)
+    : options.storage);
+  const outboxWiped = invalidateChatOutboxSession({ idb: options.idb, storage: options.storage, reason });
   await invalidateChatMetadataIdbSession(reason);
   const reset = resetChatActivitySession({ persist, reason });
   setChatMetadataIdbSessionScope({ sessionId: reset.sessionId, generation: reset.generation });
@@ -58,5 +65,6 @@ export async function applyChatAuthSessionBoundary(options = {}) {
     listLoadFreshnessInvalidateHook();
   } catch (_) {}
   await clearChatMetadataDbContents({ idb: options.idb });
+  await outboxWiped;
   return reset;
 }

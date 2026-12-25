@@ -64,7 +64,7 @@ test('task socket reconnect and launch use the requested scope', () => {
   const launched = [];
   const h = load('../lib/ws/task-ws-handler.ts', {
     BUILD_TASK_LABEL: 'front', TASK_RUN_BUFFER_MAX: 100,
-    canAcceptNewRun: () => true, assertExecutorLaunchAllowed() {}, trackChildProcess() {},
+    resolveTerminalShell: () => '/bin/acme-shell', canAcceptNewRun: () => true, assertExecutorLaunchAllowed() {}, trackChildProcess() {},
     pty: { spawn: (command, args, options) => { launched.push({ command, options }); return { onData() {}, onExit() {} }; } },
   }, true);
   const messages = [];
@@ -86,7 +86,7 @@ test('task socket reconnect and launch use the requested scope', () => {
   assert.equal(messages[0].data, 'acme output');
   assert.equal(ws.closed, undefined);
   h.handleTaskConnection(ws, 'build', null, scope.workspaceFile, ctx, scope.workspaceFolder);
-  assert.equal(launched[0].command, process.env.SHELL || 'bash');
+  assert.equal(launched[0].command, '/bin/acme-shell');
   assert.equal(launched[0].options.cwd, scope.workspaceFolder);
   assert.equal(runs.get('new-run').workspaceFile, scope.workspaceFile);
   assert.equal(runs.get('new-run').cwd, scope.workspaceFolder);

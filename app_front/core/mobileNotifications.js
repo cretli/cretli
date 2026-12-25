@@ -1,3 +1,4 @@
+import { t } from '../i18n/index.js';
 import { createIndexedDbPersistence, createPushPreferencesStore } from '../features/pwa/pushPreferencesStore.js';
 import { LEGACY_PUSH_ENABLED_STORAGE_KEY } from '../../lib/push-preferences.js';
 import { readStorageValueWithAlias } from '../lib/storageKeyAlias.js';
@@ -29,6 +30,27 @@ export function initMobileNotifications(bridge, win = window, deps = {}) {
       return response.json();
     }),
   });
+  const alerts = bridge.supportsAdminPhone && createMobileNotificationRecovery({
+    origin: win.location.origin, bridge, persistence, adminAlerts: true,
+    preferences: deps.preferences || mobileNotificationPreferences, endpoint: deps.endpoint || (() => mobileNotificationEndpoint(win.navigator)),
+    fetchList: async () => {
+      const response = await win.fetch('/api/admin/history?alerts=1', {
+        method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) return;
+      const { items } = await response.json();
+      if (!Array.isArray(items) || !items.length || !items.every(item =>
+        /^[a-f0-9-]{36}$/.test(item.id) && /^[a-zA-Z0-9-]{1,128}$/.test(item.chatId || '') &&
+        Number.isSafeInteger(item.expiresAt))) return;
+      return { ok: true, revision: Date.now(), items: items.map(({ id, chatId, expiresAt }) => ({
+        id: 'admin-' + id, expiresAt, category: 'chat', fingerprint: 'chat:permission:' + chatId + ':' + id,
+        actionUrl: '/?panel=chat&chat=' + encodeURIComponent(chatId),
+        title: t('settings.adminTitle'), body: t('settings.adminAlert'),
+      })) };
+    },
+  });
+  const checkAlerts = () => { if (alerts) void alerts.recover().catch(() => {}); };
+  const timer = alerts && win.setInterval(checkAlerts, 15000);
   const ownership = persistence.set('mobile-native-notifications', true);
   let stopped = false;
   const refresh = () => { void ownership.then(() => recovery.recover()).catch(() => {}); };
@@ -36,8 +58,14 @@ export function initMobileNotifications(bridge, win = window, deps = {}) {
     try {
       await ownership;
       await bridge.activate();
+      checkAlerts();
       const target = await bridge.notificationTarget();
       if (stopped) return;
+      if (typeof target?.chromeTicket === 'string' && /^[a-f0-9]{48}$/.test(target.chromeTicket)) {
+        const { confirmChromePairing } = await import('./mobileChromePairing.js');
+        if (!stopped) await confirmChromePairing(target.chromeTicket);
+        return;
+      }
       const url = mobileNotificationTarget(target, win.location.origin);
       if (url) {
         win.location.assign(url);
@@ -54,6 +82,7 @@ export function initMobileNotifications(bridge, win = window, deps = {}) {
   void ownership.then(resume).catch(() => {});
   return () => {
     stopped = true;
+    if (alerts) { win.clearInterval(timer); alerts.dispose(); }
     recovery.dispose();
     win.removeEventListener('online', resume);
     win.removeEventListener('cretli-notifications-changed', refresh);

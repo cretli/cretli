@@ -1,4 +1,5 @@
 import { LitElement, css, html } from 'lit';
+import { t } from '../../i18n/index.js';
 import { readBarInputLiveValue } from './read-bar-input-live-value.js';
 
 class CrBarInput extends LitElement {
@@ -9,7 +10,7 @@ class CrBarInput extends LitElement {
     disabled: { type: Boolean, reflect: true },
     readOnly: { type: Boolean, reflect: true, attribute: 'readonly' },
     maxLength: { type: Number, attribute: 'maxlength' },
-    type: { type: String },
+    type: { type: String, reflect: true },
     min: { type: String },
     max: { type: String },
     step: { type: String },
@@ -28,13 +29,13 @@ class CrBarInput extends LitElement {
     .control {
       box-sizing: border-box;
       width: 100%;
-      height: var(--cr-toolbar-control-height);
+      height: var(--cr-dialog-control-height, var(--cr-toolbar-control-height));
       padding: 0 0.5rem;
       border: 1px solid var(--cr-field-border);
       border-radius: var(--cr-radius-sm, 4px);
       background: var(--cr-field-bg);
       color: var(--cr-text);
-      font-size: 0.8rem;
+      font-size: var(--cr-dialog-field-size, 0.8rem);
       font-family: inherit;
       line-height: 1.2;
       transition:
@@ -44,8 +45,17 @@ class CrBarInput extends LitElement {
 
     @media (max-width: 768px) {
       .control {
-        font-size: 16px;
+        font-size: var(--cr-dialog-field-size, 16px);
       }
+    }
+
+    :host([type='search']) .control {
+      height: var(--cr-standard-control-height);
+      font-size: var(--cr-form-value-size);
+    }
+
+    :host([custom-clear]) .control::-webkit-search-cancel-button {
+      appearance: none;
     }
 
     .control::placeholder {
@@ -91,10 +101,15 @@ class CrBarInput extends LitElement {
     return readBarInputLiveValue(this);
   }
 
-  focus() {
+  /** @param {FocusOptions} [options] */
+  focus(options) {
     /** @type {HTMLInputElement | null} */
     const control = this.shadowRoot?.querySelector('.control');
-    control?.focus();
+    control?.focus(options);
+  }
+
+  select() {
+    this.shadowRoot?.querySelector('input')?.select();
   }
 
   blur() {
@@ -134,7 +149,7 @@ class CrBarInput extends LitElement {
         max=${this.max || ''}
         step=${this.step || ''}
         autocomplete=${this.autocomplete || 'off'}
-        aria-label=${this.ariaLabel || this.placeholder || 'Pole tekstowe'}
+        aria-label=${this.ariaLabel || this.placeholder || t('common.textField')}
         @input=${this._onInput}
         @change=${this._onChange}
         @blur=${this._onBlur}

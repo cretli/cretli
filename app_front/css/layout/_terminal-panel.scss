@@ -20,12 +20,13 @@
 
 /* Shared panel toolbar (Terminal, Tasks, Agents, Chat) — scrolls horizontally on mobile */
 .panel-toolbar {
-  --subbar-control-height: var(--cr-toolbar-control-height);
+  --subbar-control-height: var(--cr-standard-control-height);
   flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: var(--cr-toolbar-gap);
-  padding: var(--cr-toolbar-padding-y) var(--cr-toolbar-padding-x);
+  // Tighter than the send bar: the controls already have their full touch height.
+  padding: var(--cr-space-1) var(--cr-toolbar-padding-x);
   background: var(--cr-surface);
   border-bottom: 1px solid var(--cr-border);
   flex-wrap: nowrap;
@@ -145,4 +146,80 @@
   min-height: 0;
   flex-direction: column;
   overflow: hidden;
+}
+
+#terminal-sessions,
+.terminal-strip {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--cr-space-1);
+}
+
+#terminal-sessions {
+  flex: none;
+  padding: var(--cr-space-1) var(--cr-space-2);
+  background: var(--cr-surface);
+  border-bottom: 1px solid var(--cr-border);
+  .terminal-strip { flex: 1; }
+}
+
+.terminal-strip {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  overscroll-behavior-x: contain;
+  > * { flex: none; }
+  .terminal-name {
+    display: inline-block;
+    max-width: 16ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+  .terminal-dot {
+    width: .5rem;
+    height: .5rem;
+    border-radius: 50%;
+    background: var(--cr-text-muted);
+    &[data-state=connected] { background: var(--cr-success); }
+    &[data-state=disconnected] { background: var(--cr-error); }
+  }
+  @media (pointer: coarse) {
+    --cr-toolbar-control-height: 2.5rem;
+  }
+}
+
+.terminal-tools {
+  min-width: 0;
+  width: 100%;
+  margin-bottom: var(--cr-space-1);
+  font-family: var(--cr-font-mono);
+  [role=status]:empty { display: none; }
+}
+
+.terminal-admin-request {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  margin-bottom: var(--cr-space-2);
+  font-variant-numeric: tabular-nums;
+  cr-bar-button {
+    --cr-button-white-space: normal;
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.terminal-unread { color: var(--cr-accent); }
+.terminal-pending { flex: none; }
+.terminal-jump-end {
+  position: absolute;
+  right: var(--cr-space-4);
+  bottom: var(--cr-space-3);
+  z-index: 1;
+  background: var(--cr-surface);
+  border-radius: var(--cr-radius-md);
+  box-shadow: 0 2px 6px var(--cr-shadow-soft);
+  &[hidden] { display: none; }
 }

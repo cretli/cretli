@@ -169,7 +169,7 @@ test('Android Lab: consent dialog, progress, screenshot preview with device swit
   await page.waitForFunction(() => document.querySelector('cr-android-panel').live.connected);
   assert.deepEqual(liveStarts.at(-1), { serial: '10.0.0.6:5555', mode: 'observe' });
   await page.locator('[data-android-observing]').waitFor();
-  assert.equal(await page.getByRole('button', { name: 'Enable device control' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Disable control' }).count(), 0);
   assert.equal(await page.locator('.android-nav').count(), 0);
   await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('cr-android-panel').live.connected && document.querySelector('cr-android-panel').live.mode === 'control');

@@ -278,6 +278,7 @@
       <span id="server-restart-header-status" class="server-restart-header-status" hidden></span>
       <button type="button" id="header-pwa-install-btn" class="header-settings-btn header-pwa-install-btn" hidden title="Install app" data-i18n-title="pwa.install" aria-label="Install app" data-i18n-aria="pwa.install"><span class="mdi mdi-download" aria-hidden="true"></span></button>
       <button type="button" id="header-new-chat-btn" class="header-settings-btn header-new-chat-btn" title="New chat (hold for recent models)" data-i18n-title="chat.quickNewTitle" aria-label="New chat" data-i18n-aria="chat.new" aria-haspopup="menu" aria-expanded="false" aria-controls="header-new-chat-menu"><span class="mdi mdi-plus" aria-hidden="true"></span></button>
+      <button type="button" id="header-resources-btn" hidden class="header-settings-btn" data-i18n-title="resources.title" data-i18n-aria="resources.title"><svg class="resource-gauge" viewBox="0 0 24 24" aria-hidden="true"><path class="resource-gauge-track" d="M5.64 19.36a9 9 0 1 1 12.72 0"/><path class="resource-gauge-fill" pathLength="100" d="M5.64 19.36a9 9 0 1 1 12.72 0"/><path class="resource-gauge-needle" d="M12 13V7.5"/><circle class="resource-gauge-hub" cx="12" cy="13" r="2"/></svg></button>
       <button type="button" id="header-notifications-btn" class="header-settings-btn header-notifications-btn" title="Notifications" data-i18n-title="notifications.bellTitle" aria-label="Notifications" data-i18n-aria="notifications.bellAria" aria-haspopup="true" aria-expanded="false" aria-controls="header-notifications-panel"><span class="mdi mdi-bell-outline" aria-hidden="true"></span><span id="header-notifications-badge" class="header-notifications-badge" hidden aria-hidden="true">0</span></button>
       <button type="button" id="header-decisions-btn" class="header-settings-btn header-notifications-btn" aria-pressed="false" title="Decisions" data-i18n-title="tabs.decisions" aria-label="Decisions" data-i18n-aria="tabs.decisions"><span class="mdi mdi-cards-outline" aria-hidden="true"></span><span id="header-decisions-badge" class="header-notifications-badge" hidden aria-hidden="true">0</span></button>
     </div>
@@ -423,6 +424,8 @@
     <div id="sidebar-files-body" class="sidebar-resource-body" hidden></div>
     <div id="sidebar-docs-body" hidden></div>
     <div class="sidebar-footer" id="sidebar-footer">
+      <!-- Phone only: resources, notifications and decisions move here from the header (headerCompactActions.js). -->
+      <div class="sidebar-footer-actions sidebar-footer-status" id="sidebar-footer-status"></div>
       <div class="sidebar-footer-actions">
         <button type="button" id="header-voice-mode-btn" class="sidebar-footer-btn" title="Talk to the agent" aria-label="Voice mode"><span class="mdi mdi-account-voice" aria-hidden="true"></span></button>
         <button type="button" id="header-car-mode-btn" class="sidebar-footer-btn" title="Car mode" aria-label="Car mode" aria-pressed="false"><span class="mdi mdi-car" aria-hidden="true"></span></button>
@@ -499,18 +502,20 @@
         <cr-icon-button id="terminal-new-tab-btn" title="New terminal" data-i18n-title="terminal.newTitle" aria-label="New terminal" data-i18n-aria="terminal.newAria"><span class="mdi mdi-plus" aria-hidden="true"></span></cr-icon-button>
         <cr-bar-button id="terminal-copy-btn" class="panel-copy-btn" title="Copy content (selection or the whole buffer)" data-i18n-title="terminal.copyTitle" aria-label="Copy" data-i18n-aria="terminal.copyAria" data-i18n="terminal.copy">Copy</cr-bar-button>
       </div>
+      <div id="terminal-sessions"></div>
       <div class="terminal-tabs" id="terminal-tabs"></div>
       <div id="terminal-send-bar-wrap" class="terminal-send-bar-wrap"></div>
     </div>
   </div>
 
-  <div id="settings-panel" class="panel cr-page">
+  <div id="settings-panel" class="panel cr-page cr-uniform-controls">
     <aside class="settings-category-sidebar">
     <nav class="settings-tabs" id="settings-tabs" data-i18n-aria="header.settingsTitle">
       <button type="button" class="settings-tab cr-tab active" data-settings-tab="workspace" aria-current="page"><span data-i18n="settings.category.workspace">Project</span></button>
       <button type="button" class="settings-tab cr-tab" data-settings-tab="connection"><span data-i18n="settings.category.connection">Connection</span></button>
       <button type="button" class="settings-tab cr-tab" data-settings-tab="harness"><span data-i18n="settings.category.harness">Harness</span></button>
       <button type="button" class="settings-tab cr-tab" data-settings-tab="interface"><span data-i18n="settings.category.interface">App</span></button>
+      <button type="button" class="settings-tab cr-tab" data-settings-tab="chat-aux-ai"><span data-i18n="settings.tabsChatAuxAi">Global AI</span></button>
       <button type="button" class="settings-tab cr-tab" data-settings-tab="accounts"><span data-i18n="settings.category.accounts">Accounts</span></button>
       <button type="button" class="settings-tab cr-tab" data-settings-tab="chat"><span data-i18n="settings.category.chat">Chat &amp; agents</span></button>
       <button type="button" class="settings-tab cr-tab" data-settings-tab="delegations"><span data-i18n="settings.category.delegations">Delegations</span></button>
@@ -628,7 +633,6 @@
       <button type="button" class="settings-tab cr-tab" data-settings-tab="chat-quick-commands" role="tab" aria-selected="false" data-i18n="settings.tabsChatQuickCommands">Quick commands</button>
       <button type="button" class="settings-tab cr-tab" data-settings-tab="chat-quick-replies" role="tab" aria-selected="false" data-i18n="quickReplies.title">Quick replies</button>
       <button type="button" class="settings-tab cr-tab" data-settings-tab="chat-widgets" role="tab" aria-selected="false" data-i18n="settings.tabsChatWidgets">Chat widgets</button>
-      <button type="button" class="settings-tab cr-tab" data-settings-tab="chat-aux-ai" role="tab" aria-selected="false" data-i18n="settings.tabsChatAuxAi">Auxiliary AI</button>
       <button type="button" class="settings-tab cr-tab" data-settings-tab="chat-titles" role="tab" aria-selected="false" data-i18n="settings.tabsChatTitles">Titles</button>
       <button type="button" class="settings-tab cr-tab" data-settings-tab="chat-archive" role="tab" aria-selected="false" data-i18n="settings.tabsChatArchive">Archiving</button>
       <button type="button" class="settings-tab cr-tab" data-settings-tab="chat-attachments" role="tab" aria-selected="false" data-i18n="settings.tabsChatAttachments">Attachments &amp; uploads</button>
@@ -705,6 +709,7 @@
             <img id="terminal-sync-qr" alt="QR" class="terminal-sync-qr" />
           </div>
         </div>
+        <div id="admin-setup-root"></div>
       </section>
       <section class="settings-section" data-settings-tab="connection-certificates" role="tabpanel" data-settings-scope="global">
         <div class="tls-settings-root"></div>
@@ -718,12 +723,16 @@
       </section>
       <section class="settings-section" data-settings-tab="connection-companion" hidden role="tabpanel" data-settings-scope="global">
         <div class="companion-settings-root"></div>
+        <div class="assistant-settings-root"></div>
       </section>
       <section class="settings-section" data-settings-tab="connection-devices" hidden role="tabpanel" data-settings-scope="workspace">
         <cr-android-device-settings></cr-android-device-settings>
       </section>
       <section class="settings-section" data-settings-tab="android-play" hidden role="tabpanel" data-settings-scope="global">
         <div id="android-play-settings"></div>
+      </section>
+      <section class="settings-section" data-settings-tab="firebase" hidden role="tabpanel" data-settings-scope="global">
+        <div id="firebase-settings"></div>
       </section>
       <section class="settings-section" data-settings-tab="esp32" hidden role="tabpanel" data-settings-scope="folder">
         <div class="devices-root" id="esp32-settings"></div>
@@ -1364,6 +1373,10 @@
       <section class="settings-section" data-settings-tab="interface" role="tabpanel" data-settings-scope="global">
         <h3 class="settings-section-title" data-i18n="settings.appearance">Appearance</h3>
         <cr-theme-gallery id="theme-gallery"></cr-theme-gallery>
+        <details class="cr-disclosure" id="ui-catalog">
+          <summary data-i18n="settings.catalog.title"></summary>
+          <div class="ui-catalog-host"></div>
+        </details>
         <div class="cr-field">
           <label class="cr-field-label" data-i18n="settings.uiScale">Interface size</label>
           <cr-bar-select id="ui-scale-select"></cr-bar-select>
@@ -1583,7 +1596,7 @@
           <cr-checkbox id="voice-dictation-hint-checkbox">
             <span data-i18n="settings.voiceDictationLabel">Tell agents I often dictate messages</span>
           </cr-checkbox>
-          <p class="cr-hint" data-i18n="settings.voiceDictationHint">Adds a short prompt note so agents expect phonetic speech-to-text slips. Messages starting with 🎙 or [voice] are always recognized as transcripts even when this is off.</p>
+          <p class="cr-hint" data-i18n="settings.voiceDictationHint">Adds a short prompt note so agents expect phonetic speech-to-text slips. Messages dictated in Cretli or with Crejt Voice, and those starting with [voice], are always recognized as transcripts even when this is off.</p>
         </div>
       </section>
       <section class="settings-section cr-form" data-settings-tab="interface-terminal" role="tabpanel" data-settings-scope="global">
@@ -1756,6 +1769,18 @@
               <cr-bar-select id="chat-quick-replies-ai-model" aria-label="Model" data-i18n-aria="settings.autoTitleModel"></cr-bar-select>
             </div>
           </div>
+          <p class="cr-hint" id="chat-quick-replies-ai-current" hidden aria-live="polite"></p>
+          <details class="cr-disclosure" id="chat-quick-replies-ai-access">
+            <summary data-i18n="settings.accessGuide"></summary>
+            <p class="cr-hint" data-i18n="settings.accessPlans"></p>
+            <cr-bar-button data-access-provider="claude" data-i18n="settings.accessClaudeSetup"></cr-bar-button>
+            <cr-bar-button data-access-provider="codex" data-i18n="settings.accessCodexSetup"></cr-bar-button>
+            <p class="cr-hint" data-i18n="settings.accessVoice"></p>
+            <cr-bar-button data-access-provider="openai" data-i18n="settings.accessVoiceSetup"></cr-bar-button>
+            <p class="cr-hint" data-i18n="settings.accessCredits"></p>
+            <a href="https://platform.claude.com/spending/billing" target="_blank" rel="noopener noreferrer" data-i18n="settings.accessClaudeBalance"></a>
+            <a href="https://platform.openai.com/settings/organization/billing/overview" target="_blank" rel="noopener noreferrer" data-i18n="settings.accessOpenAiBalance"></a>
+          </details>
           <div class="cr-row auto-title-test-row">
             <cr-bar-button id="chat-quick-replies-ai-keys" data-i18n="settings.archivistProviderKeys">API key settings</cr-bar-button>
           </div>
@@ -1766,6 +1791,8 @@
         <p class="settings-hint" data-i18n="settings.autoArchiveChatsIntro">Idle chats are moved out of the sidebar by a background sweep on the server, so the list stays short without manual cleanup.</p>
         <div class="cr-card cr-settings-card">
           <div class="settings-checkbox-list">
+            <cr-checkbox id="chat-auto-archive-local" disabled><span data-i18n="settings.archivistLocal">Check completion with local AI</span></cr-checkbox>
+            <p class="cr-hint" data-i18n="settings.archivistLocalHint"></p>
             <cr-checkbox id="chat-auto-archive-checkbox"><span data-i18n="settings.autoArchiveChats">Automatically archive idle chats</span></cr-checkbox>
           </div>
           <div class="cr-field">
@@ -1787,6 +1814,7 @@
           </div>
           <p class="cr-hint" data-i18n="settings.autoArchiveChatsHint">Pinned chats, chats with a live run and chats with a running subchat are never archived. Archived chats can be restored from the sidebar.</p>
         </div>
+        <cr-archive-reviews></cr-archive-reviews>
         <div class="cr-card cr-settings-card">
           <h4 class="cr-section-title" data-i18n="settings.archivistProviderTitle">Assessment provider</h4>
           <p class="cr-hint" data-i18n="settings.archivistProviderHint">Provider and model are shared with automatic titles and are changed there. Assessments require an HTTP API; subscription agents are unavailable.</p>
@@ -1803,7 +1831,7 @@
           </div>
           <p class="cr-hint" data-i18n="settings.archivistProviderKeysHint">Configure API keys and enable a provider in Agents → the selected provider → Keys.</p>
           <div class="cr-row auto-title-test-row">
-            <cr-bar-button id="archive-provider-edit" variant="primary" data-i18n="settings.sharedModelEdit">Change in Chat → Titles</cr-bar-button>
+            <cr-bar-button id="archive-provider-edit" variant="primary" data-i18n="settings.sharedModelEdit">Change in Global AI</cr-bar-button>
             <cr-bar-button id="archive-provider-keys" data-i18n="settings.archivistProviderKeys">API key settings</cr-bar-button>
             <span id="archive-provider-status" class="cr-status" role="status" aria-live="polite"></span>
           </div>
@@ -1865,23 +1893,71 @@
         <p class="settings-hint" data-i18n="settings.auxAiHint">One shared HTTP API provider for lightweight background calls: decision explanations, chat widget explanations, chat archiving assessment, AI quick replies (default) and server-side chat titles. Subscription/CLI agents are not used here.</p>
         <div class="cr-card cr-settings-card">
           <h4 class="cr-section-title" data-i18n="settings.auxAiProviderTitle">Shared HTTP API provider</h4>
-          <p id="aux-ai-warning" class="cr-alert" data-tone="warn" role="alert" hidden></p>
+          <p id="auto-title-warning" class="cr-alert" data-tone="warn" role="alert" hidden></p>
           <div class="auto-title-grid">
             <div class="cr-field">
               <span class="cr-field-label" data-i18n="settings.autoTitleProvider">Provider</span>
-              <span class="auto-title-value" id="aux-ai-provider">—</span>
+              <cr-bar-select id="auto-title-provider" aria-label="Provider" data-i18n-aria="settings.autoTitleProvider"></cr-bar-select>
             </div>
             <div class="cr-field">
               <span class="cr-field-label" data-i18n="settings.autoTitleModel">Model</span>
-              <span class="auto-title-value" id="aux-ai-model">—</span>
+              <cr-bar-select id="auto-title-model" aria-label="Model" data-i18n-aria="settings.autoTitleModel"></cr-bar-select>
             </div>
           </div>
+          <p class="cr-hint" data-i18n="settings.autoTitleSharedHint">The provider and model are also used by archiving assessment, decision explanations, new-chat summaries and, by default, AI quick replies. Those need an HTTP API provider; subscription agents only work for titles.</p>
           <p class="cr-hint" data-i18n="settings.auxAiKeysHint">Add an API key in Harnesses (OpenRouter, Claude, Codex, DeepSeek, Qwen) or Voice settings (Google Gemini, OpenAI).</p>
+          <details class="cr-disclosure" id="auto-title-access">
+            <summary data-i18n="settings.accessGuide"></summary>
+            <p class="cr-hint" data-i18n="settings.accessPlans"></p>
+            <cr-bar-button data-access-provider="claude" data-i18n="settings.accessClaudeSetup"></cr-bar-button>
+            <cr-bar-button data-access-provider="codex" data-i18n="settings.accessCodexSetup"></cr-bar-button>
+            <p class="cr-hint" data-i18n="settings.accessVoice"></p>
+            <cr-bar-button data-access-provider="openai" data-i18n="settings.accessVoiceSetup"></cr-bar-button>
+            <p class="cr-hint" data-i18n="settings.accessCredits"></p>
+            <a href="https://platform.claude.com/spending/billing" target="_blank" rel="noopener noreferrer" data-i18n="settings.accessClaudeBalance"></a>
+            <a href="https://platform.openai.com/settings/organization/billing/overview" target="_blank" rel="noopener noreferrer" data-i18n="settings.accessOpenAiBalance"></a>
+          </details>
           <div class="cr-row auto-title-test-row">
-            <cr-bar-button id="aux-ai-edit" variant="primary" data-i18n="settings.sharedModelEdit">Change in Chat → Titles</cr-bar-button>
-            <cr-bar-button id="aux-ai-keys" data-i18n="settings.auxAiHarnessKeys">Harness API keys</cr-bar-button>
-            <cr-bar-button id="aux-ai-voice-keys" data-i18n="settings.auxAiVoiceKeys">Voice API keys (Gemini / OpenAI)</cr-bar-button>
-            <span id="aux-ai-status" class="cr-status" role="status" aria-live="polite"></span>
+            <cr-bar-button id="auto-title-keys" data-i18n="settings.archivistProviderKeys">API key settings</cr-bar-button>
+            <cr-bar-button id="auto-title-test" data-i18n="settings.autoTitleTest">Test</cr-bar-button>
+            <span id="auto-title-status" class="cr-status" role="status" aria-live="polite"></span>
+          </div>
+        </div>
+        <div class="cr-card cr-settings-card">
+          <h4 class="cr-section-title">Cretli Admin</h4>
+          <cr-checkbox id="admin-ai-enabled" disabled><span data-i18n="settings.adminAiEnabled"></span></cr-checkbox>
+          <p class="cr-hint" data-i18n="settings.adminAiHint"></p>
+          <div id="admin-ai-models" class="auto-title-grid"></div>
+          <div id="admin-ai-external" hidden>
+            <cr-checkbox id="admin-ai-consent"><span data-i18n="settings.adminAiConsent"></span></cr-checkbox>
+          </div>
+          <cr-bar-button variant="primary" id="admin-ai-save" disabled data-i18n="settings.save">Save</cr-bar-button>
+          <span id="admin-ai-status" class="cr-status" role="status" aria-live="polite"></span>
+        </div>
+        <div class="cr-card cr-settings-card">
+          <h4 class="cr-section-title" data-i18n="settings.ollamaDiagTitle">Local AI diagnostics</h4>
+          <div class="auto-title-grid">
+            <div class="cr-field">
+              <span class="cr-field-label" data-i18n="settings.ollamaDiagModel">Ollama model</span>
+              <span class="auto-title-value" id="ollama-diag-model">—</span>
+            </div>
+            <div class="cr-field">
+              <span class="cr-field-label" data-i18n="settings.ollamaDiagLast">Last request</span>
+              <span class="auto-title-value" id="ollama-diag-last">—</span>
+            </div>
+            <div class="cr-field">
+              <span class="cr-field-label" data-i18n="settings.ollamaDiagErrors">Errors / requests</span>
+              <span class="auto-title-value" id="ollama-diag-errors">—</span>
+            </div>
+            <div class="cr-field">
+              <span class="cr-field-label" data-i18n="settings.ollamaDiagGpu">GPU usage and memory</span>
+              <span class="auto-title-value" id="ollama-diag-gpu">—</span>
+            </div>
+          </div>
+          <p class="cr-hint" data-i18n="settings.ollamaDiagHint">Request statistics since the server started. NVIDIA readings cover the whole GPU at refresh time.</p>
+          <div class="cr-row auto-title-test-row">
+            <cr-bar-button id="ollama-diag-refresh" data-i18n="settings.ollamaDiagRefresh">Refresh</cr-bar-button>
+            <span class="cr-status" role="status" id="ollama-diag-status"></span>
           </div>
         </div>
         <div class="cr-card cr-settings-card">
@@ -1904,8 +1980,7 @@
         <h3 class="settings-section-title" data-i18n="settings.autoTitleTitle">Automatic chat titles</h3>
         <p class="settings-hint" data-i18n="settings.autoTitleHint">Titles are generated on the server with one short API call (no chat is started). The older checkboxes in the "General" sub-tab (browser-side naming) are separate and do not use this generator.</p>
         <div class="cr-card cr-settings-card">
-          <p class="cr-hint" data-i18n="settings.autoTitleSourceHint">Agent: the chat's agent calls the MCP tool chat_set_title after its first reply and after a substantial change (Agent mode only; at most once per 10 minutes). The provider and model below are used by the server and as the fallback.</p>
-          <p id="auto-title-warning" class="cr-alert" data-tone="warn" role="alert" hidden></p>
+          <p class="cr-hint" data-i18n="settings.autoTitleSourceHint">Agent: the chat's agent calls the MCP tool chat_set_title after its first reply and after a substantial change (Agent mode only; at most once per 10 minutes). The global provider and model are used by the server and as the fallback.</p>
           <div class="auto-title-grid">
             <div class="cr-field">
               <span class="cr-field-label" data-i18n="settings.autoTitleMode">Mode</span>
@@ -1915,21 +1990,24 @@
               <span class="cr-field-label" data-i18n="settings.autoTitleSource">Who sets the title</span>
               <cr-bar-select id="auto-title-source" aria-label="Who sets the title" data-i18n-aria="settings.autoTitleSource"></cr-bar-select>
             </div>
+          </div>
+          <p id="aux-ai-warning" class="cr-alert" data-tone="warn" role="alert" hidden></p>
+          <div class="auto-title-grid">
             <div class="cr-field">
               <span class="cr-field-label" data-i18n="settings.autoTitleProvider">Provider</span>
-              <cr-bar-select id="auto-title-provider" aria-label="Provider" data-i18n-aria="settings.autoTitleProvider"></cr-bar-select>
+              <span class="auto-title-value" id="aux-ai-provider">—</span>
             </div>
             <div class="cr-field">
               <span class="cr-field-label" data-i18n="settings.autoTitleModel">Model</span>
-              <cr-bar-select id="auto-title-model" aria-label="Model" data-i18n-aria="settings.autoTitleModel"></cr-bar-select>
+              <span class="auto-title-value" id="aux-ai-model">—</span>
             </div>
           </div>
-          <p class="cr-hint" data-i18n="settings.autoTitleSharedHint">The provider and model are also used by archiving assessment, decision explanations, new-chat summaries and, by default, AI quick replies. Those need an HTTP API provider; subscription agents only work for titles.</p>
           <p class="cr-hint" data-i18n="settings.auxAiKeysHint">Add an API key in Harnesses (OpenRouter, Claude, Codex, DeepSeek, Qwen) or Voice settings (Google Gemini, OpenAI).</p>
           <div class="cr-row auto-title-test-row">
-            <cr-bar-button id="auto-title-keys" data-i18n="settings.archivistProviderKeys">API key settings</cr-bar-button>
-            <cr-bar-button id="auto-title-test" data-i18n="settings.autoTitleTest">Test</cr-bar-button>
-            <span id="auto-title-status" class="cr-status" role="status" aria-live="polite"></span>
+            <cr-bar-button id="aux-ai-edit" variant="primary" data-i18n="settings.sharedModelEdit">Change in Global AI</cr-bar-button>
+            <cr-bar-button id="aux-ai-keys" data-i18n="settings.auxAiHarnessKeys">Harness API keys</cr-bar-button>
+            <cr-bar-button id="aux-ai-voice-keys" data-i18n="settings.auxAiVoiceKeys">Voice API keys (Gemini / OpenAI)</cr-bar-button>
+            <span id="aux-ai-status" class="cr-status" role="status" aria-live="polite"></span>
           </div>
         </div>
       </section>
@@ -2494,11 +2572,15 @@
         <p class="settings-hint" data-i18n="usage.hint">Approximate totals for this Cretli instance. Not a provider invoice.</p>
         <div class="cr-tabs settings-usage-views" role="tablist" data-i18n-aria="usage.viewsAria" aria-label="Usage views">
           <button type="button" class="cr-tab" role="tab" id="usage-view-tab-overview" data-usage-view-tab="overview" aria-controls="usage-view-overview" aria-selected="true" data-i18n="usage.viewOverview">Overview</button>
+          <button type="button" class="cr-tab" role="tab" id="usage-view-tab-keys" data-usage-view-tab="keys" aria-controls="usage-view-keys" aria-selected="false" data-i18n="usage.keyCosts">API key costs</button>
           <button type="button" class="cr-tab" role="tab" id="usage-view-tab-analysis" data-usage-view-tab="analysis" aria-controls="usage-view-analysis" aria-selected="false" data-i18n="usage.viewAnalysis">Analysis</button>
           <button type="button" class="cr-tab" role="tab" id="usage-view-tab-billing" data-usage-view-tab="billing" aria-controls="usage-view-billing" aria-selected="false" data-i18n="usage.viewBilling">Billing</button>
           <button type="button" class="cr-tab" role="tab" id="usage-view-tab-limits" data-usage-view-tab="limits" aria-controls="usage-view-limits" aria-selected="false" data-i18n="usage.viewLimits">Limits</button>
           <button type="button" class="cr-tab" role="tab" id="usage-view-tab-delegations" data-usage-view-tab="delegations" aria-controls="usage-view-delegations" aria-selected="false" data-i18n="usage.viewDelegations">Delegations</button>
           <button type="button" class="cr-tab" role="tab" id="usage-view-tab-settings" data-usage-view-tab="settings" aria-controls="usage-view-settings" aria-selected="false" data-i18n="usage.viewSettings">Settings</button>
+        </div>
+        <div class="settings-usage-view" id="usage-view-keys" data-usage-view="overview keys" role="tabpanel" aria-labelledby="usage-view-tab-keys">
+          <div id="usage-api-key-costs" aria-live="polite"></div>
         </div>
         <div class="settings-usage-view" id="usage-view-overview" data-usage-view="overview analysis" role="tabpanel">
           <div class="settings-usage-controls settings-usage-controls-primary">
@@ -2529,7 +2611,7 @@
               </select>
             </div>
           </div>
-          <details class="settings-usage-filters">
+          <details class="settings-usage-filters cr-disclosure">
             <summary data-i18n="usage.moreFilters">More filters</summary>
             <div class="settings-usage-controls">
               <div class="settings-usage-control">
@@ -2629,7 +2711,7 @@
                 <p id="usage-chart-empty" class="settings-hint" data-i18n="usage.chartEmpty" hidden>No data for this range.</p>
                 <p id="usage-chart-section-error" class="settings-usage-section-error" hidden></p>
                 <div id="usage-chart-legend" class="settings-usage-legend"></div>
-                <details class="settings-usage-chart-details">
+                <details class="settings-usage-chart-details cr-disclosure">
                   <summary data-i18n="usage.chartTableSummary">Chart data (table)</summary>
                   <div class="settings-usage-table-scroll">
                     <table id="usage-chart-table" class="settings-usage-table">
@@ -2726,7 +2808,7 @@
               <cr-icon-button id="usage-billing-reload" aria-label="Reload" data-i18n-aria="billing.reload" title="Reload" data-i18n-title="billing.reload"><span class="mdi mdi-refresh"></span></cr-icon-button>
             </div>
             <p class="settings-hint" data-i18n="billing.hint">Balances come from provider readings and your own entries. Amounts are never converted between currencies; spend is derived from balance changes, not from a local price table.</p>
-            <details class="usage-howto">
+            <details class="usage-howto cr-disclosure">
               <summary data-i18n="billing.chatHintSummary">Fill it in from a chat</summary>
               <p class="settings-hint" data-i18n="billing.chatHint">You can also fill this in from a chat: ask the agent to add an account, a balance reading, a transaction or a subscription (it may read a screenshot). It uses the Cretli billing tools and never pays anything.</p>
             </details>
@@ -2744,9 +2826,27 @@
         </div>
         <div class="settings-usage-view" id="usage-view-limits" data-usage-view="limits" role="tabpanel" hidden>
           <div role="region" class="settings-usage-plan-limits" aria-labelledby="usage-plan-title">
-            <h4 id="usage-plan-title" class="settings-usage-subtitle" data-i18n="usage.planTitle">Plan limits</h4>
-            <p class="settings-hint" data-i18n="usage.planHint">Latest harness readings. Forecasts assume the measured pace continues; token history does not measure your plan allowance.</p>
+            <div class="usage-view-head">
+              <h4 id="usage-plan-title" class="settings-usage-subtitle" data-i18n="usage.planTitle">Plan limits</h4>
+              <cr-bar-button size="small" id="usage-limits-reload"><span class="mdi mdi-refresh" aria-hidden="true"></span><span data-i18n="usage.planRefreshAll">Refresh all</span></cr-bar-button>
+            </div>
+            <p class="settings-hint" data-i18n="usage.planHint">The bar shows remaining quota. Each segment is an hour or a day. Red indicates usage above an even pace.</p>
             <div id="usage-plan-limits" class="usage-limit-groups" aria-live="polite"></div>
+          </div>
+          <div role="region" class="cr-card cr-settings-card usage-settings-card" aria-labelledby="usage-offers-title">
+            <div class="usage-view-head">
+              <h4 id="usage-offers-title" class="usage-settings-card-title"><span class="mdi mdi-calendar-clock" aria-hidden="true"></span><span data-i18n="usage.offers.title">Offers with a deadline</span></h4>
+              <cr-bar-button size="small" id="usage-offers-add"><span class="mdi mdi-plus" aria-hidden="true"></span><span data-i18n="usage.offers.add">Add offer</span></cr-bar-button>
+            </div>
+            <p class="cr-hint" data-i18n="usage.offers.hint">One-time limit resets and promotions. You get a reminder right away, 48 h and 6 h before the end.</p>
+            <p id="usage-offers-status" class="cr-status" data-tone="" role="status" aria-live="polite"></p>
+            <div id="usage-offers-list" aria-live="polite"></div>
+            <div id="usage-offers-dialog-host"></div>
+          </div>
+          <div role="region" class="cr-card cr-settings-card usage-settings-card" aria-labelledby="usage-unused-weeks-title">
+            <h4 id="usage-unused-weeks-title" class="usage-settings-card-title"><span class="mdi mdi-history" aria-hidden="true"></span><span data-i18n="usage.unusedWeeks.title">Unused weekly limits</span></h4>
+            <p class="cr-hint" data-i18n="usage.unusedWeeks.hint">Share of the weekly limit left at the reset, over the last 8 weeks. Based on the last reading before the reset.</p>
+            <div id="usage-unused-weeks" aria-live="polite"></div>
           </div>
           <div role="region" class="cr-card cr-settings-card usage-settings-card" aria-labelledby="usage-resume-title">
             <h4 id="usage-resume-title" class="usage-settings-card-title"><span class="mdi mdi-play-circle-outline" aria-hidden="true"></span><span data-i18n="usageLimitResume.title">Auto-resume after limit reset</span></h4>
@@ -2758,7 +2858,7 @@
                 <cr-checkbox id="usage-resume-delegations"><span data-i18n="usageLimitResume.resumeDelegations">Resume delegations too</span></cr-checkbox>
               </div>
             </div>
-            <details class="usage-howto usage-resume-advanced">
+            <details class="usage-howto usage-resume-advanced cr-disclosure">
               <summary data-i18n="usageLimitResume.advanced">Timing and limits</summary>
               <div class="usage-settings-fields">
               <div class="usage-settings-field">
@@ -2783,10 +2883,7 @@
               </div>
               </div>
             </details>
-            <div class="usage-settings-actions">
-              <cr-bar-button variant="primary" id="usage-resume-save" data-i18n="usageLimitResume.save">Save</cr-bar-button>
-              <span id="usage-resume-status" class="cr-status" role="status" aria-live="polite"></span>
-            </div>
+            <span id="usage-resume-status" class="cr-status" role="status" aria-live="polite"></span>
             <div class="usage-view-head">
               <h5 class="usage-group-title usage-resume-list-title" data-i18n="usageLimitResume.listTitle">Paused runs</h5>
               <a href="#" id="usage-resume-open-wakeups" class="usage-link" data-i18n="usageLimitResume.openWakeups">See all scheduled wake-ups</a>
@@ -2870,6 +2967,16 @@
               </div>
             </div>
             <div class="usage-settings-option">
+              <cr-checkbox id="usage-alert-plan-unused"><span data-i18n="usage.alertPlanUnused">Notify when a weekly limit is about to go unused</span></cr-checkbox>
+              <div class="usage-settings-fields usage-settings-nested">
+                <div class="usage-settings-field">
+                  <label class="settings-usage-control-label" for="usage-alert-unused-threshold" data-i18n="usage.unusedThresholdLabel">Expected unused share</label>
+                  <div class="usage-unit-input"><cr-bar-input id="usage-alert-unused-threshold" type="number" min="1" max="100" step="1"></cr-bar-input><span class="cr-input-unit">%</span></div>
+                </div>
+              </div>
+              <p class="cr-hint" data-i18n="usage.alertPlanUnusedHint">Sent 48 h and 12 h before the reset, separately for each account. Readings older than 6 h are refreshed first.</p>
+            </div>
+            <div class="usage-settings-option">
               <cr-checkbox id="usage-alert-lockout"><span data-i18n="usage.alertLockout">Notify when a harness enters a lockout</span></cr-checkbox>
             </div>
             <div class="usage-settings-option">
@@ -2885,6 +2992,14 @@
                 </div>
               </div>
             </div>
+          </div>
+          <div role="region" class="cr-card cr-settings-card usage-settings-card" aria-labelledby="usage-offers-feed-title">
+            <h4 id="usage-offers-feed-title" class="usage-settings-card-title"><span class="mdi mdi-rss" aria-hidden="true"></span><span data-i18n="usage.offers.feedTitle">Offers feed</span></h4>
+            <div class="usage-settings-field">
+              <label class="settings-usage-control-label" for="usage-offers-feed-url" data-i18n="usage.offers.feedLabel">JSON feed address</label>
+              <cr-bar-input id="usage-offers-feed-url" type="text" maxlength="500" placeholder="http://127.0.0.1:8080/offers.json"></cr-bar-input>
+            </div>
+            <p class="cr-hint" data-i18n="usage.offers.feedHint">Optional. Only an address on this computer (127.0.0.1 or localhost). Leave empty to turn it off.</p>
           </div>
           <div role="region" class="cr-card cr-settings-card usage-settings-card" aria-labelledby="usage-resume-advice-title">
             <h4 id="usage-resume-advice-title" class="usage-settings-card-title"><span class="mdi mdi-lightbulb-outline" aria-hidden="true"></span><span data-i18n="usage.resumeAdviceSectionTitle">Cheaper resume hint</span></h4>
@@ -3028,6 +3143,16 @@
               <cr-checkbox id="browser-policy-cretli-chrome-ext" data-i18n="settings.browserAllowCretliChromeExtension">Let chats use my Chrome through the Cretli extension for this project</cr-checkbox>
               <div class="cr-hint" data-i18n="settings.browserAllowCretliChromeExtensionHint">Requires the Cretli extension loaded in Chrome and paired in the panel below. Each site must be approved by you, host by host. Delegations, Watcher and read-only modes cannot use it. Start a new run after saving.</div>
             </div>
+            <div class="cr-check-group">
+              <label for="browser-policy-desktop-control" data-i18n="settings.browserAllowDesktopControl">Desktop access for this project</label>
+              <cr-bar-select id="browser-policy-desktop-control" data-i18n-aria="settings.browserAllowDesktopControl"></cr-bar-select>
+              <div class="cr-hint" data-i18n="settings.browserAllowDesktopControlHint">Needs CRETLI_DESKTOP_ENABLED=1 on the server. Every session still needs your approval on a card in the chat. While an agent controls the screen, this setting is locked: pause or stop the agent first.</div>
+              <div class="cr-field">
+                <span class="cr-field-label" data-i18n="settings.browserDesktopApps">Applications an agent may use (Windows)</span>
+                <cr-bar-input id="browser-policy-desktop-apps" type="text" autocomplete="off" placeholder="notepad.exe, code.exe" data-i18n-aria="settings.browserDesktopApps" aria-label="Applications an agent may use (Windows)"></cr-bar-input>
+              </div>
+              <div class="cr-hint" data-i18n="settings.browserDesktopAppsHint">Executable names separated by commas. Empty means any application. Linux Wayland cannot tell which application has the focus, so control is refused there while the list is not empty.</div>
+            </div>
           </div>
           <div class="cr-row browser-policy-save-row">
             <cr-bar-button variant="primary" id="browser-policy-self-origin-save" data-i18n="settings.browserAllowSelfOriginSave">Save browser policy</cr-bar-button>
@@ -3157,6 +3282,10 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
       </section>
       <section class="settings-section" data-settings-tab="diagnostics-performance" hidden role="tabpanel" data-settings-scope="global"></section>
     </div>
+    <div class="cr-page-footer" hidden data-settings-footer-for="usage-limits" data-dirty-form="usage-resume-save">
+      <cr-bar-button variant="primary" id="usage-resume-save" data-i18n="usageLimitResume.save">Save</cr-bar-button>
+      <span class="cr-status" id="usage-resume-footer-status" role="status" data-i18n="usageLimitResume.title">Auto-resume after limit reset</span>
+    </div>
     <div class="cr-page-footer" hidden data-settings-footer-for="workspace">
       <cr-bar-button variant="primary" id="settings-workspace-apply" data-i18n="settings.saveSidebarConfig">Save sidebar configuration</cr-bar-button>
       <span id="settings-workspace-status" class="cr-status" data-tone=""></span>
@@ -3244,6 +3373,13 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
     </div>
   </div>
 
+  <div id="desktop-panel" class="panel">
+    <div class="cr-page">
+      <div class="panel-toolbar"><span class="instances-toolbar-label" data-i18n="tabs.desktop">Remote desktop</span></div>
+      <div class="cr-page-body"><div class="devices-root"><cr-desktop-panel></cr-desktop-panel></div></div>
+    </div>
+  </div>
+
   <div id="apps-panel" class="panel">
     <div class="cr-page">
       <div class="panel-toolbar"><span class="instances-toolbar-label" data-i18n="apps.title">Apps and ports</span></div>
@@ -3280,19 +3416,23 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
 
   <div id="todo-new-modal" class="chat-settings-modal" role="dialog" aria-labelledby="todo-new-heading" aria-modal="true" hidden>
     <div class="chat-settings-backdrop"></div>
-    <div class="chat-settings-dialog">
+    <cr-dialog panel size="form" class="chat-settings-dialog">
       <h2 id="todo-new-heading" class="chat-settings-title" data-i18n="todo.newTitle">New task</h2>
       <div class="chat-settings-form">
-        <label for="todo-new-title" data-i18n="todo.title">Title</label>
-        <cr-bar-input id="todo-new-title" class="todo-field-input todo-new-title" placeholder="Idea / task title" data-i18n-placeholder="todo.titlePlaceholder" maxlength="500" aria-label="New item title"></cr-bar-input>
-        <label for="todo-new-body" data-i18n="todo.notes">Notes</label>
-        <cr-bar-textarea id="todo-new-body" class="todo-field-input todo-new-body" rows="3" placeholder="Notes (optional)" data-i18n-placeholder="todo.notesPlaceholder" aria-label="Notes for the new item"></cr-bar-textarea>
+        <cr-form-field>
+          <label slot="label" for="todo-new-title" data-i18n="todo.title">Title</label>
+          <cr-bar-input id="todo-new-title" class="todo-field-input todo-new-title" placeholder="Idea / task title" data-i18n-placeholder="todo.titlePlaceholder" maxlength="500" aria-label="New item title"></cr-bar-input>
+        </cr-form-field>
+        <cr-form-field>
+          <label slot="label" for="todo-new-body" data-i18n="todo.notes">Notes</label>
+          <cr-bar-textarea id="todo-new-body" class="todo-field-input todo-new-body" rows="3" placeholder="Notes (optional)" data-i18n-placeholder="todo.notesPlaceholder" aria-label="Notes for the new item"></cr-bar-textarea>
+        </cr-form-field>
       </div>
       <div class="chat-settings-actions">
         <cr-bar-button id="todo-new-cancel-btn" data-i18n="todo.cancel">Cancel</cr-bar-button>
         <cr-bar-button variant="primary" id="todo-add-btn" data-i18n="todo.add">Add</cr-bar-button>
       </div>
-    </div>
+    </cr-dialog>
   </div>
 
   <div id="browser-panel" class="panel">
@@ -3369,6 +3509,12 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
   </div>
 
   <div id="decisions-panel" class="panel"><cr-decision-stack></cr-decision-stack></div>
+  <div id="scheduled-panel" class="panel">
+    <div class="cr-page">
+      <div class="panel-toolbar"><span class="instances-toolbar-label" data-i18n="scheduled.title">Scheduled</span></div>
+      <div class="cr-page-body"><cr-scheduled-panel></cr-scheduled-panel></div>
+    </div>
+  </div>
 
   <div id="docs-panel" class="panel"><cr-docs-panel></cr-docs-panel></div>
   <div id="plans-panel" class="panel"><cr-initiatives-panel></cr-initiatives-panel></div>
@@ -3411,7 +3557,7 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
 
   <div id="files-settings-modal" class="chat-settings-modal" role="dialog" aria-labelledby="files-settings-heading" aria-modal="true" hidden>
     <div class="chat-settings-backdrop"></div>
-    <div class="chat-settings-dialog">
+    <cr-dialog panel class="chat-settings-dialog">
       <h2 id="files-settings-heading" class="chat-settings-title" data-i18n="files.sectionSettings">Files section settings</h2>
       <div class="chat-settings-form">
         <cr-checkbox id="files-show-hidden-checkbox" data-i18n="files.showHidden">Show hidden files and folders (dotfiles)</cr-checkbox>
@@ -3420,7 +3566,7 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
         <cr-bar-button id="files-settings-cancel" data-i18n="files.cancel">Cancel</cr-bar-button>
         <cr-bar-button variant="primary" id="files-settings-save" data-i18n="files.save">Save</cr-bar-button>
       </div>
-    </div>
+    </cr-dialog>
   </div>
 
   <div id="git-panel" class="panel">
@@ -3580,7 +3726,7 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
 
   <div id="logs-debug-modal" class="chat-settings-modal" role="dialog" aria-labelledby="logs-debug-heading" aria-modal="true" hidden>
     <div class="chat-settings-backdrop"></div>
-    <div class="chat-settings-dialog">
+    <cr-dialog panel class="chat-settings-dialog">
       <h2 id="logs-debug-heading" class="chat-settings-title" data-i18n="logs.debugApp">App debug</h2>
       <div class="chat-settings-form settings-checkbox-list">
         <cr-checkbox id="logs-debug-startup-checkbox" data-i18n="logs.startupDebug">Startup debug (requires page reload)</cr-checkbox>
@@ -3595,7 +3741,7 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
         <cr-bar-button id="logs-debug-cancel" data-i18n="logs.cancel">Cancel</cr-bar-button>
         <cr-bar-button variant="primary" id="logs-debug-save" data-i18n="logs.save">Save</cr-bar-button>
       </div>
-    </div>
+    </cr-dialog>
   </div>
 
   <div id="tests-panel" class="panel">
@@ -3655,6 +3801,7 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
           <button type="button" id="chat-fullscreen-menu-btn" data-agent-nav class="header-menu-btn chat-fullscreen-menu-btn" title="Show menu" data-i18n-title="chat.showMenu" aria-label="Show menu" data-i18n-aria="chat.showMenu">
             <span class="mdi mdi-menu" aria-hidden="true"></span>
           </button>
+          <cr-desktop-agent-indicator id="chat-desktop-indicator" hidden></cr-desktop-agent-indicator>
           <span id="chat-account-badge" class="chat-account-badge" hidden></span>
           <span id="chat-toolbar-status-hint" class="chat-toolbar-status-hint" role="status" aria-live="polite"></span>
           <cr-icon-button id="chat-toolbar-more-btn" class="chat-toolbar-more-btn" title="More actions" data-i18n-title="logs.moreActionsTitle" aria-label="More actions" data-i18n-aria="logs.moreActionsAria" aria-haspopup="menu" aria-expanded="false">
@@ -3693,18 +3840,22 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
       </div>
       <div id="chat-settings-modal" class="chat-settings-modal" role="dialog" aria-labelledby="chat-settings-heading" aria-modal="true" hidden>
         <div class="chat-settings-backdrop"></div>
-        <div class="chat-settings-dialog">
+        <cr-dialog panel size="wide" class="chat-settings-dialog">
           <h2 id="chat-settings-heading" class="chat-settings-title" data-i18n="chat.settings">Chat settings</h2>
           <div id="chat-settings-tabs" class="cr-tabs chat-settings-tabs" role="tablist" data-i18n-aria="chat.settings" aria-label="Chat settings">
             <button type="button" class="cr-tab active" role="tab" id="chat-settings-tab-btn-chat" data-chat-settings-tab="chat" aria-controls="chat-settings-tab-chat" aria-selected="true" data-i18n="chat.settingsTabChat">Chat</button>
             <button type="button" class="cr-tab" role="tab" id="chat-settings-tab-btn-voice" data-chat-settings-tab="voice" aria-controls="chat-settings-tab-voice" aria-selected="false" data-i18n="chat.settingsTabVoice">Voice</button>
             <button type="button" class="cr-tab" role="tab" id="chat-settings-tab-btn-context" data-chat-settings-tab="context" aria-controls="chat-settings-tab-context" aria-selected="false" data-i18n="chat.settingsTabContext">Context</button>
             <button type="button" class="cr-tab" role="tab" id="chat-settings-tab-btn-diagnosis" data-chat-settings-tab="diagnosis" aria-controls="chat-settings-tab-diagnosis" aria-selected="false" data-i18n="chat.settingsTabDiagnosis">Diagnosis</button>
+            <button type="button" class="cr-tab" role="tab" id="chat-settings-tab-btn-saved" data-chat-settings-tab="saved" aria-controls="chat-settings-tab-saved" aria-selected="false" data-i18n="chat.settingsTabSaved">Saved</button>
+            <button type="button" class="cr-tab" role="tab" id="chat-settings-tab-btn-decisions" data-chat-settings-tab="decisions" aria-controls="chat-settings-tab-decisions" aria-selected="false" data-i18n="chat.settingsTabDecisions">Decisions</button>
           </div>
           <div class="chat-settings-form">
             <div id="chat-settings-tab-chat" class="chat-settings-tab-panel cr-form" data-chat-settings-tab="chat" role="tabpanel" aria-labelledby="chat-settings-tab-btn-chat">
-            <label for="chat-settings-title-input" data-i18n="chat.name">Name</label>
-            <cr-bar-input type="text" id="chat-settings-title-input" placeholder="Chat name" data-i18n-placeholder="chat.namePlaceholder" data-i18n-aria="chat.name" aria-label="Name"></cr-bar-input>
+            <cr-form-field>
+              <label slot="label" for="chat-settings-title-input" data-i18n="chat.name">Name</label>
+              <cr-bar-input type="text" id="chat-settings-title-input" placeholder="Chat name" data-i18n-placeholder="chat.namePlaceholder" data-i18n-aria="chat.name" aria-label="Name"></cr-bar-input>
+            </cr-form-field>
             <div id="chat-settings-session-meta" class="chat-settings-session-meta" hidden>
               <div class="chat-settings-id-row">
                 <span class="chat-settings-id-label" data-i18n="chat.idChat">Chat ID</span>
@@ -3726,18 +3877,22 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
               <cr-checkbox id="chat-settings-show-send-field" checked data-i18n="chat.showSendField">Show send field</cr-checkbox>
               <cr-checkbox id="chat-settings-auto-update-title" data-i18n="chat.autoUpdateName">Automatically update chat name</cr-checkbox>
             </div>
-            <label for="chat-settings-sdk-ui-mode" data-i18n="chat.sdkUiMode">SDK activity display</label>
-            <cr-bar-select id="chat-settings-sdk-ui-mode" data-i18n-aria="chat.sdkUiMode" aria-label="SDK activity display"></cr-bar-select>
-            <div id="chat-settings-module-row" hidden>
-              <label for="chat-settings-module-select" data-i18n="chat.projectModule">Project module</label>
+            <cr-form-field>
+              <label slot="label" for="chat-settings-sdk-ui-mode" data-i18n="chat.sdkUiMode">SDK activity display</label>
+              <cr-bar-select id="chat-settings-sdk-ui-mode" data-i18n-aria="chat.sdkUiMode" aria-label="SDK activity display"></cr-bar-select>
+            </cr-form-field>
+            <cr-form-field id="chat-settings-module-row" hidden>
+              <label slot="label" for="chat-settings-module-select" data-i18n="chat.projectModule">Project module</label>
               <cr-bar-select id="chat-settings-module-select" data-i18n-aria="chat.projectModule" aria-label="Project module"></cr-bar-select>
-              <p id="chat-settings-module-hint" class="chat-settings-hint-inline"></p>
-            </div>
-            <label for="chat-settings-sdk-system-prompt" data-i18n="chat.sdkSystemPromptOverride">Custom system prompt (this chat)</label>
-            <textarea id="chat-settings-sdk-system-prompt" class="chat-settings-input" rows="5"></textarea>
-            <p class="chat-settings-hint-inline" data-i18n="chat.sdkSystemPromptOverrideHint">
-              Overrides the Settings default for this SDK chat only. Leave empty to use the account default.
-            </p>
+              <p id="chat-settings-module-hint" slot="hint"></p>
+            </cr-form-field>
+            <cr-form-field>
+              <label slot="label" for="chat-settings-sdk-system-prompt" data-i18n="chat.sdkSystemPromptOverride">Custom system prompt (this chat)</label>
+              <textarea id="chat-settings-sdk-system-prompt" class="chat-settings-input" aria-describedby="chat-settings-prompt-hint" rows="5"></textarea>
+              <p slot="hint" id="chat-settings-prompt-hint" data-i18n="chat.sdkSystemPromptOverrideHint">
+                Overrides the Settings default for this SDK chat only. Leave empty to use the account default.
+              </p>
+            </cr-form-field>
             <div class="chat-settings-update-title-row">
               <cr-bar-button id="chat-settings-update-title-btn" data-i18n="chat.updateName">Update chat name</cr-bar-button>
               <cr-bar-button id="chat-settings-title-from-fork-btn" title="A temporary agent will read the buffer and return a JSON with the title" data-i18n-title="chat.generateNameTitle" data-i18n="chat.generateName">Generate name from content</cr-bar-button>
@@ -3771,7 +3926,7 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
               aria-label="Advisory threshold (% of model context window)"
             ></cr-bar-input>
             <cr-checkbox id="chat-settings-context-summary-reset" checked data-i18n="chat.contextSummaryReset">After summary reset SDK agent and seed next message</cr-checkbox>
-            <details class="chat-settings-legacy-compression">
+            <details class="chat-settings-legacy-compression cr-disclosure">
               <summary data-i18n="chat.legacyAutoCompression">Legacy: automatic compression</summary>
               <cr-checkbox id="chat-settings-auto-context-compression-enabled" data-i18n="chat.autoContextCompressionEnabled">Enable automatic context compression</cr-checkbox>
               <label for="chat-settings-auto-context-compression-threshold" data-i18n="chat.autoContextCompressionThreshold">Auto-compression threshold (user messages)</label>
@@ -3831,6 +3986,8 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
               </div>
             </div>
             </div>
+            <div id="chat-settings-tab-saved" class="chat-settings-tab-panel chat-settings-saved" data-chat-settings-tab="saved" role="tabpanel" aria-labelledby="chat-settings-tab-btn-saved" hidden></div>
+            <div id="chat-settings-tab-decisions" class="chat-settings-tab-panel chat-settings-decisions" data-chat-settings-tab="decisions" role="tabpanel" aria-labelledby="chat-settings-tab-btn-decisions" hidden></div>
           </div>
           <div class="chat-settings-actions">
             <div class="chat-settings-actions-right">
@@ -3838,11 +3995,11 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
               <cr-bar-button variant="primary" id="chat-settings-save" data-i18n="chat.save">Save</cr-bar-button>
             </div>
           </div>
-        </div>
+        </cr-dialog>
       </div>
       <div id="chat-context-details-modal" class="chat-settings-modal" role="dialog" aria-labelledby="chat-context-details-heading" aria-modal="true" hidden>
         <div class="chat-settings-backdrop"></div>
-        <div class="chat-settings-dialog chat-context-details-dialog">
+        <cr-dialog panel size="wide" class="chat-settings-dialog chat-context-details-dialog">
           <h2 id="chat-context-details-heading" class="chat-settings-title" data-i18n="chat.contextDetailsTitle">Context usage details</h2>
           <div class="chat-settings-form chat-context-details-form">
             <div class="chat-context-details-header">
@@ -3890,28 +4047,26 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
           <div class="chat-settings-actions">
             <cr-bar-button id="chat-context-details-close" data-i18n="chat.closeDetails">Close</cr-bar-button>
           </div>
-        </div>
+        </cr-dialog>
       </div>
       <div id="chat-new-modal" class="chat-settings-modal" role="dialog" aria-labelledby="chat-new-heading" aria-modal="true" hidden>
         <div class="chat-settings-backdrop"></div>
-        <div class="chat-settings-dialog">
-          <div class="chat-new-header">
-            <h2 id="chat-new-heading" class="chat-settings-title" data-i18n="chat.new">New chat</h2>
-            <button type="button" id="chat-new-close" class="chat-new-close" data-i18n-aria="common.close" data-i18n-title="common.close" aria-label="Close" title="Close"><span class="mdi mdi-close" aria-hidden="true"></span></button>
-          </div>
+        <cr-dialog panel size="form" closable class="chat-settings-dialog">
+          <h2 slot="title" id="chat-new-heading" data-i18n="chat.new">New chat</h2>
+          <button slot="close" type="button" id="chat-new-close" data-i18n-aria="common.close" data-i18n-title="common.close" aria-label="Close" title="Close"><span class="mdi mdi-close" aria-hidden="true"></span></button>
           <form id="chat-new-form" class="chat-settings-form cr-form" novalidate>
-            <div class="chat-new-field">
-              <label id="chat-new-agent-model-label" class="chat-new-section-label" for="chat-new-agent-model" data-i18n="chat.newAgentModel">Harness and model</label>
+            <cr-form-field>
+              <label slot="label" id="chat-new-agent-model-label" for="chat-new-agent-model" data-i18n="chat.newAgentModel">Harness and model</label>
               <div class="chat-new-model-control">
                 <cr-searchable-select id="chat-new-agent-model" size="lg" search-threshold="0" data-i18n-aria="chat.newAgentModel" aria-label="Harness and model"></cr-searchable-select>
               </div>
               <p id="chat-new-sdk-hint" class="chat-new-selection-announcement" role="status" aria-live="polite" aria-atomic="true"></p>
-            </div>
-            <div id="chat-new-account-row" class="chat-new-field" hidden>
-              <label class="chat-new-section-label" for="chat-new-account" data-i18n="accounts.newChat.label">Account</label>
-              <cr-bar-select id="chat-new-account" size="lg" data-i18n-aria="accounts.newChat.label" aria-label="Account"></cr-bar-select>
-              <p id="chat-new-account-hint" class="chat-new-account-hint" role="status" aria-live="polite"></p>
-            </div>
+            </cr-form-field>
+            <cr-form-field id="chat-new-account-row" hidden>
+              <label slot="label" for="chat-new-account" data-i18n="accounts.newChat.label">Account</label>
+              <cr-bar-select id="chat-new-account" aria-describedby="chat-new-account-hint" size="lg" data-i18n-aria="accounts.newChat.label" aria-label="Account"></cr-bar-select>
+              <p slot="hint" id="chat-new-account-hint" role="status" aria-live="polite"></p>
+            </cr-form-field>
             <div hidden aria-hidden="true">
               <select id="chat-new-harness-select" class="chat-settings-select">
                 <option value="sdk">Cursor SDK</option>
@@ -3929,22 +4084,22 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
               </select>
               <select id="chat-new-model-select"></select>
             </div>
-            <div id="chat-new-workspace-heading" class="chat-new-section-label chat-new-workspace-heading">
-              <span data-i18n="chat.newWorkspaceSection">Project</span>
-              <span id="chat-new-workspace-sort" class="chat-new-open-switch" hidden>
+            <cr-form-field id="chat-new-project">
+              <span slot="label" id="chat-new-workspace-heading" data-i18n="chat.newWorkspaceSection">Project</span>
+              <span slot="action" id="chat-new-workspace-sort" class="chat-new-open-switch" hidden>
                 <span id="chat-new-workspace-sort-label" data-i18n="chat.newWorkspaceRecentFirst">Recent first</span>
                 <button type="button" id="chat-new-workspace-sort-toggle" class="chat-new-switch" role="switch" aria-checked="true" aria-labelledby="chat-new-workspace-sort-label"><span class="chat-new-switch-knob" aria-hidden="true"></span></button>
               </span>
-            </div>
-            <div id="chat-new-workspace-row" class="chat-new-field" hidden>
-              <cr-swipe-picker id="chat-new-workspace-picker" data-i18n-aria="chat.newWorkspaceSwipe" aria-label="Project"></cr-swipe-picker>
-            </div>
-            <div id="chat-new-folder-row" class="chat-new-field">
-              <label for="chat-new-location" data-i18n="chat.newLocationLabel">Folder and worktree</label>
+              <div id="chat-new-workspace-row" hidden>
+                <cr-swipe-picker id="chat-new-workspace-picker" data-i18n-aria="chat.newWorkspaceSwipe" aria-label="Project"></cr-swipe-picker>
+              </div>
+            </cr-form-field>
+            <cr-form-field id="chat-new-folder-row">
+              <label slot="label" for="chat-new-location" data-i18n="chat.newLocationLabel">Folder and worktree</label>
               <cr-searchable-select id="chat-new-location" size="lg" search-threshold="0" aria-label="Folder and worktree" data-i18n-aria="chat.newLocationLabel"></cr-searchable-select>
               <select id="chat-new-folder-select" hidden aria-hidden="true"></select>
-            </div>
-            <div id="chat-new-todo-worktree-row" class="chat-new-field" hidden>
+            </cr-form-field>
+            <div id="chat-new-todo-worktree-row" class="cr-field" hidden>
               <div class="chat-new-open-switch">
                 <span id="chat-new-todo-worktree-label" data-i18n="chat.newTodoWorktree">Run in a separate worktree</span>
                 <button type="button" id="chat-new-todo-worktree-toggle" class="chat-new-switch" role="switch" aria-checked="false" aria-labelledby="chat-new-todo-worktree-label" aria-describedby="chat-new-todo-worktree-hint"><span class="chat-new-switch-knob" aria-hidden="true"></span></button>
@@ -3956,20 +4111,22 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
                 <select id="chat-new-worktree-select"></select>
               </div>
             </div>
-            <div id="chat-new-title-row" class="chat-new-field">
-              <label for="chat-new-title-input" data-i18n="chat.name">Name</label>
+            <cr-form-field id="chat-new-title-row">
+              <label slot="label" for="chat-new-title-input" data-i18n="chat.name">Name</label>
               <input type="text" id="chat-new-title-input" class="chat-settings-input" placeholder="Optional chat name" data-i18n-placeholder="chat.optionalNamePlaceholder" />
-            </div>
-            <div id="chat-new-message-row" class="chat-new-field" hidden>
-              <label for="chat-new-message-input" data-i18n="chat.newFirstMessage">Message</label>
+            </cr-form-field>
+            <cr-form-field id="chat-new-message-row" hidden>
+              <label slot="label" for="chat-new-message-input" data-i18n="chat.newFirstMessage">Message</label>
               <textarea id="chat-new-message-input" class="chat-settings-input chat-new-message-input" rows="3" placeholder="Optional first message — you can paste an image" data-i18n-placeholder="chat.newFirstMessagePlaceholder"></textarea>
               <div id="chat-new-attachments" class="chat-new-attachments" hidden></div>
               <div class="chat-new-message-tools">
                 <div class="chat-new-message-tools-start">
                   <button type="button" id="chat-new-attach" class="chat-new-tool-btn" data-i18n-title="chat.newAttachTitle" title="Attach an image or file"><span class="mdi mdi-paperclip" aria-hidden="true"></span><span data-i18n="chat.newAttach">Attach</span></button>
                   <button type="button" id="chat-new-mic" class="chat-new-tool-btn chat-new-mic-btn" aria-pressed="false" data-i18n-title="sendBar.dictateTitle" data-i18n-aria="sendBar.dictate" title="Dictate" aria-label="Dictate"><span class="mdi mdi-microphone" aria-hidden="true"></span><span class="chat-new-mic-dot" aria-hidden="true"></span></button>
-                  <button type="button" id="chat-new-name-toggle" class="chat-new-tool-btn chat-new-reveal-btn" data-i18n-title="chat.newNameToggleTitle" title="Give the chat a name" hidden><span class="mdi mdi-tag-outline" aria-hidden="true"></span><span data-i18n="chat.name">Name</span></button>
-                  <button type="button" id="chat-new-location-toggle" class="chat-new-tool-btn chat-new-reveal-btn" data-i18n-title="chat.newLocationToggleTitle" title="Pick a folder or worktree" hidden><span class="mdi mdi-source-branch" aria-hidden="true"></span><span data-i18n="chat.newLocationToggle">Folder</span></button>
+                  <div class="chat-new-reveal-tools">
+                    <button type="button" id="chat-new-name-toggle" class="chat-new-tool-btn chat-new-reveal-btn" data-i18n-title="chat.newNameToggleTitle" title="Give the chat a name" hidden><span class="mdi mdi-tag-outline" aria-hidden="true"></span><span data-i18n="chat.name">Name</span></button>
+                    <button type="button" id="chat-new-location-toggle" class="chat-new-tool-btn chat-new-reveal-btn" data-i18n-title="chat.newLocationToggleTitle" title="Pick a folder or worktree" hidden><span class="mdi mdi-source-branch" aria-hidden="true"></span><span data-i18n="chat.newLocationToggle">Folder</span></button>
+                  </div>
                 </div>
                 <input type="file" id="chat-new-attach-input" multiple hidden />
                 <div class="chat-new-open-switch">
@@ -3977,26 +4134,26 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
                   <button type="button" id="chat-new-open-toggle" class="chat-new-switch" role="switch" aria-checked="true" aria-labelledby="chat-new-open-label"><span class="chat-new-switch-knob" aria-hidden="true"></span></button>
                 </div>
               </div>
-            </div>
-            <div id="chat-new-plan-reviewer-row" class="chat-new-field" hidden>
-              <label for="chat-new-plan-reviewer-mode" data-i18n="todo.planReviewerCooperationMode">Plan reviewer cooperation</label>
-              <cr-bar-select id="chat-new-plan-reviewer-mode" data-i18n-aria="todo.planReviewerCooperationMode" aria-label="Plan reviewer cooperation"></cr-bar-select>
-              <p class="chat-settings-hint-inline" data-i18n="todo.planReviewerCooperationHint">Used when starting a plan refine loop: parallel reviewers share this session.</p>
-            </div>
+            </cr-form-field>
+            <cr-form-field id="chat-new-plan-reviewer-row" hidden>
+              <label slot="label" for="chat-new-plan-reviewer-mode" data-i18n="todo.planReviewerCooperationMode">Plan reviewer cooperation</label>
+              <cr-bar-select id="chat-new-plan-reviewer-mode" aria-describedby="chat-new-reviewer-hint" data-i18n-aria="todo.planReviewerCooperationMode" aria-label="Plan reviewer cooperation"></cr-bar-select>
+              <p slot="hint" id="chat-new-reviewer-hint" data-i18n="todo.planReviewerCooperationHint">Used when starting a plan refine loop: parallel reviewers share this session.</p>
+            </cr-form-field>
           </form>
           <p id="chat-new-create-error" class="chat-new-create-error" role="alert" aria-live="assertive" hidden></p>
           <div class="chat-settings-actions">
             <cr-bar-button id="chat-new-cancel" data-i18n="chat.cancel">Cancel</cr-bar-button>
             <button type="submit" id="chat-new-create" class="chat-settings-btn-primary" form="chat-new-form" data-i18n="chat.create">Create chat</button>
           </div>
-        </div>
+        </cr-dialog>
       </div>
     </div>
   </div>
 
   <div id="chat-delete-confirm-modal" class="chat-settings-modal" role="dialog" aria-labelledby="chat-delete-confirm-heading" aria-modal="true" hidden>
     <div class="chat-settings-backdrop"></div>
-    <div class="chat-settings-dialog">
+    <cr-dialog panel class="chat-settings-dialog">
       <h2 id="chat-delete-confirm-heading" class="chat-settings-title" data-i18n="chat.deleteConfirmTitle">Delete chat?</h2>
       <p class="chat-settings-hint-inline">
         <span data-i18n="chat.deleteConfirmPrefix">Chat </span><strong id="chat-delete-confirm-chat-title">—</strong><span data-i18n="chat.deleteConfirmSuffix"> will be removed from the list and the connection will be closed.</span>
@@ -4007,12 +4164,12 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
         <cr-bar-button variant="danger" id="chat-delete-confirm-delete" data-i18n="chat.deleteConfirm">Delete</cr-bar-button>
         <cr-bar-button variant="danger" id="chat-delete-confirm-delete-skip" data-i18n="chat.deleteAndDontAsk">Delete and don't ask again</cr-bar-button>
       </div>
-    </div>
+    </cr-dialog>
   </div>
 
   <div id="chat-archive-confirm-modal" class="chat-settings-modal" role="dialog" aria-labelledby="chat-archive-confirm-heading" aria-modal="true" hidden>
     <div class="chat-settings-backdrop"></div>
-    <div class="chat-settings-dialog">
+    <cr-dialog panel class="chat-settings-dialog">
       <h2 id="chat-archive-confirm-heading" class="chat-settings-title" data-i18n="chat.archiveConfirmTitle">Archive chat?</h2>
       <p id="chat-archive-confirm-message" class="chat-settings-hint-inline">—</p>
       <cr-checkbox id="chat-archive-confirm-dont-ask" data-i18n="chat.archiveConfirmDontAsk">Don't ask again</cr-checkbox>
@@ -4020,42 +4177,42 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
         <cr-bar-button id="chat-archive-confirm-cancel" data-i18n="chat.cancel">Cancel</cr-bar-button>
         <cr-bar-button variant="primary" id="chat-archive-confirm-confirm" data-i18n="chat.archiveConfirm">Archive</cr-bar-button>
       </div>
-    </div>
+    </cr-dialog>
   </div>
 
   <div id="restart-server-loading-modal" class="chat-settings-modal restart-server-loading-modal" role="dialog" aria-live="polite" aria-modal="true" hidden>
     <div class="chat-settings-backdrop"></div>
-    <div class="chat-settings-dialog restart-server-loading-dialog">
+    <cr-dialog panel class="chat-settings-dialog restart-server-loading-dialog">
       <div class="restart-server-loading-spinner" aria-hidden="true"></div>
       <p id="restart-server-loading-text" class="restart-server-loading-text" data-i18n="serverRestart.restarting">Restarting the server…</p>
       <p id="restart-server-loading-hint" class="restart-server-loading-hint" data-i18n="serverRestart.waitingHint">Waiting for the new instance. Connections will resume automatically.</p>
       <p id="restart-server-loading-elapsed" class="restart-server-loading-hint" aria-live="off"></p>
       <cr-bar-button id="restart-server-loading-close" class="restart-server-loading-close-btn" data-i18n="devActions.close">Close</cr-bar-button>
-    </div>
+    </cr-dialog>
   </div>
 
   <div id="tasks-reconnect-modal" class="chat-settings-modal tasks-reconnect-modal" role="dialog" aria-live="polite" aria-modal="true" hidden>
     <div class="chat-settings-backdrop"></div>
-    <div class="chat-settings-dialog tasks-reconnect-dialog">
+    <cr-dialog panel class="chat-settings-dialog tasks-reconnect-dialog">
       <h2 class="chat-settings-title">Connection lost</h2>
       <p id="tasks-reconnect-text" class="tasks-reconnect-text" data-i18n="tasks.serverDisconnected">Server connection lost. Waiting to restore…</p>
       <p class="tasks-reconnect-hint">After the connection is restored, the app will automatically resume and rebuild autostart tasks.</p>
       <div class="chat-settings-actions">
         <cr-bar-button variant="primary" id="tasks-reconnect-retry-btn">Try again now</cr-bar-button>
       </div>
-    </div>
+    </cr-dialog>
   </div>
 
   <div id="chat-reconnect-modal" class="chat-settings-modal tasks-reconnect-modal" role="dialog" aria-live="polite" aria-modal="true" hidden>
     <div class="chat-settings-backdrop"></div>
-    <div class="chat-settings-dialog tasks-reconnect-dialog">
+    <cr-dialog panel class="chat-settings-dialog tasks-reconnect-dialog">
       <h2 class="chat-settings-title" data-i18n="chat.recoveryTitle">Chat connection lost</h2>
       <p id="chat-reconnect-text" class="tasks-reconnect-text" data-i18n="chat.serverDisconnected">Server connection lost. Waiting to restore…</p>
       <p class="tasks-reconnect-hint" data-i18n="chat.recoveryHint">When the server is back, the chat will reconnect and replay history automatically.</p>
       <div class="chat-settings-actions">
         <cr-bar-button variant="primary" id="chat-reconnect-retry-btn" data-i18n="chat.recoveryTryNow">Try again now</cr-bar-button>
       </div>
-    </div>
+    </cr-dialog>
   </div>
 
   <cr-dialog id="connection-status-dialog" class="connection-status-dialog" heading="Connection">
@@ -4096,7 +4253,7 @@ New-NetFirewallRule -DisplayName "Cretli CDP from WSL" -Direction Inbound -Proto
     <p id="connection-status-health-detail" class="connection-status-hint" aria-live="off" hidden></p>
     <p id="connection-status-restart-hint" class="connection-status-hint" hidden></p>
     <p id="connection-status-reload-message" class="connection-status-hint" role="status" hidden></p>
-    <details class="connection-status-logs">
+    <details class="connection-status-logs cr-disclosure">
       <summary data-i18n="connectionStatus.logs">Server logs</summary>
       <pre id="connection-status-log-output" class="connection-status-log-output"></pre>
     </details>

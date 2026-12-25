@@ -46,7 +46,7 @@ export function linesToScreens(value) {
     const at = line.indexOf('=>');
     if (at < 0) return { pattern: line, note: '' };
     return { pattern: line.slice(0, at).trim(), note: line.slice(at + 2).trim() };
-  }).filter((entry) => entry.pattern);
+  });
 }
 
 export function emptyHost() {

@@ -530,6 +530,8 @@ test('AC3: click, fill, and listElements work with refs; navigation yields E_STA
 test('service-worker dispatches page_read on read-only hosts without interact and propagates E_STALE_REF', async () => {
   const sent = [];
   const injectedFiles = [];
+  const renderSteps = [];
+  let stalledProbes = 0;
   let socket;
   class Socket {
     static OPEN = 1;
@@ -561,6 +563,23 @@ test('service-worker dispatches page_read on read-only hosts without interact an
           injectedFiles.push(opts.files);
           return [{ result: null, documentId: 'doc-1' }];
         }
+        if (opts.func?.name === 'probeFrames') {
+          if (stalledProbes > 0) {
+            stalledProbes--;
+            return [{ result: false, documentId: 'doc-1' }];
+          }
+          const frames = [];
+          const probe = vm.runInNewContext('(' + opts.func.toString() + ')', {
+            document: { visibilityState: 'hidden' }, requestAnimationFrame: fn => frames.push(fn),
+            setTimeout, clearTimeout,
+          });
+          const pending = probe(...(opts.args || []));
+          while (frames.length) {
+            renderSteps.push('frame');
+            frames.shift()();
+          }
+          return [{ result: await pending, documentId: 'doc-1' }];
+        }
         return [{ result: nextExecResult, documentId: 'doc-1' }];
       },
     },
@@ -576,6 +595,10 @@ test('service-worker dispatches page_read on read-only hosts without interact an
 
   vm.runInNewContext(workerSource, {
     ...domains, ...lifecycle, ...updates, ...messaging, fetchDocument, createAgentTabRegistry, chrome, WebSocket: Socket,
+    createAdvancedController: () => ({
+      cancelAll: async () => {}, canKeepRendering: async () => true, isKeptRendering: () => renderSteps.length > 0,
+      keepRendering: async (_, recover) => { renderSteps.push(recover ? 'recover' : 'resume'); return true; },
+    }),
     createGlowController: () => ({ touch: async () => {}, clear: async () => {} }), GLOW_COLOR: '', paintGlow() {},
     AbortController, DOMException, URL, setTimeout: () => 0, clearTimeout() {},
   });
@@ -593,8 +616,19 @@ test('service-worker dispatches page_read on read-only hosts without interact an
   const readReply = sent.find((m) => m.type === 'result' && m.id === 'read-1');
   assert.equal(readReply.ok, true);
   assert.equal(readReply.data.text, '# Hello');
+  assert.deepEqual(renderSteps, ['resume', 'frame', 'frame']);
   assert.deepEqual([...injectedFiles[0]], ['page-read.js', 'content-script.js']);
 
+  // A retained debugger can lose frames when the display sleeps.
+  stalledProbes = 1;
+  await socket.onmessage({ data: JSON.stringify({ type: 'cmd', id: 'wake', name: 'page_read', args: { tabId: 5 } }) });
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(renderSteps.slice(-4), ['resume', 'recover', 'frame', 'frame']);
+  assert.equal(sent.find(m => m.id === 'wake').data.rendering_stalled, undefined);
+  stalledProbes = 2;
+  await socket.onmessage({ data: JSON.stringify({ type: 'cmd', id: 'sleep', name: 'page_read', args: { tabId: 5 } }) });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(sent.find(m => m.id === 'sleep').data.rendering_stalled, true);
   // click with ref on read-only host fails with E_INTERACT_NOT_ALLOWED.
   await socket.onmessage({ data: JSON.stringify({ type: 'cmd', id: 'click-ro', name: 'click', args: { tabId: 5, ref: 'e12345678-1' } }) });
   await new Promise((r) => setImmediate(r));
@@ -604,6 +638,10 @@ test('service-worker dispatches page_read on read-only hosts without interact an
 
   // Enable interact and simulate E_STALE_REF from content script.
   await socket.onmessage({ data: JSON.stringify({ type: 'domains', allowed: ['shop.example.com'], interact: ['shop.example.com'] }) });
+  stalledProbes = 2;
+  await socket.onmessage({ data: JSON.stringify({ type: 'cmd', id: 'sleep-click', name: 'click', args: { tabId: 5, selector: 'button' } }) });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(sent.find(m => m.id === 'sleep-click').error.reason, 'rendering_stalled');
   nextExecResult = { error: 'E_STALE_REF' };
   await socket.onmessage({ data: JSON.stringify({ type: 'cmd', id: 'click-stale', name: 'click', args: { tabId: 5, ref: 'e12345678-1' } }) });
   await new Promise((r) => setImmediate(r));
@@ -866,4 +904,47 @@ test('R1-F4: hostile tag lengths and dense multibyte wireframes stay under the 1
   assert.ok(wf2.node_count > 0 && wf2.node_count < 500, `expected pruned node_count, got ${wf2.node_count}`);
   const bytes2 = Buffer.byteLength(JSON.stringify({ type: 'result', id: '00000000-0000-0000-0000-000000000000', ok: true, data: wf2 }), 'utf8');
   assert.ok(bytes2 < 1024 * 1024, `serialized dense frame must stay under 1 MiB, got ${bytes2}`);
+});
+
+test('deep component wrappers preserve dialog controls, country text and privacy', () => {
+  const dom = createFakeDom();
+  const { h } = dom;
+  const save = h('button', { rect: { x: 10, y: 22, w: 60, h: 32 } }, 'Save');
+  let panel = h('div', { attrs: { role: 'dialog' } },
+    h('span', {}, 'Poland'), save,
+    h('input', { attrs: { type: 'password' }, value: 'SECRET' }),
+    h('div', { hidden: true }, 'HIDDEN'));
+  for (let i = 0; i < 48; i++) panel = h('div', {}, panel);
+  dom.body.append(panel);
+  const wf = dom.ext.pageRead({ mode: 'wireframe' });
+  const md = dom.ext.pageRead({ mode: 'text' });
+  assert.match(md.text, /Poland/);
+  assert.doesNotMatch(JSON.stringify([wf, md]), /SECRET|HIDDEN|password/);
+  const button = wf.nodes.find(n => n.role === 'dialog')?.children?.find(n => n.tag === 'button');
+  assert.match(button?.ref ?? '', REF_RE);
+  dom.ext.click({ ref: button.ref });
+  assert.equal(save.clicks, 1);
+});
+
+test('ARIA grids keep separate data rows, empty states and action refs without field values', () => {
+  const dom = createFakeDom();
+  const { h } = dom;
+  const role = (role, ...children) => h('div', { attrs: { role } }, ...children);
+  const rows = Array.from({ length: 10 }, (_, i) =>
+    role('row', role('gridcell', String(i)), role('gridcell', 'Version ' + i),
+      role('gridcell', h('input', { value: 'PRIVATE' }), h('span', { hidden: true }, 'PRIVATE'), 'Active')));
+  dom.body.append(h('console-table', {}, role('grid', role('rowgroup', ...rows),
+    role('row', role('cell', 'No results')),
+    role('row', role('cell', 'Pro | Plus'), role('cell',
+      h('button', { rect: { x: 5, y: 1, w: 60, h: 20 } }, 'Details'))))));
+  const { text } = dom.ext.pageRead({ mode: 'text', selector: 'console-table' });
+  assert.match(text, /\| 9 \| Version 9 \| Active \|/);
+  assert.ok(text.includes('| Pro \\| Plus | Details |'));
+  assert.ok(text.includes('No results'));
+  const wf = dom.ext.pageRead({ mode: 'wireframe' });
+  const grid = wf.nodes.find(node => node.role === 'grid');
+  assert.equal(grid.children.length, 12);
+  assert.match(grid.children[9].text, /Version 9/);
+  assert.match(grid.children[11].children[0].ref, REF_RE);
+  assert.ok(!(text + JSON.stringify(wf)).includes('PRIVATE'));
 });

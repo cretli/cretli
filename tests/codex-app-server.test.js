@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough, Writable } from 'node:stream';
-import { CodexAppServer, isCodexAppServerCompaction, isCodexAppServerEnabled, isCodexAppServerStartupFailure, isMissingCodexRolloutError, runCodexAppServerTurn } from '../lib/codex/codex-app-server.ts';
+import { CODEX_APP_SERVER_CLOSE_GRACE_MS, CodexAppServer, isCodexAppServerCompaction, isCodexAppServerEnabled, isCodexAppServerStartupFailure, isMissingCodexRolloutError, runCodexAppServerTurn } from '../lib/codex/codex-app-server.ts';
 import { handleThreadEvent, isNewCodexCompaction } from '../lib/codex/codex-agent-ws.ts';
 import { createCodexSteering, resolveCodexPromptKind } from '../lib/codex/codex-steer.ts';
 import { buildCodexCompactionEvent, parseCodexContextUsage } from '../lib/codex/codex-context-usage.ts';
@@ -478,4 +478,76 @@ test('only an unanswered initialize counts as an app-server startup failure', as
   assert.equal(isCodexAppServerStartupFailure(Object.assign(new Error('x'), { code: 'codex_rpc_timeout', method: 'turn/start' })), false);
   assert.equal(isCodexAppServerStartupFailure(new Error('Codex RPC timeout: initialize')), true);
   fake.client.close();
+});
+
+test('close() ends stdin before SIGTERM, skips SIGKILL when exiting within grace period, and is idempotent', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const events = [];
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stdin = new Writable({ write(_chunk, _encoding, callback) { callback(); } });
+  const originalEnd = child.stdin.end.bind(child.stdin);
+  child.stdin.end = (...args) => {
+    events.push('stdin.end');
+    return originalEnd(...args);
+  };
+  child.kill = (signal) => { events.push(`kill:${signal}`); };
+  const client = new CodexAppServer({ spawnFn: () => child });
+  client.close();
+  assert.equal(child.stdin.writableEnded, true);
+  assert.deepEqual(events, ['stdin.end', 'kill:SIGTERM']);
+  client.close();
+  assert.deepEqual(events, ['stdin.end', 'kill:SIGTERM']);
+  // Past the old 1 s grace period, still inside the 5 s window.
+  t.mock.timers.tick(2000);
+  assert.deepEqual(events, ['stdin.end', 'kill:SIGTERM']);
+  child.emit('close', 0, null);
+  await client.closed;
+  t.mock.timers.tick(10000);
+  assert.deepEqual(events, ['stdin.end', 'kill:SIGTERM']);
+  client.close();
+  assert.deepEqual(events, ['stdin.end', 'kill:SIGTERM']);
+});
+
+test('close() escalates to SIGKILL after 5 s when the process does not exit', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const events = [];
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stdin = new Writable({ write(_chunk, _encoding, callback) { callback(); } });
+  const originalEnd = child.stdin.end.bind(child.stdin);
+  child.stdin.end = (...args) => {
+    events.push('stdin.end');
+    return originalEnd(...args);
+  };
+  child.kill = (signal) => {
+    events.push(`kill:${signal}`);
+    if (signal === 'SIGKILL') child.emit('close', null, 'SIGKILL');
+  };
+  const client = new CodexAppServer({ spawnFn: () => child });
+  client.close();
+  assert.equal(child.stdin.writableEnded, true);
+  assert.deepEqual(events, ['stdin.end', 'kill:SIGTERM']);
+  t.mock.timers.tick(CODEX_APP_SERVER_CLOSE_GRACE_MS - 1);
+  assert.deepEqual(events, ['stdin.end', 'kill:SIGTERM']);
+  t.mock.timers.tick(1);
+  assert.deepEqual(events, ['stdin.end', 'kill:SIGTERM', 'kill:SIGKILL']);
+  await client.closed;
+});
+
+test('close() when the child already exited does not send signals or schedule SIGKILL', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const signals = [];
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stdin = new Writable({ write(_chunk, _encoding, callback) { callback(); } });
+  child.kill = (signal) => { signals.push(signal); };
+  const client = new CodexAppServer({ spawnFn: () => child });
+  child.emit('close', 0, null);
+  await client.closed;
+  client.close();
+  client.close();
+  t.mock.timers.tick(10000);
+  assert.equal(child.stdin.writableEnded, true);
+  assert.deepEqual(signals, []);
 });

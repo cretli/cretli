@@ -2,7 +2,8 @@ import type { RawData, WebSocket, WebSocketServer } from 'ws';
 import type { PtySession } from './pty-ws-handler.ts';
 import type { TaskRun, TaskDefinition } from './task-ws-handler.ts';
 import { handleAgentSdkWebSocket } from '../sdk/cursor-agent-sdk-ws.ts';
-import { getChatByCursorSessionIdAsync } from '../persist/chats-persist.js';
+import { getChatByCursorSessionIdAsync, getChatByIdAsync } from '../persist/chats-persist.js';
+import { normalizeSdkMode } from '../sdk/sdk-mode.ts';
 import { guardArchivedChatSocket } from '../chat-message-guard.js';
 import { dropBrowserChatOwnerSession, forgetBrowserChatOwner, rememberBrowserChatOwner } from '../browser/agent-tools.js';
 import { getChatAgentTransport } from '../agent-transport.js';
@@ -48,11 +49,14 @@ import { handleServerLogConnection } from './server-log-ws.ts';
 import { handleFrontBuildConnection } from './front-build-ws.ts';
 import { handleGeminiLiveRelayConnection } from '../voice/gemini-live-relay.ts';
 import { GEMINI_LIVE_RELAY_PATH } from '../voice/gemini-live-config.ts';
+import { ASSISTANT_LIVE_PATH, handleAssistantLiveConnection } from '../assistant/assistant-live.js';
 import { msg } from '../messages.js';
 import { attachWsKeepalive } from './ws-keepalive.ts';
 import { evaluateWidgetHandshake, requiresSessionAuth } from './ws-auth-boundary.ts';
 import { isBrowserPath, isChromeExtPath, isPageBridgePath } from './ws-path.ts';
 import { handleDesktopStream, isDesktopStreamPath } from '../desktop/stream.js';
+import { isSeparateOwnerDevice } from '../desktop/remote-owner.js';
+import { evaluateWsFrame, evaluateWsOpen, getDesktopLock, DESKTOP_AGENT_ACTIVE } from '../desktop/agent-lock.js';
 import { createBrowserWsHandler } from '../browser/ws-handler.js';
 import { isWsOriginAllowed } from './ws-origin.ts';
 import { cretliExtensionBridge } from '../browser/cretli-extension-bridge.js';
@@ -98,6 +102,73 @@ function holdWsMessages(ws: WebSocket): { restore: () => void, replay: () => voi
       for (const args of frames.splice(0)) ws.emit('message', ...args);
     },
   };
+}
+
+/**
+ * Self-approval lock for sockets of every kind: while an agent controls the desktop a socket that is
+ * not on the exact list never reaches its handler, and every frame (also on sockets opened before the
+ * consent) is checked against the exception list of its path at the moment it arrives. A refused frame gets an
+ * error frame and the socket stays open; the lock state is read per frame, never cached.
+ */
+export function guardDesktopLockSocket(ws: WebSocket, urlPath: string, remoteOwner = () => false): void {
+  const originalEmit = ws.emit;
+  // A prompt frame that carries a mode needs an async look at the chat's current mode; later frames queue behind it so
+  // a cancel can never overtake the prompt it follows.
+  let queue: Promise<void> = Promise.resolve();
+  let pending = 0;
+  const refuse = (verdict: { type: string, lock: { retryAfterMs: number } }) => {
+    if (ws.readyState !== 1) return;
+    try {
+      ws.send(JSON.stringify({
+        type: 'error', code: DESKTOP_AGENT_ACTIVE, error: DESKTOP_AGENT_ACTIVE,
+        frame: verdict.type, retryAfterMs: verdict.lock.retryAfterMs || 1000,
+      }));
+    } catch { /* the socket may already be closing */ }
+  };
+  const chatIdOf = () => String((ws as WebSocket & { _desktopLockChatId?: string })._desktopLockChatId || '');
+  const judge = async (args: unknown[], modeMatches: boolean | null) => {
+    const isBinary = args[1] === true;
+    let message: { type?: unknown, mode?: unknown } | null = null;
+    if (!isBinary) {
+      try { message = JSON.parse(String(args[0])); } catch { message = null; }
+    }
+    const socketChatId = chatIdOf();
+    let verdict = evaluateWsFrame(urlPath, message, { remoteOwner, binary: isBinary, socketChatId, modeMatches: modeMatches === true });
+    if (modeMatches === null && verdict.blocked && verdict.needsModeCheck) {
+      let matches = false;
+      try {
+        const chat = await getChatByIdAsync(socketChatId);
+        matches = !!chat && normalizeSdkMode(message?.mode) === normalizeSdkMode((chat as { sdkMode?: unknown }).sdkMode);
+      } catch { matches = false; }
+      // The lock state is read again after the await: it may have changed meanwhile.
+      verdict = evaluateWsFrame(urlPath, message, { remoteOwner, binary: isBinary, socketChatId, modeMatches: matches });
+    }
+    return verdict;
+  };
+  ws.emit = function emitWithDesktopLock(this: WebSocket, event: string | symbol, ...args: unknown[]) {
+    if (event !== 'message') return originalEmit.call(this, event, ...args);
+    const isBinary = args[1] === true;
+    let message: { type?: unknown, mode?: unknown } | null = null;
+    if (!isBinary) {
+      try { message = JSON.parse(String(args[0])); } catch { message = null; }
+    }
+    const first = evaluateWsFrame(urlPath, message, { remoteOwner, binary: isBinary, socketChatId: chatIdOf() });
+    if (pending === 0 && !(first.blocked && first.needsModeCheck)) {
+      if (!first.blocked) return originalEmit.call(this, event, ...args);
+      refuse(first);
+      return true;
+    }
+    pending += 1;
+    queue = queue
+      .then(async () => {
+        const verdict = await judge(args, null);
+        if (verdict.blocked) refuse(verdict);
+        else originalEmit.call(this, event, ...args);
+      })
+      .catch(() => {})
+      .finally(() => { pending -= 1; });
+    return true;
+  } as typeof ws.emit;
 }
 
 export type WebSocketRouterContext = {
@@ -152,6 +223,16 @@ export function attachWebSocketHandlers(wss: WebSocketServer, ctx: WebSocketRout
       ws.close(4403, 'origin not allowed');
       return;
     }
+    // Open check first: a path that is not on the exception list never runs a handler (task and terminal
+    // handlers start a process on connect). The frame filter is attached to every socket, also when the lock is
+    // still `inactive`, because the lock can start while the socket is open.
+    if (evaluateWsOpen(urlPath).blocked) {
+      try { ws.send(JSON.stringify({ type: 'error', code: DESKTOP_AGENT_ACTIVE, error: DESKTOP_AGENT_ACTIVE, retryAfterMs: getDesktopLock().retryAfterMs || 1000 })); } catch { /* closing */ }
+      ws.close(4423, DESKTOP_AGENT_ACTIVE);
+      return;
+    }
+    let ownerChat = false;
+    guardDesktopLockSocket(ws, urlPath, () => ownerChat && isSeparateOwnerDevice(req));
     if (isChromeExtPath(urlPath)) {
       // A half-open MV3 service worker socket must be detected like any other client.
       attachWsKeepalive(ws, ctx.keepaliveOptions);
@@ -159,6 +240,11 @@ export function attachWebSocketHandlers(wss: WebSocketServer, ctx: WebSocketRout
       return;
     }
     attachWsKeepalive(ws);
+    if (urlPath === ASSISTANT_LIVE_PATH) {
+      // A paired phone has no login session; the handler checks its own token.
+      handleAssistantLiveConnection(ws, req);
+      return;
+    }
     // Presence v2 clients announce support and may receive a partial first snapshot; others get the full map.
     (ws as WebSocket & { _presenceProtocol?: number })._presenceProtocol = requestUrl.searchParams.get('presence') === '2' ? 2 : 1;
     const isAgentSdk = urlPath === '/ws-agent-sdk' || urlPath.endsWith('/ws-agent-sdk');
@@ -232,6 +318,7 @@ export function attachWebSocketHandlers(wss: WebSocketServer, ctx: WebSocketRout
       return;
     }
     const sessionId = widgetAccess ? null : getSessionIdFromRequest(req);
+    ownerChat = !!sessionId && urlPath === '/ws-agent-sdk';
     if (sessionId) {
       registerSessionWebSocket(sessionId, ws);
       ws.on('close', () => unregisterSessionWebSocket(sessionId, ws));
@@ -335,6 +422,8 @@ export function attachWebSocketHandlers(wss: WebSocketServer, ctx: WebSocketRout
             ws.close(4403, msg(req, 'widget.chatOutOfScope'));
             return;
           }
+          // The lock filter needs a routed chat even for a separate owner device.
+          (ws as WebSocket & { _desktopLockChatId?: string })._desktopLockChatId = routedChat?.id || '';
           held.restore();
           const dispatch = () => {
           guardArchivedChatSocket(ws, sdkSessionKey);

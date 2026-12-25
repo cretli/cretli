@@ -1,6 +1,7 @@
+import { pl } from '../../app_front/i18n/pl.js';
 import { test, expect } from '@playwright/test';
 import { ensureAuthenticatedPage, ensureSidebarOpen } from '../e2e/chat-e2e-helpers.js';
-import { ensureScopedRouteContext, buildScopedPanelPath } from '../e2e/spa-route-helpers.js';
+import { ensureScopedRouteContext, buildScopedPanelPath, cretliCsrfHeaders } from '../e2e/spa-route-helpers.js';
 
 for (const mobile of [false, true]) {
   test(`Settings tree toggles without navigation and keeps nested guides (${mobile ? 'touch' : 'desktop'})`, async ({ browser }, testInfo) => {
@@ -18,6 +19,19 @@ for (const mobile of [false, true]) {
       else expect(await ensureSidebarOpen(page)).toBe(true);
       const nav = page.locator('#sidebar-settings-tree');
       await expect(nav).toBeVisible();
+      const filter = page.locator('#sidebar-settings-scope');
+      await filter.locator('[value=project]').click();
+      await expect(nav.locator('[data-settings-node="interface"]')).toHaveCount(0);
+      await expect(nav.locator('[data-settings-node="watcher"]')).toBeVisible();
+      const search = page.locator('#sidebar-settings-search input');
+      expect((await search.boundingBox()).height).toBeCloseTo((await filter.boundingBox()).height, 1);
+      await search.fill('Google Play');
+      await expect(page.locator('#settings-search-results')).toContainText('Google Play');
+      await search.fill('');
+      await filter.locator('[value=global]').click();
+      await expect(nav.locator('[data-settings-node="watcher"]')).toHaveCount(0);
+      await expect(nav.locator('[data-settings-node="interface"]')).toBeVisible();
+      await filter.locator('[value=all]').click();
       const connections = nav.locator('[data-settings-node="harness"]');
       // Provider pages are listed once and follow the harness in the content picker.
       const current = nav.locator('[data-settings-node="harness-provider-models"]');
@@ -163,5 +177,148 @@ test('Harness picker switches provider pages and the sidebar follows', async ({ 
     await expect(picker).toBeHidden();
   } finally {
     await context.close();
+  }
+});
+
+test('Google Play separates installation, selected folder and statistics on a phone', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('cretli-lang', 'pl'));
+  await page.setViewportSize({ width: 360, height: 760 });
+  await ensureAuthenticatedPage(page);
+  const scope = await ensureScopedRouteContext(page.request);
+  const project = { folder: '/example/my-app', packageName: 'com.example.mobile' };
+  await page.route('**/api/devices/android/play/**', route => {
+    const url = new URL(route.request().url());
+    const responses = {
+      projects: { projects: [project, { folder: '/example/Alpha', packageName: 'com.example.alpha' }] },
+      status: { configured: true, connected: true, signingConfigured: true, tokenSource: 'inherited' },
+      'release-defaults': { packageName: project.packageName },
+      'auto-approve': { mode: 'off', packageName: project.packageName, used: 0, limit: 10 },
+    };
+    return route.fulfill({ json: { ok: true, ...responses[url.pathname.split('/').pop()] } });
+  });
+  await page.goto(buildScopedPanelPath(scope.workspaceKey, scope.folderKey, 'settings', 'android-play'));
+  const panel = page.locator('#android-play-settings cr-play-panel');
+  const section = page.locator('section[data-settings-tab=android-play]');
+  await panel.locator('.play-views [value=project]').click();
+  await panel.locator('[name=playProject]').click();
+  const menu = page.locator('cr-workspace-menu[density=comfortable]');
+  const rows = menu.getByRole('option');
+  await expect(rows).toHaveCount(3);
+  await menu.locator('[aria-pressed]').click();
+  await expect(rows).toHaveCount(2);
+  await menu.evaluate((el, folder) => {
+    el.items = el.items.map(row => ({ ...row, lastActivity: row.value === folder ? 100 : 200 }));
+  }, project.folder);
+  await menu.locator('.workspace-menu-tools button').last().click();
+  await expect(rows.first()).toHaveAttribute('data-value', '/example/Alpha');
+  await menu.evaluate((el, folder) => {
+    el.items = el.items.map(row => row.value === folder ? { ...row, lastActivity: 300 } : row);
+  }, project.folder);
+  await expect(rows.first()).toHaveAttribute('data-value', project.folder);
+  await expect(menu.locator('.workspace-menu-tools button').last()).toHaveText(pl.workspace.recentOrder);
+  await menu.locator('.workspace-menu-tools button').last().click();
+  await expect(rows.first()).toHaveAttribute('data-value', '/example/Alpha');
+  await menu.locator('.workspace-menu-tools button').last().click();
+  await expect(rows.first()).toHaveAttribute('data-value', project.folder);
+  await menu.getByRole('searchbox').fill('mobile my-app');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.locator('.sidebar-ws-marker')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('play-menu.png') });
+  await rows.click();
+  await expect(panel.locator('[name=playProject] .sidebar-ws-marker')).toBeVisible();
+  await expect(section.locator('cr-scope-badge')).toContainText(project.folder);
+  await expect(panel.locator('[name=autoPackage] input')).toHaveValue(project.packageName);
+  await expect(panel.locator('[data-play-view=global]')).toBeHidden();
+  await expect(panel.locator('cr-play-stats')).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath('play-project.png') });
+  expect(await panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.setViewportSize({ width: 480, height: 1110 });
+  await page.screenshot({ path: test.info().outputPath('play-scale.png') });
+  await page.setViewportSize({ width: 360, height: 760 });
+  await panel.locator('.play-views [value=global]').click();
+  await expect(section).toHaveAttribute('data-settings-scope', 'global');
+  await expect(panel.locator('[data-auto-approve]')).toBeHidden();
+  await expect(panel.locator('[data-installation-oauth]')).toBeVisible();
+  await panel.locator('.play-views [value=stats]').click();
+  await expect(panel.locator('cr-play-stats')).toBeVisible();
+  await expect(panel.locator('[data-installation-oauth]')).toBeHidden();
+});
+
+test('Sidebar and Google Play share the configured project marker and name', async ({ page }) => {
+  await ensureAuthenticatedPage(page);
+  const scope = await ensureScopedRouteContext(page.request);
+  const data = await (await page.request.get('/api/workspaces')).json();
+  const project = data.workspaces.find(row => row.workspaceKey === scope.workspaceKey);
+  const headers = await cretliCsrfHeaders(page.request);
+  const response = await page.request.patch('/api/settings', { headers, data: {
+    workspaceSidebarConfig: { [project.workspaceFile || project.id]: { icon: '🚀', color: 'blue', label: 'Acme Studio' } },
+  } });
+  expect(response.ok()).toBeTruthy();
+  await page.goto(buildScopedPanelPath(scope.workspaceKey, scope.folderKey, 'chat'));
+  await ensureSidebarOpen(page);
+  const references = new Map();
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await ensureSidebarOpen(page);
+    const reference = await page.locator('#sidebar-active-workspace').boundingBox();
+    expect(reference.height).toBe((await page.locator('#sidebar-content-modes').boundingBox()).height);
+    references.set(width, reference.height);
+  }
+  await page.locator('#sidebar-active-workspace').click();
+  const menu = page.locator('#sidebar-workspace-menu');
+  const sort = menu.locator('.workspace-menu-tools button').last();
+  await sort.click();
+  await expect(sort).toHaveText('Recently active');
+  await menu.getByRole('searchbox').fill('studio ACME');
+  const option = menu.getByRole('option');
+  await expect(option).toHaveCount(1);
+  await expect(option.locator('.sidebar-ws-marker')).toHaveText('🚀');
+  await menu.getByRole('searchbox').press('ArrowDown');
+  await expect(option).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await page.route('**/api/devices/android/play/projects', route => route.fulfill({
+    json: { projects: [{ folder: '/example/other', packageName: 'com.example.other' }] },
+  }));
+  await page.goto(buildScopedPanelPath(scope.workspaceKey, scope.folderKey, 'settings', 'android-play'));
+  const trigger = page.locator('[name=playProject]');
+  await expect(trigger).toContainText('Acme Studio');
+  await expect(trigger.locator('.sidebar-ws-marker.ws-color-blue')).toHaveText('🚀');
+  const panel = page.locator('#android-play-settings cr-play-panel');
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const selector of ['.play-views', '[name=playProject]', '[name=autoPackage] input',
+      '[name=autoMode] button', '.play-package-row cr-bar-button button', '[data-auto-disable] button']) {
+      const field = panel.locator(selector);
+      await expect(field).toBeVisible();
+      expect((await field.boundingBox()).height, selector + ' at ' + width).toBeCloseTo(references.get(width), 1);
+    }
+  }
+});
+
+test('Settings fields and footer actions match the sidebar at both densities', async ({ page }) => {
+  await ensureAuthenticatedPage(page);
+  const scope = await ensureScopedRouteContext(page.request);
+  await page.goto(buildScopedPanelPath(scope.workspaceKey, scope.folderKey, 'chat'));
+  const heights = new Map();
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    await ensureSidebarOpen(page);
+    heights.set(width, (await page.locator('#sidebar-active-workspace').boundingBox()).height);
+  }
+  for (const [tab, selectors] of [
+    ['connection', ['#lan-host-input input', '#lan-save-btn button']],
+    ['chat-quick-replies', ['#chat-quick-replies-scope .trigger', '#chat-quick-replies-save button']],
+    ['usage-limits', ['#usage-limits-reload button']],
+  ]) {
+    await page.goto(buildScopedPanelPath(scope.workspaceKey, scope.folderKey, 'settings', tab));
+    for (const [width, height] of heights) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const selector of selectors) {
+        const control = page.locator(selector);
+        await expect(control).toBeVisible();
+        expect((await control.boundingBox()).height, selector + ' at ' + width).toBeCloseTo(height, 1);
+      }
+    }
   }
 });

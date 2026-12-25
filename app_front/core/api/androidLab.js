@@ -46,6 +46,9 @@ export function createAndroidLabApi(scope = {}, request = cretliApiFetch) {
     setTcpip: (id, enabled) => call(`/fleet/${enc(id)}/tcpip`, 'POST', { enabled }),
     addEndpoint: (id, host, port) => call(`/fleet/${enc(id)}/endpoints`, 'POST', { host, port }),
     removeEndpoint: (id, host) => call(`/fleet/${enc(id)}/endpoints/${enc(host)}`, 'DELETE'),
+    emulatorStatus: () => call('/emulator/status'),
+    /** Owner approval of an AVD without a project. @param {string} avd @param {'project'|'clean'} mode */
+    approveAvd: (avd, mode) => call('/emulator/approve', 'POST', { avd, mode }),
     suites: () => call('/test-suites'),
     /** @param {{ suite: string, devices?: string[]|'pool', shard?: boolean, consent?: { hash: string } }} input */
     startRun: (input) => call('/test-runs', 'POST', input),
@@ -76,6 +79,8 @@ export function createAndroidLabApi(scope = {}, request = cretliApiFetch) {
     cancelPairing: (id) => call(`/pairing/${enc(id)}`, 'DELETE'),
     /** "Use this device here": registers a `host:port` transport or makes another project's entry global. */
     adoptDevice: (serial) => call('/fleet/adopt', 'POST', { serial }),
+    /** Marks a registered device with its provisioned helper serial. */
+    enableHelper: (id, serial) => call(`/fleet/${enc(id)}/helper`, 'POST', { enabled: true, serial }),
     /** Registers a device enabled over USB (`adb tcpip 5555`) by the mobile helper and connects it. */
     registerTcpip: (input) => call('/fleet/register-tcpip', 'POST', input),
     /** "Update address": points an offline registered entry at the live wireless-debugging endpoint of the same phone. */

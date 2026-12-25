@@ -58,6 +58,8 @@ describe('record round-trip', () => {
       summaries: ['x'.repeat(2000)],
       createdAt: '2026-01-01',
       watcherPinned: true,
+      appPointerLabel: 'Timeline · Delete',
+      appPointers: [{ view: 'Timeline' }],
       futureField: null,
     };
     h.add({ chat });
@@ -66,7 +68,7 @@ describe('record round-trip', () => {
     assert.deepEqual(Object.keys(stored.chat), Object.keys(chat));
     // The oversized light candidate and the unknown fields live in the details, not in light_json.
     const row = db.prepare('SELECT light_json FROM chats WHERE id = ?').get('a');
-    assert.deepEqual(Object.keys(JSON.parse(row.light_json)).sort(), ['model', 'watcherPinned']);
+    assert.deepEqual(Object.keys(JSON.parse(row.light_json)).sort(), ['appPointerLabel', 'model', 'watcherPinned']);
     assert.equal(db.prepare('SELECT parent_id, archived_at FROM chats WHERE id = ?').get('a').parent_id, 'parent');
     assert.equal(db.prepare('SELECT archived_at FROM chats WHERE id = ?').get('a').archived_at, '');
     assertCountersMatch(h, db);

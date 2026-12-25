@@ -1,0 +1,15 @@
+[Unit]
+Description=Cretli Admin LAN name
+After=avahi-daemon.service
+Requires=avahi-daemon.service
+[Service]
+User=cretli-admin-dns
+CapabilityBoundingSet=
+PrivateDevices=yes
+EnvironmentFile=/usr/local/lib/cretli-admin/mdns.env
+ExecStart=/usr/bin/avahi-publish-address -R cretli-admin.local ${CRETLI_ADMIN_LAN_ADDRESS}
+Restart=on-failure
+RestartSec=15
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes

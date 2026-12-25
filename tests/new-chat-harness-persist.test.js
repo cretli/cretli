@@ -26,6 +26,7 @@ const catalog = { ok: true, models: [{ id: 'm1' }] };
 // Readiness: only positive results are kept; a failure revokes them.
 persist.writeReadiness('claude', true);
 assert.equal(persist.isFresh('claude'), true);
+assert.deepEqual([...persist.freshHarnesses()], ['claude']);
 assert.deepEqual(persist.read('claude'), { ready: true, checkedAt: clock });
 persist.writeReadiness('claude', false);
 assert.equal(persist.isFresh('claude'), false);
@@ -36,6 +37,24 @@ persist.writeReadiness('codex', true);
 persist.writeCatalog('codex', catalog);
 persist.writeReadiness('codex', false);
 assert.deepEqual(persist.read('codex'), { catalog, catalogAt: clock });
+
+// Managed catalogs must never hydrate a host, another account or a later login.
+const profile = { credentialProfileId: 'profile:a', credentialProfileGeneration: 1 };
+persist.writeCatalog('codex', catalog, profile);
+assert.equal(persist.read('codex'), null);
+assert.equal(persist.read('codex', { ...profile, credentialProfileId: 'profile:b' }), null);
+assert.equal(persist.read('codex', { ...profile, credentialProfileGeneration: 2 }), null);
+assert.deepEqual(persist.read('codex', profile)?.catalog, catalog);
+persist.writeCatalog('codex', catalog);
+assert.equal(persist.read('codex', profile), null);
+
+persist.writeReadiness('codex', true, undefined, profile);
+assert.equal(persist.isFresh('codex', profile), true);
+assert.equal(persist.isFresh('codex'), false);
+assert.equal(persist.isFresh('codex', { ...profile, credentialProfileGeneration: 2 }), false);
+assert.equal(persist.read('codex', { ...profile, credentialProfileId: 'profile:b' })?.ready, undefined);
+assert.equal(persist.freshHarnesses(() => profile).has('codex'), true);
+assert.equal(persist.freshHarnesses().has('codex'), false);
 
 // Freshness window and maximum age.
 persist.writeReadiness('qwen', true);

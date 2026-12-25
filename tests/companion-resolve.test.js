@@ -178,7 +178,7 @@ test('project dialog draft round-trips triggers', async () => {
   assert.equal(draft.triggerScreens, '/cart* => src/cart/\nHome');
   assert.deepEqual(fromDraft(draft).triggers, project.triggers);
   assert.deepEqual(toDraft({}).triggerPackages, '');
-  assert.deepEqual(linesToScreens('  a => b \n\n => orphan\nplain'), [{ pattern: 'a', note: 'b' }, { pattern: 'plain', note: '' }]);
+  assert.deepEqual(linesToScreens('  a => b \n\n => orphan\nplain'), [{ pattern: 'a', note: 'b' }, { pattern: '', note: 'orphan' }, { pattern: 'plain', note: '' }]);
   assert.equal(screensToLines(null), '');
 });
 
@@ -303,5 +303,107 @@ test('routes: an ambiguous match answers 409 with the candidates', async () => {
     assert.equal(picked.projectId, 'b');
   } finally {
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+
+test('scheme-free default ports and exact host tie preference', () => {
+  assert.equal(canonicalUrlPattern('localhost:80'), 'localhost');
+  assert.equal(urlMatchesPattern(canonicalUrlPattern('localhost:80'), 'http://localhost/'), true);
+  assert.equal(canonicalUrlPattern('https://localhost:80'), 'https://localhost:80');
+  const matches = resolveCompanionContext({
+    projects: [
+      { id: 'wild', triggers: { urls: ['*.acme.io'] } },
+      { id: 'exact', triggers: { urls: ['a.acme.io'] } },
+    ], settings: {}, context: { url: 'https://a.acme.io/' },
+  });
+  assert.equal(matches[0].projectId, 'exact');
+  assert.ok(matches[0].score > matches[1].score);
+});
+
+test('empty screen pattern survives the draft and exposes a translated form warning', async () => {
+  const { toDraft, fromDraft } = await import('../app_front/features/projects/projectDraft.js');
+  const draft = toDraft({});
+  draft.triggerScreens = ' => orphan';
+  assert.deepEqual(fromDraft(draft).triggers.screens, [{ pattern: '', note: 'orphan' }]);
+  assert.throws(() => normalizeTriggers(fromDraft(draft).triggers, invalid), { field: 'triggers.screens[0].pattern' });
+  const panel = fs.readFileSync(new URL('../app_front/features/projects/projectsPanel.js', import.meta.url), 'utf8');
+  assert.match(panel, /linesToScreens\(d.triggerScreens\)\.some\(\(entry\) => !entry.pattern\)/);
+  assert.match(panel, /role="alert">\$\{t\('projects.triggerScreensEmptyPattern'\)\}/);
+});
+
+
+test('URL port normalization survives repeated project saves and draft round trips', async () => {
+  const { toDraft, fromDraft } = await import('../app_front/features/projects/projectDraft.js');
+  for (const [input, canonical, matches, misses] of [
+    ['localhost:80', 'localhost', ['http://localhost/', 'https://localhost/'], ['https://localhost:80/']],
+    ['localhost:443', 'localhost', ['http://localhost/', 'https://localhost/'], ['http://localhost:443/']],
+    ['http://localhost:80', 'localhost', ['http://localhost/'], ['https://localhost:80/']],
+    ['https://localhost:443', 'localhost', ['https://localhost/'], ['http://localhost:443/']],
+    ['https://localhost:80/app/', 'https://localhost:80/app', ['https://localhost:80/app'], ['http://localhost/app', 'https://localhost/app']],
+    ['http://localhost:443/app', 'http://localhost:443/app', ['http://localhost:443/app'], ['https://localhost/app']],
+    ['localhost:3000', 'localhost:3000', ['http://localhost:3000/', 'https://localhost:3000/'], ['http://localhost/']],
+    ['https://*.example.com:80/app/*', 'https://*.example.com:80/app/*', ['https://a.example.com:80/app/cart'], ['http://a.example.com/app/cart']],
+  ]) {
+    assert.equal(canonicalUrlPattern(input), canonical, input);
+    assert.equal(canonicalUrlPattern(canonical), canonical, `idempotent: ${input}`);
+    let triggers = normalizeTriggers({ urls: [input] }, invalid);
+    for (let save = 0; save < 3; save += 1) {
+      triggers = normalizeTriggers(fromDraft(toDraft({ triggers })).triggers, invalid);
+      assert.deepEqual(triggers.urls, [canonical], `saved: ${input}`);
+      for (const url of matches) assert.equal(urlMatchesPattern(triggers.urls[0], url), true, `${input}: ${url}`);
+      for (const url of misses) assert.equal(urlMatchesPattern(triggers.urls[0], url), false, `${input}: ${url}`);
+    }
+  }
+});
+
+test('routes: the workspace list carries icons, route keys and sites, and serves icon files', async () => {
+  const icon = `${'a'.repeat(24)}.png`;
+  fs.mkdirSync(path.join(ISOLATED_DATA_DIR, 'workspace-icons'), { recursive: true });
+  fs.writeFileSync(path.join(ISOLATED_DATA_DIR, 'workspace-icons', icon), 'picture');
+  const listed = {
+    workspaces: ['big', 'fade', 'one', 'two'].map((id) => ({ id: `cretli:ws:${id}`, kind: 'folders', label: `Label ${id}` })),
+    workspaceSidebarConfig: {
+      'cretli:ws:big': { icon: `img:${icon}`, folders: { '/www/tools': { enabled: true }, '/www/shop.example.com': { enabled: true }, '/www/example.com': { enabled: true } } },
+      'cretli:ws:fade': { label: 'Fade', icon: '🧵', color: 'teal', folders: { '/www/shop.example.com': { enabled: true } } },
+      'cretli:ws:one': { folders: { '/www/tie.example.com': { enabled: true } } },
+      'cretli:ws:two': { folders: { '/work/tie.example.com': { enabled: true }, '/www/example.com': { enabled: false } } },
+    },
+  };
+  const before = structuredClone(listed);
+  const app = express();
+  app.use((req, _res, next) => {
+    req.companionDevice = { deviceId: 'd', name: 'Phone', scopes: ['todo:create'] };
+    next();
+  });
+  routes.registerCompanionRoutes(app, { dataDir: ISOLATED_DATA_DIR, readSettings: () => listed, listProjects: () => [] });
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const get = async (url) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}${url}`);
+    return { status: response.status, json: await response.json() };
+  };
+  try {
+    const { json } = await get('/api/companion/workspaces');
+    const [big, fade, one, two] = json.workspaces;
+    assert.equal(fade.label, 'Fade');
+    assert.equal(fade.icon, '🧵');
+    assert.equal(fade.color, 'teal');
+    assert.ok(fade.routeKey);
+    assert.equal(big.icon, `img:${icon}`);
+    // The shared folder belongs to the smaller project, and a tie to nobody.
+    assert.deepEqual(fade.sites, ['shop.example.com']);
+    assert.deepEqual(big.sites, ['example.com']);
+    assert.deepEqual([one.sites, two.sites], [[], []]);
+    assert.deepEqual(listed, before);
+
+    const file = await get(`/api/companion/icons/${icon}`);
+    assert.equal(file.json.mime, 'image/png');
+    assert.equal(Buffer.from(file.json.base64, 'base64').toString(), 'picture');
+    assert.equal((await get(`/api/companion/icons/${'b'.repeat(24)}.png`)).status, 404);
+    assert.equal((await get('/api/companion/icons/..%2Fauth.json')).status, 400);
+  } finally {
+    server.close();
   }
 });

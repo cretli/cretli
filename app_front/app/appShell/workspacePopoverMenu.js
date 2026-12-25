@@ -15,11 +15,11 @@ import {
   readSidebarOnlyActiveWorkspaceFlag,
   writeSidebarOnlyActiveWorkspaceFlag,
 } from '../../features/sidebar/sidebarOnlyActiveFilter.js';
-import {
-  buildFolderOwnerIndex,
-  chatBelongsToWorkspaceGroup,
-  listCloneFoldersForWorkspaceFile,
-} from '../../features/sidebar/workspaceChatMatch.js';
+import { initSidebarSwipe } from '../../features/sidebar/sidebarSwipe.js';
+import { initSidebarThumbReach } from '../../features/sidebar/sidebarThumbReach.js';
+import { hasActiveAgentRun } from '../../features/chat/chatStatusMeta.js';
+import { openChatSidebar } from '../../features/chat/services/chatSidebarHooks.js';
+import { projectChatStats } from '../../features/sidebar/projectChatStats.js';
 
 /**
  * Render the header workspace popover rows into `#header-workspace-items`.
@@ -95,7 +95,7 @@ export function paintSidebarWorkspaceMarker(markerState) {
   sidebarMarker.hidden = !workspaceFile;
   sidebarMarker.dataset.scope = scoped ? 'workspace' : 'all';
   const scopeTitle = scoped ? t('sidebar.scopeOnlyTitle', { name }) : t('sidebar.scopeAllTitle');
-  sidebarMarker.title = `${scopeTitle} · ${t('workspace.pickerHint')}`;
+  sidebarMarker.title = `${scopeTitle} · ${t('workspace.pickerHint')} · Ctrl/⌘+Shift+Space`;
   sidebarMarker.setAttribute('aria-label', scoped ? name : t('sidebar.scopeAll'));
   sidebarMarker.label = t('workspace.swipeHint');
   sidebarMarker.items = [{ value: sidebarKey || workspaceFile, label: name }];
@@ -145,6 +145,8 @@ export function attachSidebarWorkspaceMenu(options) {
     onScopeChanged = onSidebarVisibilityChanged,
   } = options;
   const sidebarWorkspaceMenu = new CrWorkspaceMenu();
+  sidebarWorkspaceMenu.restoreSidebarPreferences();
+  sidebarWorkspaceMenu.embedded = true;
   sidebarWorkspaceMenu.id = 'sidebar-workspace-menu';
   sidebarWorkspaceMenu.addEventListener('cr-workspace-change', (event) => {
     const value = /** @type {CustomEvent<{ value: string }>} */ (event).detail.value;
@@ -176,64 +178,116 @@ export function attachSidebarWorkspaceMenu(options) {
     );
     onSidebarVisibilityChanged();
   });
-  document.body.append(sidebarWorkspaceMenu);
+  const sidebar = /** @type {HTMLElement} */ (sidebarMarker.closest('#app-sidebar'));
+  sidebar.after(sidebarWorkspaceMenu);
+  const syncWidth = () => {
+    if (!sidebar.hidden) sidebarWorkspaceMenu.style.width = sidebar.getBoundingClientRect().width + 'px';
+  };
+  new ResizeObserver(syncWidth).observe(sidebar);
+  initSidebarThumbReach(sidebarWorkspaceMenu);
+  const swipe = initSidebarSwipe({
+    getSidebar: () => sidebarWorkspaceMenu,
+    getEdgeOpen: () => sidebar,
+    // Narrower than the page zone: further right a row swipe archives the chat.
+    edgePx: 48,
+    isChatDragging: () => document.body.classList.contains('sidebar-chat-drag-active'),
+    isWorkspaceDragging: () => document.body.classList.contains('sidebar-workspace-drag-active'),
+    isMobile: () => window.matchMedia('(max-width: 768px)').matches
+      && document.body.classList.contains('sidebar-open') && !sidebarMarker.hidden,
+    isOpen: () => sidebarWorkspaceMenu.isOpen(),
+    onPreviewReveal: () => {
+      syncWidth();
+      sidebarWorkspaceMenu.classList.add('from-edge');
+      sidebarWorkspaceMenu.hidden = false;
+    },
+    onOpenCommit: prepareProjects,
+    onPreviewHide: () => { sidebarWorkspaceMenu.hidden = true; startPresence = null; },
+    onOpen: () => showProjects(),
+    onClose: () => sidebarWorkspaceMenu.close('back'),
+  });
+  sidebarWorkspaceMenu.addEventListener('cr-menu-open', () => {
+    sidebar.inert = true;
+    startPresence?.();
+    startPresence = null;
+  });
+  sidebarWorkspaceMenu.addEventListener('cr-menu-close', event => {
+    swipe.abort();
+    sidebar.inert = false;
+    if (['back', 'select', 'escape'].includes(/** @type {CustomEvent} */ (event).detail.reason)) {
+      sidebarWorkspaceMenu.trigger?.focus({ preventScroll: true });
+    }
+  });
+  document.addEventListener('keydown', event => {
+    if (event.defaultPrevented || event.isComposing || event.repeat || event.code !== 'Space'
+      || !event.shiftKey || event.altKey || !(event.ctrlKey || event.metaKey)
+      || sidebarMarker.hidden || !sidebarMarker.isConnected || document.querySelector('dialog[open], cr-dialog[open]')) return;
+    // Handle the chord before the focused sidebar button consumes Space.
+    event.preventDefault();
+    event.stopPropagation();
+    if (!sidebarMarker.getClientRects().length) openChatSidebar();
+    if (!sidebarWorkspaceMenu.isOpen()) sidebarMarker.click();
+    requestAnimationFrame(() => sidebarWorkspaceMenu.querySelector('cr-bar-input')?.focus());
+  }, { capture: true });
   sidebarMarker.addEventListener('click', (event) => {
     // The native button lives in shadow DOM; keep the outside-click handler from treating its host as outside.
     event.stopPropagation();
     if (sidebarWorkspaceMenu.isOpen()) { sidebarWorkspaceMenu.close(); return; }
+    swipe.abort();
+    sidebarWorkspaceMenu.classList.remove('from-edge');
+    prepareProjects();
+    showProjects();
+  });
+
+  function showProjects() {
     const button = sidebarMarker.shadowRoot?.querySelector('button');
-    if (!(button instanceof HTMLElement)) return;
+    if (!(button instanceof HTMLElement)) { sidebarWorkspaceMenu.hidden = true; return; }
+    syncWidth();
+    void sidebarWorkspaceMenu.show(button);
+  }
+
+  let startPresence;
+  function prepareProjects() {
     const workspaces = selectableWorkspaces();
     const hiddenWorkspaces = readHiddenWorkspacesSet();
-    const activeChats = (Array.isArray(getChats()) ? getChats() : []).filter(
-      (chat) => chat && chat.archived !== true && !chat.archivedAt,
-    );
-    const cloneFoldersCache = new Map();
-    const folderOwners = buildFolderOwnerIndex(workspaces, (key) => resolveFolderForWorkspaceSelection(key));
-    const countChatsForWorkspace = (workspace) => {
-      const workspaceFile = normalizePath(workspace.workspaceFile);
-      if (!workspaceFile) return 0;
-      if (!cloneFoldersCache.has(workspaceFile)) {
-        cloneFoldersCache.set(
-          workspaceFile,
-          listCloneFoldersForWorkspaceFile(workspaces, workspaceFile, (key) => resolveFolderForWorkspaceSelection(key)),
-        );
-      }
-      const groupFolder = normalizePath(resolveFolderForWorkspaceSelection(workspace.sidebarKey || workspace.workspaceFile));
-      const cloneFolders = cloneFoldersCache.get(workspaceFile);
-      let count = 0;
-      for (const chat of activeChats) {
-        if (chatBelongsToWorkspaceGroup(chat, {
-          workspaceFile,
-          groupFolder,
-          isClone: workspace.isClone === true,
-          cloneFolders,
-          folderOwners,
-        })) count += 1;
-      }
-      return count;
+    const chats = getChats();
+    const stats = projectChatStats(workspaces, resolveFolderForWorkspaceSelection, chats);
+    let running = new Set(chats.filter(hasActiveAgentRun));
+    const workingProjects = () => projectChatStats(workspaces, resolveFolderForWorkspaceSelection, [...running]).byProject;
+    const working = workingProjects();
+    // Read local presence only while open. Keep the ordering stable during a run.
+    startPresence = () => {
+      const timer = window.setInterval(() => {
+        const current = getChats().filter(hasActiveAgentRun);
+        if (current.length === running.size && current.every(chat => running.has(chat))) return;
+        running = new Set(current);
+        const updated = workingProjects();
+        sidebarWorkspaceMenu.items = sidebarWorkspaceMenu.items.map(item => ({
+          ...item, working: !!updated.get(item.value)?.chatCount,
+        }));
+      }, 1000);
+      sidebarWorkspaceMenu.addEventListener('cr-menu-close', () => clearInterval(timer), { once: true });
     };
     sidebarWorkspaceMenu.items = [
       {
         value: SIDEBAR_SCOPE_ALL_VALUE,
         label: t('sidebar.scopeAll'),
         isScopeAll: true,
-        chatCount: activeChats.length,
+        chatCount: stats.total,
       },
       ...workspaces.map((item) => ({
         value: item.sidebarKey,
         label: item.name,
         icon: item.icon,
         color: item.color,
-        chatCount: countChatsForWorkspace(item),
+        ...stats.byProject.get(item.sidebarKey),
+        working: !!working.get(item.sidebarKey)?.chatCount,
         visible: !hiddenWorkspaces.has(normalizePath(item.sidebarKey || item.workspaceFile || '')),
       })),
     ];
     sidebarWorkspaceMenu.value = readSidebarOnlyActiveWorkspaceFlag()
       ? findSidebarKeyByWorkspaceContext(trigger.dataset.workspaceFile || '', trigger.dataset.workspaceFolder || '')
       : SIDEBAR_SCOPE_ALL_VALUE;
-    void sidebarWorkspaceMenu.show(button);
-  });
+  }
   sidebarMarker.addEventListener('cr-vstep', (event) => {
     const detail = /** @type {CustomEvent<{ dir: number, handled: boolean }>} */ (event).detail;
     const items = selectableWorkspaces();

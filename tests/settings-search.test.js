@@ -115,9 +115,58 @@ test('settings search resolves reorganized and legacy labels in Polish and Engli
     ['powiadomienia', 'interface-notifications'], ['godziny ciszy', 'interface-notifications'],
     ['przeglądarka', 'web'], ['zgody', 'web'], ['watcher', 'watcher'],
     ['zadania w tle', 'jobs'], ['pobudki', 'wakeups'], ['zużycie', 'usage'], ['limity', 'usage'],
-    ['rozliczenia', 'usage-billing'], ['urządzenia', 'android'], ['esp32', 'esp32'], ['parser statusu', 'diagnostics'],
+    ['Fire', 'firebase'], ['rozliczenia', 'usage-billing'], ['urządzenia', 'devices'], ['android', 'devices'], ['testowanie', 'devices'], ['ekran', 'devices'], ['esp32', 'devices'], ['parser statusu', 'diagnostics'],
   ];
   for (const [query, category] of cases) {
     assert.ok(filterSettingsSearch(index, query).some(record => record.category === category), `${query} -> ${category}`);
   }
+});
+
+test('settings paths and cleanup aliases lead to the most specific destination', () => {
+  for (const dictionary of [pl, en]) {
+    const t = translate(dictionary);
+    const pages = SETTINGS_SUBCATEGORIES.filter(node => !node.devOnly)
+      .map(node => ({ nodeId: node.id, tab: node.tab, label: t(node.labelKey) }));
+    const records = buildSettingsSearchIndex(SETTINGS_CATEGORIES, pages, t);
+    const search = query => filterSettingsSearch(records, query);
+    assert.ok(search('Diag').some(result => result.tab === 'diagnostics-performance'));
+    assert.equal(search('performance')[0].tab, 'diagnostics-performance');
+    for (const query of ['automatic cleanup', '/tmp', 'automatyczne sprzatanie']) {
+      assert.equal(search(query)[0].section, 'tempFiles');
+    }
+    if (dictionary === pl) {
+      for (const query of ['Ustawienia → Diagnostyka → Wydajność', 'diag wydaj', 'wydajnosc']) {
+        assert.equal(search(query)[0].nodeId, 'diagnostics-performance');
+      }
+      assert.equal(search('diag tmp')[0].path, 'Diagnostyka › Wydajność');
+    }
+  }
+});
+
+test('lazy controls have translated labels and a searchable destination before opening', async () => {
+  const { SETTINGS_SEARCH_FIELDS } = await import('../app_front/features/settings/settingsSearchFields.js');
+  for (const dictionary of [pl, en]) {
+    const t = translate(dictionary);
+    const fields = SETTINGS_SEARCH_FIELDS.map(({ tab, key }, targetId) => {
+      const label = t(key);
+      assert.ok(label && typeof label === 'string' && !label.includes('{'), key);
+      return { tab, label, targetId };
+    });
+    const records = buildSettingsSearchIndex(SETTINGS_CATEGORIES, fields, t);
+    for (const field of fields) {
+      assert.ok(filterSettingsSearch(records, field.label).some(r => r.targetId === field.targetId), field.label);
+    }
+  }
+});
+
+test('settings search handles one typo, synonyms and rejects unrelated terms', () => {
+  const t = translate(pl);
+  const pages = SETTINGS_SUBCATEGORIES.map(node => ({ nodeId: node.id, tab: node.tab, label: t(node.labelKey) }));
+  const records = buildSettingsSearchIndex(SETTINGS_CATEGORIES, pages, t);
+  for (const q of ['wydajnsc', 'wydajnoscc', 'wydajnośc', 'wydajnsoc', 'wydajxosc', 'diag wydajnsc', 'wolno działa', 'slow']) {
+    assert.equal(filterSettingsSearch(records, q)[0]?.tab, 'diagnostics-performance', q);
+  }
+  assert.equal(filterSettingsSearch(records, 'brak miejsca')[0].section, 'tempFiles');
+  assert.equal(filterSettingsSearch(records, 'kopia zapasowa')[0].tab, 'backups');
+  assert.deepEqual(filterSettingsSearch(records, 'wydajnsc xyzqqq'), []);
 });

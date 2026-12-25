@@ -14,7 +14,7 @@
     border-top: 1px solid var(--cr-border);
   }
   .accounts-row-main, .accounts-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-space-2); }
-  .accounts-row-name { font-size: var(--cr-font-size-md); }
+  .accounts-row-name { font-size: var(--cr-font-size-md); overflow-wrap: anywhere; }
   .accounts-summary { margin: 0 0 var(--cr-space-2); font-weight: 600; }
   .accounts-row-main { flex: 1 1 14rem; min-width: 0; }
   .accounts-row-hint { flex: 1 1 100%; margin: 0; }
@@ -58,5 +58,3 @@
     .chat-account-badge-name, .cr-badge { display: none; }
   }
 }
-
-.chat-new-account-hint { margin: var(--cr-space-1) 0 0; font-size: var(--cr-font-size-xs); color: var(--cr-text-muted); }

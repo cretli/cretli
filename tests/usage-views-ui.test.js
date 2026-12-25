@@ -27,6 +27,7 @@ test('each block lives in the sub-view that loads it', () => {
     const open = section.lastIndexOf('data-usage-view="', at);
     return section.slice(open + 'data-usage-view="'.length, section.indexOf('"', open + 'data-usage-view="'.length));
   };
+  assert.equal(hostOf('usage-api-key-costs'), 'overview keys');
   assert.equal(hostOf('usage-billing'), 'billing');
   assert.equal(hostOf('usage-plan-limits'), 'limits');
   assert.equal(hostOf('usage-resume-list'), 'limits');

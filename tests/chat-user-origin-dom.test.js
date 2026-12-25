@@ -47,12 +47,16 @@ try {
     kind: 'delegation', sourceChatId: 'parent-1', sourceChatTitle: 'Parent task',
   });
   const delegated = nodes.filter((node) => node.localName === 'cr-sdk-block')[3];
-  assert.equal(delegated.label, 'Parent chat · Parent task');
-  assert.equal(delegated.labelHref, '?chat=parent-1');
+  assert.equal(delegated.label, 'Parent chat', 'the badge stays short; the title moves to the source strip');
+  assert.equal(delegated.sourceTitle, 'Parent task');
+  assert.equal(delegated.sourceHref, '?chat=parent-1');
+  assert.equal(delegated.labelHref, undefined);
   assert.ok(delegated.classList.values.has('sdk-rich-block--origin-delegation'));
   rv.renderUserTurn('Child reply', '', { kind: 'mailbox', sourceChatId: 'child-1', sourceChatTitle: 'Executor' });
   const reply = nodes.filter((node) => node.localName === 'cr-sdk-block')[4];
-  assert.equal(reply.label, 'Child chat · Executor');
+  assert.equal(reply.label, 'Child chat');
+  assert.equal(reply.sourceTitle, 'Executor');
+  assert.equal(reply.sourceHref, '?chat=child-1');
   rv.renderUserTurn('scheduled', '', { kind: 'system', subtype: 'wakeup' });
   const wakeup = nodes.filter((node) => node.localName === 'cr-sdk-block')[5];
   assert.equal(wakeup.label, 'Cretli wake-up');

@@ -176,7 +176,8 @@ export function extractDeckMedia(evidence, origin = typeof location !== 'undefin
 export function classifyDeckOptions(card) {
   const options = Array.isArray(card?.options) ? card.options.filter(Boolean) : [];
   const recommendedOption = options.find((opt) => opt.id === card?.recommended) || null;
-  if (options.length === 2 && card?.kind !== 'chat_send') {
+  // A multiple-choice card is always a list: a yes/no swipe would pick exactly one option.
+  if (options.length === 2 && card?.multiple !== true && !['project_todo_start', 'chat_send', 'settings_change'].includes(card?.kind)) {
     let rightOption = recommendedOption;
     if (!rightOption) {
       rightOption = options.find((opt) => !REJECT_ID_RE.test(String(opt.id || ''))) || options[0];

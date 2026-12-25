@@ -38,3 +38,19 @@ test('applyBackgroundPriority applies nice and never throws', () => {
   assert.equal(applyBackgroundPriority(5, { nice: 0, setPriority: () => assert.fail() }), false);
   assert.equal(applyBackgroundPriority(5, { nice: 5, setPriority: () => { throw new Error('EPERM'); } }), false);
 });
+
+test('readiness transfer skips lazy material and preserves the tree result', async (t) => {
+  const { readinessWorkerRows, runBackgroundTask } = await import('../lib/background-worker-tasks.js');
+  const rows = Array.from({ length: 250 }, (_, i) => ({
+    id: String(i), status: i % 3 ? 'ready' : 'done', parentId: i ? '0' : '',
+    siblingIndex: i, activity: ['history'], body: 'task', blockedReason: i === 1 ? 'blocked' : '',
+  }));
+  const expected = runBackgroundTask('todo-readiness', { items: rows });
+  for (const row of rows) Object.defineProperty(row, 'leafMaterial', {
+    enumerable: true, get() { throw new Error('material read during transfer'); },
+  });
+  const payload = readinessWorkerRows(rows);
+  assert.equal('activity' in payload[0], false);
+  t.after(() => resetBackgroundWorker());
+  assert.deepEqual(await runInBackgroundWorker('todo-readiness', { items: payload }), expected);
+});

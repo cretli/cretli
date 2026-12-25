@@ -54,21 +54,23 @@ export function renderAppWidgetBody({ report, appId, view = 'status', loadError 
   return html`${noWidget}${embedNote}<section class="app-card" data-app-id=${model.appId} data-app-status=${model.status}>
     <div class="head">
       <strong class="title">${model.name}</strong>
-      <span class="chip status" data-tone=${label.tone}>${t(label.key)}</span>
+      <cr-badge pill class="status" tone=${label.tone}>${t(label.key)}</cr-badge>
     </div>
     ${model.ports.length ? html`<ul class="ports">${model.ports.map((port) => html`<li data-port=${String(port.port)} data-listening=${port.listening ? 'true' : 'false'}>
       <span class="port">:${port.port}</span>
       <span class="muted">${t(port.listening ? 'apps.portListening' : 'apps.portClosed')}${port.bind ? ` · ${port.bind}` : ''}</span>
-      ${port.health === 'none' ? nothing : html`<span class="chip health" data-health=${port.health}>${t(port.health === 'ok' ? 'chatWidgets.app.healthOk' : 'chatWidgets.app.healthFailing', { code: port.healthCode ?? '–' })}</span>`}
+      ${port.health === 'none' ? nothing : html`<cr-badge pill tone=${port.health === 'ok' ? 'success' : 'error'} class="health" data-health=${port.health}>${t(port.health === 'ok' ? 'chatWidgets.app.healthOk' : 'chatWidgets.app.healthFailing', { code: port.healthCode ?? '–' })}</cr-badge>`}
+      ${port.lanUrl ? html`<a href=${port.lanUrl} target="_blank" rel="noopener noreferrer">${t('chatWidgets.app.openLan')}</a>` : nothing}
       ${port.listening ? html`<a href=${port.localUrl} target="_blank" rel="noopener noreferrer">${port.localUrl}</a>` : nothing}
     </li>`)}</ul>` : html`<div class="muted">${t('chatWidgets.app.noPorts')}</div>`}
+    ${report.outsideLanSources && model.ports.some(port => port.lanUrl) ? html`<cr-alert tone="warning">${t('chatWidgets.app.vpnWarning')}</cr-alert>` : nothing}
     ${model.external ? html`<div class="muted">${t('chatWidgets.app.externalHint')}</div>` : nothing}
     <div class="actions">
       ${button('start', model.canStart, 'primary')}
       ${button('stop', model.canStop)}
       ${button('restart', model.canRestart)}
     </div>
-    ${ctx.error ? html`<div class="error" role="alert">${ctx.error}</div>` : nothing}
+    ${ctx.error ? html`<cr-alert tone="error" role="alert">${ctx.error}</cr-alert>` : nothing}
     ${loadError ? html`<div class="muted">${t('chatWidgets.app.refreshError')}</div>` : nothing}
   </section>`;
 }
@@ -87,9 +89,9 @@ function renderEmbed(model, label, button, ctx) {
   const title = widget.title || model.name;
   const head = html`<div class="head">
       <strong class="title">${title}</strong>
-      <span class="chip status" data-tone=${label.tone}>${t(label.key)}</span>
+      <cr-badge pill class="status" tone=${label.tone}>${t(label.key)}</cr-badge>
     </div>`;
-  const footer = html`${ctx.error ? html`<div class="error" role="alert">${ctx.error}</div>` : nothing}
+  const footer = html`${ctx.error ? html`<cr-alert tone="error" role="alert">${ctx.error}</cr-alert>` : nothing}
     ${ctx.loadError ? html`<div class="muted">${t('chatWidgets.app.refreshError')}</div>` : nothing}`;
   if (!model.running) {
     return html`<section class="app-card" data-app-id=${model.appId} data-app-status=${model.status} data-app-embed="stopped">

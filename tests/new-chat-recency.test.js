@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildNewChatRecency, sortLocationOptionsByRecency, sortModelOptionsByRecency, sortWorkspacesByRecency,
+  buildModelRecency, buildNewChatRecency, sortLocationOptionsByRecency, sortModelOptionsByRecency, sortWorkspacesByRecency,
 } from '../app_front/features/chat/newChatRecency.js';
 import { encodeNewChatModelChoice as model } from '../app_front/features/chat/newChatModelOptions.js';
 import { encodeNewChatLocation as loc } from '../app_front/features/chat/newChatLocationOptions.js';
@@ -13,6 +13,11 @@ const chats = [
   { id: 'c', workspaceFile: 'w1', agentTransport: 'claude', model: 'sonnet', workspaceFolder: '/p/one', ...at('2026-11-10T10:00:00Z') },
 ];
 const recency = buildNewChatRecency(chats);
+
+test('model-only ranking matches the full ranking and ignores archived chats', () => {
+  const rows = [...chats, { ...chats[0], archived: true, model: 'old' }];
+  assert.deepEqual(buildModelRecency(rows).model, buildNewChatRecency(rows).model);
+});
 
 test('workspaces newest first, unused keep their order', () => {
   const list = [{ workspaceFile: 'w3' }, { workspaceFile: 'w1' }, { workspaceFile: 'w2' }];

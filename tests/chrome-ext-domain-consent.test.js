@@ -104,3 +104,55 @@ test('settleByDomain settles matching live cards when human acts in Settings', (
     cleanup();
   }
 });
+
+test('local handoff creates a page-link card without granting Chrome access', async () => {
+  const { chromeExtLocalHandoffUrl } = await import('../lib/browser/chrome-ext-domain-consent.js');
+  const { consentWidgetView } = await import('../app_front/features/chat/widgets/consent/consentWidgetModel.js');
+  const { createFixture, OWNER } = await import('./helpers/chrome-ext-fixture.js');
+  const { store, cleanup } = makeStore();
+  const registry = createChromeExtDomainConsent({ store });
+  const fx = await createFixture({ domainConsent: registry });
+  try {
+    const ext = await fx.pairedClient();
+    const ctx = { ownerSessionId: OWNER, chatId: 'local-card', authorize: async () => {} };
+    const url = 'https://localhost:3011/settings/connection-companion';
+    assert.equal(chromeExtLocalHandoffUrl(`${url}?token=private#secret`), url);
+    for (const invalid of ['http://localhost:3011/', 'https://user:pass@localhost/', 'javascript:alert(1)', 'https://example.com/']) {
+      assert.equal(chromeExtLocalHandoffUrl(invalid), '');
+    }
+    assert.equal((await fx.bridge.execute(ctx, 'open_url', { url: 'http://localhost/' })).error.code, 'E_DOMAIN_NOT_ALLOWED');
+    assert.equal(registry.list(ctx.chatId).length, 0);
+    const denied = await fx.bridge.execute(ctx, 'open_url', { url });
+    assert.equal(denied.error.code, 'E_DOMAIN_NOT_ALLOWED');
+    assert.match(denied.error.message, /chat card/);
+    const [entry] = registry.list(ctx.chatId);
+    assert.equal(entry.selfUrl, url);
+    assert.equal(entry.domain, 'https://localhost:3011');
+    const presentation = consentWidgetPresentation(CHROME_EXT_DOMAIN_CONSENT_KIND, entry);
+    assert.equal(presentation.selfUrl, url);
+    assert.deepEqual(consentWidgetView({ props: { kind: CHROME_EXT_DOMAIN_CONSENT_KIND }, consent: presentation }).decisions, ['allow', 'deny']);
+    assert.equal(registry.resolve(entry.id, 'allow', { chatId: 'foreign' }).status, 403);
+    assert.equal(registry.resolve(entry.id, 'interact', { chatId: ctx.chatId }).status, 400);
+    const retry = () => registry.resolve(entry.id, 'allow', { chatId: ctx.chatId, selfAccess: fx.bridge.selfAccess });
+    assert.equal(retry().status, 409);
+    assert.ok(registry.get(entry.id));
+    ext.json({ type: 'extension.status', selfOrigin: 'https://localhost:4000' });
+    ext.json({ type: 'ping' });
+    await ext.next('pong');
+    assert.equal(fx.bridge.selfAccess(OWNER, entry.domain), 'mismatch');
+    assert.equal(retry().status, 409);
+    assert.deepEqual(store.listDomains(INSTANCE_OWNER_ID), { allowed: [], interact: [], pending: [] });
+    ext.json({ type: 'extension.status', selfOrigin: 'https://localhost:3011' });
+    ext.json({ type: 'ping' });
+    await ext.next('pong');
+    assert.equal(retry().ok, true);
+    assert.equal(registry.get(entry.id), null);
+    const opened = fx.bridge.execute(ctx, 'open_url', { url });
+    const cmd = await ext.next('cmd');
+    ext.json({ type: 'result', id: cmd.id, ok: true, data: { tabId: 5, url, title: 'Cretli' } });
+    assert.equal((await opened).ok, true);
+    assert.equal((await fx.bridge.execute(ctx, 'fill', { tabId: 5, selector: '#a', value: 'x' })).error.code, 'E_SELF_RESTRICTED');
+    assert.equal((await fx.bridge.execute(ctx, 'open_url', { url: 'https://localhost:4000/' })).error.code, 'E_DOMAIN_NOT_ALLOWED', 'another port still needs its own setup');
+    registry.clearChat(ctx.chatId);
+  } finally { await fx.close(); cleanup(); }
+});

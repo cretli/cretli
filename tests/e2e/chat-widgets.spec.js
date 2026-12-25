@@ -1,3 +1,5 @@
+import { fillHumanLogin } from '../../extensions/cretli-chrome/human-login.js';
+import { describePage } from '../../lib/browser/handoff.js';
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -265,9 +267,9 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
 
       // Same-tab write from one card refreshes the other card of the same todo.
       await twin.locator('[data-action="more"]').click();
-      const menu = twin.getByRole('menu');
+      const menu = page.locator('cr-dropdown-menu:not([hidden])');
       await expect(menu).toBeVisible();
-      await twin.locator('button[data-action="defer"]').click();
+      await menu.locator('[data-value="defer"]').click();
       await expect(menu).toBeHidden();
       await expect(card).toHaveAttribute('data-todo-status', 'deferred', { timeout: 15_000 });
       await expect(twin).toHaveAttribute('data-todo-status', 'deferred');
@@ -287,7 +289,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       // Approve plan: the human click sends the Todo panel's PATCH; the card flips to approved.
       // A deferred card offers approval in More, outside the primary actions.
       await card.locator('[data-action="more"]').click();
-      await card.getByRole('menu').locator('button[data-action="approve"]').click();
+      await page.locator('cr-dropdown-menu:not([hidden])').locator('[data-value="approve"]').click();
       await expect(card).toHaveAttribute('data-todo-plan', 'approved', { timeout: 15_000 });
       await expect(card.locator('[data-action="approve"]')).toHaveCount(0);
       const detail = await page.request.get(`/api/todos/${todoId}${query}`);
@@ -845,6 +847,66 @@ test('decision widget resolves a card and shows done; the Decisions panel shows 
   }
 });
 
+/** The same card inline and in the dialog: an answer or undo in one place shows at once in the other. */
+test('an answer in the decision dialog shows at once on the inline card and can be undone from both', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript(() => localStorage.setItem('cretli-lang', 'en'));
+  await ensureMockNewChatEnvironment(page);
+  const ctx = await privateWorkspaceChat(page, 'cretli-widget-decision-sync-');
+  const created = await page.request.post(`/api/decisions/request${ctx.query}`, {
+    headers: ctx.headers,
+    data: {
+      chatId: ctx.chat.id, title: 'E2E shared decision', idempotencyKey: `e2e-shared-${Date.now()}`, kind: 'question',
+      options: [{ id: 'keep', label: 'Keep port', effect: 'Nothing changes' }, { id: 'move', label: 'Move port', effect: 'Restart on another port' }],
+      recommended: 'keep', why: 'Least disruptive',
+    },
+  });
+  expect(created.ok(), await created.text()).toBeTruthy();
+  const decisionId = String((await created.json()).decision.id);
+  try {
+    await showWidgetInstance(page, ctx, { id: 'widget-e2e-shared', type: 'decision', props: { decision_id: decisionId } });
+    await page.goto(buildScopedPanelPath(ctx.workspace.workspaceKey, ctx.folder.folderKey, 'chat'));
+    await openChat(page, ctx.chat.id);
+    await closeSidebarOverlay(page);
+    const inline = page.locator(`.chat-tab-pane.active cr-decision-widget .card[data-card-id="${decisionId}"]`);
+    await expect(inline).toHaveAttribute('data-decision-status', 'pending');
+    const dialog = page.locator('.chat-decision-dialog');
+    const move = dialog.locator('button[data-option-id="move"]');
+    const countdown = inline.locator('cr-countdown-bar');
+    // The pinned row is hidden while its inline card is in view, so it is clicked without scrolling.
+    const answerInDialog = async () => {
+      await page.locator(`.chat-tab-pane.active .chat-decision-banner[data-decision-id="${decisionId}"] cr-bar-button`).dispatchEvent('click');
+      await move.click();
+    };
+
+    // Undo on the inline card: the hidden dialog goes away with it.
+    await answerInDialog();
+    await expect(countdown).toContainText('Move port', { timeout: 1000 });
+    await expect(inline.locator('button[data-option-id]')).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath('shared-countdown.png') });
+    await countdown.locator('[part="action"]').click();
+    await expect(inline.locator('button[data-option-id="move"]')).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+
+    // Undo in the toast: the dialog comes back with the options.
+    await answerInDialog();
+    await expect(countdown).toBeVisible({ timeout: 1000 });
+    await page.locator('.cr-pwa-update-banner__action').click();
+    await expect(move).toBeVisible();
+    await expect(countdown).toHaveCount(0);
+
+    // Left alone, the answer goes out once and both places are done.
+    await move.click();
+    await expect(inline.locator('[data-decision-outcome]')).toContainText('Move port', { timeout: 15_000 });
+    await expect(dialog).toHaveCount(0);
+    const stored = await (await page.request.get(`/api/decisions/${decisionId}${ctx.query}`)).json();
+    expect(stored.decision.optionId).toBe('move');
+  } finally {
+    await deleteChatViaApi(page.request, ctx.chat.id);
+    await fs.rm(ctx.root, { recursive: true, force: true });
+  }
+});
+
 /**
  * `secret_request` card (native, no iframe): masked field with autocomplete off, Replace only when
  * the target exists, the value goes once to the side channel `POST /api/chat-widgets/:id/secret`
@@ -1041,7 +1103,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await more.scrollIntoViewIfNeeded();
       const before = await more.boundingBox();
       await more.click();
-      const menu = card.getByRole('menu');
+      const menu = page.locator('cr-dropdown-menu:not([hidden])');
       await expect(menu).toBeVisible();
       const after = await more.boundingBox();
       expect(after).toEqual(before);
@@ -1152,4 +1214,547 @@ test('expired Play cards renew once or append a draft after restart on mobile', 
     await deleteChatViaApi(page.request, chat.id);
     await fs.rm(ctx.root, { recursive: true, force: true });
   }
+});
+
+test('two recent decisions share a batch and show inert titles during reload', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ensureMockNewChatEnvironment(page);
+  const ctx = await privateWorkspaceChat(page, 'cretli-pair-');
+  const ids = ['pair-first', 'pair-second'];
+  const gate = Promise.withResolvers();
+  try {
+    const rows = [];
+    for (const id of ids) {
+      const result = await page.request.post(`/api/decisions/request${ctx.query}`, {
+        headers: ctx.headers, data: {
+          chatId: ctx.chat.id, kind: 'question', title: id, idempotencyKey: id,
+          options: [{ id: 'keep', label: 'Keep', effect: 'No change' }, { id: 'stop', label: 'Stop', effect: 'Stop task' }],
+          recommended: 'keep', why: 'Test',
+        },
+      });
+      expect(result.ok(), await result.text()).toBeTruthy();
+      rows.push({ id, chatId: ctx.chat.id, state: 'live', type: 'decision', createdBy: 'tool',
+        createdAt: new Date().toISOString(), props: { decision_id: (await result.json()).decision.id } });
+    }
+    await addWidgetRows(rows);
+    const events = Array.from({ length: 60 }, (_, i) => {
+      const rec = i >= 58
+        ? { kind: 'meta', variant: 'chatWidget', payload: JSON.stringify({ widgetId: ids[i - 58] }) }
+        : { kind: 'sdk', event: { type: i % 2 ? 'assistant' : 'user', message: {
+          role: i % 2 ? 'assistant' : 'user', content: [{ type: 'text', text: 'Message ' + i }],
+        } } };
+      return { rec: { ...rec, createdAt: new Date(Date.now() - 60000 + i * 1000).toISOString() } };
+    });
+    const post = await page.request.post(`/api/chats/${ctx.chat.id}/history`, {
+      headers: ctx.headers, data: { cursorSessionId: ctx.chat.cursorSessionId || '', events },
+    });
+    expect(post.ok(), await post.text()).toBeTruthy();
+    const reads = [];
+    const counts = { history: 0, quickReplies: 0, batch: 0 };
+    page.on('request', (req) => {
+      const path = new URL(req.url()).pathname;
+      if (req.method() === 'GET' && path === `/api/chats/${ctx.chat.id}/history`) counts.history++;
+      if (req.method() === 'GET' && path === `/api/chats/${ctx.chat.id}/quick-replies`) counts.quickReplies++;
+      if (path === '/api/chat-widgets/batch/read') counts.batch++;
+      if (/\/chat-widgets\/(batch\/read|pair-.*)$/.test(path)) reads.push(path);
+    });
+    await page.goto(buildScopedPanelPath(ctx.workspace.workspaceKey, ctx.folder.folderKey, 'chat'));
+    await openChat(page, ctx.chat.id);
+    await closeSidebarOverlay(page);
+    const cards = page.locator('.chat-tab-pane.active cr-chat-widget');
+    await expect(cards.locator('[data-option-id="keep"]')).toHaveCount(2, { timeout: 8000 });
+    expect(reads).toEqual(['/api/chat-widgets/batch/read']);
+    test.info().annotations.push({ type: 'open-requests', description: JSON.stringify(counts) });
+    counts.history = counts.quickReplies = counts.batch = 0;
+    await page.route('**/api/chat-widgets/**', async (route) => { await gate.promise; await route.continue(); });
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(cards.locator('[data-widget-preview]')).toHaveText(ids, { timeout: 8000 });
+    const first = await page.evaluate(() => performance.getEntriesByName('cretli:chat.history.firstFrame').at(-1)?.duration);
+    test.info().annotations.push({ type: 'history-frame-ms', description: String(first) });
+    await expect(cards.locator('[data-option-id]')).toHaveCount(0);
+    gate.resolve();
+    await expect(cards.locator('[data-option-id="keep"]')).toHaveCount(2);
+    test.info().annotations.push({ type: 'reload-requests', description: JSON.stringify(counts) });
+    expect(counts.batch).toBe(1);
+    await expect.poll(() => page.evaluate(() => window.__cretliPerf?.chatTimings
+      .find(row => row.name === 'chat.history.firstFrame')?.count || 0)).toBeGreaterThan(0);
+  } finally {
+    gate.resolve();
+    await removeWidgetRows(ids);
+    await deleteChatViaApi(page.request, ctx.chat.id);
+    await fs.rm(ctx.root, { recursive: true, force: true });
+  }
+});
+
+test('mobile Play consent keeps its heading and a pinned shortcut after scrolling past', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await ensureMockNewChatEnvironment(page);
+  const ctx = await privateWorkspaceChat(page, 'widget-play-banner-');
+  const { chat } = ctx;
+  const item = { id: 'play-banner-example', chatId: chat.id, type: 'consent', state: 'live',
+    props: { kind: 'play_release', consent_id: 'example-request' },
+    consent: { action: 'submit', packageName: 'com.example.' + 'a'.repeat(80), hash: '0'.repeat(64),
+      notes: [{ language: 'en', text: 'Release notes. '.repeat(220) }] } };
+  try {
+    await page.route('**/api/chat-widgets/play-banner-example*', route => route.fulfill({ json: { item } }));
+    await page.route('**/api/chat-widgets?*view=actions', route => route.fulfill({ json: { items: [{ id: item.id, type: item.type, state: item.state }] } }));
+    const rec = { kind: 'meta', variant: 'chatWidget', payload: JSON.stringify({ widgetId: item.id }) };
+    const post = await page.request.post(`/api/chats/${chat.id}/history`, {
+      headers: ctx.headers, data: { cursorSessionId: chat.cursorSessionId || '', events: [{ rec }] },
+    });
+    expect(post.ok(), await post.text()).toBeTruthy();
+    await page.goto(buildScopedPanelPath(ctx.workspace.workspaceKey, ctx.folder.folderKey, 'chat'));
+    await openChat(page, chat.id);
+    await closeSidebarOverlay(page);
+    const mount = page.locator('.chat-tab-pane.active .sdk-rich-chat-mount');
+    const heading = mount.locator('cr-consent-widget .head');
+    await expect(heading).toContainText('Google Play');
+    const card = mount.locator('cr-consent-widget');
+    await expect(card.locator('[data-play-countdown]')).toHaveCount(0);
+    await card.evaluate(el => {
+      el.item = { ...el.item, consent: { ...el.item.consent, action: 'prepare', track: 'internal', autoAt: Date.now() + 5000 } };
+    });
+    const meter = card.locator('[data-play-countdown]');
+    await expect(meter).toBeVisible();
+    const initial = await meter.evaluate(el => el.value);
+    await expect.poll(() => meter.evaluate(el => el.value)).toBeLessThan(initial);
+    await expect(meter).toHaveCount(0, { timeout: 7500 });
+    await mount.evaluate(el => {
+      el.querySelector('.sdk-rich-stream').style.paddingBottom = '150vh';
+      el.scrollTop = 180;
+    });
+    await expect.poll(() => heading.evaluate(el => el.getBoundingClientRect().top)
+      .then(async y => Math.abs(y - (await mount.boundingBox()).y))).toBeLessThan(12);
+    expect(await mount.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    await mount.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    const shortcut = mount.locator('.chat-pinned-stack [data-pending-actions-bar]');
+    await expect(shortcut).toContainText('Google Play');
+    await shortcut.locator('[data-jump]').click();
+    await expect(heading).toBeInViewport();
+    await expect(shortcut).toBeHidden();
+  } finally {
+    await deleteChatViaApi(page.request, chat.id);
+    await fs.rm(ctx.root, { recursive: true, force: true });
+  }
+});
+
+for (const viewport of [{ width: 360, height: 740 }, { width: 390, height: 844 }, { width: 501, height: 1085 }]) {
+test(`multiple pinned consents keep separate targets below the task and clear on resolution at ${viewport.width}px`, async ({ page }) => {
+  await page.setViewportSize(viewport);
+  await ensureMockNewChatEnvironment(page);
+  const ctx = await privateWorkspaceChat(page, 'widget-multi-banner-');
+  const { chat } = ctx;
+  const items = ['alpha', 'beta'].map(name => ({
+    id: 'release-' + name, type: 'consent', state: 'live', chatId: chat.id,
+    props: { kind: 'play_release', consent_id: name },
+    consent: { action: 'submit', packageName: 'com.example.' + name, versionCode: 42 },
+  }));
+  try {
+    const decision = await page.request.post(`/api/decisions/request?workspaceFolder=${encodeURIComponent(ctx.root)}`, {
+      headers: ctx.headers, data: { chatId: chat.id, title: 'Review changes?', kind: 'question',
+        idempotencyKey: chat.id, options: [{ id: 'yes', label: 'Yes', effect: 'Review' }, { id: 'no', label: 'No', effect: 'Skip' }],
+        recommended: 'yes', why: 'Check the release' },
+    });
+    expect(decision.ok(), await decision.text()).toBeTruthy();
+    await page.route('**/api/chat-widgets/batch/read?*', route => route.fulfill({ json: { cards: items.map(item => ({ item })) } }));
+    await page.route('**/api/chat-widgets/release-*', route => route.fulfill({ json: {
+      item: items.find(item => route.request().url().includes(item.id)),
+    } }));
+    await page.route('**/api/chat-widgets?*view=actions', route => route.fulfill({ json: {
+      items: items.filter(item => item.state === 'live').map(({ id, type, state }) => ({ id, type, state })),
+    } }));
+    await page.route('**/api/devices/android/play/consents/*', route => {
+      const item = items.find(row => route.request().url().endsWith(row.props.consent_id));
+      Object.assign(item, { state: 'done', resolution: { decision: route.request().postDataJSON().decision } });
+      return route.fulfill({ json: { ok: true } });
+    });
+    const events = items.map(({ id }) => ({ rec: { kind: 'meta', variant: 'chatWidget', payload: JSON.stringify({ widgetId: id }) } }));
+    const post = await page.request.post(`/api/chats/${chat.id}/history`, {
+      headers: ctx.headers, data: { cursorSessionId: chat.cursorSessionId || '', events },
+    });
+    expect(post.ok(), await post.text()).toBeTruthy();
+    await page.goto(buildScopedPanelPath(ctx.workspace.workspaceKey, ctx.folder.folderKey, 'chat'));
+    await openChat(page, chat.id);
+    await closeSidebarOverlay(page);
+    const mount = page.locator('.chat-tab-pane.active .sdk-rich-chat-mount');
+    const cards = mount.locator('cr-consent-widget');
+    await expect(cards).toHaveCount(2);
+    await mount.evaluate(el => {
+      const task = el.querySelector('.chat-todo-banner');
+      task.hidden = false;
+      task.querySelector('.chat-pinned-banner-title').textContent = 'TODO · Release';
+      el.querySelector('.sdk-rich-stream').style.gap = '120vh';
+      el.querySelector('.sdk-rich-stream').style.paddingBottom = '150vh';
+      el.scrollTop = el.scrollHeight;
+    });
+    const rows = mount.locator('[data-pending-actions-bar] .bar');
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(1)).toContainText('com.example.beta');
+    await expect(mount.locator('.chat-decision-banner')).toBeVisible();
+    const [task, first, second, question] = await Promise.all([
+      mount.locator('.chat-todo-banner'), rows.first(), rows.last(), mount.locator('.chat-decision-banner'),
+    ].map(el => el.boundingBox()));
+    expect(first.y).toBeGreaterThanOrEqual(task.y + task.height);
+    expect(second.y).toBeGreaterThanOrEqual(first.y + first.height);
+    expect(question.y).toBeGreaterThanOrEqual(second.y + second.height);
+    expect(await mount.locator('.chat-pinned-notices').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    if (viewport.width === 390) {
+      await rows.first().locator('[data-skip]').click();
+      await expect(rows).toHaveCount(1);
+      await expect(rows.first()).toContainText('com.example.beta');
+      const swipe = (dx, dy) => rows.first().evaluate((el, [x, y]) => {
+        const point = (clientX, clientY) => new Touch({ identifier: 1, target: el, clientX, clientY });
+        el.dispatchEvent(new TouchEvent('touchstart', { touches: [point(180, 100)] }));
+        el.dispatchEvent(new TouchEvent('touchend', { changedTouches: [point(180 + x, 100 + y)], cancelable: true }));
+      }, [dx, dy]);
+      await swipe(80, 120);
+      await expect(rows).toHaveCount(1);
+      await swipe(-100, 4);
+      await expect(rows).toHaveCount(0);
+      await expect(cards).toHaveCount(2);
+      await expect(mount.locator('[data-widget-result]')).toHaveCount(0);
+      return;
+    }
+    await rows.last().locator('[data-jump]').click();
+    await expect(cards.last()).toBeInViewport();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('com.example.alpha');
+    await cards.last().locator('[data-option-id="deny"]').click();
+    await expect(mount.locator('[data-widget-result][data-decision="deny"]')).toHaveCount(1);
+    // Another client answers the remaining offscreen request.
+    Object.assign(items[0], { state: 'done', resolution: { decision: 'approve' } });
+    await page.evaluate(({ chatId, id }) => window.dispatchEvent(new CustomEvent('cr-chat-widget-changed',
+      { detail: { chatId, widgetId: id } })), items[0]);
+    await expect(rows).toHaveCount(0);
+    await expect(mount.locator('[data-widget-result][data-decision="approve"]')).toHaveCount(1);
+    await expect(mount.locator('.chat-decision-banner')).toBeVisible();
+  } finally {
+    await deleteChatViaApi(page.request, chat.id);
+    await fs.rm(ctx.root, { recursive: true, force: true });
+  }
+});
+}
+
+test('Android permanent access requires a second click and can be cancelled', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 740 });
+  await ensureMockNewChatEnvironment(page);
+  const answers = [];
+  await page.route('**/api/devices/android/access-consents/example-request', route => {
+    answers.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true } });
+  });
+  const ctx = await privateWorkspaceChat(page, 'widget-android-access-');
+  const { chat } = ctx;
+  const item = { id: 'android-access-example', chatId: chat.id, type: 'consent', state: 'live',
+    props: { kind: 'android_device_access', consent_id: 'example-request' },
+    consent: { deviceLabel: 'Test phone' } };
+  try {
+    await page.route('**/api/chat-widgets/android-access-example*', route => route.fulfill({ json: { item } }));
+    await page.route('**/api/chat-widgets?*view=actions', route => route.fulfill({ json: { items: [{ id: item.id, type: item.type, state: item.state }] } }));
+    const rec = { kind: 'meta', variant: 'chatWidget', payload: JSON.stringify({ widgetId: item.id }) };
+    const post = await page.request.post(`/api/chats/${chat.id}/history`, {
+      headers: ctx.headers, data: { cursorSessionId: chat.cursorSessionId || '', events: [{ rec }] },
+    });
+    expect(post.ok(), await post.text()).toBeTruthy();
+    await page.goto(buildScopedPanelPath(ctx.workspace.workspaceKey, ctx.folder.folderKey, 'chat'));
+    await openChat(page, chat.id);
+    await closeSidebarOverlay(page);
+    const mount = page.locator('.chat-tab-pane.active .sdk-rich-chat-mount');
+    const card = mount.locator('cr-consent-widget');
+    await expect(card.locator('[data-option-id]')).toHaveCount(6);
+    const permanent = card.locator('[data-option-id="permanent"]');
+    await permanent.click();
+    const dialog = page.locator('cr-dialog.android-lab-permanent-confirm');
+    await expect(dialog).toContainText('Test phone');
+    // Over the page, not inside the scrolled chat history.
+    expect(await dialog.locator('.backdrop').boundingBox()).toEqual({ x: 0, y: 0, width: 360, height: 740 });
+    await expect(dialog.locator('.dialog')).toBeInViewport({ ratio: 1 });
+    await dialog.locator('cr-bar-button').first().click();
+    await expect(dialog).toHaveCount(0);
+    expect(answers).toEqual([]);
+    await permanent.click();
+    await dialog.locator('cr-bar-button[variant="primary"]').click();
+    await expect.poll(() => answers).toEqual([{ chatId: chat.id, decision: 'permanent' }]);
+  } finally {
+    await deleteChatViaApi(page.request, chat.id);
+    await fs.rm(ctx.root, { recursive: true, force: true });
+  }
+});
+
+test('Google Play card blocked by an untrusted folder offers to approve and trust it', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 360, height: 900 });
+  await ensureMockNewChatEnvironment(page);
+  const answers = [];
+  await page.route('**/api/devices/android/play/consents/example-play', route => {
+    answers.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true } });
+  });
+  const ctx = await privateWorkspaceChat(page, 'widget-play-trust-');
+  const { chat } = ctx;
+  const item = { id: 'play-trust-example', chatId: chat.id, type: 'consent', state: 'live',
+    props: { kind: 'play_release', consent_id: 'example-play' },
+    consent: { action: 'prepare', folder: '/work/my-app', buildFolder: '/work/my-app-release-1.2', packageName: 'com.example.myapp',
+      versionName: '1.2', versionCode: '12', track: 'internal', notes: [], autoBlocked: 'untrusted-build-folder',
+      autoBlockedFolder: '/work/my-app-release-1.2', trustOffer: [{ path: '/work/my-app', worktrees: true }] } };
+  try {
+    await page.route('**/api/chat-widgets/play-trust-example*', route => route.fulfill({ json: { item } }));
+    await page.route('**/api/chat-widgets?*view=actions', route => route.fulfill({ json: { items: [{ id: item.id, type: item.type, state: item.state }] } }));
+    const rec = { kind: 'meta', variant: 'chatWidget', payload: JSON.stringify({ widgetId: item.id }) };
+    const post = await page.request.post(`/api/chats/${chat.id}/history`, {
+      headers: ctx.headers, data: { cursorSessionId: chat.cursorSessionId || '', events: [{ rec }] },
+    });
+    expect(post.ok(), await post.text()).toBeTruthy();
+    await page.goto(buildScopedPanelPath(ctx.workspace.workspaceKey, ctx.folder.folderKey, 'chat'));
+    await openChat(page, chat.id);
+    await closeSidebarOverlay(page);
+    const card = page.locator('.chat-tab-pane.active .sdk-rich-chat-mount cr-consent-widget');
+    await expect(card.locator('[data-option-id]')).toHaveCount(3);
+    await expect(card.locator('[data-consent-play-trust-offer] .mono')).toHaveText('/work/my-app');
+    await card.screenshot({ path: testInfo.outputPath('play-trust-card.png') });
+    await card.locator('[data-option-id="approve_trust"]').click();
+    await expect.poll(() => answers).toEqual([{ chatId: chat.id, decision: 'approve_trust' }]);
+  } finally {
+    await deleteChatViaApi(page.request, chat.id);
+    await fs.rm(ctx.root, { recursive: true, force: true });
+  }
+});
+
+test('API key widget separates monthly shares from general usage on a phone', async ({ page }) => {
+  await ensureMockNewChatEnvironment(page);
+  const chat = await createChatViaApi(page.request, {
+    title: 'api-key-widget', transport: 'opencode', model: 'opencode/mock-model', workspaceFolder: process.cwd(),
+  });
+  const ids = ['usage-key-e2e'];
+  const item = { id: ids[0], chatId: chat.id, type: 'usage', state: 'live', props: {}, createdBy: 'server', createdAt: new Date().toISOString() };
+  await page.route('**/api/chat-widgets/usage-key-e2e**', route => route.fulfill({ json: { item } }));
+  await page.route('**/api/usage/plan-limits', route => route.fulfill({ json: {
+    ok: true, planLimits: [
+      { harness: 'claude', rateLimitType: 'seven_day', utilization: 26, resetsAt: new Date(Date.now() + 3 * 86400000).toISOString() },
+      { harness: 'codex', rateLimitType: 'five_hour', utilization: null },
+      { harness: 'antigravity', rateLimitType: 'gemini:seven_day', utilization: 100, resetsAt: new Date(Date.now() + 6 * 86400000).toISOString() },
+    ],
+  } }));
+  await page.route('**/api/usage/summary?range=7d', route => route.fulfill({ json: {
+    ok: true, summary: { runs: 6223, totalUsd: 301.03, estimatedUsd: 16.50, buckets: { totalTokens: 12600000000 } },
+  } }));
+  await page.evaluate(() => localStorage.setItem('cretli-lang', 'pl'));
+  const row = { day: '2026-03-19', model: 'example-model-with-a-long-name-for-layout', feature: 'auto-title', tokens: 100, missing: 0 };
+  await page.route('**/api/usage/api-key-costs', route => route.fulfill({ json: {
+    ok: true, today: row.day, rows: [
+      { ...row, keyTag: 'key-example', provider: 'openai', micros: 30000 },
+      { ...row, keyTag: 'key-other', provider: 'anthropic', micros: 70000 },
+    ],
+  } }));
+  try {
+    const event = { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: ids.map((id) => `cretli-widget id=${id}`).join('\n') }] } };
+    const post = await page.request.post(`/api/chats/${encodeURIComponent(chat.id)}/history`, {
+      headers: await cretliCsrfHeaders(page.request),
+      data: { cursorSessionId: chat.cursorSessionId || '', events: [{ rec: { kind: 'sdk', event, createdAt: new Date().toISOString() } }] },
+    });
+    expect(post.ok(), await post.text()).toBeTruthy();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openChat(page, chat.id);
+    await page.setViewportSize({ width: 360, height: 800 });
+    const widget = page.locator('.chat-tab-pane.active cr-usage-widget');
+    await expect(widget.locator('.share').first()).toContainText('70%');
+    const closeSidebar = page.locator('#sidebar-close-btn');
+    if (await closeSidebar.isVisible()) await closeSidebar.click();
+    await expect(widget.locator('.usage')).toBeHidden();
+    await widget.locator('.keys summary').first().click();
+    await expect(widget.locator('code').first()).toBeVisible();
+    await widget.locator('details > summary').filter({ hasText: 'Zużycie i limity całego Cretli' }).click();
+    await expect(widget.locator('.usage')).toBeVisible();
+    await expect(widget.locator('.kpis')).toContainText('301,03');
+    const bars = widget.locator('.usage .chat-context-quota-bar');
+    await expect(bars.first()).toHaveAttribute('aria-valuenow', '0');
+    await expect(bars.first()).toHaveAttribute('data-pace', 'behind');
+    await expect(bars.last()).toHaveAttribute('data-pace', 'ahead');
+    await expect(bars.first().locator('i')).toHaveCount(6);
+    await expect(widget.locator('.chat-context-quota-pace').first()).toContainText('14,3%/d');
+    const widths = await bars.evaluateAll(nodes => nodes.map(node => node.clientWidth));
+    expect(widths).toEqual([widths[0], widths[0]]);
+    expect(widths[0]).toBeGreaterThan(180);
+    const unknown = widget.locator('.unavailable li');
+    await expect(unknown).toBeHidden();
+    await widget.locator('.unavailable summary').click();
+    await expect(unknown).toBeVisible();
+    expect(await widget.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  } finally {
+    await deleteChatViaApi(page.request, chat.id);
+  }
+});
+
+for (const automatic of [true, false]) {
+  const scenario = automatic ? 'automatic decision card' : 'shortened decision marker';
+  test(`${scenario} shows one working card on mobile and after reload`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await ensureMockNewChatEnvironment(page);
+    const ctx = await privateWorkspaceChat(page, 'cretli-recovery-');
+    const id = 'aaaaaaaa-0000-4000-8000-0123456789ab';
+    const marker = automatic ? id : id.slice(0, 25) + id.slice(29);
+    try {
+      const result = await page.request.post(`/api/decisions/request${ctx.query}`, {
+        headers: ctx.headers, data: {
+          chatId: ctx.chat.id, kind: 'question', title: 'Choose port', idempotencyKey: id,
+          options: [{ id: 'keep', label: 'Keep', effect: 'No change' }, { id: 'move', label: 'Move', effect: 'Change port' }],
+          recommended: 'keep', why: 'Test',
+        },
+      });
+      expect(result.ok(), await result.text()).toBeTruthy();
+      const decisionId = (await result.json()).decision.id;
+      await addWidgetRows([{ id, chatId: ctx.chat.id, state: 'live', type: 'decision', createdBy: 'tool',
+        createdAt: new Date().toISOString(), props: { decision_id: decisionId } }]);
+      const event = { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: `cretli-widget id=${marker}` }] } };
+      const rec = automatic
+        ? { kind: 'meta', variant: 'chatWidget', payload: JSON.stringify({ widgetId: id }) }
+        : { kind: 'sdk', event };
+      const post = await page.request.post(`/api/chats/${ctx.chat.id}/history`, {
+        headers: ctx.headers, data: { cursorSessionId: ctx.chat.cursorSessionId || '',
+          events: [{ rec: { ...rec, createdAt: new Date().toISOString() } }] },
+      });
+      expect(post.ok(), await post.text()).toBeTruthy();
+      await page.goto(buildScopedPanelPath(ctx.workspace.workspaceKey, ctx.folder.folderKey, 'chat'));
+      await openChat(page, ctx.chat.id);
+      await closeSidebarOverlay(page);
+      const host = page.locator(`.chat-tab-pane.active cr-chat-widget[data-widget-id="${marker}"]`);
+      const card = host.locator(`.card[data-card-id="${decisionId}"]`);
+      await expect(host).toHaveCount(1);
+      await expect(card).toHaveAttribute('data-decision-status', 'pending');
+      await card.locator('button[data-option-id="keep"]').click();
+      await expect(card).toHaveAttribute('data-decision-status', 'decided');
+      await page.reload();
+      await expect(card.locator('[data-decision-outcome]')).toContainText('Keep');
+      await expect(host.locator('[data-action="widget-retry"]')).toHaveCount(0);
+    } finally {
+      await removeWidgetRows([id]);
+      await deleteChatViaApi(page.request, ctx.chat.id);
+      await fs.rm(ctx.root, { recursive: true, force: true });
+    }
+  });
+}
+
+test('browser handoff masks input, keeps the origin visible and returns control', async ({ page }) => {
+  await ensureMockNewChatEnvironment(page);
+  const chat = await createChatViaApi(page.request, {
+    title: 'browser-handoff-e2e', transport: 'opencode', model: 'opencode/mock-model', workspaceFolder: process.cwd(),
+  });
+  const id = 'browser-handoff-e2e';
+  let pageInfo = {};
+  const actions = [];
+  const item = { id, chatId: chat.id, type: 'browser_handoff', state: 'live', props: { browserSessionId: 's', browserTabId: 't' } };
+  await page.route(/\/api\/chat-widgets\/browser-handoff-e2e/, async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: { item } });
+    actions.push(route.request().postDataJSON());
+    if (actions.length <= 2) {
+      return route.fulfill({ status: 409, json: { ok: false, reason: actions.length === 1 ? 'owner' : 'busy' } });
+    }
+    return route.fulfill({ json: { ok: true, origin: 'https://example.com', image: 'AA==', resumed: true, filled: true, ...pageInfo } });
+  });
+  try {
+    const event = { type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: 'cretli-widget id=' + id }] } };
+    const post = await page.request.post('/api/chats/' + chat.id + '/history', {
+      headers: await cretliCsrfHeaders(page.request),
+      data: { cursorSessionId: chat.cursorSessionId || '', events: [{ rec: { kind: 'sdk', event, createdAt: new Date().toISOString() } }] },
+    });
+    expect(post.ok()).toBeTruthy();
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await openChat(page, chat.id);
+    await closeSidebarOverlay(page);
+    const card = page.locator('.chat-tab-pane.active cr-browser-handoff');
+    await card.locator('cr-bar-button').first().click();
+    await expect(card.getByRole('alert')).toContainText(/innej sesji|another Cretli session/);
+    await expect(card.locator('input, img')).toHaveCount(0);
+    await card.locator('cr-bar-button').first().click();
+    await expect(card.locator('bdi')).toHaveText('https://example.com');
+    await expect(card.getByRole('alert')).toHaveCount(0);
+    expect(actions.filter(a => a.action === 'start')).toHaveLength(3);
+    const user = card.locator('[data-username] input');
+    const secret = card.locator('[data-password] input[type=password]');
+    await expect(user).toHaveAttribute('autocomplete', 'username');
+    await expect(secret).toHaveAttribute('autocomplete', 'current-password');
+    // Simulate a password manager that fills without input or change events.
+    await user.evaluate(el => { el.value = 'example'; });
+    await secret.evaluate(el => { el.value = 'fixture'; });
+    expect(actions.some(a => a.action === 'login')).toBe(false);
+    await card.locator('cr-bar-button').first().click();
+    await expect(user).toHaveValue('');
+    await expect(secret).toHaveValue('');
+    await expect.poll(() => actions.filter(a => a.action === 'login')).toEqual([
+      { action: 'login', origin: 'https://example.com', chatId: chat.id, event: { username: 'example', password: 'fixture' } },
+    ]);
+    const field = card.locator('[data-manual] input[type=password]');
+    await field.fill('sample');
+    await field.press('Enter');
+    await expect(field).toHaveValue('');
+    await expect.poll(() => actions.find(a => a.action === 'input')?.event.text).toBe('sample');
+    pageInfo = { login: false, securityKey: true };
+    await expect(card.locator('[data-username], [data-password]')).toHaveCount(0);
+    await expect(card.locator('cr-alert')).toContainText(/passkey/);
+    await expect(card.locator('[data-manual]')).toHaveCount(1);
+    await card.locator('cr-bar-button').nth(-2).click();
+    await expect(card.locator('img')).toHaveCount(0);
+    expect(actions.filter(a => a.action === 'input')).toHaveLength(1);
+    expect(actions.filter(a => a.action === 'finish')).toHaveLength(1);
+  } finally { await deleteChatViaApi(page.request, chat.id); }
+});
+
+test('browser handoff describes a wide security key page and a login page', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.setContent('<div style="width:640px"><h1>Two-Factor authentication</h1><p>Security key</p></div>');
+  const wide = await page.evaluate(describePage);
+  expect(wide).toMatchObject({ login: false, securityKey: true });
+  expect(wide.width).toBeGreaterThanOrEqual(640);
+  await page.setContent('<p>Use a passkey</p><input type="password">');
+  expect(await page.evaluate(describePage)).toMatchObject({ login: true, securityKey: false, width: 390 });
+  await page.setContent('<p>Enter the code</p><input type="password" style="display:none"><input name="code">');
+  expect(await page.evaluate(describePage)).toMatchObject({ login: false, securityKey: false });
+});
+
+test('browser handoff fills only one same-origin login form and never submits', async ({ page }) => {
+  const origin = 'https://example.com';
+  await page.route(origin + '/**', route => route.fulfill({ contentType: 'text/html',
+    body: '<form><input name="username"><input type="password"><button>Login</button></form>' }));
+  await page.goto(origin);
+  const fields = { origin, username: 'example', password: 'fixture' };
+  expect(await page.evaluate(fillHumanLogin, { ...fields, origin: 'https://other.example.com' })).toBe(false);
+  await expect(page.locator('input').first()).toHaveValue('');
+  expect(await page.evaluate(fillHumanLogin, fields)).toBe(true);
+  await expect(page.locator('[type=password]')).toHaveValue('fixture');
+  await expect(page.locator('[name=username]')).toHaveValue('example');
+  await page.evaluate(() => document.querySelector('form').action = 'https://other.example.com');
+  expect(await page.evaluate(fillHumanLogin, fields)).toBe(false);
+  await page.setContent('<input type="password"><input type="password">');
+  expect(await page.evaluate(fillHumanLogin, fields)).toBe(false);
+});
+
+test('browser handoff fills a new password and its repeat field, never a password change', async ({ page }) => {
+  const origin = 'https://example.com';
+  await page.route(origin + '/**', route => route.fulfill({ contentType: 'text/html', body: '' }));
+  await page.goto(origin);
+  const fill = async (html) => {
+    await page.setContent(`<form>${html}</form>`);
+    const ok = await page.evaluate(fillHumanLogin, { origin, username: '', password: 'fixture' });
+    return [ok, ...await page.locator('[type=password]').evaluateAll(nodes => nodes.map(node => node.value))];
+  };
+  const input = (attrs) => `<input type="password" ${attrs}>`;
+  const fresh = 'autocomplete="new-password"';
+  expect(await fill(input(fresh))).toEqual([true, 'fixture']);
+  expect(await fill(input(fresh) + input(fresh))).toEqual([true, 'fixture', 'fixture']);
+  expect(await fill(input('name="Passwd" aria-label="Password"') + input('name="PasswdAgain" aria-label="Confirm"')))
+    .toEqual([true, 'fixture', 'fixture']);
+  expect(await fill(input('autocomplete="current-password"') + input(fresh))).toEqual([false, '', '']);
+  expect(await fill(input('name="old"') + input('name="confirm"'))).toEqual([false, '', '']);
+  expect(await fill(input('name="a"') + input('name="b"'))).toEqual([false, '', '']);
+  expect(await fill(input('name="a"') + input(fresh) + input(fresh))).toEqual([false, '', '', '']);
+  // A password manager also fills the card's login field; a page without one takes only the password.
+  const withLogin = { origin, username: 'example', password: 'fixture' };
+  await page.setContent(`<form>${input('name="Passwd"')}${input('name="PasswdAgain"')}</form>`);
+  expect(await page.evaluate(fillHumanLogin, withLogin)).toBe(true);
+  await expect(page.locator('[name=Passwd]')).toHaveValue('fixture');
+  await expect(page.locator('[name=PasswdAgain]')).toHaveValue('fixture');
+  await page.setContent(`<form><input name="a"><input name="b">${input('')}</form>`);
+  expect(await page.evaluate(fillHumanLogin, withLogin)).toBe(false);
+  await expect(page.locator('[type=password]')).toHaveValue('');
+  await page.setContent(`<form>${input(fresh)}</form><form>${input(fresh)}</form>`);
+  expect(await page.evaluate(fillHumanLogin, { origin, username: '', password: 'fixture' })).toBe(false);
 });

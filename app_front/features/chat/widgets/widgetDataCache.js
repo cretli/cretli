@@ -127,9 +127,10 @@ export function createWidgetDataCache(options = {}) {
       if (!force && running && running.epoch === epoch) return running.promise;
       const slot = { epoch, promise: /** @type {Promise<any>} */ (Promise.resolve()) };
       inFlight.set(key, slot);
-      // Optional related rows from the same response must never replace a direct read.
+      // Optional related rows from the same response must never replace a direct read. After an
+      // invalidation they keep the old epoch: they paint at once, and the next read re-fetches them.
       const seed = (relatedKey, value) => {
-        if (slot.epoch !== epoch || inFlight.get(key) !== slot || inFlight.has(relatedKey)
+        if (inFlight.get(key) !== slot || inFlight.has(relatedKey)
           || entries.has(relatedKey)) return;
         store(relatedKey, value, slot.epoch);
       };
@@ -148,7 +149,17 @@ export const widgetDataCache = createWidgetDataCache();
 
 // Registered at import, so these run before the listeners of any widget element: the re-reads
 // they trigger already see an expired cache.
-onCretliApiWrite(() => widgetDataCache.expireAll());
+// These POSTs carry read filters, presence or diagnostics. They run during
+// chat selection and must not invalidate an in-flight card on every poll.
+export function affectsWidgetData({ method, url }) {
+  if (method !== 'POST') return true;
+  const path = new URL(url, 'https://localhost').pathname;
+  return !/^\/api\/(?:client-debug-log|client-instances\/heartbeat|chats\/(?:history-batch|history-revisions-batch|[^/]+\/seen))$/.test(path);
+}
+
+onCretliApiWrite((write) => {
+  if (affectsWidgetData(write)) widgetDataCache.expireAll();
+});
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   for (const type of EXPIRING_EVENTS) window.addEventListener(type, () => widgetDataCache.expireAll());
 }

@@ -1,5 +1,6 @@
 /** New-chat modal: open/close, focus handling and keyboard capture. */
-import { loadAccountListing, resetNewChatAccountChoice, syncNewChatAccountRow } from '../../accounts/newChatAccount.js';
+import { loadPickerUsage } from '../services/pickerUsage.js';
+import { getAccountListingSnapshot, loadAccountListing, resetNewChatAccountChoice, syncNewChatAccountRow } from '../../accounts/newChatAccount.js';
 import { chatWorktreeTodoId } from '../../sidebar/sidebarOnlyActiveFilter.js';
 import { ensureHarnessDefaultsLoaded, applyDefaultNewChatHarnessToModal } from '../../settings/models/harnessSettings.js';
 import { initModal } from '../../../lib/modal.js';
@@ -33,6 +34,8 @@ import {
   syncNewChatAgentModelPicker,
   syncNewChatHarnessUi,
   hydrateNewChatHarnessCache,
+  restoreNewChatProfileModels,
+  isEmbedWidgetMode,
 } from '../services/newChatHarnessState.js';
 import {
   applyLateDefaultNewChatHarness,
@@ -94,11 +97,32 @@ function syncWorkspaceSortToggle(hidden) {
   document.getElementById('chat-new-workspace-sort-label')?.addEventListener('click', flip);
 }
 
+/** True when the modal's workspace/project cannot be changed (anchored to a source chat or fixed-target todo flow). */
+function isNewChatWorkspaceAnchored() {
+  return Boolean(getNewChatModalSourceChat())
+    || Boolean(newChatModalState.todoAgentModalSubmit && !newChatModalState.todoAgentModalAllowWorkspacePick);
+}
+
+/**
+ * Todo starts never use the manual location picker when the target workspace is fixed or
+ * holds at most one folder (worktrees are controlled by the dedicated todo worktree switch).
+ */
+function shouldHideTodoLocationField() {
+  if (!newChatModalState.todoAgentModalSubmit) return false;
+  if (!newChatModalState.todoAgentModalAllowWorkspacePick) return true;
+  const folderSel = document.getElementById('chat-new-folder-select');
+  const folderCount = folderSel instanceof HTMLSelectElement
+    ? Array.from(folderSel.options).filter((opt) => opt.value).length
+    : 0;
+  return folderCount <= 1;
+}
+
 /**
  * Quick workspace chooser (swipe / tap) at the top of the Workspace section. Hidden when the
- * chat is anchored to a source chat (fork, monitor, delegation) or only one workspace exists.
+ * chat is anchored to a source chat (fork, monitor, delegation), a fixed-target todo action,
+ * or only one workspace exists.
  *
- * @param {boolean} anchored true when the workspace must stay the source chat's
+ * @param {boolean} anchored true when the workspace must stay fixed
  */
 function syncNewChatWorkspacePicker(anchored) {
   const row = document.getElementById('chat-new-workspace-row');
@@ -141,6 +165,13 @@ function syncNewChatWorkspacePicker(anchored) {
     chatHost.ensureEmbedNewChatFolderSelect();
     void chatHost.syncNewChatWorktreeRow();
     newChatModalState.chatNewFolderDropdownApi?.refresh?.();
+    if (newChatModalState.todoAgentModalSubmit) {
+      syncNewChatOptionalFields({
+        collapsible: false,
+        hideName: true,
+        hideLocation: shouldHideTodoLocationField(),
+      });
+    }
   });
 }
 
@@ -162,7 +193,8 @@ export function openNewChatModal(options = {}) {
   newChatModalState.newChatHarnessUserTouched = false;
   newChatModalState.newChatModelUserTouched = false;
   resetNewChatAccountChoice();
-  void loadAccountListing({ force: true }).then(() => syncNewChatAccountRow(getSelectedNewChatHarness()));
+  const knownAccounts = getAccountListingSnapshot();
+  const accounts = loadAccountListing();
   newChatModalState.newChatHarnessExplicitChoice = false;
   // Refresh settings defaults in the background; never let the late result override a
   // harness the user picked (or that was resolved from a source chat) after opening.
@@ -319,16 +351,31 @@ export function openNewChatModal(options = {}) {
   chatHost.chatController.renderWorkspacesSelects();
   chatHost.ensureEmbedNewChatFolderSelect();
   const model = document.getElementById('chat-new-model-select');
-  if (model) {
-    model.value = lastExecutor.model || sourceChat?.model || chatRuntime.selectedModel || 'auto';
-  }
-  chatRuntime.chatModelSelectApi.refreshNewChatModelPicker(getSelectedNewChatHarness());
+  const initialHarness = getSelectedNewChatHarness();
+  const preferredModel = lastExecutor.model || sourceChat?.model || chatRuntime.selectedModel || 'auto';
+  syncNewChatAccountRow(initialHarness);
+  restoreNewChatProfileModels(initialHarness);
+  chatRuntime.chatModelSelectApi.refreshNewChatModelPicker(initialHarness, { preferredModel });
+  const applyAccounts = () => {
+    if (locationGeneration !== newChatModalState.newChatLocationGeneration) return;
+    const selected = getSelectedNewChatHarness();
+    syncNewChatAccountRow(selected);
+    if (selected !== initialHarness || newChatModalState.newChatModelUserTouched) return;
+    if (restoreNewChatProfileModels(selected)) {
+      chatRuntime.chatModelSelectApi.refreshNewChatModelPicker(selected, { preferredModel });
+      syncNewChatHarnessUi(selected);
+    }
+    syncNewChatAgentModelPicker();
+  };
+  void accounts.then((listing) => { if (listing !== knownAccounts) applyAccounts(); });
+  // Fresh usage can move the preselection to a less used account.
+  if (!isEmbedWidgetMode()) void loadPickerUsage().then((changed) => { if (changed) applyAccounts(); });
   if (model) {
     newChatModalState.chatNewModelDropdownApi?.refresh?.();
   }
   syncNewChatAgentModelPicker();
   newChatModalState.chatNewFolderDropdownApi?.refresh?.();
-  syncNewChatWorkspacePicker(Boolean(sourceChat));
+  syncNewChatWorkspacePicker(isNewChatWorkspaceAnchored());
   const titleInput = document.getElementById('chat-new-title-input');
   if (titleInput) {
     titleInput.value = monitorChat
@@ -355,8 +402,12 @@ export function openNewChatModal(options = {}) {
   const defaultFolder = resolveWorkspaceDefaultFolder(
     (chatRuntime.workspaces || []).find((w) => w.workspaceFile === chatRuntime.selectedWorkspaceFile),
   );
+  const todoStart = Boolean(newChatModalState.todoAgentModalSubmit);
+  const hideLocation = shouldHideTodoLocationField();
   syncNewChatOptionalFields({
     collapsible: plainNewChat,
+    hideName: todoStart,
+    hideLocation,
     showName: Boolean(titleInput instanceof HTMLInputElement && titleInput.value.trim()),
     showLocation: Boolean(newChatModalState.newChatWorktreeTarget) || Boolean(
       preferredWorkspaceFolder && defaultFolder &&
@@ -383,7 +434,14 @@ export function openNewChatModal(options = {}) {
       chatRuntime.selectedWorkspaceFolder;
     chatHost.chatController.renderWorkspacesSelects();
     chatHost.ensureEmbedNewChatFolderSelect();
-    syncNewChatWorkspacePicker(Boolean(getNewChatModalSourceChat()));
+    syncNewChatWorkspacePicker(isNewChatWorkspaceAnchored());
+    if (newChatModalState.todoAgentModalSubmit) {
+      syncNewChatOptionalFields({
+        collapsible: false,
+        hideName: true,
+        hideLocation: shouldHideTodoLocationField(),
+      });
+    }
     void chatHost.syncNewChatWorktreeRow({ keepSelection: true });
     if (!newChatModalState.newChatModelUserTouched) {
       const m = document.getElementById('chat-new-model-select');
@@ -473,9 +531,14 @@ export function readTodoPlanReviewerCooperationModeFromModal() {
  *   workspaceFile?: string,
  *   workspaceFolder?: string,
  *   allowBackground?: boolean,
+ *   allowWorkspacePick?: boolean,
  *   executionTodoId?: string,
  *   executionPlanStart?: boolean,
- * }} [options] `executionTodoId` shows the worktree switch for a start of that todo;
+ *   heading?: string,
+ *   submitLabel?: string,
+ * }} [options] `allowWorkspacePick` shows the project and folder/worktree pickers (callers
+ *   that run in a fixed workspace omit it so those unused fields stay hidden);
+ *   `executionTodoId` shows the worktree switch for a start of that todo;
  *   `executionPlanStart` keeps that switch off by default (a plan runs in the project folder).
  */
 export function openTodoAgentStartModal({
@@ -485,8 +548,11 @@ export function openTodoAgentStartModal({
   workspaceFile = '',
   workspaceFolder = '',
   allowBackground = false,
+  allowWorkspacePick = false,
   executionTodoId = '',
   executionPlanStart = false,
+  heading = '',
+  submitLabel = '',
 } = {}) {
   if (typeof onStart !== 'function') return;
   if (!newChatModalState.chatNewModalApi) {
@@ -498,6 +564,9 @@ export function openTodoAgentStartModal({
   setTodoPlanReviewerModeRowVisible(newChatModalState.todoAgentModalPlanReviewerMode);
   newChatModalState.todoAgentModalSubmit = onStart;
   newChatModalState.todoAgentModalBackground = allowBackground === true;
+  newChatModalState.todoAgentModalAllowWorkspacePick = allowWorkspacePick === true;
+  newChatModalState.todoAgentModalHeading = String(heading || '').trim();
+  newChatModalState.todoAgentModalSubmitLabel = String(submitLabel || '').trim();
   newChatModalState.todoWorktreeTodoId = String(executionTodoId || '');
   newChatModalState.todoWorktreeChoice = null;
   newChatModalState.todoWorktreePlanStart = executionPlanStart === true;
@@ -525,7 +594,14 @@ export function closeNewChatModal({ focusChat = null } = {}) {
   clearTimeout(newChatModalState.newChatLimitExpiryTimer);
   newChatModalState.todoAgentModalSubmit = null;
   newChatModalState.todoAgentModalBackground = false;
+  newChatModalState.todoAgentModalAllowWorkspacePick = false;
+  newChatModalState.todoAgentModalHeading = '';
+  newChatModalState.todoAgentModalSubmitLabel = '';
   newChatModalState.todoAgentModalPlanReviewerMode = false;
+  newChatModalState.todoWorktreeTodoId = '';
+  newChatModalState.todoWorktreeTarget = null;
+  newChatModalState.todoWorktreeChoice = null;
+  newChatModalState.todoWorktreePlanStart = false;
   setTodoPlanReviewerModeRowVisible(false);
   newChatModalState.chatNewFolderDropdownApi?.close?.();
   newChatModalState.chatNewModelDropdownApi?.close?.();

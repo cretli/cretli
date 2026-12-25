@@ -557,7 +557,7 @@ assert.equal(
 assert.match(actualFanoutMcp.content[0].text, /tests=no/);
 assert.match(actualFanoutMcp.content[0].text, /reason=/);
 
-assert.match(buildModelPickEligibilityCohort(), /alias-policy-2026-12-04\+role-policy-2026-12-04/);
+assert.match(buildModelPickEligibilityCohort(), /alias-policy-2026-12-04\+role-policy-2026-12-21/);
 
 const mistralHarness = { id: 'mistral', enabled: true, ready: true, can_delegate: true };
 const mistralModels = {

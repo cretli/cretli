@@ -41,8 +41,10 @@ Briefs are limited to 1500 characters and required for resume/notify.
   chat with `forceNew: true`, persists `startedChatId`, then sends the brief
   plus the todo preamble. Refunded attempts reuse that chat.
 - `resume_chat` requires an existing, unarchived chat in the same workspace,
-  without a todo. Only known idle liveness proceeds; busy or unknown liveness
-  defers with `chat_busy`. The target chat's harness/model lockout defers with
+  without a todo. Known idle liveness proceeds. A chat without an in-memory room
+  (`state_missing`, e.g. unused since a server restart) proceeds when the durable
+  run registry has no live run for it (`createChatArchiveIdleProbe`, rows older
+  than an hour are ghosts). Busy or otherwise unknown liveness defers with `chat_busy`. The target chat's harness/model lockout defers with
   `harness_locked`. Missing/archived chats block. The agent run receives
   `[SCHEDULED] ` plus the brief, displays the brief, and has system/wakeup origin.
 - `notify` requires no todo or model. It publishes a durable notification;
@@ -70,6 +72,13 @@ checks and unknown kinds may therefore take the file above the 200-row cap.
 MCP list/cancel are scoped to the calling workspace; cancelling a foreign
 check returns `not_found`. The human UI's generic REST cancel route is global
 and deliberately has no workspace filter.
+
+## Archived chats
+
+A wake-up cannot reach an archived chat. Automatic sweeps skip every chat with an
+`armed`/`resuming` wake-up (`pendingWakeupChatIds` in `createChatArchivable`). A
+manual archive asks first and leaves the wake-up armed, so restoring the chat is
+enough to make it run; MCP `chat_archive` adds a warning to its answer.
 
 ## Predicate registry
 
@@ -113,6 +122,10 @@ All routes reject widget and MCP-integration callers with 403.
   `brief_too_long`, `todo_not_found`, ...).
 - `GET /api/wakeups?kind=condition_check` - list (`details.progress`,
   `details.startedChatId`, `details.expiresAt`).
+- `GET /api/wakeups/scheduled[?view=pending]` - checks of all workspaces with chat
+  title, archive state and project name, for the Scheduled view.
+- `POST /api/wakeups/:id/reschedule` `{ at }` - move an armed timed check; the
+  late-delivery window keeps its length.
 - `POST /api/wakeups/:id/cancel` - cancel an armed check.
 - `POST /api/wakeups/:id/run-now` - evaluate immediately through the scheduler
   (same `prepare` + `decide` + persist-before-call as a tick). Predicate met ->
@@ -179,6 +192,12 @@ Boot wiring composes the usage-limit and condition-check announcers with
 `composeAnnouncers` (`lib/wakeup-announcers.js`); each ignores foreign kinds.
 
 ## UI
+
+**More -> Scheduled** (`/scheduled`, `app_front/features/wakeups/scheduledPanel.js`)
+lists the checks of every project: nearest first, with change time, cancel, open
+chat and restore for an archived chat; finished rows are folded. Chats with a
+pending wake-up show a clock and date in the chat list (`scheduledChats.js`,
+re-read once a minute).
 
 Settings -> Wake-ups shows a "Scheduled checks" strip above the generic rows
 (hidden when there are no checks): title, local due time, action type, predicate progress when present, expiry,

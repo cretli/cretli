@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import {
   attachTodoIntegrationReadModels,
   summarizeTodoIntegration,
+  todoIntegrationSummaries,
   todoIntegrationMatchesFilter,
 } from '../lib/todo-integration-read.js';
 import { fingerprintTodoMaterial, fingerprintTodoTree } from '../lib/todo-integration-proof.js';
@@ -134,4 +135,30 @@ test('a proof stays current when the read path hydrates the plan from the worksp
   const hydrated = { ...proofed, plan: { markdown: '# Plan' }, planStoredMarkdown: '# Plan\n' };
   assert.equal(summarizeTodoIntegration(hydrated).state, 'integrated');
   assert.equal(summarizeTodoIntegration({ ...hydrated, planStoredMarkdown: '# Another plan\n' }).state, 'unconfirmed');
+});
+
+test('independent tree proofs share indexes and material only within a single read', () => {
+  const rows = [];
+  for (let i = 0; i < 50; i++) {
+    const root = withProof({ id: 'root-' + i, status: 'done' });
+    const leaf = { id: 'leaf-' + i, parentId: root.id, status: 'done' };
+    root.integration.evidence.scope = 'tree';
+    root.integration.evidence.treeMaterialFingerprint = fingerprintTodoTree([root, leaf], root.id);
+    rows.push(root, leaf);
+  }
+  let bodyReads = 0;
+  let parentReads = 0;
+  for (const row of rows) {
+    const parentId = row.parentId;
+    Object.defineProperty(row, 'body', { get() { bodyReads++; return ''; } });
+    Object.defineProperty(row, 'parentId', { get() { parentReads++; return parentId; } });
+  }
+  const summaries = todoIntegrationSummaries(rows);
+  assert.equal(summaries[1].coveredByTreeId, rows[0].id);
+  assert.equal(bodyReads, rows.length);
+  assert.ok(parentReads < 20 * rows.length);
+  rows[1].plan = { markdown: 'changed' };
+  const changed = todoIntegrationSummaries(rows);
+  assert.equal(changed[1].state, 'unconfirmed');
+  assert.equal(changed[3].coveredByTreeId, rows[2].id);
 });

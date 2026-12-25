@@ -157,11 +157,41 @@ test('quick reply editor saves shadow textarea edits, resets defaults and report
     }
     document.body.innerHTML = args;
     const { initChatQuickRepliesSettings } = await import(new URL('../features/settings/chatQuickRepliesSettings.js', viewUrl));
+    const now = new Date();
+    const day = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000;
+    localStorage.setItem('cretli-quick-reply-v1:example', JSON.stringify({
+      commandUses: { execute: 41, next: 7 },
+      confidence: {
+        execute: { active: true, hits: [...Array(24).fill(1), ...Array(6).fill(0)] },
+        next: { hits: [1, 0, 1, 1] }, test: { hits: Array(30).fill(0) },
+      },
+      observation: { turns: 20, localHits: 18, aiHits: 12, skips: 9, skipHits: 8, aiOnly: 1 },
+      models: { '["ollama","demo"]': { turns: 2, picked: 1, clicks: 3 } },
+      days: { [day]: { turns: 4, picked: 1 }, [day - 10]: { turns: 6, picked: 5 } },
+    }));
     initChatQuickRepliesSettings();
     return null;
   }, {
     args: section + footer,
     beforeScenario: async (page) => {
+      await page.route('**/api/settings/quick-reply-learning', route => {
+        const { projects } = route.request().postDataJSON();
+        assert.match(projects[0].scope, /^[a-f0-9]{16}$/);
+        assert.equal(projects[0].stats.commandUses.execute, 41);
+        return route.fulfill({ json: { ok: true, peers: [
+          { scope: projects[0].scope, stats: { commandUses: { execute: 2 } } },
+        ] } });
+      });
+      await page.route('**/api/settings/ai-quality', route => route.fulfill({
+        json: { titles: { automatic: 4, corrected: 1 }, ollama: { successful: 2, averageMs: 152 },
+          modeStats: [{ mode: 'adaptive', turns: 4, complete: 3, averageMs: 108, saved: 3, priced: 2, usd: 0.012 }],
+          lastPair: { at: 1000, topic: 'planning', paused: [], unavailable: [], ranking: [
+            { provider: 'openai', model: 'alpha', score: 0.8, base: 0.7, adjustment: 0.1, calls: 8, bonus: 0, reason: 'best' },
+            { provider: 'ollama', model: 'beta', score: 0.4, base: 0.4, adjustment: 0, calls: 0, bonus: 0, reason: 'rotation' },
+          ] },
+          quickReplies: [{ provider: 'ollama', model: 'demo', calls: 5, errors: 1, useful: 4, averageMs: 125,
+            priced: 5, usd: 0, skipped: 1, retryInMs: 30000 }] },
+      }));
       await page.route('**/core/api/index.js', (route) => route.fulfill({
         contentType: 'text/javascript',
         body: `
@@ -176,6 +206,38 @@ test('quick reply editor saves shadow textarea edits, resets defaults and report
       }));
     },
     interact: async (page) => {
+      await page.locator('#ai-quality').scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => document.querySelector('[data-metric="qualityTime"] strong')?.textContent.includes('152'));
+      assert.match(await page.locator('[data-metric="qualityWeek"] strong').textContent(), /25.*1\/4/);
+      assert.match(await page.locator('[data-metric="qualityMonth"] strong').textContent(), /60.*6\/10/);
+      assert.match(await page.locator('[data-metric="qualityTitles"] strong').textContent(), /25.*1\/4/);
+      assert.match(await page.locator('[data-metric="predictionSavings"] strong').textContent(), /45.*9\/20/);
+      assert.match(await page.locator('[data-metric="predictionAccuracy"] strong').textContent(), /8\/9/);
+      const learning = page.locator('#ai-local-learning input');
+      const commands = page.locator('[data-readiness]');
+      await page.waitForFunction(() => document.querySelector('[data-readiness="execute"] td')?.textContent === '43');
+      const sync = page.locator('#ai-reply-sync input');
+      await sync.uncheck();
+      assert.equal(await commands.count(), 8);
+      assert.match(await commands.first().textContent(), /Do it4130\/3080%Ready/);
+      assert.match(await page.locator('[data-readiness="next"]').textContent(), /4\/3075%Learning/);
+      assert.match(await page.locator('[data-readiness="test"]').textContent(), /Needs AI/);
+      const saving = page.locator('#ai-local-saving input');
+      assert.equal(await saving.isChecked(), false);
+      await saving.check();
+      assert.equal(await page.evaluate(() => localStorage.getItem('cretli-local-reply-saving')), 'on');
+      assert.equal(await learning.isChecked(), true);
+      await learning.uncheck();
+      assert.match(await commands.first().textContent(), /Learning paused/);
+      assert.equal(await page.evaluate(() => localStorage.getItem('cretli-local-reply-learning')), 'off');
+      await learning.check();
+      assert.equal(await page.evaluate(() => localStorage.getItem('cretli-local-reply-learning')), 'on');
+      assert.equal(await page.locator('[data-metric="qualityManual"] strong').textContent(), '—');
+      const quality = await page.locator('#ai-quality').textContent();
+      assert.match(quality, /Smart.*75%.*108 ms.*0.012 USD.*2\/3/);
+      assert.match(quality, /alpha \+ beta.*Planning.*80 pts.*Trial selection/);
+      assert.match(quality, /Clicks 3/);
+      assert.match(quality, /125 ms.*80%.*4\/5.*0 USD.*30 s/);
       const textarea = page.locator('#chat-quick-replies-input textarea');
       const save = page.locator('#chat-quick-replies-save button');
       const status = page.locator('#chat-quick-replies-status');
@@ -290,8 +352,16 @@ test('AI provider selector renders two-line localized descriptions and quick-rep
       const descriptions = await page.locator('.cr-bar-select-item-desc').allTextContents();
       assert.equal(descriptions.length, 2);
       assert.match(descriptions[0], /harness disabled in Settings/);
-      assert.match(descriptions[1], /runs on a subscription; suggestions need an API key/);
+      assert.match(descriptions[1], /Ollama or an API key/);
       assert.doesNotMatch(descriptions[1], /assessment/i);
+      const destinations = await page.evaluate(async () => {
+        const { setSharedSpaNavigation } = await import('/app_front/app/appShell/spaNavigationBridge.js');
+        const tabs = [];
+        setSharedSpaNavigation({ navigate: ({ settingsTab }) => tabs.push(settingsTab) });
+        document.querySelectorAll('#chat-quick-replies-ai-access [data-access-provider]').forEach(button => button.click());
+        return tabs;
+      });
+      assert.deepEqual(destinations, ['harness-claude-keys', 'harness-codex-keys', 'interface-voice-engines']);
       return null;
     },
   });

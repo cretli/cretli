@@ -1,3 +1,4 @@
+import { projectTodoPicker } from './projectTodoPicker.js';
 import { LitElement, css, html } from 'lit';
 import '../../components/ui/cr-bar-button.js';
 import '../../components/ui/cr-bar-textarea.js';
@@ -47,7 +48,6 @@ class CrDecisionReview extends LitElement {
     .option-label { display:flex; flex-wrap:wrap; align-items:center; gap:var(--cr-space-2); font-weight:600; }
     .option-effect { display:block; margin-top:var(--cr-space-1); font-size:var(--cr-font-size-sm); color:var(--cr-text-muted); white-space:pre-wrap; overflow-wrap:anywhere; }
     .option[aria-pressed="true"] .option-effect { color:var(--cr-text); }
-    .badge { font-size:var(--cr-font-size-xs); font-weight:600; padding:0 var(--cr-space-2); border-radius:var(--cr-radius-sm); background:var(--cr-accent); color:var(--cr-bg); }
     .why { margin:var(--cr-space-2) 0 0; font-size:var(--cr-font-size-sm); color:var(--cr-text-muted); white-space:pre-wrap; }
     .actions { display:flex; flex-wrap:wrap; gap:var(--cr-space-2); margin-top:var(--cr-space-3); }
     .message { margin:0 0 var(--cr-space-3); font-size:var(--cr-font-size-sm); color:var(--cr-text-muted); }
@@ -117,7 +117,7 @@ class CrDecisionReview extends LitElement {
     this.setMessage('');
     try {
       const response = await cretliApiFetch(`/api/decisions/${encodeURIComponent(card.id)}`, decisionRequestInit({
-        card, optionId, reason, gesture: false, detailsOpened: true, openedMs: Date.now() - this.openedAt,
+        card, optionId, reason, selectedTodoId: projectTodoPicker(this, card).selectedTodoId, gesture: false, detailsOpened: true, openedMs: Date.now() - this.openedAt,
       }, false));
       if (response.ok) {
         this.setMessage(t('decisions.review.answered'), 'success');
@@ -140,23 +140,25 @@ class CrDecisionReview extends LitElement {
     return html`<button type="button" class=${recommended ? 'option recommended' : 'option'} data-option-id=${option.id}
       aria-pressed=${this.selected === option.id ? 'true' : 'false'} ?disabled=${this.sending}
       @click=${() => { this.selected = option.id; }}>
-      <span class="option-label">${option.label}${recommended ? html`<span class="badge">${t('decisions.recommended')}</span>` : ''}</span>
+      <span class="option-label">${option.label}${recommended ? html`<cr-badge tone="info">${t('decisions.recommended')}</cr-badge>` : ''}</span>
       ${option.effect ? html`<span class="option-effect">${option.effect}</span>` : ''}
     </button>`;
   }
 
   renderCard(card) {
     const options = reviewOptions(card);
+    const picker = projectTodoPicker(this, card);
     return html`<article class="card" data-review-card-id=${card.id} aria-label=${card.title || ''}>
       <h3>${card.title}</h3>
       ${card.summary ? html`<section><h4 class="section-title">${t('decisions.review.context')}</h4><p class="summary">${card.summary}</p></section>` : ''}
       ${(card.evidence || []).length ? html`<section><h4 class="section-title">${t('decisions.review.evidence')}</h4>${card.evidence.map((item) => renderEvidence(item))}</section>` : ''}
       <section>
         <h4 class="section-title">${t('decisions.review.options')}</h4>
+        ${picker.view}
         <div class="options" role="group" aria-label=${t('decisions.review.options')}>${options.map((option) => this.renderOption(option, card))}</div>
         ${card.why ? html`<p class="why">${t('decisions.recommended')}: ${card.why}</p>` : ''}
         <div class="actions">
-          <cr-bar-button variant="primary" data-testid="review-send" ?disabled=${!this.selected || this.sending}
+          <cr-bar-button variant="primary" data-testid="review-send" ?disabled=${!this.selected || this.sending || (this.selected === 'start' && picker.required)}
             @click=${() => this.answer(this.selected)}>${t('decisions.review.send')}</cr-bar-button>
         </div>
       </section>

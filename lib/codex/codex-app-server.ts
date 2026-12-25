@@ -47,6 +47,8 @@ export function isMissingCodexRolloutError(error: unknown): boolean {
 
 /** Default per-request timeout for app-server JSON-RPC calls. */
 export const CODEX_APP_SERVER_REQUEST_TIMEOUT_MS = 30000;
+/** Grace period after stdin EOF + SIGTERM before escalating to SIGKILL on `close()`. */
+export const CODEX_APP_SERVER_CLOSE_GRACE_MS = 5000;
 
 /** Error code of an app-server request that got no answer in time. */
 export const CODEX_RPC_TIMEOUT_CODE = 'codex_rpc_timeout';
@@ -84,6 +86,9 @@ export class CodexAppServer {
   stderrBuffer = '';
   readonly profile?: CodexProfileContext;
   readonly profileKey: string;
+  private closing = false;
+  private childExited = false;
+  private killTimer: ReturnType<typeof setTimeout> | null = null;
   // `declare` keeps these absent until first assigned, as in the JS original.
   declare threadId?: string;
   declare sessionId?: string;
@@ -135,7 +140,9 @@ export class CodexAppServer {
       } else if (message.method) this.onEvent(message);
     });
     this.child.on('error', (error: Error) => this.fail(error));
+    this.child.once('exit', () => this.markChildExited());
     this.child.on('close', (code: number | null, signal: string | null) => {
+      this.markChildExited();
       this.exitInfo = signal ? `signal ${signal}` : code == null ? '' : `exit code ${code}`;
       this.fail(new Error(`Codex app-server closed${this.exitInfo ? ` (${this.exitInfo})` : ''}`));
     });
@@ -259,14 +266,35 @@ export class CodexAppServer {
     await this.request('turn/interrupt', { threadId: this.threadId, turnId });
     if (this.turnId === turnId) rejectTurn?.(new Error('Codex turn interrupted'));
   }
+  private clearKillTimer(): void {
+    if (this.killTimer) {
+      clearTimeout(this.killTimer);
+      this.killTimer = null;
+    }
+  }
+  private markChildExited(): void {
+    this.childExited = true;
+    this.clearKillTimer();
+  }
+  private hasChildExited(): boolean {
+    return this.childExited || this.child.exitCode != null || this.child.signalCode != null;
+  }
   close(): void {
-    // Fail first: kill() may emit 'close' synchronously, and the first failure wins.
+    // Fail first: end() / kill() may emit 'close' synchronously, and the first failure wins.
     this.fail(new Error('Codex connection disposed'));
+    if (this.closing) return;
+    this.closing = true;
     this.lines.close();
-    this.child.kill();
-    const force = setTimeout(() => this.child.kill('SIGKILL'), 1000);
+    this.child.stdin.end();
+    if (this.hasChildExited()) return;
+    this.child.kill('SIGTERM');
+    if (this.hasChildExited()) return;
+    const force = setTimeout(() => {
+      this.killTimer = null;
+      if (!this.hasChildExited()) this.child.kill('SIGKILL');
+    }, CODEX_APP_SERVER_CLOSE_GRACE_MS);
     force.unref?.();
-    void this.closed.then(() => clearTimeout(force));
+    this.killTimer = force;
   }
 }
 

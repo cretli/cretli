@@ -231,7 +231,7 @@ export function bindChatPanelToolbar({ toggleChatFullscreen }) {
         return;
       }
       if (isForkSubtreeBusy(chats, id, hasLiveHarnessWork)) return;
-      void requestArchiveChatConfirmed(id);
+      void requestArchiveChatConfirmed(id, { countdownPane: chat?.pane });
     });
     syncArchiveMenuUi(chatRuntime.activeChatId ? chats.find((c) => c.id === chatRuntime.activeChatId) : null);
   }

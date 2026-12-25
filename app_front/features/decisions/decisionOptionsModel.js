@@ -5,6 +5,8 @@
 
 /** Free-text answer id shared with the server (`OTHER_ANSWER_ID`). */
 export const OTHER_OPTION_ID = '__other__';
+/** Multiple-choice answer id shared with the server (`MULTI_ANSWER_ID`); the chosen ids travel in `optionIds`. */
+export const MULTI_OPTION_ID = '__multi__';
 
 /** Continuation intents an option may carry (docs/decision-cards.md, "Continuation"). */
 const CONTINUATIONS = new Set(['resume', 'defer', 'none']);
@@ -42,6 +44,7 @@ export function buildDecisionOptionsView(options, recommended = '') {
  */
 export function decisionChosenLabel(card) {
   const optionId = String(card?.optionId || card?.response?.optionId || '');
+  if (optionId === MULTI_OPTION_ID) return multiOptionLabels(card, card?.response?.optionIds);
   const option = (Array.isArray(card?.options) ? card.options : []).find((entry) => entry?.id === optionId);
   if (option?.label) return String(option.label);
   const textAnswer = String(card?.response?.text || '').trim();
@@ -73,4 +76,19 @@ export function decisionOutcomeView(card) {
   if (!card || card.status !== 'decided') return null;
   const answer = decisionChosenLabel(card);
   return answer ? { answer, resolver: decisionResolverKind(card) } : null;
+}
+
+/**
+ * Labels of several chosen options in card order, joined for one line.
+ *
+ * @param {Record<string, any> | null | undefined} card
+ * @param {unknown} optionIds
+ * @returns {string}
+ */
+export function multiOptionLabels(card, optionIds) {
+  const ids = new Set(Array.isArray(optionIds) ? optionIds.map(String) : []);
+  return (Array.isArray(card?.options) ? card.options : [])
+    .filter((option) => option && ids.has(option.id))
+    .map((option) => String(option.label || option.id))
+    .join(', ');
 }

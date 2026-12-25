@@ -1,3 +1,4 @@
+import { openWithMemoryRetry } from '../executor-memory-retry.ts';
 import { resolveCodexProfileContext, codexProfileRefOf, assertCodexProfileLive, assertCodexSessionProfile, hasCodexProfileCredentials, acquireCodexProfileLock } from './codex-profile.ts';
 import { externalizeToolResultImages, chatMediaSaver } from '../agent-harness/tool-result-images.ts';
 import { isReviewReadOnlyAssignment } from '../delegation-review-policy.js';
@@ -72,6 +73,7 @@ import { getNativeSubagentService } from '../native-subagents/index.js';
 import { runNativeHistoryImport } from '../native-subagents/import-retry.js';
 import { buildCodexCompactionEvent, watchCodexContextUsage } from './codex-context-usage.ts';
 import { advanceRoomContextEpoch } from '../usage/context-restarts.ts';
+import { inheritRunProfile } from '../usage/run-profile.js';
 import { ensureCodexHomeDir } from './codex-home.ts';
 import { buildMcpRuntimeContext, markMcpConfigApplied, prepareHarnessMcp } from '../mcp/mcp-session.js';
 import { CONTEXT_RESTART_REASON, recordContextRestart } from '../usage/context-restarts.ts';
@@ -411,6 +413,7 @@ function bindCodexPromptRunner(room: any, chat: object | null): void {
     room.sdkMode = mode;
     beginEnforcedSdkMode(room, mode);
     syncRoomDelegationAssignment(room);
+    if (fromQueue === true) inheritRunProfile(room);
     broadcastRoom(room, {
       type: 'sdkPromptStarted',
       runId,
@@ -551,15 +554,15 @@ function bindCodexPromptRunner(room: any, chat: object | null): void {
         },
       });
       if (useAppServer) {
-        const openClient = () => {
+        const openClient = () => openWithMemoryRetry(() => {
           assertCodexProfileLive(profile);
           const created = new CodexAppServer({ profile, cli: clientOptions.codexPathOverride, env: clientOptions.env, apiKey: clientOptions.apiKey,
             // Explicit so a hung app-server rejects pending RPCs instead of stalling the turn.
             requestTimeoutMs: CODEX_APP_SERVER_REQUEST_TIMEOUT_MS });
           room._appServer = created;
           return created;
-        };
-        let client = openClient();
+        }, abort.signal, isServerShuttingDown, 'Codex');
+        let client = await openClient();
         room._codexSteering = createSteering();
         const initializeClient = () => client.initialize(clientOptions.threadOptions, room.codexThreadId, ctor.config, {
           onResumeMissing: () => dropMissingCodexThread(room),
@@ -577,7 +580,7 @@ function bindCodexPromptRunner(room: any, chat: object | null): void {
           if (!stalled || room.cancelled || isServerShuttingDown()) throw startupError;
           client.close();
           await client.closed;
-          client = openClient();
+          client = await openClient();
           try {
             threadId = await initializeClient();
           } catch (retryError) {

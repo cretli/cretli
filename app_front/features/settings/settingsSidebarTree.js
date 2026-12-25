@@ -1,5 +1,5 @@
 import { SETTINGS_CATEGORIES, SETTINGS_GROUPS, SETTINGS_SUBCATEGORIES } from './settingsCategories.js';
-import { buildSettingsTree, filterSettingsTree, findSettingsTreeNode, foldHarnessProviders, groupSettingsTree, harnessIdForSettingsTab, layoutBAiSettingsTree, resolveSettingsTreeActive, settingsTreeExpansion } from './settingsTreeModel.js';
+import { buildSettingsTree, filterSettingsTree, filterSettingsScope, matchesSettingsScope, findSettingsTreeNode, foldHarnessProviders, groupSettingsTree, harnessIdForSettingsTab, layoutBAiSettingsTree, resolveSettingsTreeActive, settingsTreeExpansion } from './settingsTreeModel.js';
 import { readChosenHarness } from './settingsHarnessPicker.js';
 import { resolveSettingsNodeIcon } from './settingsTreeIcons.js';
 import { initSettingsSearch } from './settingsSearchView.js';
@@ -21,6 +21,29 @@ export function initSettingsSidebarTree() {
   const input = /** @type {import('../../components/ui/cr-bar-input.js').CrBarInput} */ (document.createElement('cr-bar-input'));
   input.id = 'sidebar-settings-search';
   sidebar.querySelector('.sidebar-head')?.after(input);
+  const filter = document.createElement('cr-segmented-control');
+  filter.id = 'sidebar-settings-scope';
+  filter.setAttribute('compact', '');
+  filter.setAttribute('role', 'group');
+  filter.setAttribute('data-i18n-aria', 'settings.scopeFilter');
+  filter.setAttribute('aria-label', t('settings.scopeFilter'));
+  for (const [value, key] of [['all', 'scopeEverything'], ['global', 'scopeGlobal'], ['project', 'scopeWorkspace']]) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.value = value;
+    button.dataset.i18n = 'settings.' + key;
+    button.textContent = t(button.dataset.i18n);
+    filter.append(button);
+  }
+  input.before(filter);
+  let scope = 'all';
+  filter.addEventListener('cr-segmented-change', event => {
+    scope = /** @type {CustomEvent} */ (event).detail.value;
+    document.getElementById('settings-panel')?.setAttribute('data-scope-filter', scope);
+    container.scrollTop = 0;
+    render();
+    window.dispatchEvent(new CustomEvent('cr-settings-scope-filter', { detail: { scope } }));
+  });
   const fullTree = buildSettingsTree(SETTINGS_CATEGORIES, SETTINGS_SUBCATEGORIES);
   // Provider pages are listed once and follow the harness open in the content
   // picker (or the last one chosen there). Dev-only leaves follow the dev flag.
@@ -62,11 +85,12 @@ export function initSettingsSidebarTree() {
   };
   /** A branch is an expansion control; only a leaf changes the current panel. */
   function render() {
-    const tree = currentTree();
-    const active = resolveSettingsTreeActive(tree, activeTab);
+    const unfiltered = currentTree();
+    const tree = filterSettingsScope(unfiltered, scope);
+    const active = resolveSettingsTreeActive(unfiltered, activeTab);
     const heading = document.getElementById('header-settings-title');
     // The active leaf may be inside a collapsed branch with no rendered row.
-    const headingKey = (active && findSettingsTreeNode(tree, active.id)?.labelKey) || 'header.settingsTitle';
+    const headingKey = (active && findSettingsTreeNode(unfiltered, active.id)?.labelKey) || 'header.settingsTitle';
     const scrollTop = container.scrollTop;
     nav.replaceChildren();
     /**
@@ -196,5 +220,5 @@ export function initSettingsSidebarTree() {
   });
   window.addEventListener('cr-lang-changed', render);
   render();
-  initSettingsSearch({ input, sidebar: container, nav, onFilter: query => { nav.hidden = !!query; } });
+  initSettingsSearch({ input, sidebar: container, nav, matchesScope: scopes => matchesSettingsScope(scopes, scope), onFilter: query => { nav.hidden = !!query; } });
 }

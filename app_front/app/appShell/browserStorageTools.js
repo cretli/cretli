@@ -286,6 +286,8 @@ export function initBrowserSelfOriginSetting() {
   const externalBrowser = /** @type {HTMLInputElement | null} */ (document.getElementById('browser-policy-external-browser'));
   const claudeChrome = /** @type {HTMLInputElement | null} */ (document.getElementById('browser-policy-claude-chrome'));
   const cretliChromeExt = /** @type {HTMLInputElement | null} */ (document.getElementById('browser-policy-cretli-chrome-ext'));
+  const desktopControl = /** @type {any} */ (document.getElementById('browser-policy-desktop-control'));
+  const desktopApps = /** @type {any} */ (document.getElementById('browser-policy-desktop-apps'));
   const saveBtn = /** @type {HTMLButtonElement | null} */ (document.getElementById('browser-policy-self-origin-save'));
   const status = document.getElementById('browser-policy-self-origin-status');
   const workspaceHint = document.getElementById('browser-policy-workspace');
@@ -346,6 +348,11 @@ export function initBrowserSelfOriginSetting() {
     externalBrowser.checked = result?.policy?.allowExternalBrowser === true;
     claudeChrome.checked = result?.policy?.allowClaudeChrome === true;
     cretliChromeExt.checked = result?.policy?.allowCretliChromeExtension === true;
+    if (desktopControl) {
+      desktopControl.options = ['ask', 'allow', 'block'].map(value => ({ value, label: t('desktop.policy_' + value) }));
+      desktopControl.value = result?.policy?.desktopBlocked ? 'block' : result?.policy?.allowDesktopControl ? 'allow' : 'ask';
+    }
+    if (desktopApps) desktopApps.value = (result?.policy?.desktopAllowedApps || []).join(', ');
     siteState.projectOrigins = result?.policy?.allowedOrigins || [];
     siteState.sharingEnabled = cretliChromeExt.checked;
     siteState.onChange();
@@ -369,12 +376,16 @@ export function initBrowserSelfOriginSetting() {
         allowExternalBrowser: externalBrowser.checked,
         allowClaudeChrome: claudeChrome.checked,
         allowCretliChromeExtension: cretliChromeExt.checked,
+        ...(desktopControl?.value ? { allowDesktopControl: desktopControl.value === 'allow', desktopBlocked: desktopControl.value === 'block' } : {}),
+        ...(desktopApps ? { desktopAllowedApps: String(desktopApps.value || '').split(/[,\n;]/).map((entry) => entry.trim()).filter(Boolean) } : {}),
       });
       // Show what the server actually stored (normalized, deduplicated).
       if (result?.policy) render(result);
       setStatus(t('common.saved'));
     } catch (err) {
-      setStatus(err?.message || t('errors.unknown'), true);
+      // An agent that controls the screen locks every change in Cretli, this form included.
+      const locked = /desktop-agent-active/.test(`${/** @type {any} */ (err)?.code || ''} ${/** @type {any} */ (err)?.message || ''}`);
+      setStatus(locked ? t('settings.browserDesktopLocked') : (err?.message || t('errors.unknown')), true);
     } finally {
       saveBtn.disabled = false;
     }

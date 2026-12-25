@@ -11,6 +11,8 @@ class FakeNode {
     this.childElementCount = 0;
   }
   appendChild(child) { this.children.push(child); this.childElementCount = this.children.length; return child; }
+  append(...items) { items.forEach((child) => this.appendChild(child)); }
+  setAttribute() {}
   addEventListener() {}
 }
 
@@ -113,6 +115,31 @@ try {
     assert.equal(count(), 1, 'matching SDK user event does not add a second block');
     rv.applyHistoryRecord(sdk('live', 2));
     assert.equal(count(), 2, 'echo stays one-shot');
+  }
+  {
+    // Non-human origin (e.g. decision answer): localUser + matching SDK user event on hydration renders once.
+    const { rv, count } = makeRv();
+    const origin = { kind: 'system', subtype: 'decision' };
+    rv.applyHistoryRecord({ ...local('Update now', 240), origin, requestId: 'decision:d-1' });
+    rv.applyHistoryRecord(sdk('Update now', 241));
+    assert.equal(count(), 1, 'origin localUser + matching SDK user renders only one block');
+    const block = rv.stream.children[0];
+    assert.equal(block.label, 'Decision answer');
+    assert.ok(block.classList.values.has('sdk-rich-block--decision-answer'));
+    rv.applyHistoryRecord(sdk('Update now', 242));
+    assert.equal(count(), 2, 'echo suppression for origin turns is also one-shot');
+  }
+  {
+    // Live origin block matched by requestId adopts historySeq and createdAt on catch-up.
+    const { rv, count } = makeRv();
+    const origin = { kind: 'system', subtype: 'decision' };
+    rv.chat._sdkLastLocalUserEcho = 'Update now';
+    rv.renderUserTurn('Update now', '', origin, 'decision:d-live');
+    rv.applyHistoryRecord(sdk('Update now', 11));
+    rv.applyHistoryRecord({ ...local('Update now', 10), origin, requestId: 'decision:d-live', createdAt: '2026-12-16T22:32:05.000Z' });
+    assert.equal(count(), 1, 'live origin turn + SDK echo + localUser catch-up keeps one block');
+    assert.equal(rv.stream.children[0].historySeq, 10);
+    assert.equal(rv.stream.children[0].createdAt, '2026-12-16T22:32:05.000Z');
   }
 } finally {
   if (priorDocument === undefined) delete globalThis.document; else globalThis.document = priorDocument;

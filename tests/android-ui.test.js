@@ -130,9 +130,9 @@ test('Android panel emulator, screenshot and live controls use isolated fake ser
 
   await page.getByRole('button', { name: 'Connect', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('cr-android-panel').live.connected);
-  const viewportRatio = await page.locator('.android-viewport').evaluate(element => { const rect = element.getBoundingClientRect(); return rect.width / rect.height; });
+  const viewportRatio = await page.locator('.desktop-viewport').evaluate(element => { const rect = element.getBoundingClientRect(); return rect.width / rect.height; });
   assert.ok(Math.abs(viewportRatio - 720 / 1280) < 0.02, `gesture viewport must match the frame ratio, got ${viewportRatio}`);
-  await page.getByRole('button', { name: 'Enable device control' }).click();
+  await page.getByRole('button', { name: 'Take control' }).click();
   await page.waitForFunction(() => document.querySelector('cr-android-panel').live.control);
   await page.getByRole('button', { name: 'Rotate emulator', exact: true }).click();
   await page.waitForTimeout(100);

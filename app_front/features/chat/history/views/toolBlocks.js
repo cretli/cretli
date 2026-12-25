@@ -131,7 +131,7 @@ export function installToolBlocks(rv) {
     }
     if (argsPreview.text) {
       const argsDetails = document.createElement('details');
-      argsDetails.className = 'sdk-rich-nested';
+      argsDetails.className = 'sdk-rich-nested cr-disclosure';
       const argsSummary = document.createElement('summary');
       argsSummary.textContent = t('sdkView.arguments');
       const argsPre = document.createElement('pre');
@@ -166,7 +166,7 @@ export function installToolBlocks(rv) {
       appendChatWidgetMarkers(body, primaryOutput, rv.chat?.id);
     } else if (resultPreview?.text) {
       const resultDetails = document.createElement('details');
-      resultDetails.className = 'sdk-rich-nested';
+      resultDetails.className = 'sdk-rich-nested cr-disclosure';
       if (searchQuery) resultDetails.open = true;
       const resultSummary = document.createElement('summary');
       resultSummary.textContent = t('sdkView.result');

@@ -40,14 +40,14 @@ export function registerPickedSkill(name, id) {
  * @param {string} text
  * @returns {string[]}
  */
-export function consumeSelectedSkillIds(text) {
+export function consumeSelectedSkillIds(text, { keep = false } = {}) {
   const message = String(text || '');
   const ids = [];
   for (const [name, id] of pickedSkillIds) {
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     if (new RegExp(`(^|[\\s([{,;:])@${escaped}(?![a-z0-9._-])`, 'i').test(message)) ids.push(id);
   }
-  pickedSkillIds.clear();
+  if (!keep) pickedSkillIds.clear();
   return ids;
 }
 
@@ -141,11 +141,12 @@ export function initExtraBarContextPicker({ getInputElement, getWorkspaceFolder 
 
   container.innerHTML = `
     <div class="extra-bar-context-picker-head">
-      <input type="search" class="extra-bar-context-picker-search input" placeholder="${escapeHtml(t('sendBar.contextPickerSearch'))}" autocomplete="off" aria-label="${escapeHtml(t('sendBar.contextPickerSearch'))}">
+      <cr-bar-input type="search" class="extra-bar-context-picker-search" placeholder="${escapeHtml(t('sendBar.contextPickerSearch'))}" autocomplete="off" aria-label="${escapeHtml(t('sendBar.contextPickerSearch'))}"></cr-bar-input>
     </div>
     <div class="extra-bar-context-picker-body"></div>
   `;
 
+  /** @type {import('../../components/ui/cr-bar-input.js').CrBarInput | null} */
   const searchInput = container.querySelector('.extra-bar-context-picker-search');
   const bodyEl = container.querySelector('.extra-bar-context-picker-body');
 
@@ -418,7 +419,7 @@ export function initExtraBarContextPicker({ getInputElement, getWorkspaceFolder 
     }
     bodyEl.innerHTML = `<p class="extra-bar-context-picker-empty">${escapeHtml(t('common.loading'))}</p>`;
     const ctx = await loadContext();
-    const query = searchInput instanceof HTMLInputElement ? searchInput.value : '';
+    const query = searchInput?.value || '';
     renderItems(ctx, query);
   }
 
@@ -451,7 +452,7 @@ export function initExtraBarContextPicker({ getInputElement, getWorkspaceFolder 
   });
 
   searchInput?.addEventListener('input', () => {
-    renderItems(cachedContext, searchInput instanceof HTMLInputElement ? searchInput.value : '');
+    renderItems(cachedContext, searchInput?.value || '');
   });
 
   const observer = new MutationObserver(() => {

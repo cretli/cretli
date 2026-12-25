@@ -1,3 +1,4 @@
+import { resolveTerminalShell } from '../pty-env.js';
 import pty from 'node-pty';
 import type { IPty } from 'node-pty';
 import type { WebSocket } from 'ws';
@@ -124,7 +125,8 @@ export function handleTaskConnection(
     assertExecutorLaunchAllowed({ type: 'task-run', label: taskLabel });
     const env = ctx.buildInteractivePtyEnv(task.env || {});
     if (task.type === 'shell') {
-      const shell = process.env.SHELL || 'bash';
+      const shell = resolveTerminalShell();
+      env.SHELL = shell;
       ptyProcess = pty.spawn(shell, ['-c', task.command], {
         cwd: task.cwd,
         name: 'xterm-256color',

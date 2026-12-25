@@ -67,6 +67,35 @@ For a private LAN CA:
    for a correctly installed issuing CA and a matching hostname.
 5. Remove the CA from Android's user credentials when it is no longer trusted.
 
+### Pairing a new phone by QR (verified fingerprint)
+
+Instead of transferring the CA by hand, a signed-in owner can open **Settings →
+Pair new phone** in Cretli on an already trusted device. The QR code carries the
+server origin, the SHA-256 fingerprint of the CA certificate and a one-time
+sign-in code (valid for five minutes, single use). In the Android app choose
+**Scan QR code** (or **Paste code** when Google Play services are unavailable):
+
+1. The app strictly validates the payload (HTTPS origin only; no path, query,
+   fragment or credentials).
+2. It downloads `/api/tls/ca.pem` over a connection that trusts only a CA whose
+   fingerprint equals the one in the QR. The chain is validated against that
+   anchor (signatures and validity) and the hostname is checked normally. The
+   downloaded PEM must again have the same fingerprint, otherwise nothing is
+   installed. This pinning applies to this single request only; the WebViews
+   and every other connection keep using Android's normal trust store.
+3. The app saves the CA to Downloads and opens Android's certificate settings.
+   The instruction shows the real file name (Android renames duplicates).
+   Install it there (Android always asks you to confirm), return to the app and
+   continue. On Android 11 and newer a failed save ends pairing without opening
+   Settings; older versions receive the certificate directly.
+4. The app connects with full TLS validation, redeems the one-time code and
+   receives the session cookie. The code is held in memory only and is
+   discarded after use, on any error, or when it expires. This last step cannot
+   be cancelled; its network timeouts end it. Capacitor bridge logging is
+   disabled (`loggingBehavior: none`), so a pasted code does not reach logcat.
+
+Treat the QR code like a password until it is used or expires.
+
 An invalid certificate shows a TLS-specific error with Retry and Change server.
 An unreachable server or failed main document shows a connection error. Loading
 has a 20-second limit; the local configuration screen remains available even

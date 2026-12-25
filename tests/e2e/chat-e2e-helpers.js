@@ -106,6 +106,16 @@ export async function ensureMockNewChatEnvironment(page) {
     },
   });
   expect(response.ok()).toBeTruthy();
+  // A fresh data dir enables only the recommended harnesses; add the ones mocked above.
+  const { enabledHarnesses } = await (await page.request.get('/api/settings')).json();
+  const missing = ['opencode', 'zai'].filter((id) => !enabledHarnesses.includes(id));
+  if (missing.length) {
+    const enabled = await page.request.patch('/api/settings', {
+      headers: await cretliCsrfHeaders(page.request),
+      data: { enabledHarnesses: [...enabledHarnesses, ...missing] },
+    });
+    expect(enabled.ok()).toBeTruthy();
+  }
   await page.reload({ waitUntil: 'domcontentloaded' });
   await ensureAuthenticatedPage(page);
 }

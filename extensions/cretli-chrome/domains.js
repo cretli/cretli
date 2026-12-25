@@ -13,7 +13,7 @@ export function consentHost(hostname) {
   return host;
 }
 
-// The one Cretli address the user approved in the popup. Unlike a consent host it is a
+// The one Cretli address approved by the user. Unlike a consent host it is a
 // full origin (scheme, host and port), so no other app on the same host matches it.
 let selfOrigin = '';
 

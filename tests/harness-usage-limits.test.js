@@ -1,4 +1,5 @@
 import { ISOLATED_DATA_DIR, removeIsolatedDataDir } from './helpers/isolated-data-dir.js';
+import { readAntigravityQuotaNotice } from '../harnesses/antigravity/antigravity-client.js';
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,6 +20,10 @@ import {
 } from '../lib/harness-usage-limits.js';
 import { classifyDelegationFailure } from '../lib/delegation-failure-class.js';
 import { selectModelPick } from '../lib/model-role-profiles.js';
+import { findActiveLockoutRow } from '../lib/model-pick-gate-primitives.js';
+import { isModelUsageLimited } from '../lib/model-pick-hard-gates.js';
+import { earliestWorkspaceWatcherHarnessResetMs, listWorkspaceWatcherWholeHarnessUsageBlocks } from '../lib/workspace-watcher-guardrails.js';
+import { scopedFreshLimitHits } from '../lib/usage/fresh-limit-scope.js';
 import { resolveDataPath, resolveProjectPath } from '../lib/runtime-paths.js';
 
 // --- Real-data guard ---------------------------------------------------------
@@ -654,7 +659,24 @@ console.log('harness-usage-limits.test.js OK');
   }
 }
 
-// --- Antigravity: quota notice with a relative reset, account-wide ----------
+{
+  const notice = readAntigravityQuotaNotice('⚠ 5-hour third-party usage limit reached. Switch to Gemini models or wait for your limit to reset. Resets in 1m13s.');
+  assert.ok(notice);
+  assert.equal(readAntigravityQuotaNotice('The logs say 5-hour third-party usage limit reached.'), '');
+  const dir = mkdtempSync(path.join(tmpdir(), 'cretli-third-party-limit-'));
+  try {
+    const before = Date.now();
+    const model = 'claude-opus-5-5::effort=medium';
+    assert.equal(noteHarnessUsageLimit({ harness: 'antigravity', model, message: `Antigravity usage limit: ${notice}`, dataDir: dir }), true);
+    const rows = listHarnessUsageLimits(dir);
+    assert.equal(rows[0].quotaPool, 'claude_gpt');
+    assert.ok(Date.parse(rows[0].resetAt) >= before + 73000 && Date.parse(rows[0].resetAt) <= Date.now() + 73000);
+    assert.equal(isModelUsageLimited('antigravity', model, rows), true);
+    assert.equal(isModelUsageLimited('antigravity', 'gemini-4-neon', rows), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+// --- Antigravity: quota notice with a relative reset, per quota pool --------
 {
   const notice = '⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 166h45m41s.';
   assert.equal(isUsageLimitMessage(notice), true);
@@ -663,8 +685,35 @@ console.log('harness-usage-limits.test.js OK');
   try {
     const before = Date.now();
     assert.equal(noteHarnessUsageLimit({ harness: 'antigravity', model: 'gemini-3.8-flash-high', message: `Antigravity usage limit: ${notice}`, dataDir: dir }), true);
-    const locked = getHarnessUsageLimit({ harness: 'antigravity', model: 'claude-opus-4-6-thinking', dataDir: dir });
-    assert.equal(locked?.model, '', 'an Antigravity quota covers every model of the account');
+    const locked = getHarnessUsageLimit({ harness: 'antigravity', model: 'gemini-4-neon::effort=medium', dataDir: dir });
+    assert.equal(locked?.model, '', 'an Antigravity quota covers every model of the pool');
+    assert.equal(locked?.quotaPool, 'gemini');
+    const forModel = (model) => getHarnessUsageLimit({ harness: 'antigravity', model, dataDir: dir });
+    assert.equal(forModel('claude-opus-4-6-thinking'), null, 'the Claude/GPT pool stays free');
+    assert.equal(forModel('gpt-oss-120b-medium'), null);
+    assert.equal(forModel('default')?.quotaPool, 'gemini', 'an unknown pool stays blocked');
+    assert.equal(forModel(''), null, 'one locked pool does not lock the harness');
+    const rows = listHarnessUsageLimits(dir);
+    assert.equal(findActiveLockoutRow(rows, 'antigravity', 'claude-sonnet-5-5-low', Date.now()), null);
+    assert.ok(findActiveLockoutRow(rows, 'antigravity', 'gemini-pro-orchestrator', Date.now()));
+    assert.equal(isModelUsageLimited('antigravity', 'claude-sonnet-5-5-low', rows), false);
+    assert.equal(isModelUsageLimited('antigravity', 'gemini-4-carbon-high', rows), true);
+    assert.equal(listWorkspaceWatcherWholeHarnessUsageBlocks(rows).has('antigravity'), false);
+    const hits = scopedFreshLimitHits(rows);
+    assert.deepEqual(hits.antigravity, { whole: false, models: [], pools: ['gemini'] });
+    assert.equal(noteHarnessUsageLimit({ harness: 'antigravity', model: 'claude-sonnet-5-5-low', message: `Antigravity usage limit: ${notice}`, dataDir: dir }), true);
+    assert.equal(listHarnessUsageLimits(dir).length, 2, 'each pool keeps its own row');
+    assert.equal(forModel('claude-opus-4-6-thinking')?.quotaPool, 'claude_gpt');
+    assert.ok(forModel(''), 'both pools locked means the harness is locked');
+    assert.equal(listWorkspaceWatcherWholeHarnessUsageBlocks(listHarnessUsageLimits(dir)).has('antigravity'), true);
+    assert.equal(clearHarnessUsageLimit('antigravity', '', dir), 2, 'unlocking with an empty model removes both pools');
+    const at = (hours) => new Date(Date.now() + hours * 3_600_000).toISOString();
+    const watcher = { policy: { allowedHarnesses: ['antigravity'] } };
+    const pooled = [
+      { harness: 'antigravity', model: '', quotaPool: 'gemini', resetAt: at(1) },
+      { harness: 'antigravity', model: '', quotaPool: 'claude_gpt', resetAt: at(100) },
+    ];
+    assert.equal(earliestWorkspaceWatcherHarnessResetMs(watcher, pooled), Date.parse(pooled[0].resetAt), 'the first pool to reset frees the harness');
     assert.equal(locked?.resetSource, 'provider-message');
     const expected = before + ((166 * 60 + 45) * 60 + 41) * 1000;
     const resetMs = new Date(locked.resetAt).getTime();

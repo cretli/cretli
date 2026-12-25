@@ -20,6 +20,10 @@ public class CretliBootstrapPlugin extends Plugin {
                 case "connect": activity.connect(call.getString("server", "")); break;
                 case "retry": activity.retry(); break;
                 case "return": activity.returnToServer(); break;
+                case "pairScan": activity.pairScan(); break;
+                case "pairSubmit": activity.pairSubmit(call.getString("payload", "")); break;
+                case "pairContinue": activity.pairContinue(); break;
+                case "pairCancel": activity.pairCancel(); break;
                 default: break;
             }
             JSObject state = activity.state();
@@ -30,4 +34,8 @@ public class CretliBootstrapPlugin extends Plugin {
     @PluginMethod public void connect(PluginCall call) { dispatch(call, "connect"); }
     @PluginMethod public void retry(PluginCall call) { dispatch(call, "retry"); }
     @PluginMethod public void returnToServer(PluginCall call) { dispatch(call, "return"); }
+    @PluginMethod public void pairScan(PluginCall call) { dispatch(call, "pairScan"); }
+    @PluginMethod public void pairSubmit(PluginCall call) { dispatch(call, "pairSubmit"); }
+    @PluginMethod public void pairContinue(PluginCall call) { dispatch(call, "pairContinue"); }
+    @PluginMethod public void pairCancel(PluginCall call) { dispatch(call, "pairCancel"); }
 }

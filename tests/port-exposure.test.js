@@ -106,6 +106,19 @@ test('app stop closes only that app\'s exposures', async () => {
   assert.ok(!exec.rules.portproxy.some((r) => r.listenPort === 4000));
 });
 
+test('app stop leaves the exposure of the same app id in another project open', async () => {
+  const { service, ledger } = setup({ executor: fakeExecutor() });
+  const [a, b] = ['a', 'b'].map((name) => fs.mkdtempSync(path.join(temp, `project-${name}-`)));
+  const link = path.join(temp, 'project-a-link');
+  fs.symlinkSync(a, link);
+  await service.expose({ port: 4000, owner: 'app:web', workspaceFolder: link }, op);
+  await service.expose({ port: 4001, owner: 'app:web', workspaceFolder: b }, op);
+  await service.expose({ port: 4002, owner: 'app:web' }, op); // An entry without a project closes on any match.
+  assert.deepEqual((await service.closeForApp('web', a)).closed, [4000, 4002]);
+  assert.deepEqual(ledger.open().map((e) => [e.port, e.workspace]), [[4001, b]]);
+  assert.equal((await service.expose({ port: 4003, owner: 'app:web', workspaceFolder: 'relative' }, op)).error, 'workspace-invalid');
+});
+
 test('reconcile after a WSL IP change rewrites only ledger rules', async () => {
   const exec = fakeExecutor();
   const { service, state, ledger } = setup({ executor: exec });

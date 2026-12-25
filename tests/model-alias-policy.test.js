@@ -30,7 +30,11 @@ test('Antigravity gemini ids are a verified family with working roles', () => {
   assert.equal(resolved.verified, true);
   const roles = listRolesForModel('gemini-4-neon-medium');
   for (const role of ['plan', 'implement', 'fix']) assert.ok(roles.includes(role), role);
-  assert.equal(roles.includes('review'), false);
+  assert.ok(roles.includes('review'));
+  for (const id of ['gemini-4-neon::effort=medium', 'gemini-4-carbon', 'gemini-pro-orchestrator-neon']) {
+    assert.ok(listRolesForModel(id).includes('review'), id);
+  }
+  assert.ok(!listRolesForModel('gemini-3.5-flash').includes('review'));
   // Class tokens keep precedence over the gemini family.
   assert.equal(resolveModelFamily('gemini-3.5-flash').family, 'flash');
   assert.equal(resolveModelFamily('gemini-3.1-pro').family, 'pro');
@@ -105,7 +109,7 @@ test('diagnosis lists rejection causes for non-selected favorites', () => {
   });
   assert.equal(picked.ok, true);
   assert.equal(picked.pick.model, 'gpt-5.6');
-  assert.ok(String(picked.policyVersion).includes('cohort=alias-policy-2026-12-04+role-policy-2026-12-04'));
+  assert.ok(String(picked.policyVersion).includes('cohort=alias-policy-2026-12-04+role-policy-2026-12-21'));
   const blocked = picked.diagnosis.rows.find((row) => row.model === 'blocked-model');
   const unknown = picked.diagnosis.rows.find((row) => row.model === 'unknown-xyz');
   const winner = picked.diagnosis.rows.find((row) => row.model === 'gpt-5.6');

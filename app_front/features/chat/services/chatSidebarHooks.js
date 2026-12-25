@@ -211,10 +211,10 @@ export const sidebarUpdateScheduler = createRafDebouncer(() => {
   if (chatShell.sidebarRenderHook) chatShell.sidebarRenderHook({ activeOnly });
 });
 
-export function notifySidebar() {
+export function notifySidebar({ afterPaint = false } = {}) {
   if (isUiFreezeTraceActive()) getUiFreezeMetrics()?.recordNotifySidebar();
   chatShell.sidebarFullRenderPending = true;
-  sidebarUpdateScheduler.schedule();
+  sidebarUpdateScheduler.schedule({ afterPaint });
 }
 
 /**

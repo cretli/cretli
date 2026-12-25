@@ -61,7 +61,7 @@ export function isMarkdownFilePath(filePath) {
 
 export function isStructuredPreviewPath(filePath) {
   if (!filePath || typeof filePath !== 'string') return false;
-  return /\.(?:csv|tsv|json|jsonc|geojson|jsonl|ndjson)$/i.test(filePath);
+  return /\.(?:csv|tsv|json|jsonc|geojson|jsonl|ndjson|html|htm)$/i.test(filePath);
 }
 
 /**

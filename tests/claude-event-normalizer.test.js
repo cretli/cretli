@@ -134,6 +134,26 @@ const deniedWithReason = normalizeClaudeMessage({
 assert.equal(deniedWithReason[0].kind, 'notice');
 assert.equal(deniedWithReason[0].message, 'Denied by policy');
 
+// A refusal fallback is visible: the answer comes from another model than the picked one.
+const refusalFallback = {
+  type: 'system',
+  subtype: 'model_refusal_fallback',
+  trigger: 'refusal',
+  direction: 'retry',
+  original_model: 'claude-opus-5-6',
+  fallback_model: 'claude-opus-5-5',
+  api_refusal_category: 'cyber',
+};
+const [sessionFallback] = normalizeClaudeMessage(refusalFallback);
+assert.equal(sessionFallback.kind, 'notice');
+assert.equal(sessionFallback.noticeType, 'model_fallback');
+assert.equal(sessionFallback.scope, 'session');
+assert.equal(sessionFallback.refusalCategory, 'cyber');
+assert.match(String(sessionFallback.message), /claude-opus-5-6.*session.*claude-opus-5-5/);
+assert.equal(normalizeClaudeMessage({ ...refusalFallback, scope: 'local' })[0].scope, 'local');
+assert.deepEqual(normalizeClaudeMessage({ ...refusalFallback, direction: 'revert' }), []);
+assert.deepEqual(normalizeClaudeMessage({ ...refusalFallback, fallback_model: '' }), []);
+
 // api_retry is SDK-side retrying: informational, not an error.
 const retry = normalizeClaudeMessage({
   type: 'system',

@@ -21,7 +21,9 @@ import { AGENT_STATE_IDLE_MS, TERMINAL_RECENT_OUTPUT_MS, applySidebarConnectionP
 import { syncArchivedChatSendUi } from './chatDeleteArchive.js';
 import { chatShell } from '../state/chatShellState.js';
 import { chatHost } from './chatHost.js';
-import { startPendingDecisionChatTracker } from '../../decisions/pendingDecisionChats.js';
+import { setDecisionAnswered, startPendingDecisionChatTracker } from '../../decisions/pendingDecisionChats.js';
+import { readStoredAnswers } from '../../decisions/decisionAnswerStore.js';
+import { startScheduledChatTracker } from '../../wakeups/scheduledChats.js';
 
 export function hasOngoingTerminalAction(chat) {
   const interaction = chat?._terminalInteraction;
@@ -192,6 +194,19 @@ export function scheduleChatListStateRefreshAll() {
 
 // A chat with a pending decision card shows the same "needs action" mark as a pending question.
 startPendingDecisionChatTracker(scheduleChatListStateRefreshAll);
+
+/** Answers given before a reload: their cards stay hidden while the answers are delivered. */
+function resumeUnsentDecisionAnswers() {
+  const unsent = Object.keys(readStoredAnswers());
+  if (!unsent.length) return;
+  for (const id of unsent) setDecisionAnswered(id);
+  void import('../../decisions/decisionAnswerResume.js')
+    .then((mod) => mod.resumeDecisionAnswers((id) => setDecisionAnswered(id, false)))
+    .catch(() => { for (const id of unsent) setDecisionAnswered(id, false); });
+}
+resumeUnsentDecisionAnswers();
+// A chat with a scheduled wake-up shows a clock with its date.
+startScheduledChatTracker(scheduleChatListStateRefreshAll);
 
 /** In-place chat status update in the sidebar (no full re-render). */
 export function updateSidebarChatStates(chatById = null) {

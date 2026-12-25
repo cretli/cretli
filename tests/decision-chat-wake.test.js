@@ -1,7 +1,7 @@
 import './helpers/isolated-data-dir.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDecisionAnswerPrompt, formatDecisionAnswerShort, wakeChatWithDecisionAnswer, wakeChatWithHumanAnswer } from '../lib/decisions/decision-chat-wake.js';
+import { buildDecisionAnswerPrompt, consumeQueuedHumanAnswer, formatDecisionAnswerShort, wakeChatWithDecisionAnswer, wakeChatWithHumanAnswer } from '../lib/decisions/decision-chat-wake.js';
 
 const card = { id: 'd-1', kind: 'question', title: 'Desktop: H.264 mode', question: 'Which stream format?' };
 const option = { id: 'jpeg', label: 'Keep JPEG', effect: 'No new dependency' };
@@ -50,6 +50,33 @@ test('a busy chat queues the answer in the mailbox for the idle drain', async ()
   assert.deepEqual(result, { ok: true, delivery: 'queued' });
   assert.equal(calls.enqueue[0].kind, 'decision');
   assert.equal(calls.enqueue[0].idempotencyKey, 'decision:d-1');
+  assert.equal(calls.enqueue[0].displayText, 'Keep JPEG');
+  assert.equal(calls.enqueue[0].subtype, 'decision');
+  assert.match(calls.enqueue[0].body, /^\[DECISION ANSWER\]/);
+});
+
+test('a queued wake-up can be marked consumed when the active turn already read the answer', async () => {
+  const consumed = [];
+  const ok = await consumeQueuedHumanAnswer({
+    requestId: 'decision:d-1',
+    chatId: 'chat-1',
+    deps: {
+      findQueued: (key) => (key === 'decision:d-1' ? { id: 'm-1', status: 'queued', toChatId: 'chat-1' } : null),
+      consumeQueued: async (arg) => { consumed.push(arg); return { status: 'delivered', delivery: 'skipped_already_delivered' }; },
+    },
+  });
+  assert.equal(ok, true);
+  assert.deepEqual(consumed, [{ idempotencyKey: 'decision:d-1', toChatId: 'chat-1' }]);
+
+  const alreadyDelivered = await consumeQueuedHumanAnswer({
+    requestId: 'decision:d-1',
+    chatId: 'chat-1',
+    deps: {
+      findQueued: () => ({ id: 'm-1', status: 'delivered', toChatId: 'chat-1' }),
+      consumeQueued: async () => { throw new Error('must not consume delivered row'); },
+    },
+  });
+  assert.equal(alreadyDelivered, false);
 });
 
 test('a progress note for a busy chat is dropped, not queued', async () => {

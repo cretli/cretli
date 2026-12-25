@@ -84,6 +84,19 @@ test('active chat anchor expands window to include anchor index', () => {
   assert.ok(window.endIndex > 150);
 });
 
+test('the end of a list of short rows stays mounted', () => {
+  // Rows shorter than the default: more of them fit the viewport than the budget allows.
+  const total = 100;
+  const heights = Array.from({ length: total }, () => 16);
+  const window = selectArchiveVisibleWindow(total, total * 16 - 400, 400, heights, { maxMounted: 21 });
+  assert.equal(window.endIndex, total);
+  assert.equal(window.startIndex, total - 21);
+  assert.equal(window.bottomSpacerPx, 0);
+  const middle = selectArchiveVisibleWindow(total, 320, 400, heights, { maxMounted: 21 });
+  assert.equal(middle.endIndex - middle.startIndex, 21);
+  assert.ok(middle.endIndex < total);
+});
+
 test('documentation records custom window choice', () => {
   const doc = readFileSync(resolve(repoRoot, 'docs/archive-virtualization-7.2.md'), 'utf8');
   assert.match(doc, /custom viewport window/i);

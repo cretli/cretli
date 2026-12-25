@@ -5,6 +5,14 @@ import { parseRelatedChatPayload } from '../../../../../lib/chat-relation-payloa
 import { registerHistoryCardReportFullText } from '../../../../lib/delegationHistoryCardReport.js';
 import { planRelatedChatChildBackfill } from '../../relatedChatBackfill.js';
 
+const deliveryLabels = new Map([
+  ['queued', ['warn', 'chat.mailboxQueued']],
+  ['dispatching', ['warn', 'chat.mailboxQueued']],
+  ['delivered', ['neutral', 'chat.mailboxDelivered']],
+  ['failed', ['error', 'chat.mailboxFailed']],
+  ['uncertain', ['warn', 'chat.mailboxUncertain']],
+]);
+
 /**
  * Delegation rating, mailbox cards, related chat links and the context advisory.
  *
@@ -127,16 +135,11 @@ export function installRelatedChatCards(rv) {
     const status = String(data.status || '');
     const fromChatId = String(data.fromChatId || '');
     const fromTitle = String(data.fromTitle || '').trim() || fromChatId.slice(0, 8);
-    const body = String(data.body || '').trim();
-    const queued = status === 'queued' || status === 'dispatching'
-      ? `<span class="sdk-rich-badge sdk-rich-badge--warn">${escapeHtml(t('chat.mailboxQueued'))}</span>`
-      : status === 'delivered'
-        ? `<span class="sdk-rich-badge">${escapeHtml(t('chat.mailboxDelivered'))}</span>`
-        : status === 'failed'
-          ? `<span class="sdk-rich-badge sdk-rich-badge--warn">${escapeHtml(t('chat.mailboxFailed'))}</span>`
-          : status === 'uncertain'
-            ? `<span class="sdk-rich-badge sdk-rich-badge--warn">${escapeHtml(t('chat.mailboxUncertain'))}</span>`
-            : '';
+    const body = String((kind === 'decision' && data.displayText) || data.body || '').trim();
+    const delivery = deliveryLabels.get(status);
+    const deliveryBadge = delivery
+      ? `<cr-badge pill tone="${delivery[0]}">${escapeHtml(t(delivery[1]))}</cr-badge>`
+      : '';
     let card = rv.stream.querySelector(`[data-mailbox-id="${safeId}"]`);
     const historySeq = Number(rv.renderedRecordHistorySeq) || 0;
     const previousHistorySeq = Number(card?.dataset.mailboxHistorySeq) || 0;
@@ -168,10 +171,10 @@ export function installRelatedChatCards(rv) {
         ? t('chat.mailboxTaskFromParent')
         : t('chat.mailboxReplyFromChild');
     content.innerHTML = [
-      `<strong class="sdk-rich-delegation-title">${escapeHtml(title)}</strong> ${queued}`,
+      `<cr-badge tone="status">${escapeHtml(title)}</cr-badge> ${deliveryBadge}`,
       `<details class="sdk-rich-mailbox-details cr-disclosure"${replyOpen ? ' open' : ''}>`,
       `<summary>${escapeHtml(t('chat.mailboxRepeatedReply'))}</summary>`,
-      fromTitle ? `<div class="sdk-rich-delegation-meta">${escapeHtml(t('chat.mailboxFromChat'))}: ${escapeHtml(fromTitle)}</div>` : '',
+      fromTitle && kind !== 'decision' ? `<div class="sdk-rich-delegation-meta">${escapeHtml(t('chat.mailboxFromChat'))}: ${escapeHtml(fromTitle)}</div>` : '',
       rv.renderHistoryCardProse(body),
       `<div class="sdk-rich-delegation-actions"></div>`,
       '</details>',

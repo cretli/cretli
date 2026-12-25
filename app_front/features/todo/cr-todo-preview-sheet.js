@@ -8,7 +8,7 @@ import { deferTodo, getTodo, patchTodo } from '../../core/api/index.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 import { adoptGlobalMdiStyles } from '../../lib/adoptGlobalMdiStyles.js';
 import { preloadMarkdown, renderMarkdownHtml } from '../../lib/render-markdown.js';
-import { buildTodoWidgetCard, mergeTodoWidgetItems } from '../chat/widgets/todo/todoWidgetModel.js';
+import { buildTodoWidgetCard, mergeTodoWidgetItems, todoStatusTone, todoPlanTone } from '../chat/widgets/todo/todoWidgetModel.js';
 import { todoStatusLabelKey } from '../chat/todoMention.js';
 import { todoWorkspaceMatches } from './todoWorkspaceScope.js';
 import { buildTodoStepperModel } from './todoPreviewSheetModel.js';
@@ -265,22 +265,9 @@ class CrTodoPreviewSheet extends LitElement {
       margin-bottom: var(--cr-space-3);
     }
 
-    .chip {
-      display: inline-flex;
-      align-items: center;
-      padding: 0.1rem var(--cr-space-2);
-      border: 1px solid var(--cr-border-strong);
-      border-radius: 999px;
-      font-size: var(--cr-font-size-xs);
-      color: var(--cr-text-muted);
-      white-space: nowrap;
-    }
 
-    .chip.status[data-status='done'] { color: var(--cr-success); border-color: var(--cr-success); }
-    .chip.status[data-status='doing'] { color: var(--cr-accent); border-color: var(--cr-accent); }
-    .chip.plan-state[data-plan='approved'] { color: var(--cr-success); border-color: var(--cr-success); }
-    .chip.plan-state[data-plan='draft'] { color: var(--cr-accent); border-color: var(--cr-accent); }
-    .chip.mono { font-family: var(--cr-font-mono); user-select: all; }
+
+    .mono { user-select: all; }
 
     .section {
       margin-bottom: var(--cr-space-4);
@@ -557,7 +544,7 @@ class CrTodoPreviewSheet extends LitElement {
           <span>${model.viewingParent
             ? t('chatWidgets.todo.subtasksCount', { count: String(total) })
             : t('chatWidgets.todo.stepOf', { current: String(model.activeIndex + 1), total: String(total) })}</span>
-          ${model.parallel ? html`<span class="chip">${t('chatWidgets.todo.parallelSteps')}</span>` : nothing}
+          ${model.parallel ? html`<cr-badge pill outlined>${t('chatWidgets.todo.parallelSteps')}</cr-badge>` : nothing}
         </div>
         <div class="stepper-nav">
           <button type="button" class="step-nav-btn" aria-label=${t('chatWidgets.todo.prevStep')} ?disabled=${!prevStep}
@@ -610,12 +597,12 @@ class CrTodoPreviewSheet extends LitElement {
       <div slot="top">${this.renderStepper(stepper)}</div>
 
       ${card.found ? html`<div class="meta">
-        ${showStatusChip ? html`<span class="chip status" data-status=${card.status}>${card.statusKey ? t(card.statusKey) : card.status}</span>` : nothing}
-        ${card.priorityKey ? html`<span class="chip">${t('chatWidgets.todo.priority', { priority: t(card.priorityKey) })}</span>` : nothing}
-        <span class="chip plan-state" data-plan=${card.plan}>${t('chatWidgets.todo.planLabel', { state: card.planInherited ? t('chatWidgets.todo.planInherited') : t(card.planKey) })}</span>
-        ${card.progress.total ? html`<span class="chip">${t('chatWidgets.todo.progress', { done: String(card.progress.done), total: String(card.progress.total) })}</span>` : nothing}
+        ${showStatusChip ? html`<cr-badge pill tone=${todoStatusTone(card.status)} class="status" data-status=${card.status}>${card.statusKey ? t(card.statusKey) : card.status}</cr-badge>` : nothing}
+        ${card.priorityKey ? html`<cr-badge pill outlined>${t('chatWidgets.todo.priority', { priority: t(card.priorityKey) })}</cr-badge>` : nothing}
+        <cr-badge pill tone=${todoPlanTone(card.plan)} class="plan-state" data-plan=${card.plan}>${t('chatWidgets.todo.planLabel', { state: card.planInherited ? t('chatWidgets.todo.planInherited') : t(card.planKey) })}</cr-badge>
+        ${card.progress.total ? html`<cr-badge pill outlined>${t('chatWidgets.todo.progress', { done: String(card.progress.done), total: String(card.progress.total) })}</cr-badge>` : nothing}
         <cr-todo-review-badge compact .item=${card.item} ?hasChildren=${card.progress.total > 0}></cr-todo-review-badge>
-        <span class="chip mono" title=${card.id}>#${card.id.slice(0, 8)}</span>
+        <cr-badge pill outlined mono class="mono" title=${card.id}>#${card.id.slice(0, 8)}</cr-badge>
       </div>` : nothing}
 
       ${this._loadingDetail && !detail ? html`<p class="muted">${t('chatWidgets.loading')}</p>` : nothing}

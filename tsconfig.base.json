@@ -1,6 +1,9 @@
 {
   // Shared typecheck settings (see docs/ts-migration-and-core-harnesses-plan.md, A0).
   // Type-check only: Node strips types natively, the front goes through webpack.
+  // Without a list of its own, `tsc -p tsconfig.base.json` would load the whole checkout,
+  // `data/` included (tens of GB of memory). Empty here, it fails at once instead.
+  "files": [],
   "compilerOptions": {
     "target": "es2024",
     "module": "nodenext",

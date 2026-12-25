@@ -3,6 +3,7 @@ import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
+import { recentDecisionTimings } from '../lib/server-health/decision-timings.js';
 import { makeTempDir } from './helpers/temp-dir.js';
 import { ISOLATED_DATA_DIR as dataDir } from './helpers/isolated-data-dir.js';
 import { setPassword, createSession, getCsrfTokenForSessionToken, AUTH_CSRF_HEADER, requireAuth } from '../lib/auth.js';
@@ -67,6 +68,13 @@ test('GET /api/decisions?scope=all lists pending cards of every enabled workspac
   const all = await get('/api/decisions?scope=all', humanHeaders);
   assert.equal(all.status, 200);
   assert.equal(all.body.scope, 'all');
+  const full = recentDecisionTimings().at(-1);
+  assert.equal(full.view, 'list');
+  assert.equal(full.projects, 2);
+  for (const key of ['sync', 'auto', 'upgrade', 'summary', 'present']) assert.ok(full.ms[key] >= 0);
+  assert.equal(full.ms.store, undefined);
+  for (const key of ['queue', 'run', 'todos', 'history', 'gates']) assert.ok(full.syncMs[key] >= 0);
+  assert.ok(full.syncMs.run <= full.ms.sync);
   const byId = new Map(all.body.items.map((card) => [card.id, card]));
   assert.equal(byId.get(cardA.id)?.workspaceId, idA);
   assert.equal(byId.get(cardB.id)?.workspaceId, idB);
@@ -86,9 +94,46 @@ test('GET /api/decisions?scope=all lists pending cards of every enabled workspac
   assert.ok(Array.isArray(history.body.items));
 });
 
+test('view=pending returns only the fields the chat banners need', async () => {
+  const card = await question(wsB, 'Light read');
+  const all = await get('/api/decisions?scope=all&view=pending', humanHeaders);
+  assert.equal(all.status, 200);
+  const row = all.body.items.find((item) => item.id === card.id);
+  assert.deepEqual(Object.keys(row).sort(), [
+    'createdAt', 'id', 'revision', 'status', 'subject', 'summary', 'title', 'why', 'workspaceFolder',
+  ]);
+  assert.equal(row.subject.chatId, card.subject.chatId);
+  const timing = recentDecisionTimings().at(-1);
+  assert.equal(timing.view, 'pending');
+  assert.equal(timing.scope, 'all');
+  assert.ok(timing.ms.store >= 0);
+  assert.equal(timing.ms.sync, undefined);
+  assert.ok(!JSON.stringify(timing).includes(card.id));
+  // The chat panel archives from this light row, so it must carry what the dismiss route checks.
+  assert.equal(row.revision, card.revision);
+  assert.equal(row.workspaceFolder, card.workspaceFolder);
+  assert.equal((await get('/api/decisions?scope=all&view=pending', { cookie: cookie(agentSession) })).status, 403);
+});
+
 test('scope=all is refused for an agent session', async () => {
   const headers = { cookie: cookie(agentSession) };
   for (const url of ['/api/decisions?scope=all', '/api/decisions/history?scope=all', '/api/decisions/metrics?scope=all']) {
     assert.equal((await get(url, headers)).status, 403, url);
   }
+});
+
+test('background badges carry workspace and kind without actionable data', async () => {
+  const card = await question(wsB, 'Badge');
+  const disabled = await question(wsOff, 'Hidden');
+  const url = '/api/decisions?scope=all&view=badges';
+  const all = await get(url, humanHeaders);
+  assert.equal(all.status, 200);
+  const row = all.body.items.find((item) => item.id === card.id);
+  assert.equal(row.workspaceFolder, wsB);
+  assert.equal(row.kind, 'question');
+  assert.equal(row.status, 'pending');
+  assert.equal(row.subject, undefined);
+  assert.equal(row.options, undefined);
+  assert.ok(!all.body.items.some((item) => item.id === disabled.id));
+  assert.equal((await get(url, { cookie: cookie(agentSession) })).status, 403);
 });

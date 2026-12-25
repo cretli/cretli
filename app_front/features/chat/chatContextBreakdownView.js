@@ -37,8 +37,8 @@ export function renderChatContextBreakdownHtml(snapshot, t) {
     + `<p class="chat-context-breakdown-note">${escapeHtml(t('chat.contextBreakdownShort'))}</p>`
     + (breakdown.complete === false ? `<p class="settings-hint">${escapeHtml(t('chat.contextBreakdownPartial'))}</p>` : '')
     + `<div class="chat-context-breakdown-table-scroll"><table class="chat-context-breakdown-table"><thead><tr><th>${escapeHtml(t('chat.contextBreakdownCategory'))}</th><th>${escapeHtml(t('chat.contextBreakdownTokens'))}</th><th>${escapeHtml(t('chat.contextBreakdownWindow'))}</th><th class="chat-context-breakdown-blocks">${escapeHtml(t('chat.contextBreakdownBlocks'))}</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`
-    + `<details class="chat-context-measurement-details"><summary>${escapeHtml(t('chat.contextBreakdownMethod'))}</summary><p class="settings-hint">${escapeHtml(t('chat.contextBreakdownEstimate'))}</p></details>`
-    + (unavailable.length ? `<details class="chat-context-measurement-details"><summary>${escapeHtml(t('chat.contextBreakdownUnavailable'))}</summary><p class="settings-hint">${escapeHtml(unavailable.join(', '))}</p></details>` : '');
+    + `<details class="chat-context-measurement-details cr-disclosure"><summary>${escapeHtml(t('chat.contextBreakdownMethod'))}</summary><p class="settings-hint">${escapeHtml(t('chat.contextBreakdownEstimate'))}</p></details>`
+    + (unavailable.length ? `<details class="chat-context-measurement-details cr-disclosure"><summary>${escapeHtml(t('chat.contextBreakdownUnavailable'))}</summary><p class="settings-hint">${escapeHtml(unavailable.join(', '))}</p></details>` : '');
 }
 
 

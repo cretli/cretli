@@ -8,12 +8,12 @@ import { fileURLToPath } from 'node:url';
 process.env.CRETLI_MCP_CONNECT_TIMEOUT_MS = '8000';
 
 const { createMcpServer, updateMcpServer, refreshMcpServerTools } = await import('../lib/mcp/mcp-service.js');
-const { callTool, listTools, resetMcpRuntimeForTests, snapshotPoolEntries, invalidateServerConnections } =
+const { callTool, listTools, mcpServerFingerprint, resetMcpRuntimeForTests, snapshotPoolEntries, invalidateServerConnections } =
   await import('../lib/mcp/mcp-runtime.js');
 const { collectBridgeCatalog } = await import('../lib/mcp/mcp-bridge-catalog.js');
 const { loadMcpDocument } = await import('../lib/persist/mcp-persist.js');
 const { normalizeMcpServers } = await import('../lib/mcp/mcp-config.js');
-const { resetMcpStatusForTests } = await import('../lib/mcp/mcp-status.js');
+const { readMcpCatalogFailure, rememberMcpCatalogFailure, rememberSharedMcpToolCatalog, resetMcpStatusForTests } = await import('../lib/mcp/mcp-status.js');
 
 const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), 'helpers/mcp-spawn-counter-server.js');
 const spawnLog = path.join(ISOLATED_DATA_DIR, 'spawns.log');
@@ -101,6 +101,60 @@ test('mcp_refresh and invalidateServerConnections invalidate the cache', async (
   await invalidateServerConnections(id);
   await listTools(ctx(4), current(id));
   assert.equal(spawns(), 4);
+});
+
+test('a failing server is not started again by every listing', async () => {
+  await reset();
+  // The process exits before the handshake; the log counts the attempts.
+  const script = "require('fs').appendFileSync(process.env.MCP_SPAWN_LOG, 'x\\n'); process.exit(1)";
+  const created = await createMcpServer({
+    name: 'Broken', enabled: true, harnesses: ['openrouter'], transport: 'stdio',
+    connection: { command: process.execPath, args: ['-e', script], env: { MCP_SPAWN_LOG: spawnLog } },
+  }, loadMcpDocument().revision);
+  const id = created.server.id;
+  const list = (n) => collectBridgeCatalog(ctx(n), [current(id)], { listTools: (c) => listTools(c, current(id)) });
+  for (const n of [1, 2, 3]) assert.deepEqual((await list(n)).failedServerIds, [id]);
+  assert.equal(spawns(), 1);
+  // An explicit refresh tries at once, and the next listing starts from a clean state.
+  assert.equal((await refreshMcpServerTools(ctx(1), id)).ok, false);
+  assert.equal(spawns(), 2);
+  await list(4);
+  await list(5);
+  assert.equal(spawns(), 3);
+});
+
+test('after the pause a failed server is retried in the background', async () => {
+  await reset();
+  const id = await addServer('Recovered');
+  const server = current(id);
+  // Failed long ago: the pause is over, the server works again.
+  rememberMcpCatalogFailure(id, mcpServerFingerprint(server), new Error('down'), 0);
+  const list = (n) => collectBridgeCatalog(ctx(n), [server], { listTools: (c) => listTools(c, server) });
+  const first = await list(1);
+  assert.deepEqual([first.pending, first.rows, first.failedServerIds], [true, [], []]);
+  // The bridge asks again while the catalog is pending and then gets the tools.
+  let next = first;
+  for (let i = 0; i < 100 && next.pending; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    next = await list(2);
+  }
+  assert.ok(next.rows[0].tools.some((tool) => tool.name === 'ping_read'));
+  assert.equal(spawns(), 1);
+});
+
+test('the retry pause doubles up to ten minutes and ends after a success', () => {
+  resetMcpStatusForTests();
+  const minute = 60_000;
+  rememberMcpCatalogFailure('s', 'f', new Error('down'), 0);
+  assert.equal(readMcpCatalogFailure('s', 'f', minute - 1), 'down');
+  assert.equal(readMcpCatalogFailure('s', 'f', minute), '');
+  rememberMcpCatalogFailure('s', 'f', new Error('down'), 0);
+  assert.equal(readMcpCatalogFailure('s', 'f', 2 * minute - 1), 'down');
+  assert.equal(readMcpCatalogFailure('s', 'other', 1), '');
+  for (let i = 0; i < 20; i++) rememberMcpCatalogFailure('s', 'f', new Error('down'), 0);
+  assert.equal(readMcpCatalogFailure('s', 'f', 10 * minute), '');
+  rememberSharedMcpToolCatalog('s', 'f', []);
+  assert.equal(readMcpCatalogFailure('s', 'f', 1), '');
 });
 
 test('catalog expires after the TTL', async () => {

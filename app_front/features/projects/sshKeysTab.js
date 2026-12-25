@@ -34,7 +34,6 @@ class CrSshKeysTab extends LitElement {
     .message[data-tone="error"] { color:var(--cr-error); }
     .message[data-tone="warning"] { color:var(--cr-warn); }
     ul { margin:0; padding-left:var(--cr-space-4); font-size:var(--cr-font-size-sm); }
-    .chip { border:1px solid var(--cr-border); border-radius:var(--cr-radius-sm); padding:0 var(--cr-space-1); font-size:var(--cr-font-size-xs); color:var(--cr-text-muted); font-weight:normal; }
   `;
 
   constructor() {
@@ -101,7 +100,7 @@ class CrSshKeysTab extends LitElement {
     const kinds = EDITABLE_KINDS.map((kind) => ({ value: kind, label: t(`projects.keys.kind.${kind}`) }));
     const draft = { kind: key.location.kind, itemName: key.location.itemName || '' };
     return html`<article>
-      <h3>${key.comment || key.type}${key.role === 'audit' ? html` <span class="chip" title=${t('servers.audit.keyRoleHint')}>${t('servers.audit.keyRole')}</span>` : ''}</h3>
+      <h3>${key.comment || key.type}${key.role === 'audit' ? html` <cr-badge outlined title=${t('servers.audit.keyRoleHint')}>${t('servers.audit.keyRole')}</cr-badge>` : ''}</h3>
       <code>${key.fingerprint}</code>
       <p class="muted">${key.type}${key.bits ? ` · ${key.bits}` : ''} · ${t(`projects.keys.kind.${key.location.kind}`)}${key.location.path ? html` · <code>${key.location.path}</code>` : ''}${key.location.itemName ? ` · ${key.location.itemName}` : ''}</p>
       <p class="muted">${t('projects.keys.instance')}: ${key.location.instance}${local ? '' : ` (${t('projects.keys.otherInstance')})`} · ${t('projects.keys.lastSeen')}: ${String(key.lastSeen || '').slice(0, 16).replace('T', ' ')}</p>

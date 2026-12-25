@@ -344,3 +344,22 @@ test('only conversational questions expire after a completed human turn and a fu
   await check([first, { ...done, payload: 'failed' }, next], false);
   await check([first, done, next], true);
 });
+
+test('a sweep over many cards gives other work a turn between them', async () => {
+  let turns = 0;
+  let running = true;
+  const count = () => { turns += 1; if (running) setImmediate(count); };
+  setImmediate(count);
+  const result = await sweepStaleDecisions({
+    dataDir: '/tmp/unused',
+    now: NOW,
+    concurrency: 1,
+    listWorkspaces: async () => ['/ws/alpha'],
+    listPending: async () => ({ items: Array.from({ length: 12 }, (_, i) => makeCard({ id: `card-${i}`, relations: { todoIds: [`todo-${i}`] } })) }),
+    getTodo: async (_dir, _ws, id) => ({ id, status: 'ready', activity: [] }),
+    changeDecision: async () => null,
+  });
+  running = false;
+  assert.equal(result.scanned, 12);
+  assert.ok(turns >= 10, `expected a turn per card, got ${turns}`);
+});

@@ -41,21 +41,27 @@ import { batchReasonText, setBatchControlVisible } from './todoBatchView.js';
  * @param {Record<string, any>} item
  */
 export function paintTodoRowSelection(el, item) {
-  const box = el.querySelector('.todo-row-select');
-  if (!(box instanceof HTMLElement)) return;
   const selectable = isBatchSelectableItem(item);
   const visible = S.batchSelectionMode && selectable;
-  // cr-checkbox `:host { display: inline-flex }` beats the UA `[hidden]` rule.
-  setBatchControlVisible(box, visible);
   el.dataset.batchSelectable = selectable ? 'true' : 'false';
   const selected = visible && todoList.batchSelected.get().has(String(item.id || ''));
   el.dataset.batchSelected = selected ? 'true' : 'false';
-  if ('checked' in box && box.checked !== selected) box.checked = selected;
-  if (visible) {
-    const label = t('todo.batchSelectRow', { title: String(item.title || '') });
-    box.setAttribute('aria-label', label);
-    box.title = label;
+  let box = el.querySelector('.todo-row-select');
+  if (!visible) {
+    if (box instanceof HTMLElement) setBatchControlVisible(box, false);
+    return;
   }
+  if (!(box instanceof HTMLElement)) {
+    box = document.createElement('cr-checkbox');
+    box.className = 'todo-row-select';
+    el.prepend(box);
+  }
+  // cr-checkbox `:host { display: inline-flex }` beats the UA `[hidden]` rule.
+  setBatchControlVisible(box, true);
+  if ('checked' in box && box.checked !== selected) box.checked = selected;
+  const label = t('todo.batchSelectRow', { title: String(item.title || '') });
+  box.setAttribute('aria-label', label);
+  box.title = label;
 }
 
 /**
@@ -87,6 +93,15 @@ export function paintTodoRowBatchBadge(el, item) {
   badge.setAttribute('aria-label', detail);
 }
 
+/** Memoized per paint pass so rows never call matchMedia() 300+ times per render. */
+function isNarrowViewport() {
+  return passMemo(S.latestItems, 'isNarrowViewport', () => (
+    typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(max-width: 640px)').matches
+  ));
+}
+
 /**
  * Signature of everything `paintTodoRow` reads for one row: the item itself, the
  * tree position and the values it derives from other rows or global state
@@ -104,8 +119,7 @@ export function computeTodoRowSignature(row) {
   const markKind = readTodoRowPaintMark(S.latestItems, item, { reviewedOpen, policy: getWatcherView()?.watcher?.policy });
   const blockKind = markKind === 'blocked' ? readTodoRowBlockKind(S.latestItems, item) : '';
   const batchEntry = S.activeBatch ? findBatchEntryForTodo(S.activeBatch, item.id) : null;
-  const narrow = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-    && window.matchMedia('(max-width: 640px)').matches;
+  const narrow = isNarrowViewport();
   const showWorkspaceBadge = row.level === 0 && isTodoAllWorkspacesScope() && !isTodoGroupedByWorkspace();
   const wsMeta = showWorkspaceBadge ? readRowWorkspaceMeta(item) : null;
   const selected = S.batchSelectionMode && isBatchSelectableItem(item) && todoList.batchSelected.get().has(String(item.id || ''));
@@ -272,9 +286,7 @@ export function paintTodoRow(el, row) {
     badgeFull = assigneeBadge || (row.item?.priority && row.item.priority !== 'normal' ? t(`todo.priority${String(row.item.priority).replace(/^./, (c) => c.toUpperCase())}`) : '');
   }
   if (badge instanceof HTMLElement) {
-    const narrow = typeof window !== 'undefined'
-      && typeof window.matchMedia === 'function'
-      && window.matchMedia('(max-width: 640px)').matches;
+    const narrow = isNarrowViewport();
     const badgeText = narrow && !isClaimed && !isQueued && !isIntegrationReady
       ? String(row.item?.assignee?.harness || '').trim()
       : badgeFull;
@@ -310,8 +322,7 @@ export function paintTodoRow(el, row) {
       ? (showIntegrationReviewFailed ? 'review-failed' : 'integration')
       : (blockKind ? `blocked-${blockKind}` : markKind);
     // Narrow rows show blocked marks as an icon; the text stays in aria-label/title.
-    const iconOnly = (markKind === 'blocked' || markKind === 'integration') && typeof window !== 'undefined'
-      && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 640px)').matches;
+    const iconOnly = (markKind === 'blocked' || markKind === 'integration') && isNarrowViewport();
     mark.dataset.label = mark.textContent;
     if (iconOnly) {
       mark.setAttribute('data-icon-only', '');

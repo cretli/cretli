@@ -8,6 +8,7 @@ const importers = {
   terminal: () => import(/* webpackChunkName: "panel-terminal" */ '../../features/terminal/index.js'),
   tasks: () => import(/* webpackChunkName: "panel-tasks" */ '../../features/tasks/index.js'),
   devices: () => import(/* webpackChunkName: "panel-misc" */ '../../features/devices/index.js'),
+  desktop: () => import(/* webpackChunkName: "panel-misc" */ '../../features/devices/desktopPanel.js'),
   apps: () => import(/* webpackChunkName: "panel-misc" */ '../../features/apps/index.js'),
   agentsSettings: () => import(/* webpackChunkName: "settings-agents" */ '../../features/settings/agentsSettingsPanel.js'),
   files: () => import(/* webpackChunkName: "panel-files" */ '../../features/files/index.js'),

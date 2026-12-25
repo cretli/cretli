@@ -419,3 +419,32 @@ test('a list answer whose cwd is the workspace home is accepted when the request
   await refreshing;
   assert.equal(panel.hint.textContent, '/home-of-workspace');
 });
+
+test('opening a todo shows the editor without opening the sidebar panel', async () => {
+  const panel = makePanel();
+  panel.evaluate(`document.getElementById = (id) => (id === 'todo-panel'
+    ? { classList: { contains: () => false } }
+    : (id === 'header-workspace-trigger' ? { dataset: { workspaceFile: '', workspaceFolder: '/a' } } : null));
+    var opened = []; var panels = [];
+    openEditor = (id) => { opened.push(id); };
+    S.showPanelFn = (id) => { panels.push(id); };
+    S.latestScope = 'workspace'; S.latestWorkspaceFolder = '/a';
+    S.latestItems = [{ id: 'task', title: 'Task' }];`);
+  assert.equal(await panel.evaluate("openTodo('task')"), true);
+  assert.equal(panel.evaluate('opened.join(",")'), 'task');
+  assert.equal(panel.evaluate('panels.length'), 0);
+});
+
+test('an open editor survives a server page without its todo', () => {
+  const panel = makePanel();
+  panel.evaluate(`resolveTodoStatusIcon = () => ''; hasApprovedAncestorPlan = () => false;
+    getChatsList = () => []; getTerminalStateMetaPublic = () => null;
+    S.latestScope = 'workspace'; S.latestWorkspaceFolder = '/a';
+    S.editorTodoId = 'task'; S.editorCard = { item: { id: 'task', title: 'Task' } };
+    S.latestItems = [{ id: 'other' }]; S.serverPage = { enabled: true };
+    syncEditorItem();`);
+  assert.equal(panel.editorHidden(), 0);
+  assert.equal(panel.evaluate("findItem('task').title"), 'Task');
+  panel.evaluate("S.serverPage = null; S.latestItems = [{ id: 'other' }]; syncEditorItem();");
+  assert.equal(panel.editorHidden(), 1);
+});

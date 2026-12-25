@@ -16,7 +16,7 @@ import {
   selectChatsForSidebarList,
   resolveArchiveSwitchId,
   resolveHarnessSwitchNest,
-  findLastLiveSelectableChatId,
+  findRecentLiveSelectableChatId,
   wouldCreateChatParentCycle,
 } from '../lib/chat-tree.js';
 import { resolveChatDrop, updateChatNestHold } from '../app_front/features/sidebar/sidebarChatDrop.js';
@@ -458,12 +458,22 @@ test('resolveArchiveSwitchId honors an explicit live switch target', () => {
   );
 });
 
-test('findLastLiveSelectableChatId skips watcher-pinned rows', () => {
+test('findRecentLiveSelectableChatId skips watcher-pinned rows', () => {
   const chats = [
     chat('A'),
     { ...chat('watcher'), watcherPinned: true },
   ];
-  assert.equal(findLastLiveSelectableChatId(chats, ''), 'A');
+  assert.equal(findRecentLiveSelectableChatId(chats, ''), 'A');
+});
+
+test('findRecentLiveSelectableChatId prefers the latest activity over list order', () => {
+  const chats = [
+    { ...chat('recent'), updatedAt: '2026-12-19T10:00:00.000Z' },
+    { ...chat('operator'), operatorChat: true, updatedAt: '2026-12-19T12:00:00.000Z' },
+    { ...chat('old'), updatedAt: '2026-11-20T10:00:00.000Z' },
+  ];
+  assert.equal(findRecentLiveSelectableChatId(chats, ''), 'recent');
+  assert.equal(findRecentLiveSelectableChatId(chats, 'recent'), 'old');
 });
 
 test('resolveArchiveSwitchId never auto-opens a watcher-pinned chat', () => {

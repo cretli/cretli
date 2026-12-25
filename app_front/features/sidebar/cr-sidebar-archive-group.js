@@ -28,6 +28,9 @@ import { resolveArchiveStoredLogicalIndex } from './sidebarArchiveVirtualNavigat
 import { t } from '../../i18n/index.js';
 import './cr-sidebar-chat-row.js';
 
+/** Rows left below the mounted window that start the next archive page. */
+const NEXT_PAGE_ROWS = 10;
+
 /** @type {WeakMap<Element, import('./sidebarArchiveGroupPass.js').SidebarArchiveGroupRegistration>} */
 const hostPayload = new WeakMap();
 
@@ -374,6 +377,40 @@ class CrSidebarArchiveGroup extends LitElement {
     this._windowEnd = nextWindow.endIndex;
     this._topSpacerPx = nextWindow.topSpacerPx;
     this._bottomSpacerPx = nextWindow.bottomSpacerPx;
+    this._maybeLoadMore(nextWindow.endIndex, total);
+  }
+
+  /**
+   * Ask for the next archive page once the window nears the loaded end. A page may
+   * add no row to this group, so the element re-checks after each one.
+   *
+   * @param {number} endIndex
+   * @param {number} total
+   */
+  _maybeLoadMore(endIndex, total) {
+    const reg = readPayload(this);
+    const paging = reg?.openSection === true ? reg.paging : null;
+    if (!paging || paging.done || paging.error || paging.loading) return;
+    if (total > 0 && endIndex < total - NEXT_PAGE_ROWS) return;
+    void paging.loadMore()?.then(() => this._recheckAfterRender(paging));
+  }
+
+  /**
+   * Re-check once the sidebar has registered the loaded page. Checking against the
+   * previous snapshot would fetch page after page without any scrolling.
+   *
+   * @param {object} previous paging snapshot the request was made from
+   * @param {number} [frames]
+   */
+  _recheckAfterRender(previous, frames = 0) {
+    requestAnimationFrame(() => {
+      if (!this.isConnected) return;
+      if (readPayload(this)?.paging === previous && frames < 30) {
+        this._recheckAfterRender(previous, frames + 1);
+        return;
+      }
+      this.requestUpdate();
+    });
   }
 
   /**
@@ -416,10 +453,14 @@ class CrSidebarArchiveGroup extends LitElement {
     const reg = readPayload(this);
     const rowCount = reg?.openSection === true && Array.isArray(reg.archiveTree) ? reg.archiveTree.length : 0;
     if (rowCount !== this._lastArchiveTreeLength) {
+      // An appended page keeps the scroll position; anything else starts over.
+      const keepScroll = Boolean(reg?.paging) && this._lastArchiveTreeLength > 0;
       this._lastArchiveTreeLength = rowCount;
       if (rowCount > 0) {
-        requestAnimationFrame(() => this._syncVirtualWindow(true));
+        requestAnimationFrame(() => this._syncVirtualWindow(!keepScroll));
       }
+    } else if (rowCount === 0 || this._windowEnd >= rowCount - NEXT_PAGE_ROWS) {
+      this._maybeLoadMore(this._windowEnd, rowCount);
     }
   }
 
@@ -453,6 +494,25 @@ class CrSidebarArchiveGroup extends LitElement {
       this._syncVirtualWindow(true);
     }
     this._ensureScrollListener();
+  }
+
+  _renderPageStatus(reg, translate) {
+    const paging = reg.paging;
+    if (paging?.error) {
+      return html`<div class="sidebar-archive-status" role="alert">
+        <span>${translate('sidebar.archiveLoadFailed')}</span>
+        <button type="button" class="sidebar-archive-retry" @click=${this._onRetry}>
+          ${translate('sidebar.archiveRetry')}
+        </button>
+      </div>`;
+    }
+    if (!paging?.loading) return nothing;
+    return html`<div class="sidebar-archive-status" role="status">${translate('sidebar.archiveLoading')}</div>`;
+  }
+
+  _onRetry(event) {
+    event.stopPropagation();
+    void readPayload(this)?.paging?.retry();
   }
 
   render() {
@@ -525,6 +585,7 @@ class CrSidebarArchiveGroup extends LitElement {
               ></li>`
             : nothing}
         </ul>
+        ${openSection ? this._renderPageStatus(reg, translate) : nothing}
       </li>
     `;
   }

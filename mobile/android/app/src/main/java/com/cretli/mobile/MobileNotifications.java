@@ -83,6 +83,8 @@ final class MobileNotifications {
         JSONObject record = new JSONObject();
         record.put("origin", origin);
         record.put("chatId", chat);
+        boolean admin = id.matches("admin-[a-f0-9-]{36}");
+        if (admin) record.put("adminConsent", id.substring(6));
         record.put("revision", request.getLong("revision"));
         record.put("at", System.currentTimeMillis());
         String token = UUID.randomUUID().toString();
@@ -102,6 +104,9 @@ final class MobileNotifications {
         builder.setSmallIcon(R.drawable.ic_notification).setContentTitle(limit(request.optString("title"), 160))
             .setContentText(limit(request.optString("body"), 700)).setAutoCancel(true).setContentIntent(tap)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setOnlyAlertOnce(true);
+        if (admin && Build.VERSION.SDK_INT >= 26) {
+            builder.setTimeoutAfter(Math.max(1L, Math.min(300000L, request.optLong("expiresAt") - System.currentTimeMillis())));
+        }
         if (Build.VERSION.SDK_INT < 26) {
             if (!silent) {
                 builder.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION), new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build());

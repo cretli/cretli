@@ -1,6 +1,12 @@
 import { ALL_HTTPS_ORIGIN, normalizeSelfOrigin, originsFor } from './domains.js';
 import { updatePermission } from './updates.js';
 import { askWorker, isStatus, STATUS_EVENT, WORKER_UNAVAILABLE } from './messaging.js';
+// Resolve the tab in this popup's window before waiting for worker status.
+chrome.tabs.query({ active: true, currentWindow: true }).then(([tab]) => {
+  if (Number.isInteger(tab?.id)) {
+    return chrome.runtime.sendMessage({ type: 'cretli-worker-command', command: 'capture-gesture', tabId: tab.id });
+  }
+}).catch(() => {});
 const $ = (id) => document.getElementById(id);
 const ask = askWorker;
 let currentStatus;
@@ -26,6 +32,7 @@ function render(status) {
   $('self-toggle').textContent = self ? 'Turn off' : 'Allow navigation';
   $('self-origin').readOnly = !!self;
   if (self) $('self-origin').value = self;
+  else if (status.suggestedOrigin && !$('self-origin').value) $('self-origin').value = status.suggestedOrigin;
   const errEl = $('connection-error');
   errEl.textContent = status.connectionError || (status.pairing ? 'Pairing…' : '');
   setTone(errEl, status.connectionError ? 'error' : status.pairing ? 'info' : '');
@@ -216,4 +223,3 @@ catch (error) {
   err.textContent = String(error.message || WORKER_UNAVAILABLE);
   setTone(err, 'error');
 }
-chrome.runtime.sendMessage({ type: 'cretli-worker-command', command: 'capture-gesture' }).catch(() => {});

@@ -177,6 +177,9 @@ test('superseding a pending card by a changed scope records relations; legacy ca
   assert.equal(legacy.origin.legacy, true);
   const missing = await presentDecision(dataDir, { ...second, relations: { ...second.relations, todoIds: ['gone-todo'] } });
   assert.equal(missing.todos[0].missing, true);
+  assert.equal(missing.scopeChanged, true);
+  assert.equal((await presentDecision(dataDir, second)).scopeChanged, false);
+  assert.equal((await presentDecision(dataDir, old)).scopeChanged, true);
 });
 
 test('annotate refuses a lost compare-and-swap', async () => {

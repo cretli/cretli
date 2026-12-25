@@ -21,9 +21,11 @@ export function footerMatchesTab(spec, tabId) {
  *
  * @param {ParentNode} root document or panel containing the footers
  * @param {string} tabId
+ * @param {string} [activeTab] actual navigation leaf for sections shared by multiple tabs
  */
-export function applySettingsFooters(root, tabId) {
+export function applySettingsFooters(root, tabId, activeTab = tabId) {
   root.querySelectorAll('[data-settings-footer-for]').forEach((/** @type {HTMLElement} */ footer) => {
-    footer.hidden = !footerMatchesTab(footer.getAttribute('data-settings-footer-for'), tabId);
+    const spec = footer.getAttribute('data-settings-footer-for');
+    footer.hidden = !footerMatchesTab(spec, tabId) && !footerMatchesTab(spec, activeTab);
   });
 }

@@ -34,7 +34,7 @@ function ensureStyles() {
   style.id = STYLE_ID;
   style.textContent = `
     .cr-dialogs-message {
-      margin: 0 0 var(--cr-space-3);
+      margin: 0;
       color: var(--cr-text);
       font-size: 0.9rem;
       line-height: 1.45;
@@ -43,12 +43,10 @@ function ensureStyles() {
     }
     .cr-dialogs-field {
       display: block;
-      margin: 0 0 var(--cr-space-3);
+      margin: 0;
     }
-    .cr-dialogs > [slot='actions'] {
-      display: flex;
-      justify-content: flex-end;
-      gap: var(--cr-space-2);
+    .cr-dialogs-message + .cr-dialogs-field {
+      margin-top: var(--cr-space-3);
     }
   `;
   document.head.appendChild(style);
@@ -99,20 +97,14 @@ function openDialog(spec) {
       if (settled) return;
       settled = true;
       const value = pick();
-      document.removeEventListener('keydown', onKeyDown, true);
       if (dialog.open) dialog.hide();
       dialog.remove();
       resolve(value);
     };
     /** @param {KeyboardEvent} event */
     const onKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        finish(spec.dismissValue);
-        return;
-      }
-      if (event.key === 'Enter' && spec.onEnter && !event.shiftKey) {
+      if (event.key === 'Enter' && spec.onEnter && !event.shiftKey && !event.isComposing
+          && !event.defaultPrevented && !(event.composedPath()[0] instanceof HTMLButtonElement)) {
         event.preventDefault();
         event.stopPropagation();
         finish(spec.onEnter);
@@ -134,7 +126,7 @@ function openDialog(spec) {
     }
     dialog.appendChild(actions);
     dialog.addEventListener('cr-dialog-close', () => finish(spec.dismissValue));
-    document.addEventListener('keydown', onKeyDown, true);
+    dialog.addEventListener('keydown', onKeyDown);
     document.body.appendChild(dialog);
     dialog.show();
     const focusTarget = spec.field || actions.lastElementChild;

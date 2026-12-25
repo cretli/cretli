@@ -16,5 +16,29 @@ cr-android-usb-helper {
   }
   .android-usb-role-hint-title { font-weight: 600; color: var(--cr-text-strong); }
   .android-usb-role-hint-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-space-2); }
-  .android-usb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-space-2); }
+  .mdi { margin-inline-end: var(--cr-space-2); font-size: 1.15rem; vertical-align: middle; }
+  .cr-section-title .mdi, [aria-current="step"] { color: var(--cr-link); }
+  cr-bar-button { display: block; width: 100%; }
+  cr-bar-button::part(control) { width: 100%; min-height: 48px; height: auto; white-space: normal; }
+  .android-usb-option, .android-usb-progress {
+    padding: var(--cr-space-3);
+    background: var(--cr-surface-2);
+    border-radius: var(--cr-radius-sm);
+    margin: 0;
+    list-style: none;
+    > p { margin: 0 0 var(--cr-space-2); }
+    li { line-height: 1.8; }
+    [aria-current] { font-weight: 600; }
+    .mdi-check-circle { color: var(--cr-success); }
+  }
+  .android-usb-warning {
+    display: flex;
+    padding: var(--cr-space-3);
+    color: var(--cr-warn);
+    background: var(--cr-warn-bg);
+    border-radius: var(--cr-radius-sm);
+    font-size: var(--cr-font-size-sm);
+    line-height: 1.45;
+    p { margin: var(--cr-space-2) 0 0; }
+  }
 }

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One website, three versions of Cretli · Cretli</title><meta name="description" content="I wanted to write a few lines about our latest changes. The first question stopped me. Which version does someone visiting the site today actually see?">
+<link rel="canonical" href="https://cretli.com/blog/en/2026-12-20-three-versions.html">
+<link rel="alternate" hreflang="pl" href="https://cretli.com/blog/pl/2026-12-20-three-versions.html">
+<link rel="stylesheet" href="/docs/assets/docs.css">
+<script>try{var t=localStorage.getItem('cretli-docs-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch{}</script>
+</head><body>
+<header class="site-header"><a class="brand" href="/">Cretli</a><a href="/blog/en/">Blog</a><a href="/docs/en/">Documentation</a><a hreflang="pl" href="/blog/pl/2026-12-20-three-versions.html">Polski</a><button type="button" class="theme-toggle">Theme</button></header>
+<main class="journal"><article><time datetime="2026-12-20">20 December 2026</time><h1>One website, three versions of Cretli</h1><p class="lead">I wanted to write a few lines about our latest changes. The first question stopped me. Which version does someone visiting the site today actually see?</p><p>The live footer said <strong>0.4.0</strong>. The HTML in the repository said <strong>0.7.0</strong>. We had released <strong>0.8.0</strong> two days earlier. Editing the footer would take a minute and leave me with the same puzzle next time.</p>
+<h2>What does a passing test tell me?</h2>
+<p>The generator reads the version from <code>package.json</code>. Running <code>npm run docs:check</code> flagged exactly two stale files, the English and Polish homepages. Rebuilding brought both up to date.</p>
+<p>The live site had a different layout altogether. The check compares generator output with files on disk. It can pass while readers are still looking at September’s release.</p>
+<h2>What travels with a post?</h2>
+<p>The publishing instructions told me to upload a whole directory. Today it contains deployment notes alongside the pages. Tomorrow someone might leave a draft screenshot there. A project name in the corner is enough to give too much away.</p>
+<p>So we assemble the bundle from scratch. Each post needs a place on the publication list. Replacing a screenshot changes its checksum. That only tells us the image changed. Someone still needs to look at it.</p>
+<p>For the next release I’m keeping one more step. After deployment I’ll open the public site on my phone, check the footer and try to reach the latest post from there. That’s the check I was missing at the start.</p>
+</article><a href="/blog/en/">← All posts</a></main>
+<script src="/docs/assets/docs.js" defer></script></body></html>

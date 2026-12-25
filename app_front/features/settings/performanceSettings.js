@@ -2,6 +2,7 @@ import { LitElement, html, nothing } from 'lit';
 import { t } from '../../i18n/index.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 import '../../components/ui/index.js';
+import './tempFilesSettings.js';
 
 // Tool histogram rows are labelled `<route>:<tool>` on the shared MCP bridge route.
 const TOOL_ROUTE_PREFIX = 'POST /api/mcp/bridge/call:';
@@ -98,12 +99,24 @@ if (!customElements.get('cr-performance-settings')) customElements.define('cr-pe
 export function initPerformanceSettings() {
   const section = document.querySelector('.settings-section[data-settings-tab="diagnostics-performance"]');
   if (!section || section.querySelector('cr-performance-settings')) return;
-  section.append(document.createElement('cr-performance-settings'));
+  section.append(document.createElement('cr-performance-settings'), document.createElement('cr-temp-files-settings'));
 }
+let initialReport = Promise.resolve();
+
 export function refreshPerformanceSettings() {
   initPerformanceSettings();
   const panel = /** @type {CrPerformanceSettings | null} */ (
     document.querySelector('.settings-section[data-settings-tab="diagnostics-performance"] cr-performance-settings')
   );
-  if (panel && !panel.report) void panel.refresh();
+  if (panel && !panel.report && !panel.loading) initialReport = panel.refresh();
+  const temp = /** @type {any} */ (document.querySelector('cr-temp-files-settings'));
+  if (temp) void temp.refresh();
+}
+
+// The report above the cleanup card changes its vertical position on first load.
+export async function tempFilesSearchTarget() {
+  await initialReport;
+  const panel = /** @type {CrPerformanceSettings | null} */ (document.querySelector('cr-performance-settings'));
+  await panel?.updateComplete;
+  return /** @type {HTMLElement | null} */ (document.querySelector('cr-temp-files-settings'));
 }

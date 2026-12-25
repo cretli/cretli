@@ -1,25 +1,37 @@
+import { renderBrowserHandoff } from './browserHandoff.js';
+import { cardContentStyles, cardSurface } from '../../../components/ui/cr-card.js';
+import '../../../components/ui/cr-badge.js';
+import '../../../components/ui/cr-alert.js';
 import { LitElement, css, html, nothing, render } from 'lit';
 import { t } from '../../../i18n/index.js';
 import { resolveWidgetState } from './widgetState.js';
-import { readWidgetInstance } from './widgetRead.js';
+import { probeStart } from '../chatPaint.js';
+import { whenWidgetNearViewport } from './ensureChatWidget.js';
+import { previewContext, showPreview } from './widgetPreview.js';
+import { readWidgetInstance, widgetScope } from './widgetRead.js';
 import { renderTodoWidget } from './todo/index.js';
 import { renderAppWidget } from './app/index.js';
 import { renderDecisionWidget } from './decision/index.js';
 import { renderDesktopWidget } from './desktop/index.js';
-import { renderAndroidWidget } from './android/cr-android-widget.js';
+import { renderAndroidWidget } from './android/index.js';
 import { renderUsageWidget } from './usage/index.js';
 import { renderConsentWidget } from './consent/index.js';
 import { renderSettingsWidget, renderSettingsWidgetLight } from './settings/index.js';
+import { renderChatLink } from './chatLink.js';
 import { renderArchiveWidget } from './archive/index.js';
+import { renderHarnessUnlockWidget } from './harnessUnlock/index.js';
 import { renderExternalActionWidget } from './externalAction/index.js';
 import { renderSecretRequestWidget } from './secret/index.js';
 import { isSandboxWidget, renderSandboxWidget } from './sandbox/index.js';
 import { apiFetchJson } from '../../../core/api/runtime.js';
-import { expiredWidgetAction, resolvedWidgetView } from './consent/consentWidgetModel.js';
+import { desktopEndView, expiredWidgetAction, playTileView, resolvedWidgetView } from './consent/consentWidgetModel.js';
 import { CHAT_WIDGET_PREFS_EVENT, getChatWidgetResolvedStyle } from '../chatSettingsPrefs.js';
 import '../../../components/ui/cr-bar-button.js';
 import { onWidgetResync } from './widgetResync.js';
 import { isTransientWidgetError, widgetDataCache } from './widgetDataCache.js';
+
+/** Card body of a type rendered as a whole by `lightRenderers`. */
+function renderLightSlot() { return html`<slot name="light"></slot>`; }
 
 /** Built-in renderers by widget type; unknown types fall back to an unavailable card. */
 const renderers = new Map([
@@ -27,21 +39,28 @@ const renderers = new Map([
   ['app', renderAppWidget],
   ['decision', renderDecisionWidget],
   ['usage', renderUsageWidget],
-  ['desktop', renderDesktopWidget],
-  ['android', renderAndroidWidget],
+  ['browser_handoff', renderLightSlot],
+  ['desktop', renderLightSlot],
+  ['android', renderLightSlot],
   ['consent', renderConsentWidget],
   ['settings', renderSettingsWidget],
+  ['chat', renderChatLink],
   ['archive', renderArchiveWidget],
+  ['harness_unlock', renderHarnessUnlockWidget],
   ['external_action', renderExternalActionWidget],
   ['secret_request', renderSecretRequestWidget],
 ]);
 
 /**
  * Types with a part rendered into the host's light DOM (slotted as `light`): content that relies on
- * the global stylesheet, such as an embedded Settings section, which the shadow root would isolate.
+ * the global stylesheet, such as an embedded Settings section or a remote screen that shares the look
+ * of the Devices panel, which the shadow root would isolate.
  */
 const lightRenderers = new Map([
   ['settings', renderSettingsWidgetLight],
+  ['browser_handoff', renderBrowserHandoff],
+  ['desktop', renderDesktopWidget],
+  ['android', renderAndroidWidget],
 ]);
 
 /**
@@ -67,6 +86,7 @@ export function registerChatWidgetRenderer(type, renderer) {
 
 export class CrChatWidget extends LitElement {
   static properties = {
+    previewTitle: { state: true },
     widgetId: { type: String, attribute: 'data-widget-id' },
     todoId: { type: String, attribute: 'data-todo-id' },
     chatId: { type: String, attribute: 'data-chat-id' },
@@ -78,16 +98,11 @@ export class CrChatWidget extends LitElement {
   };
 
   static styles = css`
+    ${cardContentStyles}
     :host { display: block; margin: var(--cr-space-2) 0; min-width: 0; }
     :host([hidden]) { display: none; }
-    .card {
-      border: 1px solid var(--cr-border-strong);
-      border-radius: var(--cr-radius-lg);
-      background: var(--cr-surface);
-      color: var(--cr-text);
-      padding: var(--cr-space-3);
-      min-width: 0;
-    }
+    .card { ${cardSurface} padding: var(--cr-space-3); }
+    .load-error { margin-block: var(--cr-space-2); }
     .card[data-state='done'], .card[data-state='expired'] {
       background: var(--cr-surface-muted, var(--cr-surface));
       color: var(--cr-text-muted);
@@ -112,18 +127,8 @@ export class CrChatWidget extends LitElement {
     .refresh[data-busy] svg { animation: cr-widget-spin 0.8s linear infinite; }
     @keyframes cr-widget-spin { to { transform: rotate(360deg); } }
     @media (prefers-reduced-motion: reduce) { .refresh[data-busy] svg { animation: none; } }
-    .status {
-      display: inline-flex; align-items: center;
-      padding: 0.08rem var(--cr-space-2);
-      border: 1px solid var(--cr-border-strong);
-      border-radius: 999px;
-      font-size: var(--cr-font-size-xs);
-      color: var(--cr-text-muted);
-      line-height: 1.4;
-    }
     .card:not([data-resolved='true']) > .status { margin-bottom: var(--cr-space-2); }
-    .muted { color: var(--cr-text-muted); }
-    .widget-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--cr-space-2); margin-bottom: var(--cr-space-2); min-width: 0; }
+    .head + slot { display: block; margin-top: var(--cr-space-3); }
     .card[data-resolved-style='compact'] { padding: var(--cr-space-2) var(--cr-space-3); }
     .card[data-resolved='true'] .content[inert] { opacity: 0.85; }
     .card[data-resolved-style='expanded'] .result {
@@ -134,27 +139,6 @@ export class CrChatWidget extends LitElement {
     .result { display: flex; flex-direction: column; gap: var(--cr-space-1); min-width: 0; }
     .result-main { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--cr-space-2); min-width: 0; }
     .result-title { color: var(--cr-text); font-weight: 600; font-size: var(--cr-font-size-sm); overflow-wrap: anywhere; }
-    .result-decision {
-      display: inline-flex; align-items: center;
-      padding: 0.1rem var(--cr-space-2);
-      border-radius: 999px;
-      font-size: var(--cr-font-size-xs);
-      font-weight: 600;
-      background: var(--cr-success-bg, rgba(78, 201, 176, 0.14));
-      color: var(--cr-success);
-      border: 1px solid var(--cr-success);
-    }
-    .result[data-decision='deny'] .result-decision {
-      background: var(--cr-error-bg, rgba(244, 135, 113, 0.12));
-      color: var(--cr-error);
-      border-color: var(--cr-error);
-    }
-    .result[data-decision='timeout'] .result-decision,
-    .result[data-decision='unavailable'] .result-decision {
-      background: var(--cr-bg);
-      color: var(--cr-text-muted);
-      border-color: var(--cr-border-strong);
-    }
     .result-meta {
       display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-space-2);
       font-size: var(--cr-font-size-xs); color: var(--cr-text-muted);
@@ -169,11 +153,22 @@ export class CrChatWidget extends LitElement {
       color: var(--cr-text);
       overflow-wrap: anywhere;
     }
+    .facts { display: flex; flex-wrap: wrap; gap: var(--cr-space-1); min-width: 0; }
+    .result-error {
+      margin: 0; padding: var(--cr-space-1) var(--cr-space-2);
+      border-left: 2px solid var(--cr-error);
+      background: var(--cr-bg);
+      border-radius: var(--cr-radius-sm);
+      font-size: var(--cr-font-size-xs); color: var(--cr-text);
+      overflow-wrap: anywhere;
+    }
+    .result-error code { font-family: var(--cr-font-mono); }
     .result time { margin-left: auto; color: var(--cr-text-muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   `;
 
   constructor() {
     super();
+    this.previewTitle = '';
     /** @type {string} */
     this.widgetId = '';
     /** @type {string} */
@@ -193,17 +188,28 @@ export class CrChatWidget extends LitElement {
     this._refreshing = false;
     this._retryState = '';
     this._loadSeq = 0;
+    this._cancelMount = () => {};
     /** @type {(() => void) | null} */
     this._stopResync = null;
   }
 
   connectedCallback() {
     super.connectedCallback();
+    window.addEventListener(CHAT_WIDGET_PREFS_EVENT, this._onPrefs);
+    if (this.item || widgetDataCache.isFresh(`widget:${this.chatId}:${this.widgetId}`)) {
+      this._startLoading();
+    } else {
+      this._cancelMount = whenWidgetNearViewport(this, () => this._startLoading());
+    }
+  }
+
+  _startLoading() {
+    this._cardPaint = probeStart('chat.decision.cardFrame');
     this._onChanged = (event) => {
-      if (event.detail?.widgetId === this.widgetId && event.detail?.chatId === this.chatId) void this.load();
+      if (event.detail?.chatId !== this.chatId) return;
+      if (event.detail.widgetId === this.widgetId || event.detail.widgetId === this.item?.id) void this.load();
     };
     window.addEventListener('cr-chat-widget-changed', this._onChanged);
-    window.addEventListener(CHAT_WIDGET_PREFS_EVENT, this._onPrefs);
     // A missed `cr-chat-widget-changed` frame (socket gap, sleeping page) would leave a settled
     // card looking live; re-read the widget state on resync.
     this._stopResync = onWidgetResync(() => { if (this.widgetId) void this.load(); });
@@ -272,6 +278,7 @@ export class CrChatWidget extends LitElement {
   }
 
   disconnectedCallback() {
+    this._cancelMount();
     window.removeEventListener('cr-chat-widget-changed', this._onChanged);
     window.removeEventListener(CHAT_WIDGET_PREFS_EVENT, this._onPrefs);
     this._stopResync?.();
@@ -299,6 +306,11 @@ export class CrChatWidget extends LitElement {
     if (!force && widgetDataCache.isFresh(key)) return;
     const seq = ++this._loadSeq;
     try {
+      if (!this.item) {
+        const scope = widgetScope(this.chatId);
+        void showPreview(this, previewContext(scope, 'widget', this.widgetId),
+          () => seq === this._loadSeq && !this.item && String(widgetScope(this.chatId)) === String(scope));
+      }
       const item = await readWidgetInstance(key, this.widgetId, this.chatId, force);
       if (seq !== this._loadSeq) return;
       this.item = item;
@@ -319,7 +331,7 @@ export class CrChatWidget extends LitElement {
     this._hideDuplicateTodoRefs();
     // Lets the pending-actions shortcut track this card without scanning the stream.
     window.dispatchEvent(new CustomEvent('cr-chat-widget-loaded', {
-      detail: { widgetId: this.widgetId, chatId: this.chatId, type: String(this.item.type || ''), state: String(this.item.state || '') },
+      detail: { widgetId: this.item.id || this.widgetId, chatId: this.chatId, type: String(this.item.type || ''), state: String(this.item.state || '') },
     }));
   }
 
@@ -354,6 +366,38 @@ export class CrChatWidget extends LitElement {
     }
   }
 
+  /** Raises a new consent card for a desktop session that ended. The owner still answers that card. */
+  async _askDesktopAgain(title, summary) {
+    if (this._retryState === 'pending') return;
+    const { chatId, props } = this.item;
+    this._retryState = 'pending';
+    try {
+      const result = await apiFetchJson(`/api/desktop/agent/consents/${encodeURIComponent(props.consent_id)}/again`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ chatId }),
+      }, 'desktopAskAgain');
+      // After a server restart the request is unknown: the agent has to raise the card itself.
+      if (result?.error === 'desktop-request-unknown') this._draftRetry(title, summary);
+      else this._retryState = result?.ok || result?.error === 'desktop-consent-pending' ? 'created' : 'busy';
+    } catch {
+      this._retryState = 'busy';
+    }
+  }
+
+  _renderDesktopEnd(title, summary) {
+    const end = desktopEndView(this.item);
+    if (!end) return nothing;
+    const state = this._retryState;
+    return html`<div class="result-meta" data-desktop-end>
+      <span>${t(end.textKey)}${end.lockKey && !end.warn ? ` ${t(end.lockKey)}` : ''}</span>
+    </div>
+    ${end.warn ? html`<cr-alert role="alert">${t(end.lockKey)}</cr-alert>` : nothing}
+    ${end.canAskAgain ? html`<div class="result-meta">
+      ${['created', 'drafted'].includes(state) ? nothing
+    : html`<cr-bar-button data-action="desktop-again" ?disabled=${state === 'pending'} @click=${() => { void this._askDesktopAgain(title, summary); }}>${t('chatWidgets.desktopEnd.again')}</cr-bar-button>`}
+      <span role="status">${state && state !== 'pending' ? t(state === 'busy' ? 'chatWidgets.desktopEnd.busy' : `chatWidgets.retry.${state}`) : nothing}</span>
+    </div>` : nothing}`;
+  }
+
   _draftRetry(title, summary) {
     const text = t('chatWidgets.retry.prompt', { title, id: this.item.id, summary });
     const handled = !this.dispatchEvent(new CustomEvent('cr-widget-retry-draft', {
@@ -375,10 +419,12 @@ export class CrChatWidget extends LitElement {
   }
 
   render() {
-    if (this.error) return html`<article class="card"><strong>${t('chatWidgets.unavailable')}</strong><div class="muted">${this.error}</div><div><cr-bar-button data-action="widget-retry" @click=${() => { void this.load({ force: true }); }}>${t('chatWidgets.refresh')}</cr-bar-button></div></article>`;
-    if (!this.item) return html`<article class="card muted">${t('chatWidgets.loading')}</article>`;
+    if (this.error) return html`<article class="card"><strong>${t('chatWidgets.unavailable')}</strong><cr-alert class="load-error" tone="error" role="alert">${this.error === 'widget_not_found' ? t('chatWidgets.missingReference') : this.error}</cr-alert><div><cr-bar-button data-action="widget-retry" @click=${() => { void this.load({ force: true }); }}>${t('chatWidgets.refresh')}</cr-bar-button></div></article>`;
+    if (!this.item) return html`<article class="card muted">${this.previewTitle
+      ? html`<strong data-widget-preview>${this.previewTitle}</strong><div>${t('chatWidgets.preview')}</div>`
+      : t('chatWidgets.loading')}</article>`;
     const view = resolveWidgetState(this.item.state);
-    const status = view.interactive ? '' : html`<span class="status" role="status">${t(view.labelKey)}</span>`;
+    const status = view.interactive ? '' : html`<cr-badge pill class="status" role="status">${t(view.labelKey)}</cr-badge>`;
     // Iframe types (`mcp-app`, `custom:<id>`) go to the sandbox host; `app` embed has its own renderer.
     const renderer = isSandboxWidget(this.item) ? renderSandboxWidget : renderers.get(this.item.type);
     if (!renderer) {
@@ -408,19 +454,50 @@ export class CrChatWidget extends LitElement {
   _renderResult(resolved, status) {
     const kind = typeof this.item?.props?.kind === 'string' ? this.item.props.kind : '';
     const title = this.item?.type === 'consent' && kind ? t(`chatWidgets.consent.title.${kind}`)
-      : this.item?.type === 'secret_request' ? t('chatWidgets.secret.title') : '';
+      : this.item?.type === 'secret_request' ? (this.item.props?.name === 'firebase-login' ? t('chatWidgets.secret.firebaseTitle') : t('chatWidgets.secret.title')) : '';
+    const tone = resolved.decision === 'deny' || (kind === 'desktop_agent' && resolved.decision === 'error') ? 'error'
+      : ['timeout', 'unavailable'].includes(resolved.decision) ? 'neutral' : 'success';
     const date = resolved.decidedAt ? new Date(resolved.decidedAt) : null;
     const when = date && Number.isFinite(date.getTime()) ? date.toLocaleString() : '';
+    const play = playTileView(this.item);
+    if (play) return this._renderPlayResult(resolved, play, when);
     return html`<div class="result" data-widget-result data-decision=${resolved.decision}>
       <div class="result-main">
         ${title && this.resolvedStyle !== 'expanded' ? html`<span class="result-title">${title}</span>` : nothing}
-        <strong class="result-decision">${t(resolved.labelKey)}</strong>
+        <cr-badge pill tone=${tone} class="result-decision">${t(resolved.labelKey)}</cr-badge>
       </div>
       <div class="result-meta">
         ${resolved.summary ? html`<span class="summary">${resolved.summary}</span>` : nothing}
         ${status}
         ${when ? html`<time datetime=${resolved.decidedAt}>${when}</time>` : nothing}
       </div>
+      ${this._renderDesktopEnd(title, resolved.summary)}
+      ${this._renderRetry(title, resolved.summary)}
+    </div>`;
+  }
+
+  /**
+   * Google Play tile: the badge follows the action itself once it runs, not only the human answer.
+   * @param {NonNullable<ReturnType<typeof resolvedWidgetView>>} resolved
+   * @param {NonNullable<ReturnType<typeof playTileView>>} play
+   * @param {string} when
+   */
+  _renderPlayResult(resolved, play, when) {
+    const title = `${t('chatWidgets.consent.title.play_release')} · ${t(`sdkView.decisionAnswer.playAction.${play.action}`)}`;
+    const tone = play.tone || (resolved.decision === 'deny' ? 'error' : ['timeout', 'unavailable'].includes(resolved.decision) ? 'neutral' : 'success');
+    const label = play.result ? t(`chatWidgets.consent.play.result.${play.result}`) : t(resolved.labelKey);
+    return html`<div class="result" data-widget-result data-decision=${resolved.decision} data-play-result=${play.result}>
+      <div class="result-main">
+        <span class="result-title">${title}</span>
+        <cr-badge pill tone=${tone} class="result-decision" role="status">${label}</cr-badge>
+      </div>
+      ${play.note ? html`<div class="result-meta">${play.note}</div>` : nothing}
+      <div class="facts">${play.facts.map((fact) => html`<cr-badge outlined ?mono=${!fact.track}>${fact.track ? t(`chatWidgets.consent.play.track.${fact.text}`) : fact.text}</cr-badge>`)}</div>
+      ${play.result === 'failed' ? html`<p class="result-error">
+        ${play.stage ? html`${t('chatWidgets.consent.play.failedStep', { step: t(`chatWidgets.consent.play.stage.${play.stage}`) })}<br>`
+    : play.error === 'release-check-failed' ? html`${t('chatWidgets.consent.play.checkFailed')}<br>` : nothing}
+        <code>${play.error}</code></p>` : nothing}
+      ${when ? html`<div class="result-meta"><time datetime=${resolved.decidedAt}>${when}</time></div>` : nothing}
       ${this._renderRetry(title, resolved.summary)}
     </div>`;
   }

@@ -177,6 +177,7 @@ export function fleetTile(row, now) {
     testPool: device?.testPool === true,
     personal: device ? device.personal !== false : false,
     usedByMe: device?.usedByMe === true,
+    keepAwake: device?.keepAwake === true,
     isClient: row.isClient === true,
     tcpipPort: device?.adbTcpPort || 0,
     autoTcpip: device ? device.autoTcpip !== false : false,
@@ -192,6 +193,8 @@ export function fleetTile(row, now) {
     allowed: isTestAllowed(row, now),
     // Registry scope: '' = global, otherwise the project folder name the device is assigned to.
     scope: device ? folderName(device.workspace) : '',
+    // Every project folder of the device; empty = all projects.
+    projects: device?.projects || (device?.workspace ? [device.workspace] : []),
     otherWorkspace: device ? '' : folderName(row.otherWorkspace),
     // A live USB/mDNS transport of this offline phone. Only a wireless-debugging one carries a new address.
     liveAlias: row.liveAlias?.serial ? { serial: row.liveAlias.serial, rebindable: /\._adb-tls-connect\._tcp\.?$/.test(row.liveAlias.serial) } : null,
@@ -227,6 +230,9 @@ const KNOWN_ERROR_CODES = Object.freeze({
   'use-android-fleet-route': 'useFleetRoute',
   'device-not-active': 'deviceNotActive',
   'device-mismatch': 'deviceMismatch',
+  'projects-changed': 'projectsChanged',
+  'project-limit': 'projectLimit',
+  'helper-conflict': 'helperConflict',
   'tcpip-switch-failed': 'tcpipSwitchFailed',
   'endpoint-not-private': 'endpointNotPrivate',
   'endpoint-unknown': 'endpointUnknown',

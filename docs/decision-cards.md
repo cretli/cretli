@@ -4,9 +4,27 @@ Status: accepted for the server registry, request protocol, UI and host-gate ada
 
 ## Contract
 
-The server stores decisions in the storage worker (`data/decisions/decisions.sqlite`, store `store.decisions`, handlers `lib/storage/decisions-store.js`, schema v8 in `lib/storage/schema/0008-decisions.js`, runtime `lib/persist/decisions-runtime.js`). Mutations are receipt-wrapped worker commands: `decisions.create` (dedupe lookup, superseding older pending cards of the same gate and insert in one transaction) and `decisions.change` (compare-and-swap on the card `revision`). The runtime bootstraps the file on first use (there is no legacy dataset) and then starts the worker with `create: false`. A card has `id`, `kind`, a subject identifier and its `updatedAt` compare-and-swap token, `title`, `summary`, `evidence[]`, two to four `options[]` (`id`, `label`, `effect`, server-classified `risk` and `reversible`), `recommended`, `why`, `confidence`, `expiresAt`, `onTimeout`, `dedupeKey`, `producer`, `status`, and `revision`. `GET /api/decisions` returns pending cards and the store revision; `POST /api/decisions/:id` takes `{optionId, expectedRevision}`. Any changed subject is stale and disappears from the pending list. The same gate and subject revision create one card. A resolution writes an independent audit line to `data/approvals/decisions-audit.jsonl`, never the existing approval audit. `decisionsChanged` carries the store revision on the chat-list WebSocket channel.
+The server stores decisions in the storage worker (`data/decisions/decisions.sqlite`, store `store.decisions`, handlers `lib/storage/decisions-store.js`, schema v8 in `lib/storage/schema/0008-decisions.js`, runtime `lib/persist/decisions-runtime.js`). Mutations are receipt-wrapped worker commands: `decisions.create` (dedupe lookup, superseding older pending cards of the same gate and insert in one transaction) and `decisions.change` (compare-and-swap on the card `revision`). The runtime bootstraps the file on first use (there is no legacy dataset) and then starts the worker with `create: false`. A card has `id`, `kind`, a subject identifier and its `updatedAt` compare-and-swap token, `title`, `summary`, `evidence[]`, two to four `options[]` (`id`, `label`, `effect`, server-classified `risk` and `reversible`), `recommended`, `why`, `confidence`, `expiresAt`, `onTimeout`, `dedupeKey`, `producer`, `status`, and `revision`. `GET /api/decisions` returns pending cards and the store revision; `POST /api/decisions/:id` takes `{optionId, expectedRevision}`. Any changed subject is stale and disappears from the pending list. The same gate and subject revision create one card. A resolution writes an independent audit line to `data/approvals/decisions-audit.jsonl`, never the existing approval audit. `decisionsChanged` carries the store revision on the chat-list WebSocket channel. The list never waits for Git: an `integration` card whose merge check is older than a minute is returned as stored, and a new one may be missing from that reply. A background sync, one workspace at a time, then runs the checks and announces changed cards with `decisionsChanged`. Confirming always checks the current state again.
 
 The first producers derive cards from a todo whose plan awaits approval or whose integration is awaiting. Plan approval executes the same `updateTodo` plus plan-review synchronization as `PATCH /api/todos/:id`; integration uses the same confirm, reject, and no-code service methods as `POST /api/todos/:id/integration`. Confirmation and no-code pass `humanAttested: true` only after the decision route verifies the human channel. Agents may create cards; they cannot resolve them through MCP.
+
+## One-time project permissions
+
+`chat_send` and cross-project `todo_start` share a human-only decision flow.
+Approval covers one operation from the requesting chat to the displayed target.
+It grants no ongoing project access. Cancellation and timeout run no operation.
+
+To add an operation, register its tool, allowed actions, delegation rule, intent,
+selection check and execution adapter in `lib/decisions/project-permission-policy.js`.
+The dedicated producer calls `permissionSource` before looking up the target,
+then uses `requestProjectPermission` and `projectPermissionResult` to return the card.
+Include all effect-changing arguments in the intent. Retries with the same key
+must preserve that intent and the original selection snapshot.
+
+On confirmation the server checks the human session, stored card, revision,
+choice and source chat again. The adapter must revalidate the destination and
+operation-specific preconditions immediately before acting. The audit records
+the selected task ID and omits the list of task suggestions.
 
 ## Card context format
 
@@ -174,6 +192,36 @@ contains `decisionId`, `kind`, `optionId`, `option`, `text` and related `todoIds
 The decided card also retains this structured `response`. Options describe work
 for the source orchestrator; the adapter does not execute producer-supplied code.
 The decision stack UI is implemented in a separate leaf.
+
+**Multiple choice.** `decision_request` accepts `multiple: true` when the options are not
+mutually exclusive (for example several independent next steps). The card then shows the options
+as toggles with a checkbox mark and a "Confirm selected (n)" button; nothing is preselected,
+including the recommended option. One tick is sent as an ordinary answer. Several ticks are sent
+as `optionId=__multi__` with `optionIds` (one or more distinct ids of the card); the route refuses
+unknown ids, a card without `multiple`, gesture (swipe) answers and spoken answers. The decided card
+keeps `response.optionIds` and `response.options` in card order, and the asking chat is woken with
+every chosen option listed. `multiple` is ignored for `needs_human` cards, whose todo continuation
+follows a single answer, and the swipe deck never offers a gesture on a multiple-choice card.
+`__multi__` is reserved and cannot be an option id.
+
+**Dropping a question.** A pending `decision_request` card also has a "Drop question" button
+(card, chat widget and deck), for a question the conversation has moved past. It goes through
+the same undo window and then calls the human-only `POST /api/decisions/:id/dismiss`, which
+closes the card as `stale` with `dismissedAt`/`dismissedBy`. No option is chosen and the source
+chat is not woken; an agent that still reads the card is told it was dropped unanswered.
+Host gates, todo gates, project permissions and Watcher cards have no such button, because
+work waits for their answer.
+
+**Delivering an answer.** After the undo window the answer is stored in this browser
+(`cretli-decision-answers` in localStorage: chosen option, own text, card id and revision) and sent
+in the background (`app_front/features/decisions/decisionAnswerDelivery.js`). A lost connection, a
+20 s timeout or a 408/502/503/504 reply is retried, also after a reload. The server applies an answer
+with compare-and-swap on the card revision, so a repeated request cannot apply it twice; a 409 after
+an attempt with an unknown outcome is checked against the card before it is reported. Any other
+refusal ends the delivery and brings the card back. An answer older than one hour is not sent any
+more, only checked. Logout and a 401 session boundary remove stored answers. The dialog of a pinned
+decision closes as soon as an answer is picked: a toast offers the undo (which reopens the dialog)
+and later reports the result.
 
 ## Decision graph foundation and continuation
 

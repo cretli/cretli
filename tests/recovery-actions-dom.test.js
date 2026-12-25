@@ -35,7 +35,7 @@ async function openPage(t) {
   }
   const { server, baseUrl } = await startStaticModuleServer(projectRoot);
   const browser = await chromium.launch({ headless: true, executablePath });
-  const page = await browser.newPage();
+  const page = await browser.newPage({ locale: 'en-US' });
   await page.goto(`${baseUrl}/tests/recovery-actions-dom-shell.html`, { waitUntil: 'load' });
   return {
     page,

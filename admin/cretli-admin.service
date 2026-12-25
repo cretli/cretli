@@ -1,0 +1,23 @@
+[Unit]
+Description=Cretli Admin local authorization broker
+After=local-fs.target
+[Service]
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/cretli-admin/broker.py
+StateDirectory=cretli-admin
+StateDirectoryMode=0700
+RuntimeDirectory=cretli-admin
+RuntimeDirectoryMode=0755
+UMask=0077
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+Restart=on-failure
+KillMode=mixed
+TimeoutStopSec=180
+[Install]
+WantedBy=multi-user.target

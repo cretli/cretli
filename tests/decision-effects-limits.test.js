@@ -225,6 +225,31 @@ test('todo change storms reach the workspace sync through the coalescer', async 
   gates[2].resolve();
 });
 
+test('the card list answers while the background integration check still runs', async () => {
+  const cwd = makeTempDir('cretli-list-background-');
+  const gate = deferred();
+  let listSyncs = 0;
+  let fullSyncs = 0;
+  const seam = async (dir, folder, timing, options) => {
+    if (folder !== cwd) return syncDecisionCards(dir, folder, timing, options);
+    if (options?.deferGit) {
+      listSyncs += 1;
+      const result = await syncDecisionCards(dir, folder, timing, options);
+      timing.deferredIntegration = 1;
+      return result;
+    }
+    fullSyncs += 1;
+    await gate.promise;
+    return syncDecisionCards(dir, folder);
+  };
+  const call = await startServer(cwd, { syncDecisionCards: seam, decisionEffects: runner({ handlers: { continuation: async (c) => c, sync: async () => {} } }) });
+  const path = `/api/decisions?workspaceFolder=${encodeURIComponent(cwd)}`;
+  for (let i = 0; i < 3; i += 1) assert.equal((await call('GET', path)).status, 200);
+  assert.equal(listSyncs, 3);
+  assert.equal(fullSyncs, 1, 'repeated lists share one background check');
+  gate.resolve();
+});
+
 test('effects retry is a human-only action', async () => {
   const cwd = makeTempDir('cretli-effects-retry-human-');
   let syncCalls = 0;

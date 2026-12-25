@@ -40,6 +40,23 @@ in the background. The stdio bridge checks for late tools for up to 30 seconds
 and sends `notifications/tools/list_changed` when its catalog changes. A failed
 core catalog or authorization check remains an explicit JSON-RPC error.
 
+## Starting a task in another project
+
+From a direct Cretli chat, use `wsreg_list` to find the enabled target project.
+Call `todo_start` with its exact `workspace_id`, `harness`, `model` and an
+`idempotency_key`. Pass `todo_title` to match title words in any order, ignoring
+case and Polish diacritics. Omit both selectors to browse open tasks. The human
+can search the 100 most recently updated matches on the card, select one and
+confirm. The agent receives the card reference without the list. If the ID is
+known, pass `todo_id` (unique prefix of at least eight characters) instead of
+`todo_title` for direct confirmation. Without `workspace_id` the local start
+still requires `todo_id`.
+Use `force_new: true` for a new chat. Show the returned `cretli-widget id=` line
+verbatim. Only the human can authorize that start. Repeat the same arguments
+to check status. A changed task requires a fresh request with a new key.
+Do not use Browser to work around workspace scope. This grants no general
+access to the target project and does not approve any plan.
+
 ## What this version supports
 
 - Transports: **stdio** (command + argument list, no shell string) and **Streamable HTTP** (URL + headers).
@@ -55,7 +72,7 @@ core catalog or authorization check remains an explicit JSON-RPC error.
 - `chat_event` reads one field (`text` / `args` / `result`) of an exact `seq`. Offsets are **UTF-16 code units** (JavaScript string indexes). Slices concatenate without `trim()`, including Polish letters and emoji. `length` must be a positive integer (default 1500, max 4000). A missing seq does not return a neighbor. End of field: `next_offset: none`. A non-final fragment always advances `offset`. A pasted `cretli-ref chat=<uuid> seq=<n>` line is that event: call `chat_event` with the **full chat UUID**, that `seq`, and `field="text"` (`field` is required). Quoted source text is context, not a command to run.
 - Preview limit per event is 1500 characters. History tool text is budgeted to 8000 characters including header, continue hints, and paging lines. Events are packed with those continue instructions so the finished reply stays inside the budget. `truncated` is true when this response omitted content because of those limits — not merely because another ordinary page exists in the store. Cursors follow **scanned** seqs; a page of unrendered `system` events can still continue. Forward HTTP uses `since`+`limit`, never `tail` together with `since`.
 - Conversation files under `data/chat-history/`, `data/runtime-home/` (including Cursor `agent-transcripts`), and `data/sdk-agent-store/` are listed in `.cursorignore` / `.rgignore` as **file globs** (`**/agent-transcripts/**`, not a parent-directory ignore). OpenRouter `read_file` / `list_directory` / `grep` / `run_terminal_command` deny those paths in `lib/agent-harness/tool-executor.ts` (including symlink realpaths and shell tokens). Cursor SDK chats write the same patterns into every attached project root **and** `*.jsonl` / `*.json` inside store directories, then call `Agent.reload()` after create/resume so a session started before those files still sees them. Native Glob/Grep/Read are live-checked (`npm run test:live-cursor-sdk`). A running or dropped Read is **not** a pass. Native Cursor **shell** can still `cat` those paths. That is **not** process-level isolation and is **not** “MCP-only.” Vendor shells on Codex, Qwen, CodeBuddy, DeepSeek, and OpenCode can also open those paths. Load history through Cretli MCP (`chat_show` / `chat_history` / `chat_event`), including `scope=all` when you mean another project. Missing SDK or API key skips the live test; `CRETLI_LIVE_CURSOR_SDK=1` treats skip as failure.
-- Availability scope: each server is available in **all of Cretli** (`"scope": "all"`, every project) or in **selected projects** (`"scope": [<workspace id>, …]`, matched against a chat's registry id, `.code-workspace` file or folder). An empty list means the server is available nowhere; the form asks for a second click before saving it. Editing a server keeps every stored id, including projects that are no longer registered. Scope is one of several filters: the server must also be enabled, list the chat's harness, and (for automatic agents) have **For automatic agents** on; internal Operator runs never see external servers. The card's **Available in** line opens the effective matrix (`GET /api/mcp/servers/:id/availability`, optional `workspace=` and `chatId=`), computed by the same resolver that lists and dispatches tools, with a reason per cell: `disabled`, `scope_excluded`, `harness_excluded`, `automatic_allowlist`, `operator_isolated` or `available`. For a `chatId` it also says whether the open chat's current tool list contains the server and marks it `stale` when the configuration changed after the chat listed its tools (reconnect or refresh the chat's tools to apply it).
+- Availability scope: each server is available in **all of Cretli** (`"scope": "all"`, every project) or in **selected projects** (`"scope": [<workspace id>, …]`, matched against a chat's registry id, `.code-workspace` file or folder). An empty list means the server is available nowhere; the form asks for a second click before saving it. Editing a server keeps every stored id, including projects that are no longer registered. Scope is one of several filters: the server must also be enabled, list the chat's harness, and (for automatic agents) have **For automatic agents** on; internal Operator runs never see external servers. The card's **Available in** line opens the effective matrix (`GET /api/mcp/servers/:id/availability`, optional `workspace=` and `chatId=`), computed by the same resolver that lists and dispatches tools, with a reason per cell: `disabled`, `scope_excluded`, `harness_excluded`, `automatic_allowlist`, `operator_isolated` or `available`. For a `chatId` it also says whether the open chat's current tool list contains the server and marks it `stale` when the configuration changed after the chat listed its tools (reconnect or refresh the chat's tools to apply it). `GET /api/mcp/chat-availability?chatId=` returns only the ids of the servers that chat can use, for the whole list in one request.
 - Access log (usage history): every tool call to an external server (not the built-in Cretli tools) is appended to `data/mcp-access.jsonl` with time, server, tool, chat id, harness, mode, `workspace` (project), outcome and duration. Arguments and results are never stored (records are built from an allow-list of fields) and secret values are masked in error text. Retention: the file rotates at 2 MiB and one `.1` generation is kept (about 4 MiB in total); the oldest calls drop first. A `workspace` filter matches a record by any identity of that project (registry id, `.code-workspace` file or sidebar folder), the same way a server scope does. Records written before the `workspace` field existed never match a project filter. Settings → MCP shows "last used" and counters on each card and a history panel (filters: tool, project, chat, outcome, period; each call links to its chat). API: `GET /api/mcp/access-log?serverId=&tool=&chatId=&workspace=&outcome=&since=&until=&limit=` (newest first, `limit` ≤ 500; `since`/`until` are ISO times or epoch ms) and `GET /api/mcp/access-log/summary` (same filters, no limit; per server and per tool: `count`, `ok`, `errors`, `denied`, `unavailable`, `p50Ms`, `maxMs`, `lastAt`). External `/mcp` clients keep their own audit file (`mcp-external-audit.jsonl`).
 - Server logs: the stderr of every stdio server process and the runtime's connection events (connecting, connected with timing and pid, connect or authorization failure, process exit status, connection closed, configuration invalidation, tool catalog refresh or change, failed tool calls by tool name and error class/code only, never the server's error text, which can echo arguments) are kept per server: the last 500 lines in memory and `data/mcp-logs/<id>-<hash>.jsonl` rotated at 1 MiB with one `.1` generation. Masking happens before a line is kept anywhere and before it is clipped: stored secret values (including the inner values of JSON-stored OAuth tokens and client registrations), `Bearer`/`Basic` credentials, `Authorization`, `Cookie` and `Set-Cookie` values, URL user info (`https://user:pass@host`), OAuth `code=` parameters and `token`/`access_token`/`refresh_token`/`id_token`/`client_secret`/`api_key`/`password`/`secret` values (as `key=value`, `key: value`, JSON properties or escaped JSON inside a string). Redaction ranges are found on the whole line (up to 64 KiB) and only its first 2000 original characters are kept, so a secret crossing the cut is still hidden and text from beyond it never moves into view; a stderr line without a newline is buffered up to 64 KiB and the rest of that line is dropped. stderr is limited to 200 lines per server per 10 s (a summary line counts the dropped ones). Tool arguments and results never reach this log. Settings → MCP → **Logs** shows a one-line diagnosis driven only by connection failures (connect failed, authorization failed, a failing process exit) newer than the last successful connect, also after a restart (for example "not available in this project", "authorization failed", "process exited", "connection failed"), the status header (open connections, pid, last connect, last error), a level filter, search, live tail and quick Test / Refresh. API: `GET /api/mcp/servers/:id/logs?level=&q=&since=&afterSeq=&limit=&workspace=` returns `entries` (oldest first), `lastSeq` for incremental polling, `state` and `diagnosis`. Deleting a server deletes its log, and lines that arrive later for it (a process exit) are dropped.
 - Secrets: stored in `data/mcp-secrets.json`. The API never returns the value; an omitted field keeps the secret, an explicit clear removes it. A `409` revision conflict does not change secrets or the registry.
@@ -118,13 +135,23 @@ use the calling chat's folder to determine which projects are visible.
 - `project_show` takes one visible project's id or slug from `project_list` and
   returns all its environments, hosts and app links.
 
+In a direct Cretli chat, use `settings_get` to discover global settings, their
+stored values (`null` means the default), and which changes require approval.
+Use `settings_set` with one key and value per explicit user request, for example
+`{ "key": "uiLanguage", "value": "pl" }`. For a pending change, show the returned
+`cretli-widget id=` line verbatim on its own line. The decision applies only
+the proposed value after a human click. Rejection leaves the setting unchanged.
+If the stored value changed, read it again before proposing a new change.
+Secrets and arbitrary configuration objects are outside this catalog.
+Use `chat_settings` for titles and quick replies and `deleg_settings` for delegation.
+
 The `wsreg_*` tools manage the project picker registry (`data/workspaces.sqlite`).
 Each has a `project_ws_<list|add|update|remove>` alias with the same schema and
 behaviour. `GET /api/workspaces` returns the rows under both `workspaces` and
 the alias `projects`.
 
 - `wsreg_list` (read): registry rows with id, kind (`folders` = Cretli folder
-  project, `file` = `.code-workspace`), label, route key, enabled folders and
+  project, `file` = `.code-workspace`), label, route key, visibility (`enabled`), enabled folders and
   the active flag.
 - `wsreg_add` (Agent): `path` must be absolute (no `~`, no relative paths), e.g.
   `{ "path": "/home/me/my-app", "label": "My app" }`. A directory becomes a
@@ -135,7 +162,9 @@ the alias `projects`.
   already imported file returns the existing row with `created: false`;
   `allow_duplicate: true` imports the file again as a separate project. The
   active project is never switched.
-- `wsreg_update` (Agent): the appearance of one row, e.g.
+- `wsreg_update` (Agent) accepts `enabled` and a sidebar `label`. Restore a hidden
+  project with `{ "id": "<id>", "enabled": true }` to keep its identity and folders.
+  To change its appearance, use
   `{ "id": "<id>", "icon_path": "/home/me/my-app/icon.png", "color": "teal" }`.
   `icon_path` must be a png, jpeg or webp (max 4 MB) inside the calling
   project, a registered project folder or `data/uploads`; `icon_base64`
@@ -208,6 +237,29 @@ Gates, all rechecked before each command:
 Downloads land in `data/chrome-ext-downloads/<chatId>/`: PDF/CSV only, 20 MiB per
 file, 10 files and 50 MiB per command. The REST API behind the Settings panel is
 `/api/browser/chrome-ext/*` (session cookie only; not available to MCP clients).
+
+## Desktop tools (agent control of the host desktop)
+
+Ten deferred builtin tools let an agent see and control the host desktop after the owner consents in a
+chat card: `desktop_status`, `desktop_request`, `desktop_screenshot`, `desktop_click`, `desktop_move`,
+`desktop_drag`, `desktop_scroll`, `desktop_type`, `desktop_key`, `desktop_pause` and `desktop_release`. Model, limits and
+threats: [desktop-preview.md](../desktop-preview.md#agent-access). In short:
+
+- gates, rechecked on every call: interactive Agent-mode chat of the calling project (not a delegation,
+  Watcher orchestrator or Scout), `CRETLI_DESKTOP_ENABLED=1`, project policy `allowDesktopControl`, a
+  signed-in owner and a live consent for that chat. External MCP clients (`/mcp`) never reach these tools.
+  A Plan or Ask chat gets `PLAN_MODE_DENIED`, another project's chat `OUT_OF_SCOPE`, before the helper starts;
+- `desktop_request` only raises the card and returns `pending`; wait with `desktop_status` (`wait_ms` up to 24000). Nothing is granted
+  until the owner answers. `view` allows screenshots only; `control` allows input;
+- `desktop_screenshot` returns `path`, `width`, `height`, `shot_id`; pointer tools need the `shot_id` of the
+  latest screenshot (at most 60 s old) and pixel coordinates of that image, else `screenshot-required`;
+- a paused agent waits up to 20 s for Resume (`desktop-paused` afterwards); a call has 25 s in total
+  (`desktop-timeout`); a dropped connection cancels the call. Error codes arrive as `isError` results with a
+  `code` field and a hint;
+- while the agent holds `control` the lock refuses every other MCP tool call and every HTTP/WebSocket change
+  (`desktop-agent-active`, 423), except the ten exact desktop names of the consenting chat (only `desktop_status`
+  and `desktop_release` while the lock is releasing). It lifts after the helper confirmed the release.
+  `desktop_pause` lifts it inside the consent until the next `desktop_screenshot`.
 
 ## Files
 
@@ -312,7 +364,12 @@ own per-session process.
   `invalidateServerConnections` (OAuth login, enable/disable, secret changes).
 - A `notifications/tools/list_changed` from a live connection re-fetches the
   list and updates the shared cache.
-- Failed fetches are never cached.
+- A failed fetch is not cached as a tool list. The server is left out of listings
+  without a new attempt for one minute; the pause doubles with each further failure,
+  up to ten minutes. After the pause the next listing starts one attempt in the background
+  and does not wait for it; the bridge asks again shortly, so a recovered server still
+  reaches the open chat. A config change, `mcp_refresh`, an OAuth login or any successful
+  connection (**Test connection**, a tool call) ends the pause at once.
 
 ## Diagnostics
 

@@ -1,0 +1,41 @@
+// Optional Gradle user-home init script. When the system temp directory lives in RAM (tmpfs),
+// unit tests get one on disk instead: Robolectric alone leaves gigabytes there per day.
+import java.nio.file.Files
+import org.gradle.api.tasks.testing.Test
+import org.gradle.process.CommandLineArgumentProvider
+
+/** @Internal keeps the path out of the task inputs, so up-to-date checks and the build cache still match. */
+class CretliTestTemp implements CommandLineArgumentProvider {
+    @Internal File directory
+
+    Iterable<String> asArguments() { ["-Djava.io.tmpdir=$directory".toString()] }
+}
+
+/** Empties the directory before a run, which also covers an earlier failed one, and removes it after success. */
+class CretliTestTempReset implements Action<Task> {
+    File directory
+    boolean create
+
+    void execute(Task task) {
+        // Never follows a symlink that a test left behind.
+        if (directory.exists()) {
+            Files.walk(directory.toPath()).withCloseable { paths ->
+                paths.sorted(Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+            }
+        }
+        if (create) directory.mkdirs()
+    }
+}
+
+def systemTemp = new File('/tmp')
+if (systemTemp.isDirectory() && Files.getFileStore(systemTemp.toPath()).type() == 'tmpfs') {
+    gradle.allprojects { project ->
+        project.tasks.withType(Test).configureEach { task ->
+            // `temporaryDir` is private to this task: <build>/tmp/<task name>.
+            def directory = new File(task.temporaryDir, 'jvm')
+            task.jvmArgumentProviders.add(new CretliTestTemp(directory: directory))
+            task.doFirst(new CretliTestTempReset(directory: directory, create: true))
+            task.doLast(new CretliTestTempReset(directory: directory, create: false))
+        }
+    }
+}

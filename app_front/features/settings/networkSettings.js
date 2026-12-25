@@ -337,8 +337,8 @@ function policyCard(embedded = false) {
     ${field(t('settings.networkDenylist'), html`<cr-bar-input aria-label=${t('settings.networkDenylist')} .value=${d.denylist} @input=${set('denylist')}></cr-bar-input>`)}
     <p class="cr-hint">${t('settings.networkDenylistHint')}</p>
     <div class="network-policy-grid">
-      ${field(t('settings.networkAgentMode'), html`<select aria-label=${t('settings.networkAgentMode')} @change=${set('agentMode')}>${AGENT_MODES.map((m) => html`<option value=${m} ?selected=${d.agentMode === m}>${t(`settings.networkAgentMode_${m}`)}</option>`)}</select>`)}
-      ${field(t('settings.networkBackend'), html`<select aria-label=${t('settings.networkBackend')} @change=${set('backend')}>${BACKENDS.map((m) => html`<option value=${m} ?selected=${d.backend === m}>${m}</option>`)}</select>`)}
+      ${field(t('settings.networkAgentMode'), html`<cr-bar-select aria-label=${t('settings.networkAgentMode')} .value=${d.agentMode} .options=${AGENT_MODES.map((m) => ({ value: m, label: t(`settings.networkAgentMode_${m}`) }))} @change=${set('agentMode')}></cr-bar-select>`)}
+      ${field(t('settings.networkBackend'), html`<cr-bar-select aria-label=${t('settings.networkBackend')} .value=${d.backend} .options=${BACKENDS.map((m) => ({ value: m, label: m }))} @change=${set('backend')}></cr-bar-select>`)}
     </div>
     ${embedded ? html`<div class="cr-row">
       <cr-bar-button variant="primary" data-network-save ?disabled=${state.busy} @click=${saveNetworkSettings}>${t('settings.save')}</cr-bar-button>

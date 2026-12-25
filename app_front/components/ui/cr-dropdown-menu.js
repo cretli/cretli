@@ -72,10 +72,12 @@ class CrDropdownMenu extends LitElement {
     this.showCheck = true;
     this.closeOnSelect = true;
     this.placement = 'bottom-start';
+    this.embedded = false;
     this.minWidthPx = 220;
     this.maxHeightPx = 320;
     this.matchTriggerWidth = false;
     this.triggerKeyboardNavigation = true;
+    this.optionSelector = '';
     this.focusSelectedOnOpen = false;
     this.hapticOnSelect = false;
     this.density = 'compact';
@@ -85,11 +87,12 @@ class CrDropdownMenu extends LitElement {
     this.opening = false;
     this.onLanguageChange = () => this.requestUpdate();
     this.addEventListener('keydown', (event) => {
+      if (event.defaultPrevented || event.isComposing) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
         this.close('escape');
-      } else if (event.key === 'Tab') {
+      } else if (event.key === 'Tab' && !this.embedded) {
         this.close('tab');
       }
     });
@@ -134,6 +137,7 @@ class CrDropdownMenu extends LitElement {
       if (this.id) trigger.setAttribute('aria-controls', this.id);
       this.dropdown = initDropdown({
         triggerEl: trigger,
+        embedded: this.embedded,
         floatingEl: this,
         compact: true,
         placement: this.placement,
@@ -141,6 +145,7 @@ class CrDropdownMenu extends LitElement {
         maxHeightPx: this.maxHeightPx,
         matchTriggerWidth: this.matchTriggerWidth,
         triggerKeyboardNavigation: this.triggerKeyboardNavigation,
+        optionSelector: this.optionSelector,
         onOpen: () => {
           this.dispatchEvent(new CustomEvent('cr-menu-open', { bubbles: true, composed: true }));
           if (!this.focusSelectedOnOpen) return;
@@ -148,7 +153,7 @@ class CrDropdownMenu extends LitElement {
             if (!this.dropdown?.isOpen()) return;
             const option = this.querySelector('[aria-selected="true"]')
               || this.querySelector('[aria-checked="true"]')
-              || this.querySelector('[role="option"], [role="menuitemradio"], [role="menuitem"]');
+              || this.querySelector(':is([role="option"], [role="menuitemradio"], [role="menuitem"]):not([disabled])');
             if (option instanceof HTMLElement) {
               option.focus({ preventScroll: true });
               option.scrollIntoView({ block: 'nearest' });

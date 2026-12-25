@@ -8,6 +8,16 @@ import { isContextAdvisoryEnabled, normalizeContextAdvisoryWarnPercent } from '.
 import { createVoiceReadOptions } from '../../voice/voiceReadControls.js';
 import { getStoredDictationResumeAfterSend, setStoredDictationResumeAfterSend } from '../../sendBar/sendBarMedia.js';
 import { getStoredCrejtVoiceDictation, setStoredCrejtVoiceDictation } from '../../voice/crejtVoiceTrigger.js';
+import { createChatDecisionsPanel } from '../chatDecisionsPanel.js';
+import {
+  pendingDecisionsForChat,
+  pendingDecisionsLoaded,
+  setDecisionAnswered,
+  subscribePendingDecisions,
+} from '../../decisions/pendingDecisionChats.js';
+import { bookmarkStore, openSavedMessage } from '../../bookmarks/bookmarkStore.js';
+import { createSavedMessagesPanel } from '../../bookmarks/savedMessagesPanel.js';
+import { createSavedMessageActions } from '../../bookmarks/savedMessagesActions.js';
 import { writeLocalStorageSafe } from '../chatLocalStorage.js';
 import {
   getShowSendFieldEnabled,
@@ -23,7 +33,13 @@ import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 import { chatHost } from '../services/chatHost.js';
 import { isAutoContextCompressionSettingOn } from '../services/chatContextCompression.js';
 
-const CHAT_SETTINGS_TABS = ['chat', 'voice', 'context', 'diagnosis'];
+const CHAT_SETTINGS_TABS = ['chat', 'voice', 'context', 'diagnosis', 'saved', 'decisions'];
+/** Tabs whose actions apply at once: they have nothing to save, so the footer only closes. */
+const INSTANT_TABS = ['saved', 'decisions'];
+/** @type {ReturnType<typeof createSavedMessagesPanel> | null} */
+let savedMessagesPanel = null;
+/** @type {ReturnType<typeof createChatDecisionsPanel> | null} */
+let decisionsPanel = null;
 
 /** Toggle control read through `.checked` (cr-checkbox or native checkbox). */
 /** @typedef {HTMLElement & { checked: boolean }} CheckedEl */
@@ -46,11 +62,65 @@ function applyChatSettingsTab(tabId) {
     }
     el.hidden = !isMatch;
   });
+  const instant = INSTANT_TABS.includes(nextTab);
+  const saveBtn = document.getElementById('chat-settings-save');
+  if (saveBtn) saveBtn.hidden = instant;
+  const cancelBtn = document.getElementById('chat-settings-cancel');
+  if (cancelBtn) {
+    cancelBtn.dataset.i18n = instant ? 'chat.settingsClose' : 'chat.cancel';
+    cancelBtn.textContent = t(cancelBtn.dataset.i18n);
+  }
+  if (nextTab === 'saved') void savedMessagesPanel?.activate();
+}
+
+function initDecisionsTab() {
+  const root = document.getElementById('chat-settings-tab-decisions');
+  if (!root) return;
+  decisionsPanel = createChatDecisionsPanel({
+    root,
+    getChatId: () => String(chatRuntime.activeChatId || ''),
+    getDecisions: pendingDecisionsForChat,
+    isLoaded: pendingDecisionsLoaded,
+    subscribe: subscribePendingDecisions,
+    onAnswer: (chatId, decisionId) => {
+      void import('../chatDecisionDialog.js').then((mod) => mod.openChatDecisionDialog({ chatId, decisionId }));
+    },
+    onArchived: (decisionId) => setDecisionAnswered(decisionId),
+    onRefresh: () => window.dispatchEvent(new CustomEvent('cr-decisions-changed')),
+  });
+  window.addEventListener('cr-lang-changed', decisionsPanel.render);
+}
+
+function initSavedMessagesTab() {
+  const root = document.getElementById('chat-settings-tab-saved');
+  if (!root) return;
+  const actions = createSavedMessageActions({
+    getComposer: () => {
+      const chat = chats.find((c) => c.id === chatRuntime.activeChatId);
+      const sendBar = /** @type {any} */ (chat?.pane)?._sendBar;
+      return sendBar ? { chatId: chat.id, sendBar } : null;
+    },
+    writeDraft: (chatId, text) => chatHost.writeChatDraft(chatId, text),
+    openMessage: openSavedMessage,
+    dismissPanel: closeChatSettingsModal,
+    isPanelDocked: () => false,
+  });
+  savedMessagesPanel = createSavedMessagesPanel({
+    root,
+    store: bookmarkStore,
+    getCurrentChatId: () => String(chatRuntime.activeChatId || ''),
+    isVisible: () => !root.hidden && Boolean(chatRuntime.chatSettingsModalApi?.isOpen()),
+    onOpen: actions.open,
+    onRecall: actions.recall,
+    onCheck: actions.check,
+  });
 }
 
 export function initChatSettingsTabs() {
   const tabBar = document.getElementById('chat-settings-tabs');
   if (!tabBar) return;
+  initSavedMessagesTab();
+  initDecisionsTab();
   tabBar.querySelectorAll('[data-chat-settings-tab]').forEach((/** @type {HTMLElement} */ btn) => {
     btn.addEventListener('click', () => {
       applyChatSettingsTab(btn.dataset.chatSettingsTab || 'chat');
@@ -112,19 +182,8 @@ export function openChatSettingsModal() {
   }
   if (sdkSystemPromptInput) {
     sdkSystemPromptInput.value = typeof chat.sdkSystemPrompt === 'string' ? chat.sdkSystemPrompt : '';
-    const sdkPromptRow = sdkSystemPromptInput.closest('.chat-settings-form');
-    if (sdkPromptRow) {
-      sdkSystemPromptInput.hidden = chat.agentTransport !== 'sdk';
-      /** @type {HTMLElement | null} */
-      const label = sdkPromptRow.querySelector('[for="chat-settings-sdk-system-prompt"]');
-      if (label) label.hidden = chat.agentTransport !== 'sdk';
-      const hint = /** @type {HTMLElement | null} */ (label?.nextElementSibling?.classList?.contains('chat-settings-hint-inline')
-        ? label.nextElementSibling
-        : sdkSystemPromptInput.nextElementSibling);
-      if (hint?.classList?.contains('chat-settings-hint-inline')) {
-        hint.hidden = chat.agentTransport !== 'sdk';
-      }
-    }
+    const sdkPromptRow = /** @type {HTMLElement | null} */ (sdkSystemPromptInput.closest('cr-form-field'));
+    if (sdkPromptRow) sdkPromptRow.hidden = chat.agentTransport !== 'sdk';
   }
   if (autoContextCompressionEnabledCheckbox) {
     autoContextCompressionEnabledCheckbox.checked = isAutoContextCompressionSettingOn(chat);
@@ -176,6 +235,7 @@ export function openChatSettingsModal() {
   const crejtVoiceCheckbox = /** @type {CheckedEl | null} */ (document.getElementById('chat-settings-crejtvoice-dictation'));
   if (crejtVoiceCheckbox) crejtVoiceCheckbox.checked = getStoredCrejtVoiceDictation();
   applyChatSettingsTab('chat');
+  decisionsPanel?.render();
   chatRuntime.chatSettingsModalApi?.open();
   if (modalDialog instanceof HTMLElement) {
     modalDialog.scrollTop = 0;
@@ -340,9 +400,8 @@ async function refreshChatTitleHistorySection(chat, loaded = null) {
       li.classList.add('chat-settings-title-history-item--current');
       head.appendChild(chip(t('chat.titleHistoryCurrent'), 'current'));
     } else if (entry.title) {
-      const restore = document.createElement('button');
-      restore.type = 'button';
-      restore.className = 'chat-settings-btn-secondary chat-settings-title-history-restore';
+      const restore = document.createElement('cr-bar-button');
+      restore.className = 'chat-settings-title-history-restore';
       restore.textContent = t('chat.titleHistoryRestore');
       restore.addEventListener('click', () => {
         void restoreChatTitleFromHistory(chat, entry.title, restore);

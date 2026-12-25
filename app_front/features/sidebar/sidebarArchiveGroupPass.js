@@ -7,6 +7,8 @@
  * @property {boolean} openSection
  * @property {number} count
  * @property {string} activeChatId
+ * @property {{ loading: boolean, error: boolean, done: boolean,
+ *   loadMore: () => Promise<void> | null, retry: () => Promise<void> } | null} [paging]
  * @property {Array<{ chat: object, level: number, isLastChild: boolean, parentId: string, continuationLevels: number[] }>} archiveTree
  * @property {object} deps
  */

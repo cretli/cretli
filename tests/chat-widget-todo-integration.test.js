@@ -1,6 +1,6 @@
 import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
-import { buildTodoWidgetCard } from '../app_front/features/chat/widgets/todo/todoWidgetModel.js';
+import { buildTodoWidgetCard, buildTodoWidgetStages, resolveTodoFlowState } from '../app_front/features/chat/widgets/todo/todoWidgetModel.js';
 import { renderTodoCard } from '../app_front/features/chat/widgets/todo/todoWidgetView.js';
 import {
   CONFIRM_COMMIT_PREFIX,
@@ -65,6 +65,20 @@ assert.equal(needsIntegrationDecision({ found: true, integrationState: 'integrat
   assert.match(markup, /data-action="open"/);
   assert.ok(markup.includes(`effect of ${CONFIRM_COMMIT_PREFIX}${SHA}`));
   assert.doesNotMatch(flatten(renderTodoCard(model, {})), /data-action="confirmIntegration"/);
+}
+
+// A confirmed no-code result (`state: unconfirmed`, `detail: no_code_changes`) is finished integration:
+// the stage bar shows it done and the card offers no merge/verify action.
+{
+  const item = {
+    id: ID, title: 'Analysis', status: 'done', plan: { markdown: 'p', approvedAt: '2026-01-01T00:00:00Z' },
+    integrationSummary: { state: 'unconfirmed', detail: 'no_code_changes' },
+  };
+  const model = /** @type {any} */ (buildTodoWidgetCard([item], ID));
+  assert.equal(model.integrationState, 'no_code_changes');
+  assert.equal(model.integrationAction, '');
+  const stages = buildTodoWidgetStages(model, resolveTodoFlowState(model));
+  assert.equal(stages.find((stage) => stage.id === 'integration')?.status, 'done');
 }
 
 /** @param {any} value flatten a lit TemplateResult into markup text */

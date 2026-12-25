@@ -13,7 +13,12 @@ import { getModelIconSrc } from '../modelIcon.js';
 import { buildNewChatRecency } from '../newChatRecency.js';
 import { buildQuickNewChatPresets } from '../quickNewChatPresets.js';
 import { readLastNewChatExecutor } from '../services/newChatLastSelection.js';
-import { hydrateNewChatHarnessCache } from '../services/newChatHarnessState.js';
+import { hydrateNewChatHarnessCache, refreshPickerAccounts } from '../services/newChatHarnessState.js';
+import { readPickerUsage } from '../services/pickerUsage.js';
+import { accountDisplayName } from '../../accounts/accountsModel.js';
+import { getPickerAccounts, readHarnessAccountId } from '../../accounts/newChatAccount.js';
+import { weeklyUsageMeters } from '../../usage/weeklyUsage.js';
+import { renderUsageMeters } from '../../../lib/usageMeters.js';
 import { createQuickNewChat, isQuickNewChatInFlight } from '../services/quickNewChat.js';
 import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 import { openNewChatModal } from './newChatModal.js';
@@ -76,8 +81,9 @@ export function initHeaderNewChatButton() {
    * @param {string} iconSrc model logo URL; empty renders a generic icon
    * @param {string} title
    * @param {string} meta
+   * @param {import('../../usage/weeklyUsage.js').UsageMeter[]} [meters]
    */
-  function fillRow(row, iconSrc, title, meta) {
+  function fillRow(row, iconSrc, title, meta, meters = []) {
     if (iconSrc) {
       const img = document.createElement('img');
       img.className = 'header-new-chat-icon';
@@ -102,18 +108,27 @@ export function initHeaderNewChatButton() {
       metaEl.textContent = meta;
       text.appendChild(metaEl);
     }
+    if (meters.length) text.insertAdjacentHTML('beforeend', renderUsageMeters(meters));
     row.appendChild(text);
   }
 
   function render(presets) {
     list.replaceChildren();
-    for (const preset of presets) {
+    // One row per account when accounts are listed separately, like in the model pickers.
+    const rows = presets.flatMap((preset) => {
+      const accounts = getPickerAccounts(preset.harness);
+      return accounts.length
+        ? accounts.map((profile) => ({ ...preset, account: profile.id, accountName: accountDisplayName(profile) }))
+        : [{ ...preset, account: '', accountName: '' }];
+    });
+    for (const preset of rows) {
       const { name, effort, harnessLabel } = describePreset(preset);
       const row = document.createElement('li');
       row.className = 'chat-list-item header-new-chat-item';
       row.setAttribute('role', 'menuitem');
       row.tabIndex = -1;
-      fillRow(row, getModelIconSrc(preset.model, preset.harness), name, [harnessLabel, effort].filter(Boolean).join(' · '));
+      fillRow(row, getModelIconSrc(preset.model, preset.harness), name, [harnessLabel, preset.accountName, effort].filter(Boolean).join(' · '),
+        weeklyUsageMeters(readPickerUsage(preset.harness, preset.account || readHarnessAccountId(preset.harness)).planLimits, preset.harness, t));
       row.addEventListener('click', () => {
         if (isQuickNewChatInFlight()) return;
         dropdown.close();
@@ -135,6 +150,13 @@ export function initHeaderNewChatButton() {
     list.appendChild(more);
   }
 
+  /** Repaint with fresh accounts and usage, but never under a keyboard user's focus. */
+  function refreshOpenMenu() {
+    void refreshPickerAccounts(() => {
+      if (dropdown.isOpen() && !list.contains(document.activeElement)) render(readPresets());
+    });
+  }
+
   /** Opens the quick menu; without any recent pair it falls back to the modal. */
   function openMenu() {
     const presets = readPresets();
@@ -144,6 +166,7 @@ export function initHeaderNewChatButton() {
     }
     render(presets);
     dropdown.open();
+    refreshOpenMenu();
   }
 
   // Long press: a timer armed on pointerdown, cancelled by movement or an early release.
@@ -204,5 +227,6 @@ export function initHeaderNewChatButton() {
   button.addEventListener('keydown', (event) => {
     if (event.key !== 'ArrowDown' || dropdown.isOpen()) return;
     render(readPresets());
+    refreshOpenMenu();
   }, { capture: true });
 }

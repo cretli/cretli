@@ -19,7 +19,7 @@ import {
 } from '../lib/persist/delegation-mailbox-persist.js';
 import { getDelegationById, updateDelegationRecord } from '../lib/persist/delegations-persist.js';
 import { DELEGATION_RUNNING_ORPHAN_GRACE_MS } from '../lib/delegation-status.js';
-import { drainChatMailbox, ensureDelegationParentMailboxReply, listChatMailbox, retryMailboxMessage, sendDelegationReply } from '../lib/delegation-mailbox.js';
+import { consumeQueuedMailboxByIdempotencyKey, drainChatMailbox, ensureDelegationParentMailboxReply, listChatMailbox, retryMailboxMessage, sendDelegationReply } from '../lib/delegation-mailbox.js';
 import { upsertWorkspaceWatcher } from '../lib/persist/workspace-watchers-persist.js';
 import { startChatRun } from '../lib/chat-run-service.js';
 import fs from 'node:fs';
@@ -661,6 +661,46 @@ assert.equal(skipped[0].id, staleReply.id);
 assert.equal(skipped[0].status, 'delivered');
 assert.equal(skipped[0].delivery, 'skipped_cycle_closed');
 assert.equal(getMockChatRun(closedOrchestrator.id), null);
+
+const decisionRecipient = await createParent('Decision recipient');
+const queuedDecision = createMailboxMessage({
+  fromChatId: 'decision:card-42',
+  toChatId: decisionRecipient.id,
+  kind: 'decision',
+  body: '[DECISION ANSWER]\nThe human resolved decision card card-42 in Cretli.\nChosen: Update now',
+  displayText: 'Update now',
+  subtype: 'todo_action',
+  idempotencyKey: 'decision:card-42',
+  status: 'queued',
+});
+const drainedDecision = await drainChatMailbox(decisionRecipient.id);
+assert.equal(drainedDecision.length, 1);
+assert.equal(drainedDecision[0].id, queuedDecision.id);
+assert.equal(drainedDecision[0].status, 'delivered');
+const decisionRun = getMockChatRun(decisionRecipient.id);
+assert.ok(decisionRun, 'draining a queued decision starts a run with preserved displayText and subtype');
+assert.match(decisionRun.prompt, /^\[DECISION ANSWER\]/);
+assert.equal(decisionRun.displayText, 'Update now');
+assert.deepEqual(decisionRun.origin, { kind: 'system', subtype: 'todo_action' });
+
+const consumedRecipient = await createParent('Consumed decision recipient');
+createMailboxMessage({
+  fromChatId: 'decision:card-43',
+  toChatId: consumedRecipient.id,
+  kind: 'decision',
+  body: '[DECISION ANSWER]\nResolved in-turn',
+  displayText: 'Update now',
+  subtype: 'decision',
+  idempotencyKey: 'decision:card-43',
+  status: 'queued',
+});
+const startsBeforeConsume = getMockChatRunStartCount();
+const consumedRow = await consumeQueuedMailboxByIdempotencyKey({ idempotencyKey: 'decision:card-43', toChatId: consumedRecipient.id });
+assert.equal(consumedRow?.status, 'delivered');
+assert.equal(consumedRow?.delivery, 'skipped_already_delivered');
+const drainedConsumed = await drainChatMailbox(consumedRecipient.id);
+assert.equal(drainedConsumed.length, 0);
+assert.equal(getMockChatRunStartCount(), startsBeforeConsume);
 
 let corruptThrew = false;
 fs.writeFileSync(getMailboxDataPath(), '{not-json', 'utf8');

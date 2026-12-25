@@ -577,6 +577,7 @@
  * the scrollbar stable until a row is first rendered. */
 .todo-rows > .todo-row {
   content-visibility: auto;
+  contain: style;
   contain-intrinsic-size: auto 3.4rem;
 }
 
@@ -605,4 +606,331 @@
 
 .todo-scope-request-reason {
   overflow-wrap: anywhere;
+}
+
+/* Images belong to the notes; elsewhere an empty strip is only noise. */
+.todo-editor:has(.todo-item-tabpanel--notes[hidden]) > .todo-attachments[data-idle] {
+  display: none;
+}
+
+/* Heading of a subtask: the way back to its parent. */
+.todo-editor-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+  min-width: 0;
+  min-height: 2rem;
+  margin-block: calc(-1 * var(--cr-space-1));
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--cr-text-subtle);
+  font: inherit;
+  font-size: var(--cr-font-size-sm);
+  font-weight: 500;
+  cursor: pointer;
+
+  &[hidden] { display: none; }
+  &:hover { color: var(--cr-text-strong); }
+  .mdi { font-size: var(--cr-font-size-xl); line-height: 1; }
+}
+
+.todo-editor-back-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The title reads as a heading and turns into a field only while edited. */
+.todo-editor-dialog .todo-item {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.todo-editor-dialog .todo-item-head {
+  flex-direction: column-reverse;
+  align-items: stretch;
+}
+
+/* The light theme paints a field background on the host itself. */
+.todo-editor-dialog .todo-item .todo-item-title {
+  flex: none;
+  border: 0;
+  background: none;
+}
+
+.todo-editor-dialog .todo-item-title::part(control) {
+  min-height: 0;
+  padding: 0 0 var(--cr-space-1);
+  border-color: transparent;
+  border-radius: 0;
+  background: transparent;
+  font-size: var(--cr-font-size-xl);
+  line-height: 1.3;
+}
+
+.todo-editor-dialog .todo-item-title::part(control):hover {
+  border-color: transparent;
+  box-shadow: 0 1px var(--cr-field-border);
+}
+
+.todo-editor-dialog .todo-item-title::part(control):focus {
+  border-color: transparent;
+  box-shadow: 0 1px var(--cr-field-focus-border);
+}
+
+.todo-editor-dialog .todo-item-status-select { flex: 0 1 14rem; }
+
+/* Content tabs keep their names; the three tools sit on the right as icons. */
+.todo-editor-dialog .todo-editor-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0;
+  padding: 0;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.todo-editor-dialog .todo-editor-tab {
+  flex: 0 0 auto;
+  justify-content: center;
+  min-height: 2.5rem;
+  font-family: inherit;
+
+  &[aria-selected='true'] { background: none; }
+  .todo-tab-icon { font-size: var(--cr-font-size-xl); line-height: 1; }
+  .todo-tab-icon + span { display: none; }
+  &:has(.todo-tab-icon) { min-width: 2.25rem; padding-inline: var(--cr-space-1); }
+}
+
+.todo-editor-dialog #todo-tab-history { margin-inline-start: auto; }
+
+@media (max-width: 640px) {
+  .todo-editor-dialog .todo-editor-tab {
+    padding-inline: 0.4rem;
+    &:has(.todo-tab-icon) { min-width: 2rem; padding-inline: 0; }
+  }
+}
+
+/* The narrowest phones: all seven tabs still fit with a two-digit chat count. */
+@media (max-width: 400px) {
+  .todo-editor-dialog .todo-editor-tab {
+    padding-inline: 0.3rem;
+    font-size: var(--cr-font-size-xs);
+    &:has(.todo-tab-icon) { min-width: 1.75rem; }
+  }
+}
+
+.todo-editor-dialog .todo-item[data-tree] {
+  /* A long plan scrolls the whole dialog body instead of a small inner box. */
+  &:has(.todo-item-tabpanel--overview:not([hidden])) {
+    max-height: none;
+    overflow: visible;
+    .todo-editor-panels { overflow: visible; }
+  }
+
+  /* Empty while there is no proposal; do not let it add a row gap. */
+  cr-todo-scope-request:not(:has(*)) { display: none; }
+
+  .todo-tree-status {
+    color: var(--cr-text-strong);
+    font-size: var(--cr-font-size-sm);
+    font-weight: 600;
+  }
+
+  .todo-tree-age {
+    margin-inline-end: auto;
+    color: var(--cr-text-subtle);
+    font-size: var(--cr-font-size-sm);
+    &::before { content: '· '; }
+  }
+
+  &[data-status='done'] .todo-tree-status { color: var(--cr-success); }
+
+  /* The id is reference data here: no box around its copy button. */
+  .todo-item-copy-toggle {
+    border-color: transparent;
+    background: none;
+    color: var(--cr-text-subtle);
+    > span:last-child { display: none; }
+  }
+}
+
+.todo-progress {
+  color: var(--cr-text);
+  overflow-wrap: anywhere;
+
+  p, ul, ol { margin: 0; padding: 0; list-style: none; }
+
+  [data-state='done'] { --todo-state: var(--cr-success); }
+  [data-state='doing'] { --todo-state: var(--cr-accent); }
+  [data-state='attention'] { --todo-state: var(--cr-error); }
+  [data-state='pending'],
+  [data-state='deferred'] { --todo-state: var(--cr-text-muted); }
+}
+
+.todo-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--cr-space-3);
+}
+
+.todo-progress-count {
+  font-size: var(--cr-font-size-lg);
+
+  strong {
+    color: var(--cr-text-strong);
+    font-size: calc(var(--cr-font-size-xl) * 1.6);
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+  }
+}
+
+.todo-progress-left {
+  color: var(--cr-text-subtle);
+  font-size: var(--cr-font-size-sm);
+}
+
+.todo-progress-bar {
+  display: flex;
+  gap: 3px;
+  height: var(--cr-space-2);
+  margin-block: var(--cr-space-2);
+
+  > span {
+    flex: 1 1 0;
+    min-width: 2px;
+    border-radius: 2px;
+    background: var(--todo-state);
+    &[data-state='pending'] { background: var(--cr-border-strong); }
+    &[data-state='deferred'] { background: none; box-shadow: inset 0 0 0 1px var(--cr-border-strong); }
+  }
+}
+
+.todo-progress-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cr-space-1) var(--cr-space-4);
+  color: var(--cr-text-subtle);
+  font-size: var(--cr-font-size-sm);
+
+  strong { color: var(--cr-text-strong); font-weight: 600; }
+  li::before {
+    content: '';
+    display: inline-block;
+    width: var(--cr-space-2);
+    height: var(--cr-space-2);
+    margin-inline-end: var(--cr-space-1);
+    border-radius: 50%;
+    background: var(--todo-state);
+  }
+  [data-state='attention'] { color: var(--cr-error); }
+}
+
+.todo-progress > .todo-steps { margin-top: var(--cr-space-3); }
+
+/* Steps share one line through their icons: the plan reads top to bottom. */
+.todo-step {
+  position: relative;
+
+  &:not(:last-child)::before {
+    content: '';
+    position: absolute;
+    top: calc(var(--cr-space-2) + 1.6rem);
+    bottom: calc(-1 * var(--cr-space-2) + 0.1rem);
+    left: calc(var(--cr-space-2) + 0.625rem);
+    width: 1px;
+    background: var(--cr-border-strong);
+  }
+
+  > .todo-steps { padding-inline-start: calc(var(--cr-space-2) + 1.25rem); }
+}
+
+.todo-step-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cr-space-2);
+  width: 100%;
+  min-height: 2.5rem;
+  padding: var(--cr-space-2);
+  border: 0;
+  border-radius: var(--cr-radius-md);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--cr-font-size-lg);
+  line-height: 1.4;
+  text-align: start;
+  cursor: pointer;
+
+  &:hover { background: var(--cr-surface-translucent-hover); }
+  &:focus-visible { outline: 2px solid var(--cr-accent); outline-offset: -2px; }
+}
+
+.todo-step-icon {
+  flex: 0 0 1.25rem;
+  height: 1.4rem;
+  color: var(--todo-state);
+  font-size: calc(var(--cr-font-size-xl) * 1.1);
+  line-height: 1.4rem;
+  text-align: center;
+}
+
+.todo-step-text { flex: 1 1 auto; min-width: 0; }
+.todo-step-title { display: block; }
+
+.todo-step-note {
+  display: block;
+  color: var(--cr-text-subtle);
+  font-size: var(--cr-font-size-sm);
+}
+
+.todo-step-count {
+  color: var(--cr-text-subtle);
+  font-size: var(--cr-font-size-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4rem;
+}
+
+.todo-step-go { color: var(--cr-text-muted); line-height: 1.4rem; }
+
+.todo-step[data-state='done'] > .todo-step-row .todo-step-title,
+.todo-step[data-state='deferred'] > .todo-step-row .todo-step-title { color: var(--cr-text-subtle); }
+
+.todo-step[data-stage] > .todo-step-row .todo-step-title { font-weight: 600; }
+
+/* The step in progress is what people open this window for. */
+.todo-step[data-state='doing']:not([data-stage]) > .todo-step-row,
+.todo-step[data-state='attention']:not([data-stage]) > .todo-step-row {
+  background: color-mix(in srgb, var(--todo-state) 12%, transparent);
+  .todo-step-title { color: var(--cr-text-strong); font-weight: 600; }
+  &:hover { background: color-mix(in srgb, var(--todo-state) 20%, transparent); }
+}
+
+.todo-step[data-state='attention']:not([data-stage]) .todo-step-note { color: var(--cr-error); }
+.todo-step[data-activity='waiting'] .todo-step-note { color: var(--cr-warn); }
+
+/* The fold arrow sits in the icon column of the steps around it. */
+.todo-step-fold details.cr-disclosure > summary:not([hidden]) {
+  min-height: 2.5rem;
+  padding-inline: calc(var(--cr-space-2) + 0.125rem) var(--cr-space-2);
+  gap: calc(var(--cr-space-2) + 0.125rem);
+  color: var(--cr-text-subtle);
+  font-size: var(--cr-font-size-sm);
+}
+
+.todo-progress-details {
+  border-top: 1px solid var(--cr-border-subtle);
+  padding-top: var(--cr-space-2);
+  font-size: var(--cr-font-size-sm);
+}
+
+.todo-progress-extra {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--cr-space-3);
+  padding-top: var(--cr-space-3);
 }

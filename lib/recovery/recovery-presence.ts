@@ -9,12 +9,10 @@
  * live WebSocket push. The registry is read-only here.
  */
 
-import { getRunsFingerprint, listRuns } from './recovery-store.ts';
+import { getRunsFingerprint, listLatestRunPerChat } from './recovery-store.ts';
+import type { RunPresenceRow } from './recovery-store.ts';
 
 /** Recovery states that deserve a sidebar row. */
-/** Page size for the per-state presence scan (listRuns caps a page at 1000). */
-const PRESENCE_PAGE = 1000;
-
 export const RECOVERY_PRESENCE_STATES = Object.freeze([
   'interrupted',
   'recovering',
@@ -44,33 +42,19 @@ function runTimestamp(run: Record<string, any>): number {
 /**
  * Newest run per (chat, presence state) over all chats. The scan result is
  * cached per store and reused while `getRunsFingerprint` is unchanged, so a
- * presence flush costs one aggregate query instead of up to four paged
- * `listRuns` scans with JSON parsing.
+ * presence flush costs one aggregate query. Every agent start and finish moves
+ * the fingerprint, so the rescan itself must stay cheap too: it reads one slim
+ * row per chat and state, never the full run history.
  */
-const scanCache = new WeakMap<object, { fingerprint: string, runs: Record<string, any>[] }>();
+const scanCache = new WeakMap<object, { fingerprint: string, runs: RunPresenceRow[] }>();
 const DEFAULT_SCAN_KEY = {};
 
-export function scanPresenceRuns(store?: Record<string, any>): Record<string, any>[] {
+export function scanPresenceRuns(store?: Record<string, any>): RunPresenceRow[] {
   const key = store && typeof store === 'object' ? store : DEFAULT_SCAN_KEY;
   const fingerprint = getRunsFingerprint(store as any);
   const cached = scanCache.get(key);
   if (cached && cached.fingerprint === fingerprint) return cached.runs;
-  const runs: Record<string, any>[] = [];
-  // One paged query per state, newest first; the first row seen per (chat,
-  // state) is that chat's newest in the state. Rows in these states are few.
-  for (const state of RECOVERY_PRESENCE_STATES) {
-    const seen = new Set<string>();
-    for (let offset = 0; ; offset += PRESENCE_PAGE) {
-      const page = listRuns({ state, order: 'desc', limit: PRESENCE_PAGE, offset }, store as any);
-      for (const run of page) {
-        const chatId = text(run?.chatId);
-        if (!chatId || seen.has(chatId)) continue;
-        seen.add(chatId);
-        runs.push(run);
-      }
-      if (page.length < PRESENCE_PAGE) break;
-    }
-  }
+  const runs = RECOVERY_PRESENCE_STATES.flatMap((state) => listLatestRunPerChat({ state }, store as any));
   scanCache.set(key, { fingerprint, runs });
   return runs;
 }
@@ -87,9 +71,9 @@ export function scanPresenceRuns(store?: Record<string, any>): Record<string, an
  * @param {object} [store]
  * @returns {Record<string, object>}
  */
-export function buildRecoveryPresenceMap(chatIds: string[] | null | undefined, store?: Record<string, any>): Record<string, Record<string, any>> {
+export function buildRecoveryPresenceMap(chatIds: string[] | null | undefined, store?: Record<string, any>): Record<string, RunPresenceRow> {
   if (!Array.isArray(chatIds) || chatIds.length === 0) return {};
-  let scanned: Record<string, any>[] = [];
+  let scanned: RunPresenceRow[] = [];
   try {
     scanned = scanPresenceRuns(store);
   } catch {
@@ -98,7 +82,7 @@ export function buildRecoveryPresenceMap(chatIds: string[] | null | undefined, s
   if (scanned.length === 0) return {};
   const wantedSet = new Set(chatIds.map(text).filter(Boolean));
   if (wantedSet.size === 0) return {};
-  const out: Record<string, Record<string, any>> = {};
+  const out: Record<string, RunPresenceRow> = {};
   for (const run of scanned) {
     const chatId = text(run?.chatId);
     if (!chatId || !wantedSet.has(chatId)) continue;

@@ -317,3 +317,26 @@ console.log('review-findings-ledger tests passed');
   // Legacy callers without createdAt keep the id-list-only behavior (no throw, no false refusal).
   assert.equal(rec('legacy-no-created-at', undefined).recorded, true);
 }
+
+// The parsed ledger is kept between calls: readers get private copies, a save is visible at once, and an external
+// rewrite is noticed.
+{
+  const ws = '/tmp/ws-ledger-cache';
+  const leafId = newLeaf();
+  const rec = (id, findings) => recordReviewFindings({ workspaceFolder: ws, leafId, delegationId: id, mode: 'audit', findings });
+  rec('cache-1', [f('F1', 'NEW')]);
+  const copy = getReviewFindingsLedger(ws, leafId);
+  copy.entries[0].summary = 'changed by a reader';
+  copy.entries.length = 0;
+  assert.equal(getReviewFindingsLedger(ws, leafId).entries[0].summary, 'finding F1');
+  rec('cache-2', [f('F2', 'NEW')]);
+  assert.equal(getReviewFindingsLedger(ws, leafId).entries.length, 2);
+
+  const file = getReviewFindingsLedgerDataPath();
+  const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const row = doc.items.find((item) => item.leafId === leafId);
+  assert.deepEqual(row, getReviewFindingsLedger(ws, leafId), 'the file holds the same item');
+  row.entries[0].summary = 'edited on disk';
+  fs.writeFileSync(file, JSON.stringify(doc));
+  assert.equal(getReviewFindingsLedger(ws, leafId).entries[0].summary, 'edited on disk');
+}

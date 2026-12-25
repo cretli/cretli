@@ -1,9 +1,10 @@
-import { LitElement, css, html } from 'lit';
+import { LitElement, css, html, nothing } from 'lit';
 
 class CrIconButton extends LitElement {
   static properties = {
     variant: { type: String, reflect: true },
     disabled: { type: Boolean, reflect: true },
+    pressed: { type: String, attribute: 'aria-pressed' },
     ariaLabel: { type: String, attribute: 'aria-label' },
     title: { type: String },
   };
@@ -17,6 +18,8 @@ class CrIconButton extends LitElement {
       font-family: inherit;
     }
 
+    :host([hidden]) { display: none; }
+
     .control {
       box-sizing: border-box;
       width: 100%;
@@ -28,7 +31,7 @@ class CrIconButton extends LitElement {
       border: 1px solid var(--cr-border-subtle);
       border-radius: var(--cr-radius-sm, 4px);
       background: var(--cr-control-idle-bg);
-      color: var(--cr-text-muted);
+      color: var(--cr-text-subtle);
       cursor: pointer;
     }
 
@@ -39,7 +42,23 @@ class CrIconButton extends LitElement {
 
     .control:focus {
       outline: none;
-      border-color: var(--cr-input-focus-border);
+      border-color: var(--cr-field-focus-border);
+    }
+
+    .control[aria-pressed='true'] {
+      border-color: var(--cr-accent);
+      background: var(--cr-active);
+      color: var(--cr-text);
+    }
+
+    .control:focus-visible {
+      outline: 2px solid var(--cr-field-focus-border);
+      outline-offset: -2px;
+    }
+
+    ::slotted(svg) {
+      width: 1rem;
+      height: 1rem;
     }
 
     :host([variant='danger']) .control:hover {
@@ -52,17 +71,25 @@ class CrIconButton extends LitElement {
     }
 
     ::slotted(.mdi) {
-      font-size: 1rem;
+      font-size: var(--cr-font-size-lg);
       line-height: 1;
     }
   `;
 
   constructor() {
     super();
+    // Host clicks (including programmatic activation) bypass the native disabled button.
+    this.addEventListener('click', event => {
+      if (!this.disabled) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }, true);
     this.variant = '';
     this.disabled = false;
     this.ariaLabel = '';
     this.title = '';
+    /** @type {string | undefined} */
+    this.pressed = undefined;
   }
 
   focus() {
@@ -80,6 +107,7 @@ class CrIconButton extends LitElement {
         part="control"
         type="button"
         ?disabled=${this.disabled}
+        aria-pressed=${this.pressed ?? nothing}
         aria-label=${this.ariaLabel || this.title || ''}
         title=${this.title || ''}
       >

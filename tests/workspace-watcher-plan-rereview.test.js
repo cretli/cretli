@@ -138,6 +138,9 @@ test('the re-review prompt forbids editing the plan and approving it', () => {
   assert.match(text, /PLAN RE-REVIEW ONLY/);
   assert.match(text, /NEVER set plan\.approvedAt/);
   assert.doesNotMatch(text, /save_plan/);
+  assert.match(plan.prompt, /exactly ONE review round; do NOT edit or re-save the plan/);
+  assert.match(plan.prompt, /widget_show \{ type: "todo", props: \{ todo_ids: \["root"\] \} \}/);
+  assert.match(plan.prompt, /Waiting for approval is NOT needs_human/);
 });
 
 test('no Watcher code path sets plan.approvedAt', () => {
@@ -198,7 +201,7 @@ for (const track of ['quick', 'standard', 'sensitive']) test(`${track} execution
   });
   // The actual cycle gets the effective track from the guardrail decision, without fetching a tree.
   const result = buildWorkspaceWatcherCyclePromptPlan({ workspaceFolder: '/w', watcher: {}, todo: leaf, decision });
-  const steps = [...result.prompt.split('Required loop (cretli-multi-harness skill):')[1].matchAll(/^(\d+)\) /gm)]
+  const steps = [...result.prompt.split('Required loop (cretli-watcher skill):')[1].matchAll(/^(\d+)\) /gm)]
     .map((match) => Number(match[1]));
   assert.deepEqual(steps, track === 'sensitive' ? [1, 2, 3, 4, 5] : [1, 2, 3, 4]);
   if (track === 'sensitive') {
@@ -208,3 +211,103 @@ for (const track of ['quick', 'standard', 'sensitive']) test(`${track} execution
     assert.doesNotMatch(result.prompt, /two independent code reviews|final root code review/);
   }
 });
+
+const ADOPTED_ID = 'aaaaaaaa-0000-0000-0000-000000000001';
+
+function cyclePrompt({ todo = {}, ...extra } = {}) {
+  return buildWorkspaceWatcherCyclePromptPlan({
+    workspaceFolder: '/w',
+    watcher: { policy: { requirePlanApproval: true } },
+    decision: {},
+    todo: { id: 'leaf', title: 'leaf', ...todo },
+    ...extra,
+  }).prompt;
+}
+
+test('every cycle variant names the owner report, the decision widget and forbids parent commits', () => {
+  const variants = {
+    implement: cyclePrompt(),
+    planOnly: cyclePrompt({ decision: { kind: 'plan_gate', planOnly: true } }),
+    rereview: cyclePrompt({ decision: { planOnly: true, planRereview: { holderId: 'root' } } }),
+    worktree: cyclePrompt({ executionMode: 'worktree' }),
+    adopted: cyclePrompt({ adoptedDelegations: [{ id: ADOPTED_ID }] }),
+    checkingNone: cyclePrompt({ todo: { checking: 'none' } }),
+  };
+  for (const [name, prompt] of Object.entries(variants)) {
+    assert.match(prompt, /Never commit, push, merge, rebase, cherry-pick, reset or clean\./, name);
+    assert.match(prompt, /End the cycle with a durable report: `watcher_update` action "report"/, name);
+    assert.match(prompt, /One cycle = exactly this chat run\. Never spawn another watcher cycle\./, name);
+    assert.match(prompt, /widget_show \{ type: "decision", props: \{ decision_id \} \}/, name);
+  }
+});
+
+test('the gated cycle prompt accepts an ancestor approval and never approves', () => {
+  const prompt = cyclePrompt();
+  assert.match(prompt, /a plan approved on any ancestor opens the subtree/);
+  assert.match(prompt, /Never set `plan\.approvedAt`/);
+});
+
+for (const [name, todo] of [['single', {}], ['checking none', { checking: 'none' }]]) {
+  test(`adopted delegation is waited on, not restarted (${name})`, () => {
+    const prompt = cyclePrompt({ todo, adoptedDelegations: [{ id: ADOPTED_ID }] });
+    assert.ok(prompt.includes(`ADOPTED: an earlier cycle left implement/fix delegation ${ADOPTED_ID}`));
+    assert.match(prompt, /Do NOT `delegation_start` another implement: `delegation_wait`/);
+    assert.match(prompt, /then continue with step 3\./);
+    assert.doesNotMatch(prompt, /continue to review/);
+    assert.doesNotMatch(prompt, /role "implement"/);
+  });
+}
+
+test('checking none closes on verify with no code review instruction', () => {
+  const prompt = cyclePrompt({
+    todo: { checking: 'none' },
+    watcher: { policy: { requireReviewForDone: 'enforce' } },
+  });
+  assert.match(prompt, /run `delegation_verify` on it; this todo has checking none, so do NOT start a code review/);
+  assert.match(prompt, /After verify PASS, mark this todo done/);
+  assert.match(prompt, /Never mark a todo done before `delegation_verify` passes/);
+  assert.doesNotMatch(prompt, /Review gate \(|If review fails|before the review PASS/);
+});
+
+test('the worktree step separates individual integration from a tree leaf', () => {
+  const prompt = cyclePrompt({ executionMode: 'worktree' });
+  assert.match(prompt, /do NOT mark this todo done/);
+  assert.match(prompt, /own worktree: `doing` until integrated/);
+  assert.match(prompt, /tree leaf: `done` until root integration/);
+  assert.match(prompt, /awaits manual human integration; never call `todo_integration`: the server integrates after the review PASS only with `autoIntegrate`\./);
+  assert.doesNotMatch(prompt, /closed under checking none/);
+  assert.doesNotMatch(cyclePrompt(), /autoIntegrate|root integration/);
+});
+
+test('a checking none worktree leaf never auto-integrates and a tree leaf is reported to a human', () => {
+  const prompt = cyclePrompt({ todo: { checking: 'none' }, executionMode: 'worktree' });
+  assert.match(prompt, /if the leaf has its own worktree, report "success" and stop/);
+  assert.match(prompt, /if it is a tree leaf, report "blocked" \(needs_human\) instead and stop/);
+  assert.doesNotMatch(prompt, /Report "success"|so report it "blocked"|tree leaf: `done`/);
+  assert.match(prompt, /awaits manual human integration; never call `todo_integration`\./);
+  assert.doesNotMatch(prompt, /autoIntegrate|review PASS/);
+});
+
+const REVIEW_STEP = /run a different-model `review`/;
+const NO_REVIEW_STEP = /checking none, so do NOT start a code review/;
+
+for (const [name, items, expected] of [
+  ['without items', undefined, 'review'],
+  ['with items missing the parent', [], 'review'],
+  ['with a default root', [{ id: 'root' }], 'review'],
+  ['with a single root', [{ id: 'root', checking: 'single' }], 'review'],
+  ['with a none root', [{ id: 'root', checking: 'none' }], 'none'],
+]) {
+  test(`parented checking none leaf ${name} -> ${expected}`, () => {
+    const todo = { id: 'leaf', title: 'leaf', parentId: 'root', checking: 'none' };
+    const prompt = cyclePrompt({
+      todo,
+      items: items && [...items, todo],
+      watcher: { policy: { requireReviewForDone: 'enforce' } },
+    });
+    assert.match(prompt, expected === 'none' ? NO_REVIEW_STEP : REVIEW_STEP);
+    assert.doesNotMatch(prompt, expected === 'none' ? REVIEW_STEP : NO_REVIEW_STEP);
+    assert.equal(prompt.includes('Review gate (enforced)'), expected === 'review');
+    assert.equal(prompt.includes('Never mark a todo done before the review PASS'), expected === 'review');
+  });
+}

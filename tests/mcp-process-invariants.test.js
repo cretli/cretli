@@ -58,6 +58,83 @@ test('observer start is disabled by env and the timer is unref-ed', () => {
   obs.stop();
 });
 
+test('summarizeChildren excludes harness CLI subtrees from growthChildren while keeping byProgram and totals', () => {
+  const ps = [
+    '10 1 100 node',
+    '11 10 200 node',
+    '20 10 500 codex',
+    '21 20 300 node',
+    '22 21 150 bwrap',
+    '23 22 50 sh',
+    '30 10 400 claude',
+    '31 30 250 node',
+  ].join('\n');
+  const sum = summarizeChildren(ps, 10);
+  assert.equal(sum.growthChildren, 1);
+  assert.equal(sum.children, 7);
+  assert.equal(sum.rssKb, 1850);
+  assert.deepEqual(sum.byProgram, {
+    node: { count: 3, rssKb: 750 },
+    codex: { count: 1, rssKb: 500 },
+    bwrap: { count: 1, rssKb: 150 },
+    sh: { count: 1, rssKb: 50 },
+    claude: { count: 1, rssKb: 400 },
+  });
+});
+
+test('growing harness CLI subtrees with constant owners raise no growth alarm; threshold still fires', () => {
+  let currentPs = '';
+  const obs = createMcpResourceObserver({
+    env: { CRETLI_MCP_OBSERVER_WINDOW: '5', CRETLI_MCP_OBSERVER_MAX_CHILDREN: '25' },
+    measure: () => measureProcessGroup({ platform: 'linux', rootPid: 10, exec: () => currentPs }),
+  });
+  let lastReport;
+  for (let step = 1; step <= 5; step += 1) {
+    const rows = ['10 1 100 node', '11 10 200 node'];
+    for (let i = 0; i < step; i += 1) {
+      const base = 100 + i * 10;
+      const comm = i % 2 === 0 ? 'codex' : 'claude';
+      rows.push(`${base} 10 500 ${comm}`, `${base + 1} ${base} 300 node`, `${base + 2} ${base + 1} 100 bwrap`);
+    }
+    currentPs = rows.join('\n');
+    lastReport = obs.sample(step);
+    assert.deepEqual(lastReport.alarms, []);
+  }
+  assert.equal(lastReport.children, 16);
+  assert.equal(lastReport.byProgram.codex.count, 3);
+  assert.equal(lastReport.byProgram.claude.count, 2);
+  assert.equal(lastReport.byProgram.node.count, 6);
+  assert.equal(lastReport.byProgram.bwrap.count, 5);
+
+  const thresholdObs = createMcpResourceObserver({
+    env: { CRETLI_MCP_OBSERVER_WINDOW: '5', CRETLI_MCP_OBSERVER_MAX_CHILDREN: '6' },
+    measure: () => measureProcessGroup({ platform: 'linux', rootPid: 10, exec: () => currentPs }),
+  });
+  assert.deepEqual(thresholdObs.sample(1).alarms.map((a) => a.kind), ['threshold']);
+});
+
+test('growing non-harness descendants with constant owners still raise a growth alarm even when codex subtrees shrink', () => {
+  let currentPs = '';
+  const obs = createMcpResourceObserver({
+    env: { CRETLI_MCP_OBSERVER_WINDOW: '5', CRETLI_MCP_OBSERVER_MAX_CHILDREN: '50' },
+    measure: () => measureProcessGroup({ platform: 'linux', rootPid: 10, exec: () => currentPs }),
+  });
+  let lastReport;
+  for (let step = 1; step <= 5; step += 1) {
+    const rows = ['10 1 100 node'];
+    for (let i = 0; i < step; i += 1) rows.push(`${20 + i} 10 200 node`);
+    const codexCount = step <= 2 ? 2 : step <= 4 ? 1 : 0;
+    for (let i = 0; i < codexCount; i += 1) {
+      const base = 100 + i * 10;
+      rows.push(`${base} 10 500 codex`, `${base + 1} ${base} 300 node`);
+    }
+    currentPs = rows.join('\n');
+    lastReport = obs.sample(step);
+  }
+  assert.deepEqual(lastReport.alarms.map((a) => a.kind), ['growth']);
+  assert.match(lastReport.alarms[0].message, /^child processes 1 -> 5 while live owners 0 -> 0$/);
+});
+
 test('public /api/health exposes only a flag; details live in diagnostics', () => {
   const routes = new Map();
   registerHealthRoutes({ get: (p, h) => routes.set(p, h) }, {

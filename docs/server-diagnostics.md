@@ -4,6 +4,8 @@ Cretli writes a compact JSON Lines record to `data/server-diagnostics-YYYY-MM-DD
 
 For a heartbeat stall lasting more than 10 seconds, the watchdog samples the main thread again at roughly 10 seconds and every 30 seconds thereafter. It keeps at most eight CPU summaries (a 2-second window, top five frames per category), discarding raw profiles. Inspector commands are dispatched through V8 interrupts while the main JavaScript thread is busy; the worker posts one report when the heartbeat resumes. The `long-event-loop-stall` record contains the start time, full blocked duration, loop-block attribution, and the dominant frames from every sample. The corresponding stall todo retains the bounded sample sections. Normal heartbeat checks do not start an inspector session.
 
+Event-loop gaps between 400 ms and 3 seconds are not profiled by default: starting the CPU profiler blocks the main thread itself, for about 1.5 seconds at a 1.4 GB heap, and the profile then blames whatever code was running. Set `CRETLI_STALL_EARLY_PROFILE=1` to record an `event-loop-cpu-profile` entry for such gaps, at most once every 5 minutes, and read its durations with that cost in mind.
+
 The authenticated endpoint `GET /api/diagnostics/server` returns a current snapshot and up to 200 recent records. Set `?limit=1000` to request more. It requires a Cretli login session and rejects widget and MCP integration bearer tokens; the public `/api/health` response remains intentionally small. The response also carries `monitorAlerts`, the most recent memory/orphan monitor records, `oomMarkers`, the durable OOM/termination markers written by the external monitor (see [OOM diagnostics](#oom-diagnostics)), and `opencode`, the live/pending OpenCode instance counts with the active opt-in cap (`{ live, pending, limit }`, `limit: 0` means unlimited — see [opencode/SETUP.md](../harnesses/opencode/SETUP.md)).
 
 ## Memory and orphan monitor (machine-level safety net)
@@ -59,6 +61,20 @@ The in-process log cannot record `SIGKILL`, kernel OOM kills, or host shutdown b
 
 See [Process supervision](#process-supervision) below for what the example's restart, stop, start-limit and state-directory options do. The example sets `NODE_ENV=production`, where Cretli exits after uncaught exceptions and unhandled rejections so systemd can restart it. In other modes those handlers record the error but keep the process alive. The unit runs as the logged-in user and inherits that user's `HOME`; keep credentials in Cretli's existing ignored `.env` file or runtime data, not in the unit file.
 
+## Temporary files
+
+`lib/temp-files/` watches the system temp directory. On many Linux systems `/tmp` is a `tmpfs`, so leftovers there use RAM and swap.
+
+Linux emulator launches and the Android host benchmark use private directories under `~/.cache/cretli-avd`. The directory must belong to the server user, allow no group or other access, and have at least 12 GiB free on disk. Existing AVDs stay in place. The system temp scan excludes this cache. Cretli removes launch directories after the process group exits and checks for abandoned directories on the next launch.
+
+- **Usage** is read every five minutes and reported by the authorized health payload as `tempFiles`, with the advisory alarm `tempFiles`. The alarm opens above `CRETLI_TEMP_MAX_USED_MB` (default 8192) or `CRETLI_TEMP_MAX_USED_PERCENT` (default 50) and sends one notification per episode. When `/tmp` is part of the root disk, only the measured size of the temp directory counts, against the MB limit.
+- **The scan** runs hourly in a worker thread and adds a `temp-files` event to the diagnostics file. Names of unknown directories are shown only in Settings, never in that file.
+- **Cleanup** is off until a person enables it in Settings → Diagnostics → Performance; until then the scan only counts what it would remove. An entry is removed when its name matches a known Cretli, Robolectric or emulator pattern, it belongs to the server user, nothing in its tree changed for 6 hours, and no visible process has a path inside it open, mapped, as its working directory or on its command line. Emulator directories also need the owner file Cretli wrote into them. Symlinks, other filesystems and unknown names are never removed. Nothing is removed without `/proc`, or while a process of the server user hides its open files (hardened services and system containers in their own control group excepted). Each entry is first moved into a private `.cretli-trash-*` directory, then its tree and the process list are checked again; an entry that changed or is in use goes back. A removal cut short by a crash is finished by a later cleanup, if the directory still holds the entry it was made for. An entry whose old name was taken meanwhile stays in `.cretli-kept-*` and is never removed automatically. Processes of other users and inside containers are not visible to this check; the 6-hour rule still applies to them.
+
+### Android unit tests on disk
+
+Robolectric can leave gigabytes in `/tmp` per day, faster than the 6-hour rule of the cleanup allows. Copy `scripts/cretli-test-temp.init.gradle` into the Gradle user home's `init.d` directory to stop this at the source: when `/tmp` is a `tmpfs`, every Gradle unit test task gets `<build>/tmp/<task>/jvm` as its temp directory. It is emptied before each run and removed after a successful one, so a failed run keeps its files until the next. Task inputs do not change, and builds outside Cretli are covered too. Delete the file to turn it off.
+
 ## Event-loop delay sampling
 
 Measured on 2026-10-26 with Node **v22.23.4**. A temporary script outside the
@@ -106,6 +122,15 @@ unchanged in `lib/server-health/thresholds.js`; any future threshold adjustment
 requires a separate decision. These short synthetic runs do not establish
 production tail behavior or satisfy the remaining V9 fixture/duration criteria.
 
+### Memory kept after a peak
+
+Node keeps the memory of collected objects until the process has been almost idle for several seconds. A server with
+running agents rarely is, so it could hold about 1 GB more than it uses for hours. `lib/server-health/memory-release.js`
+checks once a minute, from 3 minutes after the start. When at least 800 MB belong to neither the main heap nor buffers,
+it switches V8 to its memory-saving mode until the pages are released (30 seconds at most), then back. Later releases
+need 400 MB of growth above what the previous one left and are at least 10 minutes apart. Each one logs a
+`[memory] released unused pages` line with the size before and after. `CRETLI_MEMORY_RELEASE=0` turns it off.
+
 ### Work held back after a restart
 
 For the first 60 s after `runtime-ready` (`CRETLI_BOOT_DEFER_MS`, `0` disables) the server
@@ -143,6 +168,8 @@ the recorded exit code. The supervisor itself must be restarted to pick up this 
 `Restart=always` alone does **not** detect a hang: a live process never exits, so systemd sees a healthy unit. Cretli does not implement `sd_notify`, so `Type=notify` and `WatchdogSec=` would never receive a keep-alive and are deliberately not used.
 
 **Readiness and health.** `Type=simple` marks the unit active when the process is forked, before the port is bound. The only probe endpoint is the unauthenticated `GET /api/health` (JSON `{"ok":true,"serverInstanceToken":...,"startedAt":...}` plus `eventLoopLagMs` with `p50`, `p99`, `max`, and `windowMs`), answered only after `server.listen`; there is no separate `/api/ready`. It is a liveness/readiness signal for the HTTP event loop, not a deep check of harnesses. Use `curl -fsk --max-time 5 https://127.0.0.1:3011/api/health` (`http://` when `USE_HTTPS=0`; `-k` because the default certificate is self-signed). To detect hangs, run that probe from a timer or monitor under the same user, require several consecutive failures, and then `systemctl --user try-restart cretli.service`. Do **not** let automatic probe code run `start` or a plain `restart`: those start a unit that the operator intentionally stopped and sidestep that deliberate stop, and repeated attempts consume the start-limit budget. `try-restart` only acts on a unit that is currently active, so an intentionally stopped unit stays stopped. If the probe finds the unit inactive or `failed` (for example `start-limit-hit`), it must only alert a human; after investigating the cause, run `systemctl --user reset-failed cretli.service` and start the unit deliberately. If `try-restart` itself fails (including a start refused because the limit is exhausted), the probe must alert and never fall back to `start` or `reset-failed`. Restarts triggered this way count toward the same start limit.
+
+**Out of memory.** Builds, emulators and agents started from Cretli share the unit's cgroup. `OOMPolicy=continue` keeps the server running when the kernel OOM killer ends one of them; with the systemd default (`stop`) a single killed Gradle daemon stops the whole unit. If the server itself is killed, the supervisor restarts it. Cretli also sets `-Dorg.gradle.daemon.idletimeout=300000` in `GRADLE_OPTS` for its child processes, so idle Gradle daemons exit after 5 minutes instead of 3 hours; set that property in `GRADLE_OPTS` yourself to choose another value. Existing units need `OOMPolicy=continue` added by hand, followed by `systemctl --user daemon-reload`.
 
 **Intentional stop.** `systemctl --user stop cretli.service` sends `SIGTERM` to the supervisor only (`KillMode=mixed`). The supervisor signals the server, which stops new turns, gives running Claude/Codex chats a bounded 20-second grace window, records them, interrupts them through their adapters, and then shuts down its children. The supervisor allows 120 seconds before SIGKILL; systemd allows 180 seconds before escalating to the remaining control group. A second stop signal forces exit. systemd does not restart a unit stopped through `systemctl`, even with `Restart=always`. On the next boot, an external stop resumes eligible chats only within 10 minutes; later boots leave manual recovery. After updating an existing unit, replace its file with the new template and run `systemctl --user daemon-reload` (or `sudo systemctl daemon-reload` for a system unit); the new stop policy takes effect on its next start.
 
@@ -480,3 +507,12 @@ synchronously; these small local operations do not warrant a separate endpoint
 for the supervisor's 15 s polling interval.
 
 The [autostart installer](INSTALL.md#optional-autostart-with-supervision) and `systemd/cretli.service.example` both use the supervisor with `KillMode=mixed`: only the supervisor receives the initial stop signal, so the server can interrupt chats before its children receive shutdown signals. systemd can kill the remaining control group after 180 seconds, beyond the supervisor's 120-second stop budget.
+
+## Watcher panel reads
+
+`watcherReads` in `/api/diagnostics/performance` holds the last 64 reads of
+`GET /api/workspace-watcher`; the minute `sample` in the diagnostics log keeps only the
+slowest one as `watcherRead`. `ms` splits the time into fixed phases (`key`, `todos`,
+`delegations`, `chats`, `decisions`, …), and `shared` is the wait for a computation started
+by another request. `cpuMs` is the CPU time of the whole process in that window: a total
+far above it means waiting, not computing.

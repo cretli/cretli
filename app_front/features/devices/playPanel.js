@@ -1,17 +1,26 @@
+import { CrWorkspaceMenu } from '../sidebar/cr-workspace-menu.js';
+import { projectPickerIndex, withProjectActivity } from '../sidebar/projectPickerLookup.js';
+import { createWorkspaceMarkerElement } from '../sidebar/sidebarWorkspaceMarker.js';
+import { normalizePath } from '../../app/appShell/workspaceHelpers.js';
 import { LitElement, html, nothing } from 'lit';
 import '../../components/ui/index.js';
 import './play-panel.scss';
+import './playStats.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 import { navigateSpa } from '../../app/appShell/spaNavigationBridge.js';
 import { t } from '../../i18n/index.js';
 import { PlayState } from './playState.js';
 
 export class CrPlayPanel extends LitElement {
-  static properties = { mode: { type: String }, workspace: { type: String }, oauthOverrideOpen: { type: Boolean, state: true } };
-  constructor() { super(); this.mode = ''; this.workspace = ''; this.oauthOverrideOpen = false; this.errorTarget = 'folder'; this.s = new PlayState({ request: cretliApiFetch, changed: () => this.requestUpdate() }); }
+  static properties = { view: { type: String }, mode: { type: String }, workspace: { type: String }, oauthOverrideOpen: { type: Boolean, state: true } };
+  constructor() { super(); /** @type {string | undefined} */ this.initialFolder = undefined; this.mode = ''; this.workspace = ''; this.oauthOverrideOpen = false; this.errorTarget = 'folder'; this.s = new PlayState({ request: cretliApiFetch, changed: () => this.requestUpdate() }); }
   createRenderRoot() { return this; }
   connectedCallback() {
     super.connectedCallback();
+    if (this.mode === 'settings') {
+      this.view ||= this.workspace ? 'project' : 'global';
+      void this.loadProjects();
+    }
     // Redraws the visible countdown of a timed auto-approval; nothing is fetched here.
     this.countdown = setInterval(() => {
       const a = this.s.auto;
@@ -25,11 +34,90 @@ export class CrPlayPanel extends LitElement {
       }
     }, 1000);
   }
-  disconnectedCallback() { clearInterval(this.countdown); super.disconnectedCallback(); }
+  disconnectedCallback() { this.projectMenu?.remove(); clearInterval(this.countdown); super.disconnectedCallback(); }
+  async loadProjects() {
+    try {
+      const response = await this.s.request('/api/devices/android/play/projects', { cache: 'no-store' });
+      if (!response.ok) return;
+      const { projects } = await response.json();
+      if (!Array.isArray(projects)) return;
+      this.projects = projects;
+      this.requestUpdate();
+    } catch { /* The current folder and manual package entry remain available. */ }
+  }
+  projectPicker() {
+    if (!this.projects?.length) return nothing;
+    const folders = [...this.projects];
+    if (!folders.some(row => row.folder === this.initialFolder)) {
+      folders.unshift({ folder: this.initialFolder, packageName: '' });
+    }
+    const index = projectPickerIndex();
+    const items = folders.map(({ folder, packageName }) => {
+      const project = index.get(normalizePath(folder));
+      return {
+        value: folder, packageName, sidebarKey: project?.sidebarKey, icon: project?.icon, color: project?.color,
+        label: project?.name || normalizePath(folder).split('/').pop() || t('settings.scopeNoFolder'),
+        description: [packageName, folder].filter(Boolean).join(' · '),
+      };
+    });
+    const current = items.find(row => row.value === this.workspace);
+    return html`<label class="cr-field">
+      <span class="cr-field-label">${t('devices.play.projectPicker')}</span>
+      <button type="button" class="cr-picker-trigger" name="playProject" ?disabled=${this.s.busy}
+        aria-haspopup="listbox" @click=${event => {
+          event.stopPropagation();
+          this.openProjectMenu(event.currentTarget, items);
+        }}>
+        ${createWorkspaceMarkerElement(current)}
+        <span class="cr-picker-label">${current?.label || t('settings.scopeNoFolder')}</span>
+        <span class="mdi mdi-chevron-down" aria-hidden="true"></span>
+      </button>
+    </label>`;
+  }
+  openProjectMenu(trigger, items) {
+    if (!this.projectMenu) {
+      const menu = new CrWorkspaceMenu();
+      menu.density = 'comfortable';
+      menu.classList.add('cr-uniform-controls');
+      menu.packageFilter = true;
+      menu.matchTriggerWidth = true;
+      menu.ariaLabel = t('devices.play.projectPicker');
+      menu.maxHeightPx = 420;
+      menu.addEventListener('cr-workspace-change', event => {
+        if (!this.s.busy && this.view === 'project') this.workspace = /** @type {CustomEvent} */ (event).detail.value;
+      });
+      this.projectMenu = menu;
+    }
+    const menu = this.projectMenu;
+    if (!menu.isConnected) document.body.append(menu);
+    menu.items = withProjectActivity(items);
+    menu.value = this.workspace;
+    menu.toggle(trigger);
+  }
+  updated(changes) {
+    if (changes.has('view') || changes.has('workspace') || this.s.busy) this.projectMenu?.close();
+    if (this.mode === 'settings' && (changes.has('view') || changes.has('workspace'))) {
+      this.dispatchEvent(new CustomEvent('play-scope-change', {
+        detail: { scope: this.view === 'project' ? 'folder' : 'global', folder: this.workspace },
+      }));
+    }
+  }
+  choice(name, labelKey, value, options, onChange = () => {}) {
+    return html`<cr-bar-select name=${name} aria-label=${t(labelKey)}
+      .value=${value} .options=${options.map(([id, key]) => ({ value: id, label: t(key) }))}
+      @cr-change=${onChange}></cr-bar-select>`;
+  }
   willUpdate(changes) {
     if (!changes.has('workspace')) return;
+    if (this.initialFolder !== undefined && this.mode === 'settings') this.view = 'project';
+    this.initialFolder ??= this.workspace;
     this.oauthOverrideOpen = false;
     for (const field of this.querySelectorAll('cr-bar-input, cr-bar-textarea, input')) /** @type {any} */ (field).value = '';
+    // A project switch must not carry a broader approval mode or worktree grant across folders.
+    const mode = /** @type {any} */ (this.querySelector('[name=autoMode]'));
+    if (mode) mode.value = 'prepare5s';
+    const trust = this.querySelector('input[name=trustWorktrees]');
+    if (trust instanceof HTMLInputElement) trust.checked = false;
     const workspace = this.workspace;
     void this.s.setWorkspace(workspace).then(async () => {
       if (workspace !== this.workspace || !this.isConnected) return;
@@ -99,12 +187,13 @@ export class CrPlayPanel extends LitElement {
     if (name === 'catalog' && result?.catalog) { const codes = [...(result.catalog.tracks || []).flatMap(track => (track.releases || []).flatMap(release => release.versionCodes || [])), ...(result.catalog.bundles || []).map(bundle => bundle.versionCode)].map(Number).filter(Number.isSafeInteger); const field = /** @type {any} */ (this.querySelector('[name=versionCode]')); if (field && !field.value) field.value = String(Math.max(0, ...codes) + 1); }
   }
   applyDefaults() {
-    const defaults = this.s.defaults; if (!defaults) return;
-    for (const [name, value] of [['autoPackage', defaults.packageName], ['packageName', defaults.packageName], ['pl', defaults.notes?.['pl-PL']], ['en', defaults.notes?.['en-US']]]) { const field = /** @type {any} */ (this.querySelector(`[name="${name}"]`)); if (field && !field.value && value) field.value = value; }
+    const defaults = this.s.defaults || {};
+    const autoPackage = defaults.packageName || this.s.status.release?.packageName;
+    for (const [name, value] of [['autoPackage', autoPackage], ['packageName', defaults.packageName], ['pl', defaults.notes?.['pl-PL']], ['en', defaults.notes?.['en-US']]]) { const field = /** @type {any} */ (this.querySelector(`[name="${name}"]`)); if (field && !field.value && value) field.value = value; }
   }
-  autoPackageName() { return (this.value('autoPackage') || this.value('packageName') || this.s.autoPackage || '').trim(); }
+  autoPackageName() { return this.value('autoPackage').trim(); }
   loadAuto() { return this.s.loadAuto(this.autoPackageName()); }
-  async enableAuto() { await this.s.setAuto(this.autoPackageName(), this.value('autoMode') || '1h'); }
+  async enableAuto() { await this.s.setAuto(this.autoPackageName(), this.value('autoMode') || 'prepare5s'); }
   /** Turns off the setting that is currently SHOWN (not whatever is typed in the package field). */
   async disableAutoNow() { await this.s.disableAuto(this.s.autoUnconfirmedPackage || this.s.auto?.packageName || this.s.autoPackage || this.autoPackageName()); }
   async addTrust() {
@@ -141,17 +230,21 @@ export class CrPlayPanel extends LitElement {
       <div class="play-oauth-box" data-auto-approve data-auto-state=${state}>
         <h4 class="cr-section-title">${t('devices.play.autoTitle')}</h4>
         <p class="cr-hint">${t('devices.play.autoHint')}</p>
-        <div class="cr-row"><label class="cr-field"><span class="cr-field-label">${t('devices.play.autoPackage')}</span><cr-bar-input name="autoPackage" type="text" autocomplete="off" @input=${() => this.requestUpdate()}></cr-bar-input></label><cr-bar-button ?disabled=${!this.workspace} @click=${() => this.s.loadAuto(this.autoPackageName(), false)}>${t('devices.play.autoLoad')}</cr-bar-button></div>
+        <div class="play-package-row"><label class="cr-field"><span class="cr-field-label">${t('devices.play.autoPackage')}</span><cr-bar-input name="autoPackage" type="text" autocomplete="off" @input=${() => this.requestUpdate()}></cr-bar-input></label><cr-bar-button ?disabled=${!this.workspace} @click=${() => this.s.loadAuto(this.autoPackageName(), false)}>${t('devices.play.autoLoad')}</cr-bar-button></div>
         ${shownPackage ? html`<p class="cr-meta-text" data-auto-package=${shownPackage}>${t('devices.play.autoShownFor', { package: shownPackage })}${typedPackage && typedPackage !== shownPackage ? html` ${t('devices.play.autoLoadHint')}` : nothing}</p>` : nothing}
         ${state === 'unconfirmed' ? html`<p class="cr-alert" role="status" data-tone="warn" data-auto-unconfirmed>${t('devices.play.autoUnconfirmed')}</p>` : nothing}
         ${state === 'timed' ? html`<p class="cr-status-bar" role="status" data-status-tone="warn" data-auto-counter>${t('devices.play.autoStateTimed', { time, remaining: this.formatRemaining(remaining) })}</p>` : nothing}
+        ${state === 'prepare5s' ? html`<p class="cr-status-bar" role="status" data-status-tone="warn">${t('devices.play.autoPrepareActive')}</p>` : nothing}
         ${state === 'permanent' ? html`<p class="cr-status-bar" role="status" data-status-tone="warn" data-auto-counter>${t('devices.play.autoStatePermanent')}</p><p class="cr-alert" role="status" data-auto-permanent-warning>${t('devices.play.autoPermanentWarning')}</p>` : nothing}
         ${state === 'off' ? html`<p class="cr-meta-text" data-auto-off>${t('devices.play.autoStateOff')}</p>` : nothing}
         ${a?.packageName ? html`<p class="cr-meta-text" data-auto-used>${t('devices.play.autoUsed', { used: a.used, limit: a.limit })}</p>` : nothing}
         <div class="play-actions">
           ${settings ? html`
             <label class="cr-field"><span class="cr-field-label">${t('devices.play.autoModeLabel')}</span>
-              <select name="autoMode"><option value="30m">${t('devices.play.autoMode30m')}</option><option value="1h" selected>${t('devices.play.autoMode1h')}</option><option value="4h">${t('devices.play.autoMode4h')}</option><option value="eod">${t('devices.play.autoModeEod')}</option><option value="permanent">${t('devices.play.autoModePermanent')}</option></select></label>
+              ${this.choice('autoMode', 'devices.play.autoModeLabel', 'prepare5s', [
+                ['prepare5s', 'devices.play.autoModePrepare'], ['30m', 'devices.play.autoMode30m'], ['1h', 'devices.play.autoMode1h'],
+                ['4h', 'devices.play.autoMode4h'], ['eod', 'devices.play.autoModeEod'], ['permanent', 'devices.play.autoModePermanent'],
+              ])}</label>
             <cr-bar-button variant="primary" ?disabled=${!this.workspace || !this.autoPackageName()} @click=${() => this.enableAuto()}>${t('devices.play.autoEnable')}</cr-bar-button>` : nothing}
           <cr-bar-button variant="danger" data-auto-disable ?disabled=${!this.workspace || !shownPackage || state === 'off' || state === 'unknown'} @click=${() => this.disableAutoNow()}>${t('devices.play.autoDisableNow')}</cr-bar-button>
         </div>
@@ -236,10 +329,23 @@ export class CrPlayPanel extends LitElement {
       </cr-collapsible>`;
     return html`
     ${this.mode === 'settings' ? html`
-      <div class="cr-card cr-settings-card cr-form is-collapsible-card">${installation}</div>
-      <cr-scope-badge scope="folder" .label=${t('settings.scopeFolder')} .name=${this.workspace} .emptyLabel=${t('settings.scopeNoFolder')}></cr-scope-badge>
+      <cr-segmented-control class="play-views" compact .value=${this.view}
+        aria-label=${t('devices.play.title')} @cr-segmented-change=${event => { this.view = event.detail.value; }}>
+        <button type="button" value="project">${t('settings.scopeWorkspace')}</button>
+        <button type="button" value="global">${t('settings.scopeGlobal')}</button>
+        <button type="button" value="stats">${t('devices.play.statsTab')}</button>
+      </cr-segmented-control>
+      <div data-play-view="global" ?hidden=${this.view !== 'global'} class="cr-card cr-settings-card cr-form is-collapsible-card">
+        ${installation}
+        ${this.errorTarget === 'installation' && s.error && !['invalid-oauth-url', 'invalid-or-expired-oauth-state'].includes(s.error) ? html`<p class="cr-alert" role="alert" data-tone="error">${s.error}</p>` : nothing}
+      </div>
+      ${this.view === 'stats' ? html`<cr-play-stats></cr-play-stats>` : nothing}
+      <div data-play-view="project" ?hidden=${this.view !== 'project'} class="cr-form">
+        ${this.projectPicker()}
+        ${!this.workspace ? html`<p class="cr-hint">${t('devices.play.selectProjectHint')}</p>` : nothing}
+      </div>
     ` : nothing}
-    <section class="cr-card cr-settings-card cr-form" aria-label=${t(this.mode === 'settings' ? 'devices.play.settingsLink' : 'devices.play.aria')} aria-busy=${s.busy}>
+    <section ?hidden=${this.mode === 'settings' && (this.view !== 'project' || !this.workspace)} class="cr-card cr-settings-card cr-form" aria-label=${t(this.mode === 'settings' ? 'devices.play.settingsLink' : 'devices.play.aria')} aria-busy=${s.busy}>
       <div class="cr-card-head">
         <h3 class="cr-section-title">${t(this.mode === 'settings' ? 'devices.play.folderTitle' : 'devices.play.title')}</h3>
         <cr-bar-button ?disabled=${s.busy || (!this.workspace && this.mode !== 'settings')} @click=${() => s.call(this.workspace ? 'status' : 'installation-status')}>${t('devices.play.refresh')}</cr-bar-button>
@@ -295,9 +401,9 @@ export class CrPlayPanel extends LitElement {
       </cr-collapsible>
       <cr-collapsible><span slot="heading">${t('devices.play.importHeading')}</span>
         <div class="cr-collapsible-body">
-          ${s.importSources?.available ? html`<label class="cr-field"><span class="cr-field-label">${t('devices.play.importApp')}</span><select name="importSlug" @change=${() => s.invalidatePreview()}><option value="">${t('devices.play.importNoApp')}</option>${s.importSources.apps.map(slug => html`<option value=${slug}>${slug}</option>`)}</select></label>
+          ${s.importSources?.available ? html`<label class="cr-field"><span class="cr-field-label">${t('devices.play.importApp')}</span><cr-bar-select name="importSlug" aria-label=${t('devices.play.importApp')} .options=${[{ value: '', label: t('devices.play.importNoApp') }, ...s.importSources.apps.map(value => ({ value, label: value }))]} @cr-change=${() => s.invalidatePreview()}></cr-bar-select></label>
             <label class="cr-check"><input name="importOauth" type="checkbox" ?checked=${s.importSources.oauthFile} @change=${() => s.invalidatePreview()}>${t('devices.play.importOauth')}</label>
-            <label class="cr-field"><span class="cr-field-label">${t('devices.play.importOauthTarget')}</span><select name="importOauthTarget" @change=${() => s.invalidatePreview()}><option value="installation" selected>${t('devices.play.importOauthTargetInstallation')}</option><option value="folder">${t('devices.play.importOauthTargetFolder')}</option></select></label>
+            <label class="cr-field"><span class="cr-field-label">${t('devices.play.importOauthTarget')}</span>${this.choice('importOauthTarget', 'devices.play.importOauthTarget', 'installation', [['installation', 'devices.play.importOauthTargetInstallation'], ['folder', 'devices.play.importOauthTargetFolder']], () => s.invalidatePreview())}</label>
             <cr-bar-button ?disabled=${disabled} @click=${() => this.previewImport()}>${t('devices.play.importPreview')}</cr-bar-button>
           ` : html`<p class="cr-hint">${t('devices.play.importUnavailable')}</p>`}
           ${s.importPreview ? html`<div data-import-review><h4>${t('devices.play.importReview')}</h4>${s.importPreview.oauth ? html`<p>${t('devices.play.importClient', { value: s.importPreview.oauth.clientId })}</p><p>${t(s.importPreview.oauth.target === 'installation' ? 'devices.play.importTargetInstallation' : 'devices.play.importTargetFolder')}</p><p>${t('devices.play.importRedirect', { value: s.importPreview.oauth.redirectUri })} · ${this.oauthChangeLabel(s.importPreview.oauth.change)}</p>${s.importPreview.oauth.change === 'replace' ? html`<p>${t('devices.play.importOauthReplaceWarning')}</p>` : nothing}` : nothing}${s.importPreview.signing ? html`<p>${t('devices.play.importSigningTargetFolder')}</p><p>${t('devices.play.importAlias', { value: s.importPreview.signing.alias })}</p><p>${t('devices.play.importFingerprint', { value: s.importPreview.signing.fingerprint })}</p>${s.importPreview.signing.replacesFingerprint ? html`<p>${t('devices.play.importReplaceWarning')}</p>` : nothing}` : nothing}<cr-bar-button variant="primary" ?disabled=${disabled} @click=${() => this.action('import/apply', { previewId: s.importPreview.previewId })}>${t('devices.play.importApply')}</cr-bar-button></div>` : nothing}
@@ -317,13 +423,13 @@ export class CrPlayPanel extends LitElement {
       ${s.status.catalog ? html`<pre class="devices-command">${JSON.stringify(s.status.catalog, null, 2)}</pre>` : nothing}
       ${this.field('versionCode', t('devices.play.versionCode'), 'number')}${this.field('versionName', t('devices.play.versionName'))}${this.field('uploadCertificate', t('devices.play.uploadCertificate'))}
       <label class="cr-field"><span class="cr-field-label">${t('devices.play.trackLabel')}</span>
-        <select name="track"><option value="production">${t('devices.play.trackProduction')}</option><option value="internal" selected>${t('devices.play.trackInternal')}</option></select></label>
+        ${this.choice('track', 'devices.play.trackLabel', 'internal', [['production', 'devices.play.trackProduction'], ['internal', 'devices.play.trackInternal']])}</label>
       <label class="cr-field"><span class="cr-field-label">${t('devices.play.notesPl')}</span><cr-bar-textarea name="pl"></cr-bar-textarea></label>
       <label class="cr-field"><span class="cr-field-label">${t('devices.play.notesEn')}</span><cr-bar-textarea name="en"></cr-bar-textarea></label>
       <cr-bar-button variant="primary" ?disabled=${disabled || !s.status.connected || !s.status.signingConfigured} @click=${() => this.action('prepare', { packageName: this.value('packageName'), versionCode: Number(this.value('versionCode')), versionName: this.value('versionName'), track: this.value('track') || 'production', uploadCertificate: this.value('uploadCertificate'), notes: { 'pl-PL': this.value('pl'), 'en-US': this.value('en') } })}>${t('devices.play.prepare')}</cr-bar-button>
       ` : nothing}
       ${s.busy ? html`<p class="cr-hint" role="status">${t('devices.play.working')}</p>` : nothing}
-      ${s.error && !['invalid-oauth-url', 'invalid-or-expired-oauth-state'].includes(s.error) ? html`<p class="cr-alert" role="alert" data-tone="error">${['import-preview-stale', 'import-source-changed'].includes(s.error) ? t('devices.play.importRetryPreview') : ['import-not-configured', 'unsafe-import-directory'].includes(s.error) ? t('devices.play.importUnavailable') : s.error === 'secret-store-write-unconfirmed' ? html`${t('devices.play.importWriteUnconfirmed')} ${t('devices.play.importRetryPreview')}` : s.error}</p>` : nothing}
+      ${s.error && (this.mode !== 'settings' || this.errorTarget !== 'installation') && !['invalid-oauth-url', 'invalid-or-expired-oauth-state'].includes(s.error) ? html`<p class="cr-alert" role="alert" data-tone="error">${['import-preview-stale', 'import-source-changed'].includes(s.error) ? t('devices.play.importRetryPreview') : ['import-not-configured', 'unsafe-import-directory'].includes(s.error) ? t('devices.play.importUnavailable') : s.error === 'secret-store-write-unconfirmed' ? html`${t('devices.play.importWriteUnconfirmed')} ${t('devices.play.importRetryPreview')}` : s.error}</p>` : nothing}
       ${r && this.mode !== 'settings' ? html`<div class="cr-card" data-play-review><h4>${t('devices.play.reviewTitle')}</h4><dl>
         <dt>${t('devices.play.colState')}</dt><dd>${r.state}</dd><dt>${t('devices.play.colPackage')}</dt><dd>${r.packageName}</dd><dt>${t('devices.play.colVersion')}</dt><dd>${r.versionName} (${r.versionCode})</dd><dt>${t('devices.play.colHash')}</dt><dd>${r.hash}</dd><dt>${t('devices.play.colCertificate')}</dt><dd>${r.fingerprint}</dd><dt>${t('devices.play.colCompared')}</dt><dd>${t(r.certificateCompared ? 'devices.play.comparedYes' : 'devices.play.comparedNo')}</dd><dt>${t('devices.play.colTrack')}</dt><dd>${t(r.target === 'internal' ? 'devices.play.trackValueInternal' : 'devices.play.trackValue')}</dd></dl>
         <p>${t('devices.play.notesLinePl', { text: r.notes?.['pl-PL'] || '' })}</p><p>${t('devices.play.notesLineEn', { text: r.notes?.['en-US'] || '' })}</p>

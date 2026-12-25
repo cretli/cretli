@@ -11,6 +11,7 @@ import {
   syncPendingHarnessBarModels,
 } from './harnessModelCatalog.js';
 import {
+  applyNewChatHarnessCheckFailure,
   applyNewChatHarnessStatus,
   beginNewChatHarnessStatusCheck,
   getSelectedNewChatHarness,
@@ -18,8 +19,10 @@ import {
   isNewChatHarnessStatusFresh,
   isNewChatHarnessStatusLatest,
   persistNewChatSdkStatus,
+  restoreNewChatProfileModels,
   localChatHarnessIds,
   newChatCatalogCache,
+  newChatHarnessPersist,
   newChatHarnessStatusTracker,
   normalizeNewChatHarness,
   setNewChatHarnessReadyCache,
@@ -93,8 +96,7 @@ function refreshNewChatSdkStatus(token) {
     .getAgentSdkStatus()
     .then((r) => applySdkStatusToUi(r, token))
     .catch(() => {
-      if (token && !isNewChatHarnessStatusLatest(token)) return;
-      applyNewChatHarnessStatus('sdk', false, t('chat.sdkCheckFailed'), token);
+      applyNewChatHarnessCheckFailure('sdk', t('chat.sdkCheckFailed'), token);
     });
 }
 
@@ -116,8 +118,7 @@ function refreshNewChatOpenRouterStatus(token) {
         });
     })
     .catch(() => {
-      if (token && !isNewChatHarnessStatusLatest(token)) return;
-      applyNewChatHarnessStatus('openrouter', false, t('chat.openrouterStatusFailed'), token);
+      applyNewChatHarnessCheckFailure('openrouter', t('chat.openrouterStatusFailed'), token);
     });
 }
 
@@ -158,8 +159,7 @@ function refreshNewChatOpenCodeStatus(options = {}, token) {
         });
     })
     .catch(() => {
-      if (token && !isNewChatHarnessStatusLatest(token)) return;
-      applyNewChatHarnessStatus('opencode', false, t('chat.opencodeStatusFailed'), token);
+      applyNewChatHarnessCheckFailure('opencode', t('chat.opencodeStatusFailed'), token);
     });
 }
 
@@ -188,8 +188,7 @@ function refreshNewChatCodeBuddyStatus(token) {
         });
     })
     .catch(() => {
-      if (token && !isNewChatHarnessStatusLatest(token)) return;
-      applyNewChatHarnessStatus('codebuddy', false, t('chat.codebuddyStatusFailed'), token);
+      applyNewChatHarnessCheckFailure('codebuddy', t('chat.codebuddyStatusFailed'), token);
     });
 }
 
@@ -218,8 +217,7 @@ function refreshNewChatDeepSeekStatus(token) {
         });
     })
     .catch(() => {
-      if (token && !isNewChatHarnessStatusLatest(token)) return;
-      applyNewChatHarnessStatus('deepseek', false, t('chat.deepseekStatusFailed'), token);
+      applyNewChatHarnessCheckFailure('deepseek', t('chat.deepseekStatusFailed'), token);
     });
 }
 
@@ -245,8 +243,7 @@ function refreshNewChatMistralStatus(token) {
         });
     })
     .catch(() => {
-      if (token && !isNewChatHarnessStatusLatest(token)) return;
-      applyNewChatHarnessStatus('mistral', false, t('chat.mistralStatusFailed'), token);
+      applyNewChatHarnessCheckFailure('mistral', t('chat.mistralStatusFailed'), token);
     });
 }
 
@@ -262,8 +259,7 @@ function refreshNewChatZaiStatus(token) {
       refreshNewChatModelPickerIfSelected('zai');
     });
   }).catch(() => {
-    if (token && !isNewChatHarnessStatusLatest(token)) return;
-    applyNewChatHarnessStatus('zai', false, t('chat.zaiStatusFailed'), token);
+    applyNewChatHarnessCheckFailure('zai', t('chat.zaiStatusFailed'), token);
   });
 }
 
@@ -279,8 +275,7 @@ function refreshNewChatMimoStatus(token) {
       refreshNewChatModelPickerIfSelected('mimo');
     });
   }).catch(() => {
-    if (token && !isNewChatHarnessStatusLatest(token)) return;
-    applyNewChatHarnessStatus('mimo', false, t('chat.mimoStatusFailed'), token);
+    applyNewChatHarnessCheckFailure('mimo', t('chat.mimoStatusFailed'), token);
   });
 }
 
@@ -307,15 +302,25 @@ function refreshNewChatQwenStatus(token) {
         });
     })
     .catch(() => {
-      if (token && !isNewChatHarnessStatusLatest(token)) return;
-      applyNewChatHarnessStatus('qwen', false, t('chat.qwenStatusFailed'), token);
+      applyNewChatHarnessCheckFailure('qwen', t('chat.qwenStatusFailed'), token);
     });
 }
 
-async function refreshNewChatClaudeStatus(token) {
+// Account discovery may finish after the modal's synchronous cache lookup.
+function reuseProfileCatalog(harness, profile, options) {
+  if (!profile || !options.allowCached || options.force) return false;
+  const entry = newChatHarnessPersist.read(harness, profile);
+  if (!entry?.catalog?.models?.length || !newChatHarnessPersist.isFresh(harness, profile)) return false;
+  restoreNewChatProfileModels(harness);
+  refreshNewChatModelPickerIfSelected(harness);
+  return chatRuntime.chatModelSelectApi.getModelOptionsForHarness(harness, { includeDisabled: true }).length > 0;
+}
+
+async function refreshNewChatClaudeStatus(token, options) {
   await loadAccountListing();
   if (token && !isNewChatHarnessStatusLatest(token)) return;
   const profile = readHarnessAccountSelector('claude');
+  if (reuseProfileCatalog('claude', profile, options)) return;
   return api
     .getClaudeStatus(profile)
     .then((status) => {
@@ -326,26 +331,29 @@ async function refreshNewChatClaudeStatus(token) {
         ready,
         status?.error
           || (!status?.sdkAvailable ? t('chat.claudeSdkMissing') : undefined),
-        token,
+        token, profile,
       );
       if (!status?.sdkAvailable) return null;
       return (profile ? api.getClaudeModels(profile) : newChatCatalogCache.fetchDeduped('claude', () => api.getClaudeModels()))
         .then((models) => {
           if (token && !isNewChatHarnessStatusLatest(token)) return;
-          if (models?.ok) chatRuntime.chatModelSelectApi.applyAvailableModels('claude', models);
+          if (models?.ok) {
+            if (profile) newChatHarnessPersist.writeCatalog('claude', models, profile);
+            chatRuntime.chatModelSelectApi.applyAvailableModels('claude', models);
+          }
           refreshNewChatModelPickerIfSelected('claude');
         });
     })
     .catch(() => {
-      if (token && !isNewChatHarnessStatusLatest(token)) return;
-      applyNewChatHarnessStatus('claude', false, t('chat.claudeStatusFailed'), token);
+      applyNewChatHarnessCheckFailure('claude', t('chat.claudeStatusFailed'), token);
     });
 }
 
-async function refreshNewChatCodexStatus(token) {
+async function refreshNewChatCodexStatus(token, options) {
   await loadAccountListing();
   if (token && !isNewChatHarnessStatusLatest(token)) return;
   const profile = readHarnessAccountSelector('codex');
+  if (reuseProfileCatalog('codex', profile, options)) return;
   return api
     .getCodexStatus(profile)
     .then((status) => {
@@ -358,19 +366,21 @@ async function refreshNewChatCodexStatus(token) {
           || (!status?.sdkAvailable
             ? t('chat.codexSdkMissing')
             : (!status?.cliFound ? (status?.cliHint || t('chat.codexCliMissing')) : undefined)),
-        token,
+        token, profile,
       );
       if (!status?.ready) return null;
       return (profile ? api.getCodexModels({ profile }) : newChatCatalogCache.fetchDeduped('codex', () => api.getCodexModels()))
         .then((models) => {
           if (token && !isNewChatHarnessStatusLatest(token)) return;
-          if (models?.ok) chatRuntime.chatModelSelectApi.applyAvailableModels('codex', models);
+          if (models?.ok) {
+            if (profile) newChatHarnessPersist.writeCatalog('codex', models, profile);
+            chatRuntime.chatModelSelectApi.applyAvailableModels('codex', models);
+          }
           refreshNewChatModelPickerIfSelected('codex');
         });
     })
     .catch(() => {
-      if (token && !isNewChatHarnessStatusLatest(token)) return;
-      applyNewChatHarnessStatus('codex', false, t('chat.codexStatusFailed'), token);
+      applyNewChatHarnessCheckFailure('codex', t('chat.codexStatusFailed'), token);
     });
 }
 
@@ -400,14 +410,13 @@ const NEW_CHAT_STATUS_REFRESHERS = {
       if (models?.ok) chatRuntime.chatModelSelectApi.applyAvailableModels('antigravity', models);
       refreshNewChatModelPickerIfSelected('antigravity');
     } catch {
-      if (token && !isNewChatHarnessStatusLatest(token)) return;
-      applyNewChatHarnessStatus('antigravity', false, t('chat.harnessErrorAntigravity'), token);
+      applyNewChatHarnessCheckFailure('antigravity', t('chat.newAvailabilityUnknown'), token);
     }
   },
   mimo: (_options, token) => refreshNewChatMimoStatus(token),
   qwen: (_options, token) => refreshNewChatQwenStatus(token),
-  claude: (_options, token) => refreshNewChatClaudeStatus(token),
-  codex: (_options, token) => refreshNewChatCodexStatus(token),
+  claude: (options, token) => refreshNewChatClaudeStatus(token, options),
+  codex: (options, token) => refreshNewChatCodexStatus(token, options),
 };
 
 export function reloadOpenCodeModelsCatalog(chat = null) {
@@ -457,11 +466,8 @@ export function runNewChatHarnessStatusCheck(harness, options = {}) {
   /** @type {Promise<unknown>} */
   const tracked = Promise.resolve(refreshPromise).finally(() => {
     newChatHarnessStatusTracker.clearInFlight(resolvedHarness, tracked);
-    syncNewChatAgentModelPicker();
-    if (resolvedHarness === getSelectedNewChatHarness()) {
-      syncNewChatHarnessUi();
-      syncNewChatAgentModelPicker();
-    }
+    if (resolvedHarness === getSelectedNewChatHarness()) syncNewChatHarnessUi();
+    else syncNewChatAgentModelPicker();
   });
   newChatHarnessStatusTracker.setInFlight(resolvedHarness, tracked);
   return tracked;
@@ -477,22 +483,22 @@ export function refreshNewChatHarnessStatus(options = {}) {
     return Promise.resolve();
   }
   hydrateNewChatHarnessCache();
-  // Mirror the cached readiness first so a harness switch cannot keep a stale hint/button.
-  syncNewChatHarnessUi(harness);
   chatRuntime.chatModelSelectApi.refreshNewChatModelPicker(harness, {
     forceCloseDropdown: options.forceCloseDropdown === true,
   });
+  // Mirror readiness once, against the updated model selection.
+  syncNewChatHarnessUi(harness);
   if (!options.force && newChatHarnessStatusTracker.isSelectionSettled(harness)) {
     return newChatHarnessStatusTracker.getInFlight(harness) || Promise.resolve();
   }
   newChatHarnessStatusTracker.markSelectionSettled(harness);
   // Confirmed ready within the last few minutes (also across reloads): skip the re-check and
   // let `POST /api/chats` verify the harness when the chat is created.
-  if (!options.force && isNewChatHarnessStatusFresh(harness)) {
-    syncNewChatHarnessUi(harness);
+  if (!options.force && isNewChatHarnessStatusFresh(harness)
+    && chatRuntime.chatModelSelectApi.getModelOptionsForHarness(harness, { includeDisabled: true }).length) {
     return Promise.resolve();
   }
-  return runNewChatHarnessStatusCheck(harness, options);
+  return runNewChatHarnessStatusCheck(harness, { ...options, allowCached: true });
 }
 
 export function refreshModelCatalogFromServer() {
@@ -530,6 +536,9 @@ export function applyNewChatModalForkLabels() {
   } else if (newChatModalState.forkSourceChatId) {
     headingText = newChatModalState.forkUpToCreatedAt ? t('chat.forkFromMessageHeading') : t('chat.forkHeading');
     createText = t('chat.forkCreate');
+  } else if (newChatModalState.todoAgentModalSubmit) {
+    if (newChatModalState.todoAgentModalHeading) headingText = newChatModalState.todoAgentModalHeading;
+    if (newChatModalState.todoAgentModalSubmitLabel) createText = newChatModalState.todoAgentModalSubmitLabel;
   }
   if (heading) heading.textContent = headingText;
   // Never overwrite the in-flight “Creating…” label with a mode label; the busy

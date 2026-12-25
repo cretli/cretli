@@ -1,15 +1,19 @@
+import { syncNewChatAccountRow } from '../../accounts/newChatAccount.js';
 import { configurationState, subscribe } from '../../../state/index.js';
 /**
  * Signals that keep harness and model pickers in sync with settings.
  */
 import { applyEnabledHarnesses, applyHarnessOrder, getEnabledHarnessIds } from '../../settings/models/harnessSettings.js';
 import { listHarnessUiMeta } from '../../../core/harness/harnessUiRegistry.js';
+import { onAccountPrefsChange } from '../../accounts/splitAccountsPreference.js';
 import { chatPresetsStore } from '../chatPresets.js';
 import { loadWorkspaces } from '../services/chatSelection.js';
 import { applyEnabledModelsForHarness } from '../services/chatWorkspaceContext.js';
 import {
   newChatCatalogCache,
   newChatHarnessStatusTracker,
+  getSelectedNewChatHarness,
+  syncModelPickers,
   syncNewChatAgentModelPicker,
   syncSdkModeBarPicker,
 } from '../services/newChatHarnessState.js';
@@ -23,6 +27,10 @@ import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 /** Subscribe to harness/model configuration changes. */
 export function bindChatPanelHarnessEvents() {
   if (typeof window !== 'undefined') {
+    onAccountPrefsChange(() => {
+      syncNewChatAccountRow(getSelectedNewChatHarness());
+      syncModelPickers();
+    });
     chatPresetsStore.onChange(() => {
       syncNewChatAgentModelPicker();
     });

@@ -1,7 +1,7 @@
 import './helpers/isolated-data-dir.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadAccountListing, syncNewChatAccountRow, readHarnessAccountSelector, resetNewChatAccountChoice } from '../app_front/features/accounts/newChatAccount.js';
+import { loadAccountListing, syncNewChatAccountRow, readHarnessAccountSelector, readNewChatAccountFields, resetNewChatAccountChoice } from '../app_front/features/accounts/newChatAccount.js';
 
 test('account generation changes dispatch a new scope; transient listing failure preserves the selected account', async () => {
   const originalFetch = globalThis.fetch;
@@ -30,7 +30,8 @@ test('account generation changes dispatch a new scope; transient listing failure
     unavailable = true;
     await loadAccountListing({ force: true });
     syncNewChatAccountRow('claude');
-    assert.equal(row.hidden, false);
+    assert.equal(row.hidden, true);
+    assert.deepEqual(readNewChatAccountFields('claude'), { credentialProfileId: 'profile:b', credentialProfileGeneration: 2 });
     assert.deepEqual(readHarnessAccountSelector('claude'), { credentialProfileId: 'profile:b', credentialProfileGeneration: 2 });
   } finally { globalThis.fetch = originalFetch; globalThis.document = originalDocument; }
 });

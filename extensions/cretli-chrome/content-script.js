@@ -9,9 +9,11 @@
   // Document-scoped ref: e<8-hex-generation>-<sequence> so stale refs from another
   // document or tab never alias elements in the current document.
   const REF_RE = /^e[0-9a-f]{8}-[1-9]\d*$/;
-  const DEFAULT_ELEM_QUERY = 'input, textarea, select, button, [role="button"], [role="combobox"], [role="option"]';
+  const CHOICE_INPUT = 'input[type="radio"], input[type="checkbox"]';
+  const CHOICE_HOST = 'material-radio, material-checkbox, [role="radio"], [role="checkbox"], [role="option"]';
+  const DEFAULT_ELEM_QUERY = 'input, textarea, select, button, [role="button"], [role="combobox"], ' + CHOICE_HOST;
   const ELEM_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON']);
-  const ELEM_ROLES = new Set(['button', 'combobox', 'option']);
+  const ELEM_ROLES = new Set(['button', 'combobox', 'option', 'radio', 'checkbox']);
 
   function cssEscape(value) {
     if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
@@ -150,14 +152,139 @@
     return ELEM_ROLES.has(role);
   }
 
-  function performClick(target, navOnly) {
-    const el = target.el;
-    // On the Cretli page only elements Cretli marks as pure navigation may be clicked:
-    // the session there belongs to the human, so approvals and edits stay out of reach.
+  const BUTTON_SELECTOR = 'button, [role="button"], material-button, input[type="submit"], input[type="button"]';
+  // Keep the original input for state checks even when the visible control handles the click.
+  function choiceControl(el) {
+    if (el.matches?.(CHOICE_INPUT)) {
+      const host = el.parentElement?.closest(CHOICE_HOST) || el.getRootNode?.().host?.closest(CHOICE_HOST);
+      const canHit = (node) => node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+        && getComputedStyle(node).pointerEvents !== 'none';
+      const box = el.getBoundingClientRect();
+      let visible = el;
+      if (host && canHit(host)) visible = host;
+      else if (box.width <= 1 || box.height <= 1 || !canHit(el)) {
+        visible = Array.from(el.labels || []).find(canHit) || el;
+      }
+      return { input: el, host, visible };
+    }
+    if (el.matches?.(CHOICE_HOST)) {
+      const inputs = el.querySelectorAll(CHOICE_INPUT);
+      return { input: inputs.length === 1 ? inputs[0] : null, host: el, visible: el };
+    }
+    return null;
+  }
+
+  function controlState(el, choice) {
+    const state = {};
+    if (choice?.input?.isConnected) state.checked = choice.input.checked;
+    for (const key of ['aria-checked', 'aria-disabled', 'aria-expanded', 'aria-selected']) {
+      const value = choice?.host?.getAttribute(key) ?? el.getAttribute?.(key) ?? choice?.input?.getAttribute(key);
+      if (value === 'true' || value === 'false' || (key === 'aria-checked' && value === 'mixed')) state[key] = value;
+    }
+    return state;
+  }
+
+  function disabledReason(el, choice) {
+    for (const node of [el, choice?.input, choice?.host, choice?.visible]) {
+      if (!node) continue;
+      if (node.disabled || node.matches?.(':disabled, [disabled]')) return 'disabled';
+      if (node.getAttribute?.('aria-disabled') === 'true' || node.closest?.('[aria-disabled="true"]')) return 'aria_disabled';
+    }
+    return '';
+  }
+
+  const clickChecks = new Map();
+  function observeClick(el, id, choice, trusted = false) {
+    let received = false;
+    const onClick = (event) => {
+      if (event.isTrusted && event.composedPath().includes(el)) received = true;
+    };
+    if (trusted) el.addEventListener('click', onClick, true);
+    const before = choice && controlState(el, choice);
+    const href = location.href;
+    let changed = false;
+    const observer = new MutationObserver(() => { changed = true; });
+    const options = { subtree: true, childList: true, characterData: true, attributes: true };
+    observer.observe(document, options);
+    const root = el.getRootNode();
+    if (root !== document) observer.observe(root, options);
+    const timer = setTimeout(() => finish(), 5000);
+    function finish() {
+      clearTimeout(timer);
+      clickChecks.delete(id);
+      observer.disconnect();
+      const effect = location.href !== href ? 'navigation' : changed ? 'dom' : 'none';
+      if (trusted) el.removeEventListener('click', onClick, true);
+      const report = trusted ? { effect, target_received: received } : { effect };
+      if (!choice) return trusted ? report : effect;
+      if (!el.isConnected || (choice.input && !choice.input.isConnected)) return report;
+      const after = controlState(el, choice);
+      const key = ['aria-checked', 'aria-selected', 'checked'].find((name) => name in before && name in after);
+      return { ...report, ...after, ...(key ? { selection_changed: before[key] !== after[key] } : {}) };
+    }
+    clickChecks.set(id, finish);
+  }
+
+  function performClick(target, navOnly, checkId, nativeButton = false, hoverOnly = false) {
+    const choice = !navOnly && checkId ? choiceControl(target.el) : null;
+    const el = choice?.visible || target.el;
+    // Keep self-origin navigation and armed downloads on the original single-click path.
     if (navOnly && !el.hasAttribute?.('data-agent-nav')) return { error: 'E_SELF_RESTRICTED' };
+    const reason = disabledReason(el, choice);
+    if (reason) return { error: 'E_NOT_CLICKABLE', reason };
     el.scrollIntoView?.({ block: 'center', behavior: 'instant' });
-    el.click();
-    return { clicked: true, ...(target.ref ? { ref: target.ref } : { selector: target.selector }) };
+    const where = target.ref ? { ref: target.ref } : { selector: target.selector };
+    if (!navOnly && checkId && el.getBoundingClientRect) {
+      where.observing = true;
+      const box = el.getBoundingClientRect();
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      if (!box.width || !box.height) return { error: 'E_NOT_CLICKABLE', reason: 'zero_box' };
+      if (nativeButton) {
+        if (!choice && !el.matches(BUTTON_SELECTOR)) return { error: 'E_STALE_REF' };
+        // Move the agent badge (glow.js) away so the input cannot land on its Stop button.
+        // The point is kept too, for a badge that is painted only after this hit test.
+        globalThis.__cretliAgentAvoidPoint = { x, y };
+        globalThis.__cretliAgentGlowDodge?.(x, y);
+        // Check the actual hit through every shadow boundary before sending tab-wide input.
+        let node = el;
+        while (node) {
+          const root = node.getRootNode();
+          const hit = root.elementFromPoint(x, y);
+          // A terms label can contain a separate link. Never activate that link instead.
+          const inner = choice && hit?.closest('a[href], button, input, select, textarea, [role="button"]');
+          if (!node.contains(hit) || hit.matches('iframe, object, embed')
+            || (inner && node.contains(inner) && inner !== node && inner !== choice.input)) {
+            return { error: 'E_NOT_CLICKABLE', reason: 'covered', hit_tag: hit?.localName };
+          }
+          node = root.host;
+        }
+        if (hoverOnly) return { point: { x, y }, hoverRef: registerRef(target.el) };
+        observeClick(el, checkId, choice, true);
+        return { point: { x, y }, ...where };
+      }
+      observeClick(el, checkId, choice);
+      const emit = (type, buttons = 0) => {
+        const pointer = type.startsWith('pointer') || type === 'click';
+        const EventClass = pointer ? PointerEvent : MouseEvent;
+        const enter = type.endsWith('enter');
+        return el.dispatchEvent(new EventClass(type, {
+          view: window, bubbles: !enter, composed: !enter, cancelable: !enter,
+          clientX: x, clientY: y, button: 0, buttons, pointerId: 1, pointerType: 'mouse',
+          isPrimary: true, detail: /^(mousedown|mouseup|click)$/.test(type) ? 1 : 0,
+        }));
+      };
+      for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove']) emit(type);
+      const mouse = emit('pointerdown', 1);
+      if (mouse && emit('mousedown', 1)) el.focus?.({ preventScroll: true });
+      emit('pointerup');
+      if (mouse) emit('mouseup');
+      if (el.isConnected && !el.matches(':disabled')) emit('click');
+      else return { clicked: false, ...where };
+    } else {
+      el.click();
+    }
+    return { clicked: true, ...where };
   }
 
   // --- Blob download capture for `click` with expect_download (docs section 5) ---
@@ -873,12 +1000,13 @@
     targetRect({ selector, ref } = {}) {
       const target = resolveTarget({ selector, ref });
       if (target.error) return target;
-      const el = target.el;
+      const choice = choiceControl(target.el);
+      const el = choice?.visible || target.el;
       try { el.scrollIntoView?.({ block: 'center', behavior: 'instant' }); } catch { /* best effort */ }
       const box = el.getBoundingClientRect?.();
       if (!box) return { rect: null };
       const rect = { x: Math.round(box.left), y: Math.round(box.top), w: Math.round(box.width), h: Math.round(box.height) };
-      return { rect: [rect.x, rect.y, rect.w, rect.h].every(Number.isFinite) ? rect : null };
+      return { button: !!choice || !!el.matches?.(BUTTON_SELECTOR), rect: [rect.x, rect.y, rect.w, rect.h].every(Number.isFinite) ? rect : null };
     },
     pageRead(opts = {}) {
       if (!globalThis.__cretliPageRead?.readPage) return { error: 'E_INTERNAL' };
@@ -954,6 +1082,7 @@
           : (el.getAttribute?.('aria-label') || (el.id ? document.querySelector?.(`label[for="${cssEscape(el.id)}"]`) : el.closest?.('label'))?.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 200);
         const isValueTag = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
         const isExcludedText = isValueTag || Boolean(globalThis.__cretliPageRead?.isInExcludedTextSubtree?.(el));
+        const choice = choiceControl(el);
         elements.push({
           ref: registerRef(el),
           selector: cssPath(el).slice(0, 500),
@@ -964,7 +1093,8 @@
           label,
           placeholder: (el.getAttribute?.('placeholder') || '').slice(0, 200),
           text: (isExcludedText ? '' : safeText(el)).replace(/\s+/g, ' ').trim().slice(0, 200),
-          disabled: Boolean(el.disabled || el.getAttribute?.('aria-disabled') === 'true'),
+          disabled: Boolean(disabledReason(el, choice)),
+          ...controlState(el, choice),
         });
       }
       return { elements };
@@ -1019,10 +1149,12 @@
       }
       return { filled: true, verified: same(), length: next.length, ...where };
     },
-    click({ selector, ref, navOnly }) {
+    clickEffect(id) { return clickChecks.get(id)?.() || 'unknown'; },
+    click({ selector, ref, navOnly, checkId, nativeButton, hoverOnly, hoverRef }) {
       const target = resolveTarget({ selector, ref });
       if (target.error) return target;
-      return performClick(target, navOnly);
+      if (hoverRef && resolveRef(hoverRef).el !== target.el) return { error: 'E_STALE_REF' };
+      return performClick(target, navOnly, checkId, nativeButton, hoverOnly);
     },
     /** The agent click of an armed expect_download command: tells the MAIN hook to start recording Blobs first. */
     downloadClick({ token, selector, ref }) {

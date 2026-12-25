@@ -723,3 +723,58 @@ test('resume notifications link the target chat; notify push failures keep durab
     publish: async () => ({ created: true }), push: async () => { throw new Error('offline'); },
   }));
 });
+
+test('resume_chat wakes a cold chat after a restart only when the run registry shows no live run', async () => {
+  const probeChatRunLiveness = () => ({ known: false, busy: false, reason: 'state_missing' });
+  const asked = [];
+  const cold = setup({
+    rows: [timed('cold', { action: resumeAction })],
+    kindDeps: { ...idleDeps, probeChatRunLiveness, isColdChatIdle: (input) => { asked.push(input); return true; } },
+  });
+  await cold.scheduler.tick({ now: NOW });
+  assert.equal(cold.store.rows[0].state, 'resumed');
+  assert.equal(cold.calls.startRun[0].chatId, 'existing');
+  assert.equal(asked[0].chat.id, 'existing');
+
+  const running = setup({ rows: [timed('run', { action: resumeAction })], kindDeps: { ...idleDeps, probeChatRunLiveness, isColdChatIdle: () => false } });
+  assert.equal((await running.scheduler.runNow('run')).reason, 'chat_busy');
+  // Other unknown reasons (adapter missing, probe failure) never consult the registry.
+  const unknown = setup({ rows: [timed('u', { action: resumeAction })], kindDeps: { ...idleDeps, probeChatRunLiveness: () => ({ known: false, reason: 'adapter_missing' }), isColdChatIdle: () => true } });
+  assert.equal((await unknown.scheduler.runNow('u')).reason, 'chat_busy');
+});
+
+test('reschedule moves an armed timed check with its window; overview adds names and archive state', async (t) => {
+  const service = scheduleService(t, { loadChat: async () => ({ workspaceFolder: '/ws', title: 'Chat title' }) });
+  const made = await service.create(notificationInput({ at: new Date(NOW + DAY).toISOString(), graceMs: 2 * DAY, action: { type: 'resume_chat', chatId: 'c' } }));
+  const at = new Date(NOW + 5 * DAY).toISOString();
+  const moved = service.reschedule(made.item.id, at);
+  assert.equal(moved.item.dueAt, at);
+  assert.equal(moved.item.expiresAt, new Date(NOW + 7 * DAY).toISOString());
+  assert.equal(service.reschedule(made.item.id, 'junk').code, 'invalid_at');
+  assert.equal(service.reschedule(made.item.id, new Date(NOW + 91 * DAY).toISOString()).code, 'at_out_of_range');
+  assert.equal(service.reschedule('nope', at).code, 'not_found');
+  const [row] = await service.overview({ pendingOnly: true });
+  assert.deepEqual(
+    [row.chatTitle, row.chatArchived, row.chatMissing, row.workspaceName, row.brief],
+    ['Chat title', false, false, 'ws', 'Reminder'],
+  );
+  service.cancel(made.item.id);
+  assert.equal(service.reschedule(made.item.id, at).code, 'not_armed');
+  assert.equal((await service.overview({ pendingOnly: true })).length, 0);
+  assert.equal((await service.overview()).length, 1);
+});
+
+test('a chat with a pending wake-up is not archivable', async (t) => {
+  const { pendingWakeupChatIds } = await import('../lib/persist/wakeups-persist.js');
+  const { createChatArchivable } = await import('../lib/chat-archive-policy.js');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wakeup-archive-'));
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const service = createConditionCheckService({ dataDir, now: () => NOW, getScheduler: () => null, getTodo: async () => null, loadChat: async () => ({ workspaceFolder: '/ws' }) });
+  const made = await service.create(notificationInput({ action: { type: 'resume_chat', chatId: 'c' } }));
+  const gate = () => createChatArchivable({ now: NOW, isChatRunConfirmedIdle: () => true, pendingWakeupChatIds: () => pendingWakeupChatIds({ dataDir }) });
+  const chat = (id) => ({ id, updatedAt: new Date(NOW - 9 * DAY).toISOString() });
+  assert.equal(gate()(chat('c')), false);
+  assert.equal(gate()(chat('other')), true);
+  service.cancel(made.item.id);
+  assert.equal(gate()(chat('c')), true);
+});

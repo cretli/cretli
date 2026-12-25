@@ -180,6 +180,8 @@ async function setup(overrides = {}) {
     ...overrides,
   });
   const session = await manager.createSession({ ownerSessionId: 'owner-a', ...SCOPE });
+  // Every tab opens one CDP session for its redirect guard; count only the stream's.
+  fake.state.cdpSessions = 0;
   const [tab] = manager.listTabs(session.browserSessionId, 'owner-a', SCOPE);
   const liveTab = manager.sessions.get(session.browserSessionId)?.tabs.get(tab.browserTabId) || null;
   return { manager, session, tab, liveTab, fake, clock, cdp: fake.state.cdp };

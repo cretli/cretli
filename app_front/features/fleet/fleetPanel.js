@@ -1,3 +1,4 @@
+import '../../components/ui/cr-form-field.js';
 import { LitElement, css, html } from 'lit';
 import { t } from '../../i18n/index.js';
 import '../fleet/cr-fleet-tile.js';
@@ -19,7 +20,6 @@ class CrFleetPanel extends LitElement {
     .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(18rem,1fr)); gap:var(--cr-space-3); }
     .message { color:var(--cr-error); }
     .form { display:grid; gap:var(--cr-space-2); }
-    label { display:grid; gap:var(--cr-space-1); color:var(--cr-text-muted); font-size:var(--cr-font-size-sm); }
   `;
   constructor() { super(); this.rows = []; this.error = ''; this.editing = null; this.onLanguage = () => this.requestUpdate(); }
   connectedCallback() { super.connectedCallback(); this.refresh(); this.refreshTimer = setInterval(() => { if (this.isConnected) this.refresh(); }, 5000); window.addEventListener('cr-lang-changed', this.onLanguage); }
@@ -65,8 +65,14 @@ class CrFleetPanel extends LitElement {
       ${this.rows.length ? html`<div class="grid">${this.rows.map((row) => html`<cr-fleet-tile .instance=${row} @fleet-edit=${() => this.open(row)} @fleet-remove=${() => this.remove(row)}></cr-fleet-tile>`)}</div>` : html`<p>${t('fleet.empty')}</p>`}
       <cr-dialog .heading=${edit?.id ? t('fleet.edit') : t('fleet.add')}>
         ${edit ? html`<div class="form">
-          ${[['name','name'],['ownerLabel','owner'],['url','url']].map(([key,label]) => html`<label>${t(`fleet.${label}`)}<cr-bar-input data-field=${key} .value=${edit[key] || ''}></cr-bar-input></label>`)}
-          <label>${t('fleet.token')}<cr-bar-input type="password" autocomplete="new-password" data-field="token" value=""></cr-bar-input><span>${t('fleet.tokenHint')}</span></label>
+          ${[['name','name'],['ownerLabel','owner'],['url','url']].map(([key,label]) => html`<cr-form-field>
+            <label slot="label" for=${`fleet-${key}`}>${t(`fleet.${label}`)}</label>
+            <cr-bar-input id=${`fleet-${key}`} aria-label=${t(`fleet.${label}`)} data-field=${key} .value=${edit[key] || ''}></cr-bar-input>
+          </cr-form-field>`)}
+          <cr-form-field>
+            <label slot="label" for="fleet-token">${t('fleet.token')}</label>
+            <cr-bar-input id="fleet-token" aria-label=${t('fleet.token')} type="password" autocomplete="new-password" data-field="token" value=""></cr-bar-input><span slot="hint">${t('fleet.tokenHint')}</span>
+          </cr-form-field>
         </div><div slot="actions"><cr-bar-button @click=${() => this.dialog()?.hide()}>${t('fleet.cancel')}</cr-bar-button><cr-bar-button variant="primary" @click=${() => this.save()}>${t('fleet.save')}</cr-bar-button></div>` : ''}
       </cr-dialog></div>`;
   }

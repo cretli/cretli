@@ -16,4 +16,6 @@
     <string name="mobile_notification_channel">Zdarzenia Cretli</string>
     <string name="mobile_notification_quiet_channel">Godziny ciszy Cretli</string>
     <string name="mobile_configure">Zmień serwer</string>
+    <string name="mobile_pair_native_ca_name">Cretli CA</string>
+    <string name="mobile_pair_native_install_hint">Zainstaluj %1$s z Pobranych: Ustawienia, Zabezpieczenia, Zainstaluj certyfikat, Certyfikat CA.</string>
 </resources>

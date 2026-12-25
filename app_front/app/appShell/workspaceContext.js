@@ -454,7 +454,9 @@ export function createWorkspaceContext(deps = {}) {
     workspacesListFetchPromise = api
       .getWorkspaces({ refresh, scan, sync })
       .then((wsData) => {
-        workspacesList = wsData?.ok && Array.isArray(wsData.workspaces) ? wsData.workspaces : [];
+        if (wsData?.ok && Array.isArray(wsData.workspaces)) workspacesList = wsData.workspaces;
+        // A refused revalidation keeps the last known list, like a failed one below.
+        else if (!Array.isArray(workspacesList)) workspacesList = [];
         return workspacesList;
       })
       .catch(() => {

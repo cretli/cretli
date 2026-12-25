@@ -13,7 +13,7 @@ import { resolveDataPath } from '../runtime-paths.js';
 import { delegationController } from '../delegation-control.js';
 import { decodeModelValue } from '../model-catalog.js';
 import { getChatByIdAsync } from '../persist/chats-persist.js';
-import { getDelegationById, loadDelegations } from '../persist/delegations-persist.js';
+import { getDelegationById, loadDelegationsReadonly } from '../persist/delegations-persist.js';
 import { getDelegationWorkflow } from '../persist/delegation-workflows-persist.js';
 import { readUsageEvents } from '../persist/usage-persist.js';
 import {
@@ -177,11 +177,11 @@ export function getKeepAliveScheduler() {
         return true;
       }
     },
-    hasActiveDelegationOnChat: (chatId, exceptId) => loadDelegations().some((row) => text(row.childChatId) === chatId
+    hasActiveDelegationOnChat: (chatId, exceptId) => loadDelegationsReadonly().some((row) => text(row.childChatId) === chatId
       && text(row.id) !== exceptId
       && !isTerminalDelegationStatus(row.status)),
     hasNewerDelegationOnChat: (chatId, delegationId) => {
-      const rows = loadDelegations().filter((row) => text(row.childChatId) === chatId);
+      const rows = loadDelegationsReadonly().filter((row) => text(row.childChatId) === chatId);
       const source = rows.find((row) => text(row.id) === delegationId);
       const stamp = (row) => Date.parse(row?.queuedAt || row?.createdAt || '') || 0;
       return rows.some((row) => text(row.id) !== delegationId && stamp(row) > stamp(source));

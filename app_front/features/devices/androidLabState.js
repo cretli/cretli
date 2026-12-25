@@ -137,8 +137,8 @@ export class AndroidLabState {
   removeEndpoint(id, host) { return this.deviceAction(id, (api) => api.removeEndpoint(id, host)); }
   /**
    * One click "use this device here" (server `fleet.adopt`): registers an
-   * unknown `host:port` transport as a personal pool device, or makes another
-   * project's entry global. Agents still need a human-release window.
+   * unknown `host:port` transport as a personal pool device, or shares
+   * another project's entry with this one. Agents still need a human-release window.
    * @param {string} serial
    */
   adoptDevice(serial) { return this.deviceAction(serial, (api) => api.adoptDevice(serial)); }

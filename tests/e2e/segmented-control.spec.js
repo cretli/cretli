@@ -501,15 +501,15 @@ test('both sidebar switches use the same sliding control and persist their selec
   const views = page.locator('cr-segmented-control#sidebar-view-modes');
   await expect(content).toBeVisible();
   await expect(views).toBeVisible();
-  await views.locator('[value="all"]').click();
-  await expect(views).toHaveAttribute('value', 'all');
+  await views.locator('[value="agents"]').click();
+  await expect(views).toHaveAttribute('value', 'agents');
   await expectThumbAligned(views);
   await content.locator('[value="docs"]').click();
   await expect(views).toBeHidden();
   await expectThumbAligned(content);
   await content.locator('[value="docs"]').press('Home');
   await expect(views).toBeVisible();
-  await expect(views).toHaveAttribute('value', 'all');
+  await expect(views).toHaveAttribute('value', 'agents');
   await expectThumbAligned(views);
   await content.locator('[value="chats"]').press('End');
   await expect(content).toHaveAttribute('value', 'settings');
@@ -522,7 +522,7 @@ test('both sidebar switches use the same sliding control and persist their selec
   await page.reload();
   await ensureSidebarOpen(page);
   await expect(content).toHaveAttribute('value', 'chats');
-  await expect(views).toHaveAttribute('value', 'all');
+  await expect(views).toHaveAttribute('value', 'agents');
 });
 
 async function touchDrag(page, from, to, beforeRelease, cancel = false) {
@@ -585,8 +585,8 @@ test.describe('touch dragging', () => {
       await expect(page.locator('#app-sidebar')).toBeVisible();
       await expect(page.locator('body')).not.toHaveClass(/sidebar-swiping|sidebar-swipe-settling/);
     }
-    await views.locator('[value="workspaces"]').click();
-    for (const [from, to] of [['workspaces', 'agents'], ['agents', 'workspaces']]) {
+    await views.locator('[value="chats"]').click();
+    for (const [from, to] of [['chats', 'agents'], ['agents', 'chats']]) {
       await touchDrag(page, views.locator(`[value="${from}"]`), views.locator(`[value="${to}"]`));
       await expect(views).toHaveAttribute('value', to);
       await expectThumbAligned(views);

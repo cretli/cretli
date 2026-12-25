@@ -90,7 +90,7 @@ const FORMS = [
   fields('browser-policy-self-origin-save', [
     'browser-policy-private-network', 'browser-policy-insecure-tls',
     'browser-policy-self-origin', 'browser-policy-external-browser', 'browser-policy-claude-chrome',
-    'browser-policy-cretli-chrome-ext',
+    'browser-policy-cretli-chrome-ext', 'browser-policy-desktop-control', 'browser-policy-desktop-apps',
   ]),
   fields('browser-cdp-save', [
     'browser-default-mode', 'browser-cdp-url', 'browser-cdp-allowlist', 'browser-cdp-native-network',
@@ -102,6 +102,7 @@ const FORMS = [
   ]),
   fields('usage-settings-save', [
     'usage-retention-days', 'usage-claude-retention-days', 'usage-alert-plan-limit', 'usage-alert-plan-threshold',
+    'usage-alert-plan-unused', 'usage-alert-unused-threshold', 'usage-offers-feed-url',
     'usage-alert-lockout', 'usage-alert-budget', 'usage-budget-daily', 'usage-budget-monthly',
     'usage-resume-advice-enabled', 'usage-resume-advice-min-tokens',
   ]),

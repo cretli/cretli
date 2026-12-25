@@ -91,7 +91,7 @@ export function installRunLifecycle(rv) {
 
   /**
    * @param {string} text
-   * @param {{ silent?: boolean }} [opts]
+   * @param {{ silent?: boolean, progress?: any, persist?: boolean }} [opts] `persist: false` when the server saves the record
    */
   function handleMetaNotice(text, opts = {}) {
     const silent = opts.silent === true;
@@ -116,7 +116,7 @@ export function installRunLifecycle(rv) {
     rv.stopTimeoutProgressSeries();
     if (!silent) hooks.appendPlain(`\n${noticeText}\n`);
     const createdAt = rv.lineMeta('sdk-rich-line--notice', escapeHtml(noticeText));
-    if (!silent && typeof hooks.onHistoryRecord === 'function' && !rv.suppressHistoryPersist) {
+    if (!silent && opts.persist !== false && typeof hooks.onHistoryRecord === 'function' && !rv.suppressHistoryPersist) {
       hooks.onHistoryRecord({
         kind: 'meta',
         variant: 'notice',

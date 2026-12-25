@@ -139,7 +139,7 @@ export function readCodexRateLimits({ cliPath = resolveCodexCli(), env = buildCo
 }
 
 /** Coalesce UI reads and invalidate cached quotas when the login file changes. */
-export async function getCodexPlanLimits({ dataDir, credentialProfile }: { dataDir?: string; credentialProfile?: CodexProfileRef } = {}): Promise<CodexPlanLimits> {
+export async function getCodexPlanLimits({ dataDir, credentialProfile, force = false }: { dataDir?: string; force?: boolean; credentialProfile?: CodexProfileRef } = {}): Promise<CodexPlanLimits> {
   const explicitProfileId = String(credentialProfile?.credentialProfileId || '').trim();
   if (explicitProfileId && !explicitProfileId.startsWith('legacy:') && !isIntegrationProfilesEnabled()) {
     return { available: false, reason: 'profile-limits-unavailable' };
@@ -154,7 +154,7 @@ export async function getCodexPlanLimits({ dataDir, credentialProfile }: { dataD
   try { const stat = statSync(file); identity = `${file}:${stat.mtimeMs}:${stat.size}`; }
   catch { return { available: false, reason: 'login-required' }; }
   const key = `${identity}:${dataDir || ''}`;
-  if (cache?.key === key && Date.now() - cache.at < CACHE_MS) return cache.value;
+  if (!force && cache?.key === key && Date.now() - cache.at < CACHE_MS) return cache.value;
   if (pending?.key === key) return pending.promise;
   const promise = (async (): Promise<CodexPlanLimits> => {
     let value: CodexPlanLimits;

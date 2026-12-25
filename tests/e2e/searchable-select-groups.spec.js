@@ -1,7 +1,8 @@
 import { test, expect } from '@playwright/test';
+import { ensureMockNewChatEnvironment } from './chat-e2e-helpers.js';
 
 test('searchable select: grouped search, disabled choices and keyboard selection', async ({ page }) => {
-  // The small login entry imports the shared UI barrel without loading chat history.
+  // The small login entry registers the shared picker without loading chat history.
   await page.goto('/login');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addStyleTag({ url: '/dist/app/index.css' });
@@ -36,9 +37,20 @@ test('searchable select: grouped search, disabled choices and keyboard selection
   await picker.locator('button').click();
   const panel = page.locator('.cr-searchable-select-modal:not([hidden])');
   await expect(panel).toBeVisible({ timeout: 3000 });
-  const inputBounds = await panel.locator('input').boundingBox();
-  const filterBounds = await panel.locator('[data-filter="all"]').boundingBox();
-  expect(Math.abs(inputBounds.height - filterBounds.height)).toBeLessThanOrEqual(1);
+  const standardHeight = await panel.evaluate((el) => {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position: absolute; height: var(--cr-standard-control-height)';
+    el.append(probe);
+    const height = probe.getBoundingClientRect().height;
+    probe.remove();
+    return height;
+  });
+  await expect(panel.locator('cr-bar-input input')).toHaveCSS('height', standardHeight + 'px');
+  for (const filter of ['all', 'favorites', 'available']) {
+    const button = panel.locator('cr-icon-button[data-filter="' + filter + '"] button');
+    await expect(button).toHaveCSS('height', standardHeight + 'px');
+    await expect(button).toHaveCSS('width', standardHeight + 'px');
+  }
   await expect.poll(async () => {
     const triggerBounds = await picker.locator('button').boundingBox();
     const panelBounds = await panel.boundingBox();
@@ -90,11 +102,19 @@ test('searchable select: grouped search, disabled choices and keyboard selection
   await expect(panel.getByRole('button', { name: /Add to favorites: Beta/ })).toHaveAttribute('aria-pressed', 'false');
   await panel.locator('input').press('Enter');
   await expect(panel).toBeHidden();
+  await expect(picker.locator('button')).toBeFocused();
   await expect(picker).toHaveAttribute('value', 'ready');
   expect(await page.evaluate(() => window.selectedChoice)).toBe('ready');
   await picker.locator('button').click();
   await expect(panel.locator('input')).toBeFocused();
   await panel.locator('input').press('ArrowDown');
+  await expect(panel.getByRole('option', { name: /Beta · Model B/ })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(panel).toBeHidden();
+  await picker.locator('button').click();
+  await panel.locator('input').press('Escape');
+  await expect(picker.locator('button')).toBeFocused();
+  await picker.locator('button').press('ArrowUp');
   await expect(panel.getByRole('option', { name: /Beta · Model B/ })).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(panel).toBeHidden();
@@ -144,4 +164,69 @@ test('searchable select: effort variants collapse into one row with chips', asyn
   await picker.locator('button').click();
   await expect(panel.getByRole('option').first()).toHaveAttribute('data-value', 'm::effort=high');
   await expect(chips.nth(2)).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('searchable select: mobile model list keeps search and account usage visible', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/login');
+  await page.addStyleTag({ url: '/dist/app/index.css' });
+  await page.evaluate(async () => {
+    await customElements.whenDefined('cr-searchable-select');
+    const picker = document.createElement('cr-searchable-select');
+    picker.style.width = '300px';
+    picker.searchThreshold = 0;
+    picker.favoritesEnabled = true;
+    const account = { group: 'Acme · Personal', groupMeters: [{ percent: 84, title: 'Usage', tone: 'warn',
+      pace: { state: 'behind', elapsed: 60, text: '+24 pts' } }] };
+    picker.options = [
+      ...['min', 'low', 'medium', 'high', 'max'].map((effort, rank) => ({
+        ...account, value: effort, label: `Model · ${effort}`, name: 'Model with a very long display name',
+        meta: 'acme/a-very-long-model-identifier', variantOf: 'acme/m', variantLabel: effort, variantRank: rank,
+      })),
+      ...Array.from({ length: 25 }, (_, i) => ({ ...account, value: String(i), label: `Solo ${i}` })),
+    ];
+    document.body.replaceChildren(picker);
+    await picker.updateComplete;
+  });
+  await page.locator('cr-searchable-select button').click();
+  const panel = page.locator('.cr-searchable-select-modal:not([hidden])');
+  const list = panel.getByRole('listbox');
+  const search = panel.getByRole('textbox');
+  const usage = list.getByRole('img', { name: 'Usage' });
+  await expect(usage).toContainText('84%');
+  await expect(usage).toContainText('+24 pts');
+  const row = list.locator('.has-variants');
+  await expect(row.locator('.cr-searchable-select-variant')).toHaveCount(5);
+  expect(await row.evaluate((el) => {
+    const bounds = (selector) => el.querySelector(selector).getBoundingClientRect();
+    const chips = bounds('.cr-searchable-select-variants');
+    return bounds('.cr-searchable-select-option-text').right <= chips.left
+      && chips.right <= bounds('.cr-searchable-select-favorite').left;
+  })).toBe(true);
+  expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  const searchTop = (await search.boundingBox()).y;
+  const usageTop = (await usage.boundingBox()).y;
+  await list.evaluate((el) => { el.scrollTop = 300; });
+  await expect(row).not.toBeInViewport();
+  expect((await search.boundingBox()).y).toBe(searchTop);
+  expect((await usage.boundingBox()).y).toBeCloseTo(usageTop, 0);
+  await search.fill('Solo');
+  await expect(list.getByRole('option')).toHaveCount(25);
+  await expect(list).toHaveJSProperty('scrollTop', 0);
+});
+
+test('emoji search uses shared controls and returns focus after clearing', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await ensureMockNewChatEnvironment(page);
+  await page.evaluate(() => document.body.replaceChildren(document.createElement('cr-emoji-picker')));
+  const picker = page.locator('cr-emoji-picker');
+  const input = picker.locator('cr-bar-input input');
+  await input.fill('smile');
+  const clear = picker.locator('cr-icon-button.search-clear button');
+  await expect(clear).toBeVisible();
+  expect((await clear.boundingBox()).height).toBe((await input.boundingBox()).height);
+  await clear.click();
+  await expect(input).toHaveValue('');
+  await expect(input).toBeFocused();
+  await expect(clear).toHaveCount(0);
 });

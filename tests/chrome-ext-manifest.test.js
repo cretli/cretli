@@ -7,7 +7,7 @@ const manifest = JSON.parse(readFileSync(new URL('manifest.json', dir), 'utf8'))
 
 test('MV3 manifest: optional host permissions only, no <all_urls>, no downloads, no tabs', () => {
   assert.equal(manifest.manifest_version, 3);
-  assert.equal(manifest.version, '0.2.24');
+  assert.equal(manifest.version, '0.2.39');
   assert.ok(manifest.permissions.includes('activeTab'));
   assert.ok(!JSON.stringify(manifest).includes('<all_urls>'));
   assert.equal(manifest.commands['capture-allow'].suggested_key.default, 'Alt+Shift+C');
@@ -17,7 +17,7 @@ test('MV3 manifest: optional host permissions only, no <all_urls>, no downloads,
   assert.ok(!JSON.stringify(manifest).includes('<all_urls>'));
   assert.ok(!manifest.permissions.includes('downloads'));
   assert.ok(!manifest.permissions.includes('tabs'));
-  assert.deepEqual([...manifest.permissions].sort(), ['activeTab', 'alarms', 'debugger', 'offscreen', 'scripting', 'storage']);
+  assert.deepEqual([...manifest.permissions].sort(), ['activeTab', 'alarms', 'debugger', 'offscreen', 'scripting', 'storage', 'tabGroups']);
 });
 
 test('referenced files exist and the popup carries the kill switch', () => {

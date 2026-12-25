@@ -141,3 +141,15 @@ not provider evidence) and `tests/accounts-ui.test.js`.
   selector fails closed (400 `profile_selector_*` / 409) and removes nothing.
 * Antigravity: singleton, legacy-only; audit in
   [antigravity/credential-profile-isolation-audit.md](antigravity/credential-profile-isolation-audit.md).
+
+### MCP delegation account choice
+
+The optional credential_profile_id on delegation_start accepts a verified
+profile id or auto. Omission retains the frozen map. Explicit requests fail
+closed when profiles are disabled. Auto only compares new cross-harness
+delegations and keeps the normal resolver for continuations and same-harness
+children. It compares matching sets of fresh provider windows, including
+model-specific limits, by the smallest percentage left after reservations.
+Missing baseline data, a tie or incomparable windows preserve the pin.
+Archived or locked alternatives cannot win. The choice is frozen before
+enqueue. Idempotency hashes the request option, not changing quota readings.

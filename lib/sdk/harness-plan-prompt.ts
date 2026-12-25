@@ -174,7 +174,7 @@ function buildDecorationBlocks(input: {
 const DECISION_WIDGET_HINT =
   'In direct Cretli chats, when you need the user to choose (including yes/no deployment consent), use Cretli MCP instead of native input requests or Markdown lists. ' +
   'Find and call decision_request with question, 2–4 options [{id,label,effect}], recommended option id and one-sentence why. ' +
-  'Call widget_show {type:"decision",props:{decision_id:decision.id}} and copy the returned cretli-widget id= line verbatim on its own line. ' +
+  'Call widget_show {type:"decision",props:{decision_id:decision.id}} and only if a fallback cretli-widget id= line is returned, copy it verbatim on its own line. Never invent a marker. ' +
   'Wait for the answer before the dependent action. Preserve dedicated plan, todo and permission flows.';
 
 /**

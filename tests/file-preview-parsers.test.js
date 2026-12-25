@@ -18,9 +18,16 @@ test('file classification and upload display names handle generated upload paths
   assert.equal(classifyFile('events.jsonl').kind, 'jsonl');
   assert.equal(classifyFile('archive.zip').kind, 'archive');
   assert.equal(classifyFile('vector.svg').inlineMedia, false);
+  assert.equal(classifyFile('report.html').kind, 'html');
+  assert.equal(classifyFile('report.html').badge, 'HTML');
+  assert.equal(classifyFile('report.html').inlineMedia, false);
+  assert.equal(classifyFile('report.html').supportsParsedToggle, true);
+  assert.equal(classifyFile('index.htm').kind, 'html');
   assert.equal(hasStructuredFilePreview('transactions.csv'), true);
   assert.equal(hasStructuredFilePreview('config.json'), true);
   assert.equal(hasStructuredFilePreview('README.md'), true);
+  assert.equal(hasStructuredFilePreview('report.html'), true);
+  assert.equal(hasStructuredFilePreview('index.htm'), true);
   assert.equal(hasStructuredFilePreview('notes.txt'), false);
   assert.equal(formatFileBytes(512), '512 B');
   assert.equal(formatFileBytes(2048), '2.0 KB');

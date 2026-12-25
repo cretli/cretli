@@ -11,6 +11,7 @@ import { noteChatSearchInput, readChatSearchMode } from '../sidebarChatSearchSta
 import { initSidebarWorkspaceDrag } from '../sidebarWorkspaceDrag.js';
 import { readWorkspaceOrder, writeWorkspaceOrder } from '../sidebarWorkspaceOrder.js';
 import { initSidebarSwipe } from '../sidebarSwipe.js';
+import { initSidebarThumbReach } from '../sidebarThumbReach.js';
 import { readPinActiveWorkspaceFlag, writePinActiveWorkspaceFlag } from '../state/sidebarPersistence.js';
 import { clearArchiveGestureFocusSnapshot, registerSidebarArchiveGestureEndFlush, registerSidebarArchiveGestureGuard, runSidebarArchiveGestureEndFlush, tickSidebarArchiveGestureFocusSnapshot } from '../sidebarArchiveVirtualFocus.js';
 
@@ -178,10 +179,11 @@ export function createSidebarGestures(ctx) {
   }
 
   function initSwipe() {
+    initSidebarThumbReach(getContainer()?.querySelector('#sidebar-chat-body'));
     state.swipe = initSidebarSwipe({
       getSidebar: getContainer,
       getBackdrop,
-      getEdgeOpen: () => document.getElementById('sidebar-edge-open'),
+      getEdgeOpen: () => document.body,
       isOpen: () => state.open,
       isMobile: isMobileViewport,
       isResizing: () => document.body?.classList.contains('sidebar-resizing') === true,

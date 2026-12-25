@@ -12,6 +12,7 @@ import {
 } from '../lib/sdk/shared-cursor-context.ts';
 import { resolveDataPath, resolveProjectPath } from '../lib/runtime-paths.js';
 import { removeIsolatedDataDir } from './helpers/isolated-data-dir.js';
+import { findBrokenReferences } from '../scripts/check-skills.js';
 
 test.after(() => {
   removeIsolatedDataDir();
@@ -79,6 +80,41 @@ test('getCursorContext for unrelated project cwd lists bundled cretli-multi-harn
   assert.ok(actualBundledSkill, 'expected bundled cretli-multi-harness in sharedSkills');
   assert.match(String(actualBundledSkill.path), /cursor-share/);
   assert.equal(actualContext.projectSkills.length, 0);
+  fs.rmSync(inputBackendCwd, { recursive: true, force: true });
+});
+
+test('an unrelated project receives cretli-watcher with its references and the old redirect', () => {
+  const inputShareRoot = ensureCursorShare();
+  const inputBackendCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-share-watcher-ctx-'));
+  const actualSkill = getCursorContext(inputBackendCwd).sharedSkills.find(
+    (item) => item.name === 'cretli-watcher' && item.source === 'bundled',
+  );
+  assert.ok(actualSkill, 'expected bundled cretli-watcher in sharedSkills');
+  const skillsRoot = path.join(inputShareRoot, '.cursor', 'skills');
+  for (const name of ['cycle', 'plan-gate', 'worktree', 'recovery']) {
+    assert.ok(fs.existsSync(path.join(skillsRoot, 'cretli-watcher', 'references', `${name}.md`)), name);
+  }
+  const redirect = path.join(skillsRoot, 'cretli-multi-harness', 'references', 'watcher-autopilot.md');
+  const target = /\]\(([^)]+SKILL\.md)\)/.exec(fs.readFileSync(redirect, 'utf8'))?.[1] || '';
+  assert.ok(fs.existsSync(path.resolve(path.dirname(redirect), target)), 'redirect resolves in the shared copy');
+  fs.rmSync(inputBackendCwd, { recursive: true, force: true });
+});
+
+test('an unrelated project receives every skill under its existing name with resolving references', () => {
+  const inputShareRoot = ensureCursorShare();
+  const inputBackendCwd = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-share-all-ctx-'));
+  const actualNames = getCursorContext(inputBackendCwd).sharedSkills
+    .filter((item) => item.source === 'bundled')
+    .map((item) => item.name);
+  // Names shipped before the restructuring, then the added ones.
+  for (const name of [
+    'cretli-android-devices', 'cretli-apps', 'cretli-browser', 'cretli-chrome-ext', 'cretli-integrate',
+    'cretli-multi-harness', 'cretli-release', 'cretli-todo-refine-loop', 'cretli-ui',
+    'cretli-diagnostics', 'cretli-todo', 'cretli-watcher', 'cretli-widgets',
+  ]) {
+    assert.ok(actualNames.includes(name), `${name} is not shared`);
+  }
+  assert.deepEqual(findBrokenReferences(path.join(inputShareRoot, '.cursor', 'skills')), []);
   fs.rmSync(inputBackendCwd, { recursive: true, force: true });
 });
 

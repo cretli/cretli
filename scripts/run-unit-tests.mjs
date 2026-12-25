@@ -41,6 +41,56 @@ writeFileSync(testGitConfigPath, [
 process.on('exit', () => rmSync(testGitConfigDir, { recursive: true, force: true }));
 
 /**
+ * Temp root of this run. Every test file gets its own TMPDIR inside it, so whatever a
+ * test forgets to remove goes away with the file, also when the run is interrupted.
+ * The name stays short because unix socket paths are limited to about 108 bytes.
+ */
+const runTmpDir = mkdtempSync(path.join(os.tmpdir(), 'cretli-t-'));
+/** @type {Set<import('node:child_process').ChildProcess>} */
+const liveChildren = new Set();
+/** Set by a signal: the run then only stops its children and exits with the signal's code. */
+let interrupted = false;
+/** Each test file leads its own process group, so whatever it started can be stopped with it. */
+const ownGroups = process.platform !== 'win32';
+
+/**
+ * @param {import('node:child_process').ChildProcess} child
+ * @param {NodeJS.Signals | 0} signal
+ * @returns {boolean} false when nothing is left to signal
+ */
+function signalTree(child, signal) {
+  if (!child.pid) return false;
+  try { return ownGroups ? process.kill(-child.pid, signal) : child.kill(signal); } catch { return false; }
+}
+
+/** Stops what is left of finished or aborted files before their temp directory is removed. */
+async function stopTrees(children) {
+  for (const child of children) signalTree(child, 'SIGKILL');
+  const deadline = Date.now() + 2000;
+  while (ownGroups && Date.now() < deadline && children.some((child) => signalTree(child, 0))) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+process.on('exit', () => {
+  for (const child of liveChildren) signalTree(child, 'SIGKILL');
+  rmSync(runTmpDir, { recursive: true, force: true, maxRetries: 3 });
+});
+for (const [signal, code] of /** @type {Array<[NodeJS.Signals, number]>} */ ([['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]])) {
+  process.once(signal, () => {
+    if (interrupted) return;
+    interrupted = true;
+    void stopTrees([...liveChildren]).finally(() => process.exit(code));
+  });
+}
+
+/** @param {import('node:child_process').ChildProcess} child */
+function trackChild(child) {
+  liveChildren.add(child);
+  child.once('close', () => liveChildren.delete(child));
+  return child;
+}
+
+/**
  * Child env for a test file. The worktree free-disk floor (20 GB by default)
  * is a production guard; hosted CI runners have less free space than that, so
  * tests run with it off unless the caller sets CRETLI_WORKTREE_MIN_FREE_GB.
@@ -48,14 +98,18 @@ process.on('exit', () => rmSync(testGitConfigDir, { recursive: true, force: true
  *
  * @param {string} name
  * @param {Record<string, string>} extra
+ * @param {string} tmpDir
  * @returns {NodeJS.ProcessEnv}
  */
-function testEnv(name, extra) {
+function testEnv(name, extra, tmpDir) {
   return {
     CRETLI_WORKTREE_MIN_FREE_GB: '0',
     ...process.env,
     GIT_CONFIG_GLOBAL: testGitConfigPath,
     GIT_CONFIG_NOSYSTEM: '1',
+    TMPDIR: tmpDir,
+    TMP: tmpDir,
+    TEMP: tmpDir,
     // Only the synthetic 50k-chat benchmark uses the optional memory-backed
     // scratch volume. Functional storage and recovery tests stay on disk.
     ...(name === 'perf-budget-chats-baseline.test.js' && process.env.CRETLI_PERF_TMPDIR
@@ -157,7 +211,7 @@ const testsDir = process.env.CRETLI_TEST_DIR ? path.resolve(process.env.CRETLI_T
 const { jobs, fileArgs, selection } = parseRunnerArgs(process.argv.slice(2), process.env);
 // Persistence tests write real chats/settings/history. Point them at a scratch
 // directory so running the suite never touches a contributor's own data/.
-const dataDir = jobs > 1 ? null : await mkdtemp(path.join(os.tmpdir(), 'cretli-test-data-'));
+const dataDir = jobs > 1 ? null : await mkdtemp(path.join(runTmpDir, 'cretli-test-data-'));
 // Optional file arguments (`tests/x.test.js` or `x.test.js`) narrow the run;
 // scripts/run-affected-tests.mjs passes the tests touched by a change.
 const requested = new Set(fileArgs.map((arg) => path.basename(arg)));
@@ -207,7 +261,8 @@ async function runFileBuffered(name) {
   const filePath = path.join(testsDir, name);
   const usesNodeTest = /from ['"]node:test['"]/.test(readFileSync(filePath, 'utf8'));
   const args = usesNodeTest ? ['--test', filePath] : [filePath];
-  const fileDataDir = await mkdtemp(path.join(os.tmpdir(), 'cretli-test-data-'));
+  const fileDataDir = await mkdtemp(path.join(runTmpDir, 'cretli-test-data-'));
+  const fileTmpDir = await mkdtemp(path.join(runTmpDir, 'f-'));
   const chunks = [];
   let timedOut = false;
   try {
@@ -215,21 +270,24 @@ async function runFileBuffered(name) {
       const child = spawn(process.execPath, args, {
         cwd: projectRoot,
         stdio: ['ignore', 'pipe', 'pipe'],
-        env: testEnv(name, { CRETLI_DATA_DIR: fileDataDir }),
+        detached: ownGroups,
+        env: testEnv(name, { CRETLI_DATA_DIR: fileDataDir }, fileTmpDir),
       });
+      trackChild(child);
       child.stdout.on('data', (chunk) => chunks.push(chunk));
       child.stderr.on('data', (chunk) => chunks.push(chunk));
       let killTimer = null;
       const timeoutTimer = setTimeout(() => {
         timedOut = true;
-        child.kill('SIGTERM');
-        killTimer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS);
+        signalTree(child, 'SIGTERM');
+        killTimer = setTimeout(() => signalTree(child, 'SIGKILL'), KILL_GRACE_MS);
       }, fileTimeoutMs);
       child.on('error', () => resolve(1));
       child.on('close', (code) => {
         clearTimeout(timeoutTimer);
         if (killTimer) clearTimeout(killTimer);
-        resolve(code ?? 1);
+        if (interrupted) return;
+        void stopTrees([child]).then(() => { if (!interrupted) resolve(code ?? 1); });
       });
     });
     let failure = '';
@@ -237,7 +295,7 @@ async function runFileBuffered(name) {
     else if (exitCode !== 0) failure = `FAILED ${name} (exit ${exitCode})`;
     return { name, output: Buffer.concat(chunks).toString('utf8'), failure };
   } finally {
-    await rm(fileDataDir, { recursive: true, force: true });
+    await Promise.all([fileDataDir, fileTmpDir].map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 3 })));
   }
 }
 
@@ -284,24 +342,29 @@ if (jobs > 1) {
     const args = usesNodeTest ? ['--test', filePath] : [filePath];
     process.stdout.write(`\n==> ${name}\n`);
     let timedOut = false;
+    const fileTmpDir = await mkdtemp(path.join(runTmpDir, 'f-'));
     const exitCode = await new Promise((resolve) => {
       const child = spawn(process.execPath, args, {
         cwd: projectRoot,
         stdio: 'inherit',
-        env: testEnv(name, { CRETLI_DATA_DIR: dataDir }),
+        detached: ownGroups,
+        env: testEnv(name, { CRETLI_DATA_DIR: dataDir }, fileTmpDir),
       });
+      trackChild(child);
       let killTimer = null;
       const timeoutTimer = setTimeout(() => {
         timedOut = true;
-        child.kill('SIGTERM');
-        killTimer = setTimeout(() => child.kill('SIGKILL'), KILL_GRACE_MS);
+        signalTree(child, 'SIGTERM');
+        killTimer = setTimeout(() => signalTree(child, 'SIGKILL'), KILL_GRACE_MS);
       }, fileTimeoutMs);
       child.on('close', (code) => {
         clearTimeout(timeoutTimer);
         if (killTimer) clearTimeout(killTimer);
-        resolve(code ?? 1);
+        if (interrupted) return;
+        void stopTrees([child]).then(() => { if (!interrupted) resolve(code ?? 1); });
       });
     });
+    await rm(fileTmpDir, { recursive: true, force: true, maxRetries: 3 });
     if (timedOut) {
       failed += 1;
       console.error(`FAILED ${name} (timeout after ${Math.round(fileTimeoutMs / 1000)}s)`);

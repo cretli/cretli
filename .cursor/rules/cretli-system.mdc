@@ -6,7 +6,6 @@ alwaysApply: true
 
 Cretli is a Node.js (Express + WebSocket) server that exposes a **terminal** and
 **agent chat** (OpenCode, OpenRouter, or optional Cursor SDK) in the browser.
-Multiple devices can share the same session live.
 
 **Canonical architecture, HTTP/WS API, harness routing, and config:**
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). OpenCode setup:
@@ -35,7 +34,17 @@ from a `needs_human` `watcher_report`), then
 
 Default bind is **127.0.0.1**. LAN is opt-in (`npm run start:lan` /
 `CRETLI_BIND=0.0.0.0`). Runtime data lives in gitignored `data/` — never commit
-it. On WSL, LAN needs `CRETLI_LAN_HOST` / `LAN_HOST` set to the Windows LAN IP.
+it.
+
+## Cretli Admin (sudo, root, phone passkey)
+
+For an authorized host operation that needs root, check the live `admin_request`
+action list; on an exact match call `admin_request({ action })`, otherwise
+`admin_shell({ command, cwd })`. Both show the owner-only `admin_run` widget. Poll
+`admin_status({ id })` while pending or running and verify the exit code. Never
+retry or bypass a denial, expiry or unknown outcome; never ask for passwords or
+pairing codes. A decision widget cannot authorize root. Without `admin_shell`, use
+`cadmin` per `admin/README.md` and keep its one-time links out of shared artifacts.
 
 ## Apps and ports (MCP)
 
@@ -50,22 +59,15 @@ own exposures, `net_env` for the summary. Details: `docs/apps-and-ports.md`.
 Details: [docs/agent-operations.md](docs/agent-operations.md); page does not
 load: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) (not a webpack problem).
 
-- Start Cretli (`npm start`) **outside the sandbox** as a long-running process
-  (Cursor: `required_permissions: ["all"]`, `block_until_ms: 0`; other hosts: follow
-  their own permission policy); inside the sandbox the port bind is invisible.
+- Start Cretli (`npm start`) **outside the sandbox** as a long-running process;
+  inside it the port bind is invisible.
 - Never ask the user to run a build. The `Cretli: build front (watch)` task
   keeps `public/dist/` current; do not run `watch:front` / `build:front:prod`
-  after each `app_front/` change. `npm run build:front` is a one-shot build for
-  when the watcher is down. No in-process HMR: `server.js` must never load webpack.
+  after each `app_front/` change. `server.js` must never load webpack.
 - Never restart a running server with `systemctl restart`, `kill` or a second
   `npm start` (kills other projects' agents): use MCP `server_restart` or ask.
-- Restart vs brief disconnect: compare `serverInstanceToken` from
-  `GET /api/settings`; see the doc for recovery and the `generating` PTY-size
-  pitfall (never clamp a resize to the previous size).
-- Stop processes by a PID saved at startup (`$!`), the harness background-task
-  tool (for example, `KillShell` or `TaskStop`), or a self-non-matching pattern
-  such as `pkill -f '[G]radleWrapperMain'`; never combine `pkill -f` or
-  `pgrep -f | kill` with further work in the same command.
+- Stop processes by a saved PID (`$!`) or the harness background-task tool; never
+  combine `pkill -f` or `pgrep -f | kill` with further work in the same command.
 
 ## Todo plans and tracks
 
@@ -73,3 +75,4 @@ load: [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) (not a webpack problem)
 Propose a `track` (`quick`, `standard` by default, `sensitive` for approval or
 security work); agents may only raise it. Chat text never approves a plan: show
 the todo tree widget and never set `plan.approvedAt` (`docs/workspace-watcher.md`).
+Skills: `cretli-todo`, `cretli-todo-refine-loop`.

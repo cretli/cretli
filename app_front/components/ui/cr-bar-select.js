@@ -40,7 +40,7 @@ class CrBarSelect extends LitElement {
       color: var(--cr-text);
       border: 1px solid var(--cr-field-border);
       border-radius: var(--cr-radius-sm, 4px);
-      font-size: var(--cr-font-size-sm);
+      font-size: var(--cr-dialog-field-size, var(--cr-font-size-sm));
       line-height: 1.2;
       cursor: pointer;
       font-family: inherit;
@@ -66,8 +66,8 @@ class CrBarSelect extends LitElement {
     .arrow {
       flex-shrink: 0;
       display: inline-flex;
-      width: 0.65rem;
-      height: 0.65rem;
+      width: var(--cr-select-chevron-size, 0.875rem);
+      height: var(--cr-select-chevron-size, 0.875rem);
       opacity: 0.8;
       line-height: 1;
     }
@@ -80,21 +80,21 @@ class CrBarSelect extends LitElement {
     :host([size='sm']) .trigger {
       height: 1.5rem;
       min-width: 6.5rem;
-      font-size: var(--cr-font-size-legacy-075);
+      font-size: var(--cr-dialog-field-size, var(--cr-font-size-legacy-075));
       padding: 0 0.4rem;
     }
 
     :host([size='md']) .trigger,
     :host(:not([size])) .trigger {
-      height: var(--cr-toolbar-control-height, 1.75rem);
+      height: var(--cr-dialog-control-height, var(--cr-toolbar-control-height, 1.75rem));
       min-width: 8rem;
-      font-size: var(--cr-font-size-sm);
+      font-size: var(--cr-dialog-field-size, var(--cr-font-size-sm));
     }
 
     :host([size='lg']) .trigger {
-      height: 2rem;
+      height: var(--cr-dialog-control-height, 2rem);
       min-width: 10rem;
-      font-size: var(--cr-font-size-legacy-09);
+      font-size: var(--cr-dialog-field-size, var(--cr-font-size-legacy-09));
       padding: 0 0.55rem;
     }
 
@@ -103,7 +103,7 @@ class CrBarSelect extends LitElement {
       :host([size='md']) .trigger,
       :host(:not([size])) .trigger,
       :host([size='lg']) .trigger {
-        font-size: var(--cr-font-size-legacy-0875);
+        font-size: var(--cr-dialog-field-size, var(--cr-font-size-legacy-0875));
       }
     }
   `;
@@ -296,9 +296,21 @@ class CrBarSelect extends LitElement {
     this._renderPanelItems();
   }
 
+  /** A fullscreen element or open popover is painted above the body, so the menu has to live inside it. */
+  _mountPanel() {
+    if (!this._panel) return;
+    let host = null;
+    for (const selector of [':fullscreen', ':popover-open']) {
+      try { host ||= this.closest(selector); } catch { /* Selector unknown to this browser. */ }
+    }
+    host ||= document.body;
+    if (this._panel.parentNode !== host) host.appendChild(this._panel);
+  }
+
   openDropdown() {
     if (this.disabled) return;
     this._ensureDropdown();
+    this._mountPanel();
     this._dropdownApi?.open();
   }
 
@@ -316,12 +328,18 @@ class CrBarSelect extends LitElement {
     event.stopPropagation();
     if (this.disabled) return;
     this._ensureDropdown();
+    this._mountPanel();
     this._dropdownApi?.toggle();
   }
 
   _handleTriggerKeydown(event) {
+    this._mountPanel(); // Arrow Down opens the menu without a click.
     if (event.key !== 'Enter' && event.key !== ' ') return;
     this._handleTriggerClick(event);
+  }
+
+  focus(options) {
+    (/** @type {HTMLElement | null} */ (this._triggerEl))?.focus(options);
   }
 
   render() {

@@ -1,4 +1,8 @@
 import './helpers/isolated-data-dir.js';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { noteHarnessPlanLimit } from '../lib/usage/harness-health.ts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { normalizeClaudeUsageLimits, getClaudePlanLimits } from '../lib/claude/claude-plan-limits.ts';
@@ -107,6 +111,8 @@ test('throwaway reads are isolated, shared while in flight and a failure is not 
     const again = await getClaudePlanLimits({ allowEphemeral: true });
     assert.equal(again.liveStatus, 'unavailable');
     assert.equal(spawned.length, 1, 'a recent failure is reused instead of spawning another CLI');
+    await getClaudePlanLimits({ allowEphemeral: true, force: true });
+    assert.equal(spawned.length, 2, 'manual refresh bypasses the cached failure');
     assert.deepEqual(spawned[0].settingSources, []);
     assert.deepEqual(spawned[0].mcpServers, {});
     assert.equal(spawned[0].strictMcpConfig, true);
@@ -117,4 +123,20 @@ test('throwaway reads are isolated, shared while in flight and a failure is not 
     resetClaudeSdkForTests();
     if (prev === undefined) delete process.env.CRETLI_CLAUDE_AUTH_MODE; else process.env.CRETLI_CLAUDE_AUTH_MODE = prev;
   }
+});
+
+test('Claude refresh accepts the same reset second despite legacy milliseconds', (t) => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'cretli-claude-reset-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const note = (minute, resetsAt, utilization) => noteHarnessPlanLimit({
+    dataDir, harness: 'claude', authMode: 'subscription', rateLimitType: 'seven_day',
+    observedAt: `2026-12-17T11:0${minute}:00Z`, resetsAt, utilization,
+  });
+  note(0, '2026-12-18T20:00:00.199Z', 9);
+  const latest = note(1, '2026-12-18T20:00:00Z', 10);
+  assert.equal(latest.utilization, 10);
+  assert.equal(latest.samples.length, 2);
+  assert.equal(note(2, '2026-12-18T20:00:00.340Z').utilization, 10);
+  assert.equal(note(3, '2026-12-18T19:59:59.999Z', 99).utilization, 10);
+  assert.equal(note(0, '2026-12-18T20:00:00Z', 8).utilization, 10);
 });

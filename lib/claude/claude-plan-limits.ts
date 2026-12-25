@@ -5,8 +5,9 @@ import { isIntegrationProfilesEnabled } from '../integration-profiles/contract.j
  * rate-limit snapshots (from `rate_limit_event`) are returned.
  */
 import { getClaudeAuthMode } from './claude-auth-mode.ts';
-import { resolveClaudeProfileContext, type ClaudeProfileRef } from './claude-profile.ts';
+import { acquireClaudeProfileRunLock, resolveClaudeProfileContext, type ClaudeProfileRef } from './claude-profile.ts';
 import { loadClaudeSdk } from './claude-sdk.ts';
+import { ensureWslWindowsMountHealthy } from './claude-wsl-mount.ts';
 import { noteHarnessPlanLimit, readHarnessPlanLimits } from '../usage/harness-health.ts';
 
 const READ_TIMEOUT_MS = 6000;
@@ -149,12 +150,12 @@ const EPHEMERAL_QUERY_OPTIONS = Object.freeze({
  * prompt never yields (so no model call or tokens), asks it for usage and
  * closes it. Typically ~1 s. Concurrent callers share one read.
  */
-function readEphemeralUsageLimits(): Promise<{ limits: ClaudeUsageLimits | null; reason: string }> {
+function readEphemeralUsageLimits(force = false): Promise<{ limits: ClaudeUsageLimits | null; reason: string }> {
   const now = Date.now();
-  if (ephemeralCache && now - ephemeralCache.at < EPHEMERAL_CACHE_MS) {
+  if (!force && ephemeralCache && now - ephemeralCache.at < EPHEMERAL_CACHE_MS) {
     return Promise.resolve({ limits: ephemeralCache.limits, reason: 'ok' });
   }
-  if (ephemeralFailure && now - ephemeralFailure.at < EPHEMERAL_FAILURE_CACHE_MS) {
+  if (!force && ephemeralFailure && now - ephemeralFailure.at < EPHEMERAL_FAILURE_CACHE_MS) {
     return Promise.resolve({ limits: null, reason: ephemeralFailure.reason });
   }
   if (!ephemeralInFlight) {
@@ -163,6 +164,7 @@ function readEphemeralUsageLimits(): Promise<{ limits: ClaudeUsageLimits | null;
         ephemeralCache = { at: Date.now(), limits: result.limits };
         ephemeralFailure = null;
       } else {
+        ephemeralCache = null;
         ephemeralFailure = { at: Date.now(), reason: result.reason };
       }
       return result;
@@ -171,16 +173,18 @@ function readEphemeralUsageLimits(): Promise<{ limits: ClaudeUsageLimits | null;
   return ephemeralInFlight;
 }
 
-async function runEphemeralUsageRead(): Promise<{ limits: ClaudeUsageLimits | null; reason: string }> {
+async function runEphemeralUsageRead(env?: NodeJS.ProcessEnv): Promise<{ limits: ClaudeUsageLimits | null; reason: string }> {
   let release: () => void = () => {};
   const idle = new Promise<void>((resolve) => { release = resolve; });
   let query: (ClaudeUsageQuery & { close?: () => void }) | null = null;
   try {
+    if (!env) env = (await import('./claude-api-key.ts')).buildClaudeProcessEnv({ authMode: 'subscription' });
     const sdk = await loadClaudeSdk();
+    await ensureWslWindowsMountHealthy();
     query = sdk.query({
       // eslint-disable-next-line require-yield -- keeps the prompt stream open until the usage read is released
       prompt: (async function* () { await idle; })(),
-      options: { cwd: process.cwd(), ...EPHEMERAL_QUERY_OPTIONS },
+      options: { cwd: process.cwd(), env, ...EPHEMERAL_QUERY_OPTIONS },
     });
     return await readQueryUsageLimits(query);
   } catch {
@@ -192,7 +196,7 @@ async function runEphemeralUsageRead(): Promise<{ limits: ClaudeUsageLimits | nu
 }
 
 export async function getClaudePlanLimits(
-  { dataDir, query, allowEphemeral = false, credentialProfile }: { dataDir?: string; query?: ClaudeUsageQuery | null; allowEphemeral?: boolean; credentialProfile?: ClaudeProfileRef | null } = {},
+  { dataDir, query, allowEphemeral = false, force = false, credentialProfile }: { dataDir?: string; query?: ClaudeUsageQuery | null; allowEphemeral?: boolean; force?: boolean; credentialProfile?: ClaudeProfileRef | null } = {},
 ) {
   const explicitProfileId = String(credentialProfile?.credentialProfileId || '').trim();
   if (explicitProfileId && !explicitProfileId.startsWith('legacy:') && !isIntegrationProfilesEnabled()) {
@@ -206,7 +210,7 @@ export async function getClaudePlanLimits(
   }
   if (getClaudeAuthMode() !== 'subscription') return { available: false, reason: 'api-key' };
   let { limits, reason } = await readQueryUsageLimits(query);
-  if (!limits && !query && allowEphemeral) ({ limits, reason } = await readEphemeralUsageLimits());
+  if (!limits && !query && allowEphemeral) ({ limits, reason } = await readEphemeralUsageLimits(force));
   if (limits) {
     for (const row of limits.windows) noteHarnessPlanLimit({ ...row, dataDir });
     return { ...limits, liveStatus: 'ok' };
@@ -214,4 +218,44 @@ export async function getClaudePlanLimits(
   // The stored events only carry a percentage near a threshold; say why the live read did not run.
   if (reason !== 'no-session') console.warn(`[claude-plan-limits] live read skipped: ${reason}`);
   return { ...buildStoredClaudePlanLimits({ dataDir }), liveStatus: reason };
+}
+
+
+// Only the account dashboard opts into a separate CLI process for a managed account.
+// A busy profile must never hold up a chat or fall back to the host login.
+export async function refreshClaudeAccountLimits(
+  credentialProfile: { credentialProfileId: string; credentialProfileGeneration: number; authMethod: string; accountId: string },
+  dataDir?: string,
+  force = false,
+) {
+  const profile = resolveClaudeProfileContext(credentialProfile);
+  if (profile.legacy) return 'unavailable';
+  const release = await acquireClaudeProfileRunLock(profile, AbortSignal.timeout(250)).catch(() => null);
+  if (!release) {
+    // A streaming session can answer a read-only control request while the
+    // profile lock prevents starting a competing process.
+    const { getClaudeProfileQuery } = await import('./claude-agent-ws.ts');
+    const { limits } = await readQueryUsageLimits(getClaudeProfileQuery(profile.key));
+    if (!limits?.windows.length) return 'busy';
+    if (resolveClaudeProfileContext(credentialProfile).key !== profile.key) return 'unavailable';
+    for (const row of limits.windows) noteHarnessPlanLimit({ ...row, ...credentialProfile, dataDir });
+    return 'ok';
+  }
+  try {
+    const current = resolveClaudeProfileContext(credentialProfile);
+    if (current.legacy) return 'unavailable';
+    const { buildClaudeProcessEnv } = await import('./claude-api-key.ts');
+    const env = buildClaudeProcessEnv({ profileContext: current });
+    const rows = readHarnessPlanLimits('claude', { dataDir, profiles: { claude: credentialProfile } });
+    if (!force && rows.some(row => row.credentialProfileId === profile.profileId && row.source === 'claude-sdk-usage'
+      && !row.expired && Date.now() - Date.parse(row.observedAt) < EPHEMERAL_CACHE_MS)) return 'ok';
+    const { limits } = await runEphemeralUsageRead(env);
+    if (!limits?.windows.length) return 'unavailable';
+    for (const row of limits.windows) noteHarnessPlanLimit({ ...row, ...credentialProfile, dataDir });
+    return 'ok';
+  } catch (error) {
+    return (error as { code?: string }).code === 'claude_profile_not_authenticated' ? 'login-required' : 'unavailable';
+  } finally {
+    release();
+  }
 }

@@ -88,6 +88,24 @@ test('Opus 4.5+ uses $5/$25 while Opus 4 and 4.1 keep $15/$75', () => {
   assert.equal(price('claude-opus-4-20250514').usd, 90);
 });
 
+test('Claude 5.x rows keep their own input, cache-read and output rates', () => {
+  const rates = (model) => {
+    const { textInput, cachedInput, textOutput } = priceUsage(createUsageEvent({
+      provider: 'other',
+      harness: 'claude',
+      feature: 'chat',
+      model,
+      tokens: { textInput: 1_000_000 },
+    })).pricing.rates;
+    return [textInput, cachedInput, textOutput];
+  };
+  for (const model of ['claude-opus-5-6', 'claude-opus-5-5']) assert.deepEqual(rates(model), [4, 0.2, 20], model);
+  for (const model of ['claude-sonnet-5-6', 'claude-sonnet-5-5']) assert.deepEqual(rates(model), [2, 0.1, 10], model);
+  assert.deepEqual(rates('claude-sonnet-5'), [2, 0.2, 10]);
+  assert.deepEqual(rates('claude-opus-5'), [5, 0.5, 25]);
+  assert.deepEqual(rates('claude-sonnet-4-6'), [3, 0.3, 15]);
+});
+
 test('leaves Claude models without rates unpriced', () => {
   const event = createUsageEvent({
     provider: 'other',

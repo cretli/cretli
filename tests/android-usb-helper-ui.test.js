@@ -297,3 +297,115 @@ test('returning from USB settings does not overwrite a newer permission event', 
   await refresh;
   assert.equal(state.status, 'requesting_permission');
 });
+
+test('USB installation marks the registered device before asking the server to connect', async () => {
+  const calls = [];
+  const state = new AndroidUsbHelperState({
+    bridge: { isAndroid: true, usbAdbInstall: async (folder) => {
+      calls.push(folder);
+      return { status: 'downloading' };
+    } },
+    apiFactory: () => ({
+      registerTcpip: async () => { calls.push('register'); return { device: { id: 'dev' }, state: 'offline' }; },
+      enableHelper: async (id, serial) => calls.push([id, serial]),
+      connectDevice: async (id) => {
+        calls.push(id);
+        return { results: [{ state: 'connected', serial: '192.168.1.12:44000' }] };
+      },
+    }),
+  });
+  state.setWorkspace('/a');
+  state.applyNativeState({ status: 'device_attached', canInstall: true });
+  await state.install();
+  assert.equal(state.busy, true);
+  state.applyNativeState({ status: 'ready', ip: '192.168.1.12', serialno: 'TEST123', installedWorkspace: '/a', updatedAt: 1 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(calls, ['/a', 'register', ['dev', 'TEST123'], 'dev']);
+  assert.equal(state.registerState, 'connected');
+  assert.equal(state.registerEndpoint, '192.168.1.12:44000');
+});
+
+test('USB helper installation cannot register in a different workspace', async () => {
+  const state = new AndroidUsbHelperState({ apiFactory: () => assert.fail('wrong workspace') });
+  state.setWorkspace('/b');
+  state.applyNativeState({ status: 'ready', ip: '192.168.1.12', installedWorkspace: '/a' });
+  assert.equal(state.registerError, 'workspace-changed');
+});
+
+test('failed USB helper marking can be retried without another APK install', async () => {
+  let marks = 0;
+  let connects = 0;
+  const state = new AndroidUsbHelperState({
+    apiFactory: () => ({
+      registerTcpip: async () => ({ device: { id: 'dev' } }),
+      enableHelper: async () => { if (!marks++) throw Object.assign(new Error(), { code: 'device-mismatch' }); },
+      connectDevice: async () => { connects++; return { results: [{ state: 'connected' }] }; },
+    }),
+  });
+  state.setWorkspace('/a');
+  state.applyNativeState({ status: 'ready', ip: '192.168.1.12', serialno: 'TEST123', installedWorkspace: '/a' });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual([state.registerStep, state.registerError, connects], ['marking', 'device-mismatch', 0]);
+  await state.registerCurrent();
+  assert.deepEqual([state.registerState, marks, connects], ['connected', 2, 1]);
+});
+
+test('plain ADB can be re-enabled after reboot without clearing the previous endpoint', async () => {
+  let starts = 0;
+  const state = new AndroidUsbHelperState({
+    bridge: {
+      isAndroid: true,
+      usbAdbStatus: async () => ({}),
+      usbAdbStart: async () => { starts++; return { status: 'connecting' }; },
+    },
+  });
+  const ready = { status: 'ready', ip: '192.168.1.12', updatedAt: 1 };
+  state.applyNativeState(ready);
+  assert.equal(state.showAdbStart, false);
+  state.applyNativeState({ ...ready, usbDevice: 'Tablet', canInstall: false });
+  assert.equal(state.showAdbStart, true);
+  state.applyNativeState({ status: 'device_attached', usbDevice: 'Tablet', canInstall: true });
+  assert.equal(state.endpoint, '');
+  assert.equal(state.showAdbStart, true);
+  assert.equal(starts, 0);
+  await state.start();
+  assert.equal(starts, 1);
+  assert.equal(state.showAdbStart, false);
+});
+
+test('USB re-enumeration cannot cancel registration or lose the provisioned serial', async () => {
+  const pending = Promise.withResolvers();
+  const marked = [];
+  const state = new AndroidUsbHelperState({
+    apiFactory: () => ({
+      registerTcpip: () => pending.promise,
+      enableHelper: async (id, serial) => marked.push([id, serial]),
+      connectDevice: async () => ({ results: [{ state: 'connected' }] }),
+    }),
+  });
+  state.setWorkspace('/a');
+  state.applyNativeState({ status: 'ready', ip: '192.168.1.12', serialno: 'TEST123', installedWorkspace: '/a', updatedAt: 1 });
+  for (const status of ['waiting_device', 'device_attached', 'connecting', 'ready']) {
+    state.applyNativeState({ status, installedWorkspace: '', updatedAt: 2 });
+  }
+  pending.resolve({ device: { id: 'dev' } });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(marked, [['dev', 'TEST123']]);
+  assert.equal(state.registerState, 'connected');
+});
+
+test('USB installer requires native support and explains port exposure and missing resources', () => {
+  const state = new AndroidUsbHelperState({ bridge: { isAndroid: true, usbAdbInstall: async () => {} } });
+  state.applyNativeState({ status: 'device_attached', canInstall: false });
+  assert.equal(state.canInstall, false);
+  state.applyNativeState({ status: 'error', installingHelper: true, portMayHaveOpened: true, error: 'usb-device-missing' });
+  assert.equal(state.portMayHaveOpened, true);
+  for (const { androidUsb } of [pl, en]) {
+    assert.match(androidUsb.status.device_attached, /5555/);
+    assert.match(androidUsb.portWarning, /5555.*RSA/);
+    assert.match(androidUsb.portNotRequested, /5555/);
+    assert.match(androidUsb.portUnknown, /Magisk/);
+    assert.match(androidUsb.errors['helper-apk-missing'], /CRETLI_DEVICE_HELPER_APK/);
+    assert.match(androidUsb.errors['usb-device-missing'], /USB/);
+  }
+});

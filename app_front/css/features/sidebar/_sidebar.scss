@@ -64,6 +64,13 @@
     pointer-events: none;
     .mdi { font-size: var(--cr-font-size-lg); }
   }
+  .header-context-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    pointer-events: none;
+  }
+  .header-context-name { display: none; }
   .header-context-chat {
     min-width: 0;
     overflow: hidden;
@@ -74,6 +81,21 @@
 
   &.is-empty {
     opacity: 0.4;
+  }
+
+  /* Phone: the icon alone does not say which project this is, so its name gets its own line. */
+  @media (max-width: 768px) {
+    margin-right: 0;
+    line-height: 1.25;
+
+    .header-context-name:not([hidden]) {
+      display: block;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: color-mix(in srgb, var(--ws-accent, var(--cr-text-muted)) 75%, var(--cr-text));
+      font-size: var(--cr-font-size-xs);
+      font-weight: 600;
+    }
   }
 }
 
@@ -643,6 +665,16 @@ body.sidebar-swipe-settling {
   touch-action: pan-y;
 }
 
+// Space pulled down above the first row so it can be reached with a thumb
+// (sidebarThumbReach.js). A pseudo-element survives list re-renders.
+@media (max-width: 768px) {
+  .has-thumb-reach::before {
+    content: '';
+    display: block;
+    height: min(var(--sidebar-thumb-reach, 0px), 55dvh);
+  }
+}
+
 .app-sidebar {
   --sidebar-row-height: 2rem;
 }
@@ -663,6 +695,13 @@ body.sidebar-swipe-settling {
   display: flex;
   align-items: center;
   gap: 0.15rem;
+}
+
+.sidebar-footer-status {
+  margin-right: auto;
+  gap: var(--cr-space-2);
+
+  &:empty { display: none; }
 }
 
 .sidebar-footer-btn {
@@ -1171,6 +1210,31 @@ body.sidebar-workspace-drag-active {
   &[hidden] {
     display: none;
   }
+}
+
+.sidebar-archive-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cr-space-2);
+  padding: var(--cr-space-1) var(--cr-space-2);
+  color: var(--cr-text-muted);
+  font-size: var(--cr-font-size-legacy-078);
+}
+
+.sidebar-archive-retry {
+  min-height: var(--cr-control-height);
+  padding: 0 var(--cr-space-3);
+  border: 1px solid var(--cr-border-control);
+  border-radius: var(--cr-radius-sm);
+  background: transparent;
+  color: var(--cr-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sidebar-archive-retry:hover {
+  background: var(--cr-surface);
 }
 
 .sidebar-archive-virtual-spacer {
@@ -1696,6 +1760,7 @@ body.theme-light .sidebar-chat-item-harness--codex img {
 
 .sidebar-chat-item-temp-badge,
 .sidebar-chat-item-todo-badge,
+.sidebar-chat-item-wakeup-badge,
 .sidebar-chat-item-worktree-badge,
 .sidebar-chat-item-pin-badge {
   flex: 0 0 auto;
@@ -1722,6 +1787,24 @@ body.theme-light .sidebar-chat-item-harness--codex img {
 .sidebar-chat-item-todo-badge {
   background: var(--cr-success-bg);
   color: var(--cr-success);
+}
+
+// The label text sits next to the icon-font glyph, so the UI font leads the stack.
+.sidebar-chat-item-wakeup-badge {
+  font-family: var(--cr-font-ui), 'Material Design Icons';
+  background: var(--cr-info-bg);
+  color: var(--cr-info);
+  line-height: inherit;
+  white-space: nowrap;
+
+  &[hidden] {
+    display: none;
+  }
+
+  &::before {
+    margin-right: 0.15rem;
+    font: normal normal normal 1em/1 'Material Design Icons';
+  }
 }
 
 .sidebar-chat-item-worktree-badge {
@@ -2617,8 +2700,8 @@ body.theme-light .sidebar-chat-item-harness--codex img {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: calc(var(--cr-control-height) + 6px);
-    height: calc(var(--cr-control-height) + 6px);
+    width: var(--cr-standard-control-height);
+    height: var(--cr-standard-control-height);
     padding: 0;
     background: transparent;
     color: var(--cr-text-muted);
@@ -2634,7 +2717,7 @@ body.theme-light .sidebar-chat-item-harness--codex img {
   > .sidebar-only-active-btn.is-active { color: var(--cr-accent); border-color: var(--cr-accent); }
 }
 .sidebar-active-workspace {
-  display: inline-flex; flex: 0 0 calc(var(--cr-control-height) + 6px); height: calc(var(--cr-control-height) + 6px);
+  display: inline-flex; flex: 0 0 var(--cr-standard-control-height); height: var(--cr-standard-control-height);
   align-items: center; justify-content: center; color: var(--cr-text-muted);
   cursor: ns-resize;
   .mdi { font-size: var(--cr-font-size-legacy-1); }
@@ -2671,8 +2754,8 @@ body:not([data-sidebar-content='docs']) #sidebar-mode-bar {
 // The search row now opens right under the mode bar.
 .sidebar-mode-bar + .sidebar-search-row { padding-top: 0; }
 .sidebar-head .sidebar-head-actions > button {
-  width: calc(var(--cr-control-height) + 6px);
-  height: calc(var(--cr-control-height) + 6px);
+  width: var(--cr-standard-control-height);
+  height: var(--cr-standard-control-height);
 }
 
 .sidebar-search-row {
@@ -2970,11 +3053,6 @@ cr-todo-sidebar { display: flex; flex-direction: column; flex: 1; min-height: 0;
     flex-wrap: wrap;
     gap: var(--cr-space-1);
     padding: var(--cr-space-1) var(--cr-space-2);
-
-    @media (max-width: 768px) {
-      --cr-control-height: 2.25rem;
-      --cr-toolbar-control-height: 2.25rem;
-    }
   }
   #todo-refresh-btn, .todo-search-btn, .todo-cwd-hint { display: none; }
   .todo-toolbar #todo-status:empty { display: none; }
@@ -3044,15 +3122,17 @@ cr-todo-sidebar { display: flex; flex-direction: column; flex: 1; min-height: 0;
   .todo-row-text { gap: 0 0.4rem; }
   .todo-row-text .todo-row-title,
   .todo-row-title {
-    display: block;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
     font-size: var(--cr-font-size-legacy-085);
     font-weight: 400;
     line-height: 1.3;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
     overflow: hidden;
     text-overflow: ellipsis;
-    -webkit-line-clamp: unset;
-    line-clamp: unset;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
   // One meta line like the chat list (the global narrow-screen rule clamps it to two).
   .todo-row-meta {

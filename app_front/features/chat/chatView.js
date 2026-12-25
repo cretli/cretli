@@ -64,6 +64,7 @@ export function createChatView(deps) {
     const embedLabel = document.getElementById('embed-chat-switcher-label');
     if (embedLabel) embedLabel.textContent = title;
     syncChatAccountBadge(current);
+    document.getElementById('chat-desktop-indicator')?.setAttribute('chat-id', current?.id || '');
   }
 
   function resolveChatListAgentState(chat) {

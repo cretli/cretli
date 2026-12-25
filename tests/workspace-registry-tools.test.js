@@ -274,3 +274,19 @@ test('project_ws_* aliases mirror wsreg_* (same schema, read-only flag and resul
   assert.equal(again.structuredContent.created, false);
   assert.equal(again.structuredContent.workspace.id, created.structuredContent.workspace.id);
 });
+
+test('restore a hidden project through the alias without duplicating its folders', async () => {
+  resetSettings();
+  const dir = makeDir('hidden');
+  const { id } = (await agent.wsreg_add({ path: dir })).structuredContent.workspace;
+  await agent.project_ws_update({ id, enabled: false, label: 'Example' });
+  const list = await agent.project_ws_list({});
+  assert.match(list.content[0].text, /Example .*\[disabled\]/);
+  assert.equal(list.structuredContent.items.find(row => row.id === id).enabled, false);
+  assert.equal((await agent.wsreg_update({ id, enabled: 'false' })).isError, true);
+  const row = (await agent.project_ws_update({ id, enabled: true })).structuredContent.workspace;
+  assert.equal(row.enabled, true);
+  assert.equal(row.label, 'Example');
+  assert.deepEqual(row.folders, [dir]);
+  assert.equal(loadSettings().workspaces.length, 2);
+});

@@ -89,8 +89,8 @@ export interface ClaudeProfileCapabilities {
   logout: boolean;
   /** Refresh is performed by the official client inside the profile dir only. */
   refresh: 'official-client';
-  /** Concurrent processes sharing one profile dir are not confirmed safe: runs are serialized. */
-  parallelSameProfile: false;
+  /** Concurrent runs of one profile dir: the official client serializes token refresh itself. */
+  parallelSameProfile: boolean;
 }
 
 const DOCUMENTED_PLATFORMS = new Set(['linux', 'win32', 'darwin']);
@@ -111,7 +111,7 @@ export function getClaudeProfileCapabilities(deps: ClaudeProfileDeps = {}): Clau
     hostedLogin: false,
     officialLogin: verified, status: verified, run: verified, models: verified, history: verified, logout: verified,
     refresh: 'official-client',
-    parallelSameProfile: false,
+    parallelSameProfile: verified,
   };
 }
 
@@ -266,42 +266,20 @@ export function claudeProfileSignature(ctx: ClaudeProfileContext): string {
 }
 
 type Release = () => void;
-const runQueues = new Map<string, Promise<void>>();
 
 /**
- * FIFO serialization of Claude runs that share one profile (parallel refresh of
- * one directory's rotating token is unconfirmed). Different profiles never
- * wait for each other. An aborted waiter leaves the queue without running.
+ * Runs of one profile no longer wait for each other.
+ *
+ * This used to be a FIFO queue held for a whole run, so every Claude chat on a
+ * profile waited behind any running chat, delegation or watcher cycle, and a
+ * run that died without releasing stalled all of them until a server restart.
+ * The queue existed because parallel refresh of one directory's rotating token
+ * was unconfirmed; the Claude CLI serializes that refresh itself with its own
+ * cross-process auth refresh lock (with takeover of a dead holder), so the
+ * process-wide queue is not needed. The function stays as the single place to
+ * reintroduce a guard: it only refuses a run whose start was already cancelled.
  */
-export async function acquireClaudeProfileRunLock(ctx: ClaudeProfileContext, signal?: AbortSignal): Promise<Release> {
-  if (ctx.legacy) return () => {};
-  const prev = runQueues.get(ctx.key) || Promise.resolve();
-  let release: Release = () => {};
-  const mine = new Promise<void>((resolve) => { release = resolve; });
-  const chain = prev.then(() => mine);
-  runQueues.set(ctx.key, chain);
-  const cleanup = () => { if (runQueues.get(ctx.key) === chain) runQueues.delete(ctx.key); };
-  chain.then(cleanup, cleanup);
-  if (signal) {
-    if (signal.aborted) { release(); throw coded('claude_profile_run_aborted'); }
-    let onAbort: () => void = () => {};
-    try {
-      await Promise.race([
-        prev,
-        new Promise<never>((_, reject) => {
-          onAbort = () => reject(coded('claude_profile_run_aborted'));
-          signal.addEventListener('abort', onAbort, { once: true });
-        }),
-      ]);
-    } catch (error) {
-      // Leave the queue without ever running: free our slot once the predecessor is done.
-      release();
-      throw error;
-    } finally {
-      signal.removeEventListener('abort', onAbort);
-    }
-  } else {
-    await prev;
-  }
-  return release;
+export async function acquireClaudeProfileRunLock(_ctx: ClaudeProfileContext, signal?: AbortSignal): Promise<Release> {
+  if (signal?.aborted) throw coded('claude_profile_run_aborted');
+  return () => {};
 }

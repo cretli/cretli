@@ -124,7 +124,8 @@ function readOptionalFiniteNumber(value) {
 export function sanitizeChatRowForBootCache(chat) {
   if (!chat || typeof chat !== 'object') return null;
   const id = readTrimmed(/** @type {{ id?: unknown }} */ (chat).id);
-  if (!id) return null;
+  // Temporary rows are rebuilt from the outbox, never from the list cache.
+  if (!id || id.startsWith('local:')) return null;
   const row = /** @type {Record<string, unknown>} */ ({
     id,
     title: readString(/** @type {{ title?: unknown }} */ (chat).title),

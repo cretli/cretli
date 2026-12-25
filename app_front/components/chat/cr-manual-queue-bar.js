@@ -7,6 +7,7 @@ import {
   readManualQueue,
   removeManualQueueItem,
 } from '../../features/chat/chatManualQueue.js';
+import { stripVoiceDictationMarker } from '../../../lib/voice-dictation-marker.js';
 import { stripScreenshotMarkers } from '../../features/chat/history/services/inlineImages.js';
 
 /**
@@ -267,7 +268,7 @@ export class CrManualQueueBar extends LitElement {
    */
   _formatPreview(item) {
     const raw = String(item?.text || item?.rawText || '').trim();
-    const cleaned = stripScreenshotMarkers(raw).replace(/\s+/g, ' ').trim();
+    const cleaned = stripScreenshotMarkers(stripVoiceDictationMarker(raw)).replace(/\s+/g, ' ').trim();
     if (cleaned) return cleaned;
     if (item?.attachmentPaths?.length > 0) {
       return t('sendBar.manualQueueAttachmentOnly', { count: item.attachmentPaths.length });
@@ -348,7 +349,7 @@ export class CrManualQueueBar extends LitElement {
                   return html`
                     <div class="row">
                       <span class="index">#${idx + 1}</span>
-                      <div class="preview-wrap" title=${item.text || preview}>
+                      <div class="preview-wrap" title=${stripVoiceDictationMarker(item.text) || preview}>
                         <span class="preview">${preview}</span>
                         ${attachCount > 0
                           ? html`

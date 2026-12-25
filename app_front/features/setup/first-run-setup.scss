@@ -1,16 +1,3 @@
-cr-first-run-setup {
-  --cr-dialog-max-width: 26rem;
-}
-
-cr-first-run-setup .cr-field {
-  margin-bottom: var(--cr-space-3);
-}
-
-cr-first-run-setup .cr-field-label {
-  display: block;
-  margin-bottom: var(--cr-space-1);
-}
-
 cr-first-run-setup .cr-hint {
   margin: 0 0 var(--cr-space-3);
 }

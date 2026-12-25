@@ -135,9 +135,7 @@ export function renderWatcherBarHtml(view, options = {}) {
   const whyOpen = options.whyOpen === true;
   const watcher = view?.watcher || {};
   const status = deriveWatcherStatus(view, getTodoTitle);
-  const modeOptions = WATCHER_MODES.map((mode) => (
-    `<option value="${mode}"${String(watcher.mode || 'off') === mode ? ' selected' : ''}>${escapeWatcherHtml(t(`settings.watcherMode_${mode}`))}</option>`
-  )).join('');
+  const modeOptions = JSON.stringify(WATCHER_MODES.map((mode) => ({ value: mode, label: t(`settings.watcherMode_${mode}`) })));
   const cycles = liveWatcherCycles(watcher);
   // Every live cycle gets its own orchestrator link; only an idle row (no live
   // slot) falls back to the row-level "last known" orchestrator.
@@ -148,18 +146,18 @@ export function renderWatcherBarHtml(view, options = {}) {
     ? cycleChatIds
     : [String(watcher.orchestratorChatId || '').trim()].filter(Boolean);
   const chatLink = chatIds.map((chatId) => (
-    `<button type="button" class="todo-watcher-link" data-watcher-open-chat="${escapeWatcherAttr(chatId)}" title="${escapeWatcherAttr(t('todo.watcherOpenOrchestrator'))}">`
+    `<cr-bar-button class="todo-watcher-link" data-watcher-open-chat="${escapeWatcherAttr(chatId)}" title="${escapeWatcherAttr(t('todo.watcherOpenOrchestrator'))}">`
     + '<span class="mdi mdi-forum-outline" aria-hidden="true"></span>'
     + `<span class="todo-watcher-link-id">${escapeWatcherHtml(chatId.slice(0, 8))}</span>`
-    + '</button>'
+    + '</cr-bar-button>'
   )).join('');
   const cyclePill = cycles.length > 1
-    ? `<span class="todo-watcher-pill" data-tone="working" data-watcher-cycle-count="${escapeWatcherAttr(String(cycles.length))}" title="${escapeWatcherAttr(t('todo.watcherStatusWorkingMany', { count: cycles.length }))}">${escapeWatcherHtml(String(cycles.length))}</span>`
+    ? `<cr-badge pill tone="status" data-watcher-cycle-count="${escapeWatcherAttr(String(cycles.length))}" title="${escapeWatcherAttr(t('todo.watcherStatusWorkingMany', { count: cycles.length }))}">${escapeWatcherHtml(String(cycles.length))}</cr-badge>`
     : '';
   const pauseLabel = watcher.paused === true ? t('todo.watcherResume') : t('todo.watcherPause');
   const pauseAction = watcher.paused === true ? 'resume' : 'pause';
   const pausedBadge = watcher.paused === true
-    ? `<span class="todo-watcher-pill" data-tone="paused">${escapeWatcherHtml(t('todo.watcherStatusPaused'))}</span>`
+    ? `<cr-badge pill tone="warn">${escapeWatcherHtml(t('todo.watcherStatusPaused'))}</cr-badge>`
     : '';
 
   // The Watcher tab gives the card the full width: header (title + state),
@@ -175,19 +173,19 @@ export function renderWatcherBarHtml(view, options = {}) {
     + `<span class="todo-watcher-status-dot" aria-hidden="true"></span><span>${escapeWatcherHtml(status.label)}</span></p>`
     + '<dl class="todo-watcher-props">'
     + `<dt>${escapeWatcherHtml(t('todo.watcherMode'))}</dt>`
-    + `<dd><select class="widget-panel-select" data-watcher-mode aria-label="${escapeWatcherAttr(t('todo.watcherMode'))}">${modeOptions}</select></dd>`
+    + `<dd><cr-bar-select data-watcher-mode value="${escapeWatcherAttr(String(watcher.mode || 'off'))}" options="${escapeWatcherAttr(modeOptions)}" aria-label="${escapeWatcherAttr(t('todo.watcherMode'))}"></cr-bar-select></dd>`
     + (chatLink
       ? `<dt>${escapeWatcherHtml(t('todo.watcherOpenOrchestrator'))}</dt><dd class="todo-watcher-links">${chatLink}</dd>`
       : '')
     + '</dl>'
     + '<div class="todo-watcher-actions">'
-    + `<button type="button" class="todo-watcher-btn" data-watcher-action="${pauseAction}">`
+    + `<cr-bar-button data-watcher-action="${pauseAction}">`
     + `<span class="mdi ${watcher.paused === true ? 'mdi-play' : 'mdi-pause'}" aria-hidden="true"></span>`
-    + `<span>${escapeWatcherHtml(pauseLabel)}</span></button>`
-    + `<button type="button" class="todo-watcher-btn" data-watcher-why aria-expanded="${whyOpen ? 'true' : 'false'}">`
+    + `<span>${escapeWatcherHtml(pauseLabel)}</span></cr-bar-button>`
+    + `<cr-bar-button data-watcher-why aria-expanded="${whyOpen ? 'true' : 'false'}">`
     + '<span class="mdi mdi-help-circle-outline" aria-hidden="true"></span>'
     + `<span>${escapeWatcherHtml(t('todo.watcherWhy'))}</span>`
-    + `<span class="mdi ${whyOpen ? 'mdi-chevron-up' : 'mdi-chevron-down'}" aria-hidden="true"></span></button>`
+    + `<span class="mdi ${whyOpen ? 'mdi-chevron-up' : 'mdi-chevron-down'}" aria-hidden="true"></span></cr-bar-button>`
     + '</div>';
 }
 

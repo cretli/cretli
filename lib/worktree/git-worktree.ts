@@ -6,11 +6,12 @@
  * force branch deletion lives in this module (S15).
  */
 
-import { execFile, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { runCommand } from '../spawn-helper.js';
 import { WORKTREE_ERROR_CODES, WorktreeError } from './worktree-errors.ts';
 
 export const GIT_TIMEOUT_MS = 30_000;
@@ -269,19 +270,8 @@ export async function runGitAsync(
   const startedAt = Date.now();
   try {
     const { argv, execOptions } = buildGitInvocation(args, cwd, options);
-    return await new Promise<GitResult>((resolve, reject) => {
-      const child = execFile('git', argv, execOptions, (error, stdout, stderr) => { // argv carries `-c safe.directory=<checkout>`
-        if (error) {
-          Object.assign(error, { stdout, stderr });
-          reject(error);
-          return;
-        }
-        resolve({ status: 0, stdout: String(stdout ?? ''), stderr: '' });
-      });
-      // Swallow EPIPE when git exits before reading all of stdin; the exit code reports the failure.
-      child.stdin?.on('error', () => {});
-      child.stdin?.end(options.input);
-    });
+    const { stdout } = await runCommand('git', argv, { ...execOptions, input: options.input }); // argv carries `-c safe.directory=<checkout>`
+    return { status: 0, stdout: String(stdout ?? ''), stderr: '' };
   } catch (error) {
     return failGit(error, args, cwd, allowFailure);
   } finally {
@@ -304,6 +294,14 @@ export function isGitRepository(dir: unknown): boolean {
   return result.status === 0 && result.stdout.trim() === 'true';
 }
 
+/** Async twin of {@link isGitRepository}. */
+export async function isGitRepositoryAsync(dir: unknown): Promise<boolean> {
+  const cwd = requireDir(dir);
+  if (!fs.existsSync(cwd)) return false;
+  const result = await runGitAsync(['rev-parse', '--is-inside-work-tree'], cwd, { allowFailure: true });
+  return result.status === 0 && result.stdout.trim() === 'true';
+}
+
 /**
  * Repository root for a folder, including when the folder is itself a linked
  * worktree (its `--show-toplevel` is the worktree path, not the main checkout).
@@ -322,6 +320,18 @@ export function resolveRepositoryIdentity(dir: unknown): { root: string, commonD
   try {
     const root = resolveRepositoryRoot(dir);
     const result = runGit(['rev-parse', '--path-format=absolute', '--git-common-dir'], root, { allowFailure: true });
+    const commonDir = result.stdout.trim();
+    if (result.status !== 0 || !commonDir) return null;
+    return { root, commonDir: path.resolve(commonDir) };
+  } catch {
+    return null;
+  }
+}
+
+export async function resolveRepositoryIdentityAsync(dir: unknown): Promise<{ root: string, commonDir: string } | null> {
+  try {
+    const root = await resolveRepositoryRootAsync(dir);
+    const result = await runGitAsync(['rev-parse', '--path-format=absolute', '--git-common-dir'], root, { allowFailure: true });
     const commonDir = result.stdout.trim();
     if (result.status !== 0 || !commonDir) return null;
     return { root, commonDir: path.resolve(commonDir) };

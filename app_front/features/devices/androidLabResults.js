@@ -62,7 +62,7 @@ export function renderRun(s, { openShot }) {
         </tr>`)}</tbody>
       </table></div>` : html`<p class="cr-hint">${t('androidLab.noResults')}</p>`}
     ${renderVisualComparison(s, run.comparisons?.at(-1))}
-    ${matrix.rows.filter((row) => row.logcatTail).map((row) => html`<details class="android-lab-logcat" data-android-lab-logcat=${row.key}>
+    ${matrix.rows.filter((row) => row.logcatTail).map((row) => html`<details class="android-lab-logcat cr-disclosure" data-android-lab-logcat=${row.key}>
       <summary>${t('androidLab.logcat', { device: row.name, crashes: row.crashes.length, anrs: row.anrs.length })}</summary><pre>${row.logcatTail}</pre></details>`)}
   </section>`;
 }

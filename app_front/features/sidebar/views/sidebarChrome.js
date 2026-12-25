@@ -94,6 +94,7 @@ export function createSidebarChrome(ctx) {
     if (state.swipe.isSwiping()) return;
     const aside = getContainer();
     const backdrop = getBackdrop();
+    if (!state.open) /** @type {any} */ (document.querySelector('#sidebar-workspace-menu'))?.close('sidebar');
     if (aside) aside.hidden = !state.open;
     if (backdrop) backdrop.hidden = !state.open || !isMobileViewport();
     document.body?.classList.toggle('sidebar-open', state.open);
@@ -228,11 +229,20 @@ export function createSidebarChrome(ctx) {
     });
     paintMenuAttention();
     document.getElementById('sidebar-footer')?.addEventListener('click', (event) => {
-      const target = event.target instanceof Element ? event.target.closest('#header-car-mode-btn') : null;
+      const target = event.target instanceof Element ? event.target.closest('#header-car-mode-btn, #header-decisions-btn') : null;
       if (target && (!state.pinned || isMobileViewport())) closeSidebar();
     });
+    // On a phone the bell sits in the drawer, which would cover the page a notification opens.
+    document.getElementById('header-notifications-panel')?.addEventListener('click', (event) => {
+      const target = event.target instanceof Element ? event.target.closest('[data-action="open"]') : null;
+      if (target && state.open && isMobileViewport()) closeSidebar();
+    });
     const backdrop = getBackdrop();
-    if (backdrop) backdrop.addEventListener('click', closeSidebar);
+    if (backdrop) backdrop.addEventListener('click', () => {
+      const projects = /** @type {any} */ (document.querySelector('#sidebar-workspace-menu'));
+      if (projects?.isOpen()) projects.close('back');
+      else closeSidebar();
+    });
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || e.defaultPrevented || !state.open) return;
       if (document.body?.dataset.sidebarMode === 'settings' && (/** @type {import('../../../components/ui/cr-bar-input.js').CrBarInput | null} */ (document.getElementById('sidebar-settings-search')))?.value) return;

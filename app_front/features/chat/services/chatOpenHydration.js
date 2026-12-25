@@ -53,7 +53,7 @@ import {
 import { preloadMarkdownEngine } from '../history/services/markdownEngine.js';
 
 /** Longest wait for the markdown engine before the cached history is painted. */
-const MARKDOWN_PRELOAD_WAIT_MS = 800;
+const MARKDOWN_PRELOAD_WAIT_MS = 48;
 
 /**
  * Hydrate a freshly opened chat pane: cached history first, then server tail, API and local fallbacks.
@@ -71,6 +71,8 @@ export async function hydrateOpenedChat(chat) {
       chat._sdkRichView?.setHistoryLoading?.(true);
       try {
       const sessionKey = typeof chat.cursorSessionId === 'string' ? chat.cursorSessionId : '';
+      // Overlap the chunk download with IndexedDB. A cache miss needs HTTP immediately.
+      const markdownReady = preloadMarkdownEngine();
       const localState = await readSdkChatHistoryStateAsync(chat.id);
 
       // Flag: whether history was restored structurally (replay / applyAgentMessagesHistory).
@@ -82,8 +84,8 @@ export async function hydrateOpenedChat(chat) {
 
       // Paint the cached answers as markdown on the first pass, not raw text that
       // re-renders a moment later. Bounded: a slow chunk load never holds the history.
-      await Promise.race([
-        preloadMarkdownEngine(),
+      if (sessionKey && localState?.events?.length) await Promise.race([
+        markdownReady,
         new Promise((resolve) => setTimeout(resolve, MARKDOWN_PRELOAD_WAIT_MS)),
       ]);
       const localHydration = await hydrateSdkRichViewFromLocalCache(chat, localState, sessionKey);

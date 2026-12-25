@@ -232,7 +232,7 @@ before `initialized`.
 | `tools/call` | `mcp-app`: the host refuses a tool whose listed `visibility` lacks `app` with `-32001` before any request; otherwise `POST /api/chat-widgets/:id/tools-call` on the View's server, whose 403/404 also map to `-32001`. `custom:<id>` and `app` embed: the same route runs a builtin Cretli tool after the shared tool gate (`lib/chat-widgets/custom/tool-gate.js`); `consent_required` maps to `-32004`, other refusals to `-32001`. Not live: `-32002` |
 | `ui/message` | Inserts the text blocks into this chat's composer and focuses it; **never sends** |
 | `ui/open-link` | `http(s)` only; a `cr-dialog` asks the user. Opened → `{}`, declined → `{ isError: true }` |
-| `ui/request-display-mode` | `inline` / `fullscreen` (fixed overlay with an exit button); anything else keeps the current mode; answers `{ mode }` |
+| `ui/request-display-mode` | `inline` / `fullscreen` (top-layer overlay over the whole page with an exit button); anything else keeps the current mode; answers `{ mode }` |
 | `ui/update-model-context` | Kept on the bridge (`modelContext`), answered `{}`; forwarding it into the next model turn is a later stage |
 | `ui/resource-teardown` (host → View) | Sent when the widget leaves `live` (answer awaited up to 2 s) or the element is removed (0.5 s). From then on View requests other than `ui/initialize`/`ping` get `-32002` |
 | `ping` | `{}` |

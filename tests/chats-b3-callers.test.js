@@ -26,7 +26,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** Pure helpers of chats-persist that stay synchronous by design (docs/storage-chats-b-caller-inventory.md). */
 const PURE_HELPERS = new Set([
   'withTitleSource', 'inferChatTitleSource', 'createFreshSdkContextEntry', 'DEFAULT_CHAT_TITLE_RE', 'CHAT_TITLE_SOURCES',
-  'setChatArchiveRejector', 'onChatArchived', 'getChatsReadStats', 'legacyChatsBackend',
+  'setChatArchiveRejector', 'onChatArchived', 'onChatDeleted', 'getChatsReadStats', 'legacyChatsBackend',
 ]);
 
 /**

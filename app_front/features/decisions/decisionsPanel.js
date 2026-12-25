@@ -149,9 +149,20 @@ export async function refreshDecisionsPanel() {
     await whenViewContextScopedAccessAllowed();
     const query = decisionsScopeQuery();
     loadedQuery = query;
-    const response = await cretliApiFetch(`/api/decisions${query}`, { cache: 'no-store' });
+    // A background refresh must not run synchronization and automation across every project.
+    // The panel router requests the full deck on entry, even during a pending badge read.
+    const badgesOnly = query === '?scope=all' && !reviewMode && !focusCardId
+      && !document.getElementById('decisions-panel')?.classList.contains('active');
+    const response = await cretliApiFetch(`/api/decisions${query}${badgesOnly ? '&view=badges' : ''}`, { cache: 'no-store' });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
+    if (badgesOnly) {
+      if (query !== decisionsScopeQuery() || document.getElementById('decisions-panel')?.classList.contains('active')) return;
+      const rows = filterTodosByHiddenWorkspaces(data.items);
+      decisionStack()?.setBadgeRows(rows);
+      updateTodoReviewShortcut(reviewPendingCount(rows));
+      return;
+    }
     revision = Math.max(revision, Number(data.revision) || 0);
     let cards = scopeDecisionCards(Array.isArray(data.items) ? data.items : []);
     if (cards.some((card) => card.kind === 'integration')) {
@@ -210,6 +221,8 @@ export function initDecisionsPanel() {
   });
   window.addEventListener('focus', () => void refreshDecisionsPanel());
   window.addEventListener('cr-lang-changed', () => updateTodoReviewShortcut());
+  // Cards carry a copy of the project name and icon.
+  window.addEventListener('cretli-workspace-updated', () => { if (loadedQuery !== null) void refreshDecisionsPanel(); });
   // Boot resolves the view context while the first load waits for it; that load
   // already uses the resolved scope, so only a real scope change reloads.
   window.addEventListener('cretli-view-context-changed', () => {

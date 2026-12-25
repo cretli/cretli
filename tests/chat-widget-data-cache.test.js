@@ -71,7 +71,7 @@ assert.equal(signals.length, 2);
 assert.ok(signals.every((signal) => signal.aborted));
 assert.equal(isTransientWidgetError(new TypeError('Failed to fetch')), true);
 
-// An invalidation or a direct resolver read wins over an older combined response.
+// Data of a combined response still paints after an invalidation, but is never fresh; a direct read wins.
 for (const invalidate of [true, false]) {
   const page = createWidgetDataCache();
   const host = page.read('host', async (seed) => {
@@ -81,7 +81,8 @@ for (const invalidate of [true, false]) {
     return { value: 'metadata' };
   });
   await host;
-  assert.equal(page.peek('rows'), invalidate ? undefined : 'direct');
+  assert.equal(page.peek('rows'), invalidate ? 'old' : 'direct');
+  assert.equal(page.isFresh('rows'), !invalidate);
 }
 
 console.log('chat-widget-data-cache: ok');

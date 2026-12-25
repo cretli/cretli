@@ -459,7 +459,7 @@ picked pair and the audit candidates in `lib/model-pick-cost-proxy.js`.
 - **Rate.** `estimateTokenRates(model, provider)` (`lib/usage/usage-rates.js`)
   answers only on an exact match: a Claude alias (`opus`/`sonnet`/`haiku`) is
   mapped to the current numbered id and resolved like it (so `opus` and
-  `claude-opus-5-5` share the 5/25 rate); `default` has none; an effort suffix is
+  `claude-opus-5-6` share the 4/20 rate); `default` has none; an effort suffix is
   ignored; an OpenRouter catalog `pricing` row is an exact price. Provider
   fallbacks (`OPENROUTER_FALLBACK`, Gemini or realtime rates) are *not* used.
   `basis: rate` on a hit.

@@ -42,6 +42,13 @@ RestartSec=10
 # interrupt active chats before any remaining child receives SIGKILL.
 KillSignal=SIGTERM
 KillMode=mixed
+# Builds, emulators and agents share this unit's cgroup. The systemd default
+# (OOMPolicy=stop) would stop the whole server when the kernel kills one of them.
+OOMPolicy=continue
+# Lets Cretli give every agent its own memory limit and protect the server
+# (systemd 254+; see docs/host-pressure.md).
+Delegate=yes
+DelegateSubgroup=main
 TimeoutStopSec=180
 StandardOutput=journal
 StandardError=journal

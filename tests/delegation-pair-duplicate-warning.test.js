@@ -3,8 +3,8 @@ import test from 'node:test';
 import { readPairDuplicateReviewerWarning, readPairSameBaseModelWarning } from '../lib/delegation-service.js';
 
 const members = [
-  { harness: 'claude', model: 'claude-opus-5-5::effort=low' },
-  { harness: 'claude', model: 'claude-sonnet-5-5::effort=low' },
+  { harness: 'claude', model: 'claude-opus-5-6::effort=low' },
+  { harness: 'claude', model: 'claude-sonnet-5-6::effort=low' },
 ];
 const leafId = 'd0b4c109-4ed4-4486-9cb2-abfb499a046a';
 
@@ -20,7 +20,7 @@ function reviewRow(model) {
 
 test('repeating a pair member alias warns about the missing member', () => {
   const warning = readPairDuplicateReviewerWarning({
-    delegations: [reviewRow('claude-opus-5-5::effort=low')],
+    delegations: [reviewRow('claude-opus-5-6::effort=low')],
     leafId,
     subject: 'code',
     harness: 'claude',
@@ -37,8 +37,8 @@ test('first reviewer and the second distinct member do not warn', () => {
   assert.equal(readPairDuplicateReviewerWarning({ ...base, delegations: [], model: 'opus' }), null);
   assert.equal(readPairDuplicateReviewerWarning({
     ...base,
-    delegations: [reviewRow('claude-opus-5-5')],
-    model: 'claude-sonnet-5-5',
+    delegations: [reviewRow('claude-opus-5-6')],
+    model: 'claude-sonnet-5-6',
   }), null);
 });
 
@@ -52,7 +52,7 @@ test('pair preflight: two efforts of one base model cannot form a distinct pair'
   assert.match(warning.message, /gpt-6-luna/);
   assert.equal(readPairSameBaseModelWarning([
     { harness: 'codex', model: 'gpt-6-luna::effort=low' },
-    { harness: 'claude', model: 'claude-opus-5-5' },
+    { harness: 'claude', model: 'claude-opus-5-6' },
   ]), null);
   assert.equal(readPairSameBaseModelWarning([{ harness: 'codex', model: 'gpt-6-luna' }]), null);
 });

@@ -66,6 +66,8 @@ export const SIDEBAR_PREFS_REGISTRY = Object.freeze(/** @type {SidebarPrefEntry[
   { key: 'decisionsSortMode', storageKey: 'cretli-decisions-sort-mode', type: 'enum', values: Object.freeze(['priority', 'newest', 'oldest']) },
   { key: 'decisionsViewMode', storageKey: 'cretli-decisions-view-mode', type: 'enum', values: Object.freeze(['list', 'deck']) },
   { key: 'filesShowHidden', storageKey: 'cretli-files-show-hidden', type: 'bool' },
+  { key: 'pickerSplitAccounts', storageKey: 'cretli-picker-split-accounts', type: 'bool' },
+  { key: 'pickerBalanceAccounts', storageKey: 'cretli-picker-balance-accounts', type: 'bool' },
   { key: 'todoWsCollapsed', storageKey: 'cretli-todo-ws-collapsed', type: 'list' },
   { key: 'docsWsCollapsed', storageKey: 'cretli-docs-ws-collapsed', type: 'list' },
 ]).map((entry) => Object.freeze(entry)));

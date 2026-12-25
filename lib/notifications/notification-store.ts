@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-import { writeJsonAtomic } from '../persist/atomic-write.js';
+import { writeTextAtomic } from '../persist/atomic-write.js';
 import { resolveDataPath } from '../runtime-paths.js';
 import { ensureWritableDir } from '../ensure-writable-dir.js';
 import type { NotificationCenterPreferences } from './notification-preferences.ts';
@@ -166,7 +166,7 @@ function normalizeDocument(parsed: unknown): NotificationStoreDocument {
  * a test fixture) changes the signature and forces a fresh read, so the cache never
  * hides an external write. Writes stay synchronous: no durability change.
  */
-let storeCache: { filePath: string; signature: string; doc: NotificationStoreDocument } | null = null;
+let storeCache: { filePath: string; signature: string; doc: NotificationStoreDocument; index: TombstoneIndex | null } | null = null;
 
 function storeFileSignature(filePath: string): string {
   try {
@@ -177,18 +177,47 @@ function storeFileSignature(filePath: string): string {
   }
 }
 
+/**
+ * What a write needs to know about the retained tombstones. There are tens of thousands of them and one change adds
+ * at most a few, so they are not walked, compared and serialized again on every publish, read and dismiss.
+ */
+interface TombstoneIndex {
+  fingerprints: Set<string>;
+  /** Oldest parseable `createdAt`; Infinity when there is none. */
+  oldestMs: number;
+  /** JSON of all tombstones in order, comma-separated, without the brackets. */
+  json: Buffer;
+}
+
+/** Tombstones past the retention age are dropped in batches: each batch walks the whole list. */
+const TOMBSTONE_PRUNE_SLACK_MS = 60 * 60 * 1000;
+
+function buildTombstoneIndex(tombstones: NotificationTombstone[]): TombstoneIndex {
+  const fingerprints = new Set<string>();
+  let oldestMs = Infinity;
+  for (const row of tombstones) {
+    fingerprints.add(row.fingerprint);
+    const t = Date.parse(row.createdAt);
+    if (t < oldestMs) oldestMs = t;
+  }
+  return { fingerprints, oldestMs, json: Buffer.from(JSON.stringify(tombstones).slice(1, -1), 'utf8') };
+}
+
 /** Fresh top-level arrays so a caller can never reorder or extend the cached ones. */
 function copyDocument(doc: NotificationStoreDocument): NotificationStoreDocument {
   return { ...doc, items: doc.items.slice(), tombstones: doc.tombstones.slice() };
 }
 
 export function readNotificationStoreSync(options: { storePath?: string } = {}): NotificationStoreDocument {
+  return copyDocument(readSharedDocument(options));
+}
+
+/** The cached document itself: callers in this module never change it or its arrays. */
+function readSharedDocument(options: { storePath?: string }): NotificationStoreDocument {
   const filePath = resolveNotificationStorePath(options);
   const signature = storeFileSignature(filePath);
   if (!signature) return emptyDocument();
-  if (storeCache && storeCache.filePath === filePath && storeCache.signature === signature) {
-    return copyDocument(storeCache.doc);
-  }
+  if (storeCache && storeCache.filePath === filePath && storeCache.signature === signature) return storeCache.doc;
   let doc: NotificationStoreDocument;
   try {
     const raw = fs.readFileSync(filePath, 'utf8');
@@ -197,26 +226,60 @@ export function readNotificationStoreSync(options: { storePath?: string } = {}):
     return emptyDocument();
   }
   // Cache only when the file did not change while it was being read.
-  if (storeFileSignature(filePath) === signature) storeCache = { filePath, signature, doc };
-  return copyDocument(doc);
+  if (storeFileSignature(filePath) === signature) storeCache = { filePath, signature, doc, index: null };
+  return doc;
+}
+
+function tombstoneIndexOf(doc: NotificationStoreDocument): TombstoneIndex {
+  if (storeCache?.doc !== doc) return buildTombstoneIndex(doc.tombstones);
+  storeCache.index ||= buildTombstoneIndex(doc.tombstones);
+  return storeCache.index;
 }
 
 /**
- * Persist the whole document atomically. Callers hold `withNotificationStoreLock`,
- * so the synchronous `writeJsonAtomic` (temp file + rename) is enough. Compact
- * JSON: the store is only ever read back through `JSON.parse`, and the 2-space
- * indent of ~26k tombstone objects was a fifth of the bytes rewritten per change.
+ * Bounds `items` like `pruneNotificationStore` and persists the result as the next revision. Callers hold
+ * `withNotificationStoreLock`, so the synchronous temp file + rename is enough. Compact JSON: the store is only
+ * ever read back through `JSON.parse`.
  *
+ * @returns the stored document, or `doc` itself when `onlyIfPruned` is set and retention removed nothing
  */
-function writeNotificationStoreSync(doc: NotificationStoreDocument, options: { storePath?: string; nowMs?: number } = {}): string {
+function commitNotificationItems(
+  doc: NotificationStoreDocument,
+  items: NotificationRecord[],
+  nowMs: number,
+  options: { storePath?: string; onlyIfPruned?: boolean },
+): NotificationStoreDocument {
+  const cutoff = nowMs - NOTIFICATION_MAX_AGE_MS;
+  let index = tombstoneIndexOf(doc);
+  let next: { items: NotificationRecord[]; tombstones: NotificationTombstone[] };
+  if (index.oldestMs < cutoff - TOMBSTONE_PRUNE_SLACK_MS) {
+    next = pruneNotificationStore(items, doc.tombstones, nowMs);
+    index = buildTombstoneIndex(next.tombstones);
+  } else {
+    const bounded = pruneNotificationStore(items, [], nowMs);
+    const added = bounded.tombstones.filter((row) => !index.fingerprints.has(row.fingerprint));
+    next = { items: bounded.items, tombstones: added.length ? doc.tombstones.concat(added) : doc.tombstones };
+    if (added.length) {
+      const extra = buildTombstoneIndex(added);
+      const json = index.json.length ? Buffer.concat([index.json, Buffer.from(','), extra.json]) : extra.json;
+      // The set grows in place: it only ever describes this process's latest document (a failed write drops the cache).
+      for (const row of added) index.fingerprints.add(row.fingerprint);
+      index = { fingerprints: index.fingerprints, oldestMs: Math.min(index.oldestMs, extra.oldestMs), json };
+    }
+  }
+  if (options.onlyIfPruned && next.items.length === doc.items.length && next.tombstones.length === doc.tombstones.length) return doc;
+
   const filePath = resolveNotificationStorePath(options);
+  const envelope = { schemaVersion: NOTIFICATION_STORE_SCHEMA_VERSION, revision: doc.revision + 1 };
   ensureWritableDir(path.dirname(filePath));
   storeCache = null;
-  writeJsonAtomic(filePath, doc, 'utf8', { compact: true });
+  const head = JSON.stringify({ ...envelope, items: next.items }).slice(0, -1);
+  writeTextAtomic(filePath, Buffer.concat([Buffer.from(`${head},"tombstones":[`), index.json, Buffer.from(']}')]));
   const signature = storeFileSignature(filePath);
-  // Same view a re-read would produce (normalization drops non-persisted fields).
-  if (signature) storeCache = { filePath, signature, doc: normalizeDocument(doc) };
-  return filePath;
+  // Same view a re-read would produce (normalization drops non-persisted fields); tombstones are normalized already.
+  const stored = { ...normalizeDocument({ ...envelope, items: next.items }), tombstones: next.tombstones };
+  if (signature) storeCache = { filePath, signature, doc: stored, index };
+  return stored;
 }
 
 /**
@@ -306,12 +369,7 @@ function findByFingerprint(
   for (const row of doc.items) {
     if (row.fingerprint === key) return row;
   }
-  for (const tombstone of doc.tombstones) {
-    if (tombstone.fingerprint === key) {
-      return { id: null, fingerprint: key, dismissedAt: '', readAt: '' };
-    }
-  }
-  return null;
+  return tombstoneIndexOf(doc).fingerprints.has(key) ? { id: null, fingerprint: key, dismissedAt: '', readAt: '' } : null;
 }
 
 function isSafeRelativeActionUrl(actionUrl: string): boolean {
@@ -401,7 +459,7 @@ export async function publishNotification(
   const createdAt = new Date(nowMs).toISOString();
   const shouldBroadcast = options.broadcast !== false;
   return withNotificationStoreLock(() => {
-    const doc = readNotificationStoreSync(options);
+    const doc = readSharedDocument(options);
     const existing = findByFingerprint(doc, checked.value.fingerprint);
     if (existing) {
       return { created: false, id: existing.id, revision: doc.revision };
@@ -413,14 +471,7 @@ export async function publishNotification(
       readAt: null,
       dismissedAt: null,
     };
-    const pruned = pruneNotificationStore([record, ...doc.items], doc.tombstones, nowMs);
-    const nextDoc = {
-      schemaVersion: NOTIFICATION_STORE_SCHEMA_VERSION,
-      revision: doc.revision + 1,
-      items: pruned.items,
-      tombstones: pruned.tombstones,
-    };
-    writeNotificationStoreSync(nextDoc, { ...options, nowMs });
+    const nextDoc = commitNotificationItems(doc, [record, ...doc.items], nowMs, { storePath: options.storePath });
     if (shouldBroadcast) {
       broadcastNotificationsChanged({ revision: nextDoc.revision, reason: 'publish' });
     }
@@ -472,7 +523,7 @@ export async function markNotificationsRead(
   const nowMs = typeof options.now === 'function' ? options.now() : Date.now();
   const nowIso = new Date(nowMs).toISOString();
   return withNotificationStoreLock(() => {
-    const doc = readNotificationStoreSync(options);
+    const doc = readSharedDocument(options);
     let changed = false;
     const nextItems = doc.items.map((row) => {
       if (row.dismissedAt) return row;
@@ -488,28 +539,14 @@ export async function markNotificationsRead(
     if (!changed) {
       // Retention also advances on idempotent writes so a read-only client still
       // ages out stale rows (see the dismissal branch for the tombstone carry-over).
-      const pruned = pruneNotificationStore(nextItems, doc.tombstones, nowMs);
-      if (pruned.items.length !== doc.items.length || pruned.tombstones.length !== doc.tombstones.length) {
-        const nextDoc = {
-          schemaVersion: NOTIFICATION_STORE_SCHEMA_VERSION,
-          revision: doc.revision + 1,
-          items: pruned.items,
-          tombstones: pruned.tombstones,
-        };
-        writeNotificationStoreSync(nextDoc, options);
+      const nextDoc = commitNotificationItems(doc, nextItems, nowMs, { storePath: options.storePath, onlyIfPruned: true });
+      if (nextDoc !== doc) {
         broadcastNotificationsChanged({ revision: nextDoc.revision, reason: 'read' });
         return { ok: true, revision: nextDoc.revision, changed: false };
       }
       return { ok: true, revision: doc.revision, changed: false };
     }
-    const pruned = pruneNotificationStore(nextItems, doc.tombstones, nowMs);
-    const nextDoc = {
-      schemaVersion: NOTIFICATION_STORE_SCHEMA_VERSION,
-      revision: doc.revision + 1,
-      items: pruned.items,
-      tombstones: pruned.tombstones,
-    };
-    writeNotificationStoreSync(nextDoc, options);
+    const nextDoc = commitNotificationItems(doc, nextItems, nowMs, { storePath: options.storePath });
     broadcastNotificationsChanged({ revision: nextDoc.revision, reason: 'read' });
     return { ok: true, revision: nextDoc.revision, changed: true };
   });
@@ -532,7 +569,7 @@ export async function dismissNotifications(
   const nowIso = new Date(nowMs).toISOString();
   const preferences = options.preferences || getNotificationCenterPreferences();
   return withNotificationStoreLock(() => {
-    const doc = readNotificationStoreSync(options);
+    const doc = readSharedDocument(options);
     let changed = false;
     const nextItems = doc.items.map((row) => {
       const match = all
@@ -549,28 +586,14 @@ export async function dismissNotifications(
       return { ok: false, error: 'not_found', revision: doc.revision, changed: false };
     }
     if (!changed) {
-      const pruned = pruneNotificationStore(nextItems, doc.tombstones, nowMs);
-      if (pruned.items.length !== doc.items.length || pruned.tombstones.length !== doc.tombstones.length) {
-        const nextDoc = {
-          schemaVersion: NOTIFICATION_STORE_SCHEMA_VERSION,
-          revision: doc.revision + 1,
-          items: pruned.items,
-          tombstones: pruned.tombstones,
-        };
-        writeNotificationStoreSync(nextDoc, options);
+      const nextDoc = commitNotificationItems(doc, nextItems, nowMs, { storePath: options.storePath, onlyIfPruned: true });
+      if (nextDoc !== doc) {
         broadcastNotificationsChanged({ revision: nextDoc.revision, reason: 'dismiss' });
         return { ok: true, revision: nextDoc.revision, changed: false };
       }
       return { ok: true, revision: doc.revision, changed: false };
     }
-    const pruned = pruneNotificationStore(nextItems, doc.tombstones, nowMs);
-    const nextDoc = {
-      schemaVersion: NOTIFICATION_STORE_SCHEMA_VERSION,
-      revision: doc.revision + 1,
-      items: pruned.items,
-      tombstones: pruned.tombstones,
-    };
-    writeNotificationStoreSync(nextDoc, options);
+    const nextDoc = commitNotificationItems(doc, nextItems, nowMs, { storePath: options.storePath });
     broadcastNotificationsChanged({ revision: nextDoc.revision, reason: 'dismiss' });
     return { ok: true, revision: nextDoc.revision, changed: true };
   });

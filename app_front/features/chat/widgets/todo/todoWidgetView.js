@@ -5,11 +5,14 @@
  */
 import { html, nothing } from 'lit';
 import { t } from '../../../../i18n/index.js';
+import { live } from 'lit/directives/live.js';
 import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { renderMarkdownHtml } from '../../../../lib/render-markdown.js';
 import { renderWidgetExplainPanel } from '../widgetExplainView.js';
 import {
   buildTodoWidgetCard,
+  todoStatusTone,
+  todoPlanTone,
   buildTodoWidgetCardFromEntry,
   buildTodoWidgetTree,
   buildTodoWidgetTreeFromEntry,
@@ -47,7 +50,7 @@ import {
  *   explainById?: Record<string, import('../widgetExplainView.js').WidgetExplainEntry>,
  *   activeWorkspaceFolder?: string,
  *   onAction?: (action: TodoWidgetAction, id: string) => void,
- *   onMore?: (event: Event) => void,
+ *   onMore?: (event: Event, id: string) => void,
  *   formatTime?: (iso: string) => string,
  * }} TodoWidgetViewContext
  */
@@ -103,7 +106,7 @@ export function renderTodoCrossWorkspaceLocked(card, ctx = {}) {
   return html`<section class="todo-card locked" data-todo-state="cross-workspace-locked" data-todo-ref=${card.ref} data-workspace-name=${card.workspaceName}>
     <div class="head">
       <strong class="title">${t('chatWidgets.crossWorkspace.lockedTitle', { workspace: card.workspaceName })}</strong>
-      <span class="chip workspace" data-workspace-badge=${card.workspaceName}>${t('chatWidgets.workspaceBadge', { workspace: card.workspaceName })}</span>
+      <cr-badge pill tone="info" class="workspace" data-workspace-badge=${card.workspaceName}>${t('chatWidgets.workspaceBadge', { workspace: card.workspaceName })}</cr-badge>
     </div>
     <div class="meta muted">${t('chatWidgets.crossWorkspace.todoLockedHint', { id: card.ref, workspace: card.workspaceName })}</div>
     <div class="actions">
@@ -186,23 +189,26 @@ function renderActions(card, ctx, flow) {
   const secondary = confirm
     ? [flow.primary, ...flow.secondary.filter((action) => action !== 'smartMerge' && action !== 'verifyIntegration')]
     : flow.secondary;
+  // Rows of the shared `cr-dropdown-menu`; the trigger carries them so an open menu follows a re-render.
+  const menuItems = menu.map((action) => {
+    const { disabled, hint, redirect } = actionState(card, action, ctx);
+    return {
+      value: action,
+      action: redirect || action,
+      disabled,
+      title: hint,
+      label: action === 'explain' && ctx.explainById?.[card.id]?.open ? t('chatWidgets.explain.hide') : t(ACTION_LABELS[action] || action),
+    };
+  });
   const primaryState = actionState(card, flow.primary, ctx);
   const primaryHint = primaryState.redirect ? primaryState.hint : '';
   return html`${primaryHint ? html`<div class="meta muted" data-approve-hint>${primaryHint}</div>` : nothing}<div class="actions" data-actions-row>
     ${renderActionButton(card, primary, ctx, 'primary')}
     ${secondary.map((action) => renderActionButton(card, action, ctx, 'secondary'))}
     ${card.hasOwnPlan ? html`<cr-bar-button data-action="plan" aria-expanded=${planOpen ? 'true' : 'false'} @click=${act('plan')}>${t(planOpen ? 'chatWidgets.todo.hidePlan' : 'chatWidgets.todo.showPlan')}</cr-bar-button>` : nothing}
-    ${menu.length ? html`<div class="more" data-more-menu>
-      <button type="button" class="more-toggle" data-action="more" aria-haspopup="menu" aria-expanded="false" @click=${(event) => ctx.onMore?.(event)}
-        @keydown=${(event) => { if (event.key === 'ArrowDown') { event.preventDefault(); ctx.onMore?.(event); } }}>${t('chatWidgets.todo.more')}</button>
-      <div class="menu" role="menu" aria-label=${t('chatWidgets.todo.more')} popover="manual" hidden>
-        ${menu.map((action) => {
-          const { disabled, hint, redirect } = actionState(card, action, ctx);
-          return html`<button type="button" class="menu-item" role="menuitem" data-action=${action} ?disabled=${disabled} title=${hint}
-            @click=${act(/** @type {TodoWidgetAction} */ (redirect || action))}>${action === 'explain' && ctx.explainById?.[card.id]?.open ? t('chatWidgets.explain.hide') : t(ACTION_LABELS[action] || action)}</button>`;
-        })}
-      </div>
-    </div>` : nothing}
+    ${menu.length ? html`<cr-bar-button data-action="more" data-more-menu aria-haspopup="menu" .menuItems=${menuItems}
+      @click=${(/** @type {Event} */ event) => ctx.onMore?.(event, card.id)}
+      @keydown=${(/** @type {KeyboardEvent} */ event) => { if (event.key === 'ArrowDown') { event.preventDefault(); ctx.onMore?.(event, card.id); } }}>${t('chatWidgets.todo.more')}<span class="mdi mdi-chevron-down" aria-hidden="true"></span></cr-bar-button>` : nothing}
   </div>${confirm?.effect ? html`<div class="meta muted" data-integration-effect>${confirm.effect}</div>` : nothing}`;
 }
 
@@ -228,12 +234,12 @@ function renderTrackSwitch(card, ctx, gatesSkipped = false) {
   if (!model) return nothing;
   const busy = ctx.busyId === card.id;
   return html`<div class="track" data-track-switch>
-    <label class="track-label">${t('chatWidgets.todo.trackLabel')}
-      <select class="track-select" data-action="track" ?disabled=${busy} .value=${model.value}
-        @change=${(/** @type {Event} */ e) => ctx.onTrack?.(card.id, /** @type {HTMLSelectElement} */ (e.target).value)}>
-        ${model.options.map((option) => html`<option value=${option.id} ?selected=${option.id === model.value} ?disabled=${option.disabled}>${t(`chatWidgets.todo.track.${option.id}`)}${option.reason ? ` (${t(`chatWidgets.todo.trackLocked.${option.reason}`)})` : ''}</option>`)}
-      </select>
-    </label>
+    <span class="track-label">${t('chatWidgets.todo.trackLabel')}
+      <cr-bar-select data-action="track" aria-label=${t('chatWidgets.todo.trackLabel')} ?disabled=${busy} .value=${live(model.value)}
+        .options=${model.options.map((option) => ({ value: option.id, disabled: option.disabled,
+          label: `${t(`chatWidgets.todo.track.${option.id}`)}${option.reason ? ` (${t(`chatWidgets.todo.trackLocked.${option.reason}`)})` : ''}` }))}
+        @cr-change=${(/** @type {CustomEvent} */ e) => ctx.onTrack?.(card.id, e.detail.value)}></cr-bar-select>
+    </span>
     ${gatesSkipped
       // The planning half of the track description no longer applies once work runs without it.
       ? html`<span class="muted track-cost" data-track-cost=${model.value} data-gates-skipped>${t('chatWidgets.todo.trackGatesSkipped')}</span>`
@@ -288,7 +294,7 @@ function renderFeedback(card, ctx, locked) {
   const text = feedback.kind === 'track'
     ? t('chatWidgets.todo.feedback.track', { track: t(`chatWidgets.todo.track.${feedback.track || 'standard'}`) })
     : t(`chatWidgets.todo.feedback.${feedback.kind}`);
-  return html`<div class="notice feedback" role="status" data-feedback=${feedback.kind}>${text}</div>`;
+  return html`<cr-alert tone="info" role="status" data-feedback=${feedback.kind}>${text}</cr-alert>`;
 }
 
 /**
@@ -299,9 +305,9 @@ function renderPlan(id, ctx) {
   const plan = ctx.planById?.[id];
   if (!plan) return nothing;
   if (plan.loading) return html`<div class="plan muted">${t('chatWidgets.loading')}</div>`;
-  if (plan.error) return html`<div class="plan error" role="alert">${t('chatWidgets.todo.planLoadError')}</div>`;
+  if (plan.error) return html`<cr-alert tone="error" role="alert">${t('chatWidgets.todo.planLoadError')}</cr-alert>`;
   // The plan changed while it was open: the text was reloaded and must be read again before approving.
-  const changed = plan.changed ? html`<div class="notice" role="status" data-plan-changed>${t('chatWidgets.todo.planChanged')}</div>` : nothing;
+  const changed = plan.changed ? html`<cr-alert tone="info" role="status" data-plan-changed>${t('chatWidgets.todo.planChanged')}</cr-alert>` : nothing;
   const source = Boolean(ctx.planSource?.has(id));
   const toggle = plan.markdown
     ? html`<div class="plan-toolbar"><button type="button" class="toggle" data-action="planFormat" aria-pressed=${source ? 'true' : 'false'} @click=${() => ctx.onAction?.('planFormat', id)}>${t(source ? 'chatWidgets.todo.planFormatted' : 'chatWidgets.todo.planSource')}</button></div>`
@@ -327,14 +333,14 @@ export function renderTodoCard(card, ctx = {}) {
   const planLabel = card.planInherited ? t('chatWidgets.todo.planInherited') : t(card.planKey);
   const error = ctx.errorById?.[card.id];
   const showWorkspace = shouldShowWorkspaceBadge(card, ctx.activeWorkspaceFolder);
-  const planChip = html`<span class="chip plan-state" data-plan=${card.plan} title=${card.canBuildPlan ? t('chatWidgets.todo.buildPlanHint') : ''}>${t('chatWidgets.todo.planLabel', { state: planLabel })}</span>`;
+  const planChip = html`<cr-badge pill tone=${todoPlanTone(card.plan)} class="plan-state" data-plan=${card.plan} title=${card.canBuildPlan ? t('chatWidgets.todo.buildPlanHint') : ''}>${t('chatWidgets.todo.planLabel', { state: planLabel })}</cr-badge>`;
   const review = html`<cr-todo-review-badge compact .item=${card.item} ?hasChildren=${card.progress.total > 0}></cr-todo-review-badge>`;
   if (ctx.child) {
     // A subtask in the tree: title, status, plan/review badges and "Open"; its actions live on its own card.
     return html`<section class="todo-card compact child" data-todo-id=${card.id} data-todo-status=${card.status} data-todo-plan=${card.plan}>
       <div class="head">
         <strong class="title">${card.title || t('chatWidgets.todo.untitled')}</strong>
-        <span class="chip status" data-status=${card.status}>${card.statusKey ? t(card.statusKey) : card.status}</span>
+        <cr-badge pill tone=${todoStatusTone(card.status)} class="status" data-status=${card.status}>${card.statusKey ? t(card.statusKey) : card.status}</cr-badge>
         ${planChip}
         ${review}
         <button type="button" class="toggle open-link" data-open-link @click=${() => ctx.onAction?.('open', card.id)}>${t('chatWidgets.todo.openShort')}</button>
@@ -349,30 +355,30 @@ export function renderTodoCard(card, ctx = {}) {
   return html`<section class="todo-card ${ctx.compact ? 'compact' : ''}" data-todo-id=${card.id} data-todo-status=${card.status} data-todo-plan=${card.plan} data-todo-track=${card.track} data-flow-state=${flow.state} ?data-cross-workspace=${card.crossWorkspace}>
     <div class="head">
       <strong class="title">${card.title || t('chatWidgets.todo.untitled')}</strong>
-      <span class="chip status" data-status=${card.status}>${card.statusKey ? t(card.statusKey) : card.status}</span>
+      <cr-badge pill tone=${todoStatusTone(card.status)} class="status" data-status=${card.status}>${card.statusKey ? t(card.statusKey) : card.status}</cr-badge>
     </div>
     <div class="meta">
-      ${showWorkspace ? html`<span class="chip workspace" data-workspace-badge=${card.workspaceName}>${t('chatWidgets.workspaceBadge', { workspace: card.workspaceName })}</span>` : nothing}
-      ${card.priorityKey ? html`<span class="chip">${t('chatWidgets.todo.priority', { priority: t(card.priorityKey) })}</span>` : nothing}
+      ${showWorkspace ? html`<cr-badge pill tone="info" class="workspace" data-workspace-badge=${card.workspaceName}>${t('chatWidgets.workspaceBadge', { workspace: card.workspaceName })}</cr-badge>` : nothing}
+      ${card.priorityKey ? html`<cr-badge pill outlined>${t('chatWidgets.todo.priority', { priority: t(card.priorityKey) })}</cr-badge>` : nothing}
       ${planChip}
-      ${card.ancestorApproved ? html`<span class="chip ancestor-approved" data-ancestor-approved>${t('chatWidgets.todo.ancestorApproved')}</span>` : nothing}
-      ${card.progress.total ? html`<span class="chip progress">${t('chatWidgets.todo.progress', { done: String(card.progress.done), total: String(card.progress.total) })}</span>` : nothing}
+      ${card.ancestorApproved ? html`<cr-badge pill tone="success" class="ancestor-approved" data-ancestor-approved>${t('chatWidgets.todo.ancestorApproved')}</cr-badge>` : nothing}
+      ${card.progress.total ? html`<cr-badge pill outlined class="progress">${t('chatWidgets.todo.progress', { done: String(card.progress.done), total: String(card.progress.total) })}</cr-badge>` : nothing}
       ${review}
       ${updated && !ctx.compact ? html`<span class="muted updated">${t('chatWidgets.todo.updated', { time: updated })}</span>` : nothing}
     </div>
     ${ctx.compact ? nothing : renderStages(flow.stages)}
     ${ctx.compact ? nothing : renderTrackSwitch(card, ctx, flow.stages.some((stage) => stage.status === 'skipped'))}
-    ${flow.roundCap ? html`<div class="notice" role="status" data-round-cap>${t('chatWidgets.todo.roundCapNotice')}</div>` : nothing}
+    ${flow.roundCap ? html`<cr-alert tone="warn" role="status" data-round-cap>${t('chatWidgets.todo.roundCapNotice')}</cr-alert>` : nothing}
     ${card.scopeRequest ? html`<section class="scope-request" data-scope-request>
       <strong>${t('todo.scopeRequestHeading')}</strong>
       <ul>${card.scopeRequest.files.map((file) => html`<li><code>${file}</code></li>`)}</ul>
       ${card.scopeRequest.reason ? html`<div class="muted">${card.scopeRequest.reason}</div>` : nothing}
       <div class="actions">${card.scopeActions.map((action) => renderActionButton(card, action, ctx, 'secondary'))}</div>
     </section>` : nothing}
-    ${card.startBlock ? html`<div class="notice" role="status" data-start-block=${card.startBlock.reason}>${startBlockText(card)}</div>` : nothing}
+    ${card.startBlock ? html`<cr-alert tone="warn" role="status" data-start-block=${card.startBlock.reason}>${startBlockText(card)}</cr-alert>` : nothing}
     ${renderActions(card, ctx, flow)}
     ${renderFeedback(card, ctx, flow.startLocked)}
-    ${error ? html`<div class="error" role="alert">${error}</div>` : nothing}
+    ${error ? html`<cr-alert tone="error" role="alert">${error}</cr-alert>` : nothing}
     ${renderWidgetExplainPanel(ctx.explainById?.[card.id], () => ctx.onAction?.('explain', card.id))}
     ${renderPlan(card.id, ctx)}
   </section>`;
@@ -425,7 +431,7 @@ export function renderTodoTree(node, ctx = {}, depth = 0) {
 export function renderTodoWidgetBody(state) {
   const hasEntries = Array.isArray(state.entries);
   const hasItems = Array.isArray(state.items);
-  if (state.loadError && !hasEntries && !hasItems) return html`<div class="error" role="alert">${t('chatWidgets.todo.loadError')}</div>`;
+  if (state.loadError && !hasEntries && !hasItems) return html`<cr-alert tone="error" role="alert">${t('chatWidgets.todo.loadError')}</cr-alert>`;
   if (!hasEntries && !hasItems) return html`<div class="muted">${t('chatWidgets.loading')}</div>`;
   const stale = state.loadError ? html`<div class="stale-note muted" role="status" data-stale>${t('chatWidgets.todo.refreshError')}</div>` : nothing;
   const mode = normalizeTodoWidgetMode(state.mode);

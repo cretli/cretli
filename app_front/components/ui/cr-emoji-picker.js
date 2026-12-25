@@ -7,6 +7,8 @@
  */
 import { LitElement, css, html, nothing } from 'lit';
 import { getCurrentLang, t } from '../../i18n/index.js';
+import './cr-bar-input.js';
+import './cr-icon-button.js';
 import { EMOJI_CATEGORY_DEFS, loadEmojiCatalog, searchEmojiCatalog } from './emojiCatalog.js';
 
 export { EMOJI_CATEGORY_DEFS as EMOJI_CATEGORIES };
@@ -38,58 +40,18 @@ class CrEmojiPicker extends LitElement {
       align-items: center;
       margin-bottom: var(--cr-space-2);
     }
-    .search-input {
-      box-sizing: border-box;
-      width: 100%;
-      height: var(--cr-control-height, 1.75rem);
-      padding: 0 1.75rem 0 var(--cr-space-2);
-      border: 1px solid var(--cr-field-border);
-      border-radius: var(--cr-radius-sm);
-      background: var(--cr-field-bg);
-      color: var(--cr-text);
-      font-family: var(--cr-font-ui);
-      font-size: var(--cr-font-size-sm);
-      outline: none;
-      transition: border-color var(--cr-transition);
-    }
-    .search-input:hover {
-      border-color: var(--cr-field-border-hover);
-    }
-    .search-input:focus {
-      border-color: var(--cr-field-focus-border);
-    }
-    .search-input::placeholder {
-      color: var(--cr-text-muted);
-    }
-    .search-input::-webkit-search-cancel-button {
-      -webkit-appearance: none;
-      appearance: none;
-    }
-    @media (max-width: 768px) {
-      .search-input {
-        font-size: 16px;
-      }
+    .search-input::part(control) {
+      padding-inline-end: var(--cr-standard-control-height);
     }
     .search-clear {
       position: absolute;
-      right: 0.2rem;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 1.4rem;
-      height: 1.4rem;
-      padding: 0;
-      border: 0;
-      border-radius: var(--cr-radius-sm);
-      background: transparent;
-      color: var(--cr-text-muted);
-      font-size: var(--cr-font-size-md);
-      line-height: 1;
-      cursor: pointer;
+      inset-inline-end: 0;
+      --cr-control-height: var(--cr-standard-control-height);
     }
-    .search-clear:hover {
-      background: var(--cr-hover);
-      color: var(--cr-text);
+    .search-clear::part(control) {
+      border: 0;
+      background: transparent;
+      font-size: var(--cr-font-size-md);
     }
     .tabs {
       display: flex;
@@ -147,7 +109,7 @@ class CrEmojiPicker extends LitElement {
       background: var(--cr-active);
       border-color: var(--cr-accent);
     }
-    .tab:focus-visible, .emoji:focus-visible, .clear:focus-visible, .search-clear:focus-visible {
+    .tab:focus-visible, .emoji:focus-visible, .clear:focus-visible {
       outline: 2px solid var(--cr-accent);
       outline-offset: 1px;
     }
@@ -247,7 +209,7 @@ class CrEmojiPicker extends LitElement {
 
   /** @param {Event} event */
   _onSearchInput(event) {
-    const input = /** @type {HTMLInputElement} */ (event.target);
+    const input = /** @type {import('./cr-bar-input.js').CrBarInput} */ (event.target);
     this._query = input.value;
     this._hoveredLabel = '';
     const wrap = this.shadowRoot?.querySelector('.grid-wrap');
@@ -257,7 +219,7 @@ class CrEmojiPicker extends LitElement {
   _clearSearch() {
     this._query = '';
     this._hoveredLabel = '';
-    const input = /** @type {HTMLInputElement | null} */ (this.shadowRoot?.querySelector('.search-input'));
+    const input = /** @type {import('./cr-bar-input.js').CrBarInput | null} */ (this.shadowRoot?.querySelector('.search-input'));
     if (input) input.focus();
   }
 
@@ -280,7 +242,7 @@ class CrEmojiPicker extends LitElement {
 
     return html`
       <div class="search-row">
-        <input
+        <cr-bar-input custom-clear
           type="search"
           class="search-input"
           .value=${this._query}
@@ -289,15 +251,14 @@ class CrEmojiPicker extends LitElement {
           autocomplete="off"
           spellcheck="false"
           @input=${this._onSearchInput}
-        />
+        ></cr-bar-input>
         ${this._query ? html`
-          <button
-            type="button"
+          <cr-icon-button
             class="search-clear"
             aria-label=${t('emojiPicker.clearSearch')}
             title=${t('emojiPicker.clearSearch')}
             @click=${this._clearSearch}
-          >&times;</button>
+          >&times;</cr-icon-button>
         ` : nothing}
       </div>
       <div class="tabs" role="tablist" aria-label=${t('emojiPicker.categories')}>

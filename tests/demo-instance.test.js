@@ -35,7 +35,7 @@ test('offline demo seed is isolated, complete and idempotent', { timeout: budget
     seed();
     const first = read();
     assert.ok(first.chats.length >= 4);
-    assert.ok(first.chats.every(c => c.workspaceFolder === path.join(dir, 'projects/acme-shop')));
+    assert.ok(first.chats.every(c => c.workspaceFolder === path.join(dir, 'projects/acme-notes')));
     for (const history of first.histories) {
       assert.ok(history.events.some(e => e.rec.kind === 'localUser'));
       assert.ok(history.events.some(e => e.rec.event?.type === 'assistant'));
@@ -85,7 +85,7 @@ test('demo rejects managed directory and file symlinks before any seed writes', 
   fs.mkdirSync(target);
   fs.writeFileSync(path.join(target, 'sentinel'), 'unchanged');
   try {
-    for (const name of ['data', 'projects', 'projects/acme-shop', 'projects/acme-shop/README.md', 'data/store.db', 'acme.code-workspace', 'config', 'cache', '.config']) {
+    for (const name of ['data', 'projects', 'projects/acme-notes', 'projects/acme-notes/README.md', 'data/store.db', 'acme.code-workspace', 'config', 'cache', '.config']) {
       const dir = fs.mkdtempSync(path.join(scratch, 'runtime-'));
       const link = path.join(dir, name);
       fs.mkdirSync(path.dirname(link), { recursive: true });

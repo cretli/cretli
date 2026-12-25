@@ -132,7 +132,7 @@ if (!process.argv.includes('--worker')) {
   // Real room runner, actual process ownership and thread persistence, offline RPC client.
   const chats = await import('../lib/persist/chats-persist.js');
   const { ensureCodexRoom, disposeCodexRoom } = await import('../lib/codex/codex-agent-ws.ts');
-  const chatA = await chats.addChatAsync('codex-session-a', 'Account A', '', os.tmpdir(), 'gpt-5.6-sol', { agentTransport: 'codex', ...ref(a.profileId) });
+  const chatA = await chats.addChatAsync('codex-session-a', 'Account A', '', os.tmpdir(), 'gpt-5.6-sol', { agentTransport: 'codex', ...ref(a.profileId), credentialProfileSnapshot: { id: a.profileId, harness: 'codex', identityGeneration: 1 } });
   const chatB = await chats.addChatAsync('codex-session-b', 'Account B', '', os.tmpdir(), 'gpt-5.6-sol', { agentTransport: 'codex', ...ref(b.profileId) });
   const ar = await ensureCodexRoom(chatA.cursorSessionId); const br = await ensureCodexRoom(chatB.cursorSessionId);
   assert.ok(ar.room, JSON.stringify(ar)); assert.ok(br.room, JSON.stringify(br));
@@ -140,6 +140,23 @@ if (!process.argv.includes('--worker')) {
   const savedA = await chats.getChatByIdAsync(chatA.id), savedB = await chats.getChatByIdAsync(chatB.id);
   assert.ok(savedA.codexThreadId); assert.ok(savedB.codexThreadId); assert.notEqual(savedA.codexThreadId, savedB.codexThreadId);
   await ar.room.startPrompt('offline resume a');
+  // Every run is counted on the account of the chat: a direct prompt and the queued ones after it.
+  const boundBefore = ar.room._runProfiles.size;
+  const direct = ar.room.startPrompt('offline direct');
+  for (let tries = 0; tries < 1000 && !ar.room.currentRun; tries++) await new Promise(resolve => setTimeout(resolve, 2));
+  await ar.room.startPrompt('offline queued 1');
+  await ar.room.startPrompt('offline queued 2');
+  assert.equal(ar.room.pendingPrompts.length, 2);
+  await direct;
+  for (let tries = 0; tries < 2000 && (ar.room.busy || ar.room._runProfiles.size < boundBefore + 3); tries++) await new Promise(resolve => setTimeout(resolve, 2));
+  assert.deepEqual([...ar.room._runProfiles.values()].slice(boundBefore).map(row => row?.id), [a.profileId, a.profileId, a.profileId]);
+  const { refreshPlanAccount, accountReadings } = await import('../lib/usage/plan-accounts.js');
+  const dataDir = process.env.CRETLI_DATA_DIR;
+  const result = await refreshPlanAccount(dataDir, rows[0]);
+  assert.equal(result.status, 'ok');
+  assert.equal(accountReadings(dataDir, rows[0]).planLimits[0].utilization, 37);
+  assert.equal(accountReadings(dataDir, rows[1]).planLimits.length, 0);
+  assert.equal((await refreshPlanAccount(dataDir, rows[2])).status, 'api-key');
   const rpcA = fs.readFileSync(path.join(a.homeDir, 'mock-rpc.jsonl'), 'utf8');
   assert.ok(rpcA.includes('thread/resume')); assert.ok(!rpcA.includes(savedB.codexThreadId)); assert.ok(!rpcA.includes('mock-host-poison'));
   const slowA = ar.room.startPrompt('slow a');

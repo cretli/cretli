@@ -22,11 +22,16 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - run: sudo apt-get update && sudo apt-get install -y tesseract-ocr
       - run: npm run docs:build
-      - run: npm run docs:check
+      - id: bundle
+        run: |
+          npm run docs:check
+          dir=$(node scripts/package-site.mjs)
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: website
+          path: ${{ steps.bundle.outputs.dir }}
       - uses: actions/deploy-pages@v4
         id: deployment

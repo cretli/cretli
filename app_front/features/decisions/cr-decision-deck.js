@@ -1,10 +1,11 @@
+import { projectTodoPicker } from './projectTodoPicker.js';
 import { LitElement, html, nothing } from 'lit';
 import '../../components/ui/cr-bar-button.js';
 import '../../components/ui/cr-bar-textarea.js';
 import '../../components/ui/cr-countdown-bar.js';
 import '../../components/ui/cr-collapsible.js';
 import { getCurrentLang, t } from '../../i18n/index.js';
-import { OTHER_OPTION_ID, formatDecisionTimestamp } from './decisionLogic.js';
+import { DISMISS_OPTION_ID, OTHER_OPTION_ID, canAbandonQuestion, formatDecisionTimestamp } from './decisionLogic.js';
 import { decisionEvidenceStyles, renderEvidence } from './decisionEvidence.js';
 import { decisionDeckStyles } from './decisionDeckStyles.js';
 import { decisionProjectStyles, renderDecisionProject } from './decisionProject.js';
@@ -20,6 +21,7 @@ import {
   parseDeckSummary,
   resolveSwipeCommit,
 } from './decisionDeckModel.js';
+import { decisionContextStyles, renderDecisionContext } from '../chat/widgets/decision/decisionContextView.js';
 
 const SWIPE_THRESHOLD_PX = 90;
 const FLY_OUT_MS = 220;
@@ -51,7 +53,7 @@ class CrDecisionDeck extends LitElement {
     showEvidence: { state: true },
   };
 
-  static styles = [decisionOptionStyles, decisionEvidenceStyles, ...decisionExplainStyles, decisionProjectStyles, decisionDeckStyles];
+  static styles = [decisionOptionStyles, decisionEvidenceStyles, ...decisionExplainStyles, decisionProjectStyles, decisionDeckStyles, decisionContextStyles];
 
   constructor() {
     super();
@@ -230,6 +232,7 @@ class CrDecisionDeck extends LitElement {
   commitChoice(card, optionId, direction, reason = '') {
     if (!card || !optionId || this.flyDirection) return;
     this.dragging = false;
+    const { selectedTodoId } = projectTodoPicker(this, card);
     this.flyDirection = direction;
     if (this.flyTimer) clearTimeout(this.flyTimer);
     this.flyTimer = setTimeout(() => {
@@ -237,7 +240,27 @@ class CrDecisionDeck extends LitElement {
       this.flyDirection = '';
       this.dragX = 0;
       // Pass gesture=false: the human reviewed the full card in deck mode and can still undo for 5s.
-      this.host?.select(card, optionId, reason, false);
+      this.host?.select(card, optionId, reason, false, selectedTodoId);
+      this.requestUpdate();
+    }, FLY_OUT_MS);
+  }
+
+  /**
+   * Sends the ticked options of a multiple-choice card with the same fly-out as a single choice.
+   *
+   * @param {Record<string, any>} card
+   * @param {string[]} optionIds
+   */
+  commitMany(card, optionIds) {
+    if (!card || !optionIds.length || this.flyDirection) return;
+    this.dragging = false;
+    this.flyDirection = 'right';
+    if (this.flyTimer) clearTimeout(this.flyTimer);
+    this.flyTimer = setTimeout(() => {
+      this.flyTimer = null;
+      this.flyDirection = '';
+      this.dragX = 0;
+      this.host?.selectMany(card, optionIds);
       this.requestUpdate();
     }, FLY_OUT_MS);
   }
@@ -268,7 +291,7 @@ class CrDecisionDeck extends LitElement {
     const pendingEntries = this.host?.pending ? [...this.host.pending.values()] : [];
     if (!pendingEntries.length) return nothing;
     const latest = pendingEntries[pendingEntries.length - 1];
-    const chosen = latest.card?.options?.find((opt) => opt.id === latest.optionId)?.label || latest.optionId;
+    const chosen = latest.optionId === DISMISS_OPTION_ID ? t('decisions.abandon') : latest.card?.options?.find((opt) => opt.id === latest.optionId)?.label || latest.optionId;
     const summary = latest.card?.title ? `${chosen} · ${latest.card.title}` : chosen;
     return html`<div class="deck-undo-bar" data-deck-undo-bar>
       <cr-countdown-bar
@@ -278,6 +301,11 @@ class CrDecisionDeck extends LitElement {
         .secondsTemplate=${t('decisions.waitingCountdown')}
         .summary=${summary}
         .actionLabel=${t('decisions.undo')}
+        .secondaryLabel=${t('decisions.sendNow')}
+        @cr-secondary-action=${() => {
+          this.host?.sendNow(latest.card.id);
+          this.requestUpdate();
+        }}
         @cr-action=${() => {
           this.host?.undo(latest.card.id);
           this.skippedIds = this.skippedIds.filter((id) => id !== latest.card.id);
@@ -346,7 +374,7 @@ class CrDecisionDeck extends LitElement {
 
   /** @param {Record<string, any>} card */
   renderContext(card) {
-    if (card.kind === 'chat_send') return html`<section class="deck-section" data-deck-section="context">
+    if (['chat_send', 'project_todo_start'].includes(card.kind)) return html`<section class="deck-section" data-deck-section="context">
       <h4 class="deck-section-label">${t('decisions.deck.context')}</h4>
       <p>${card.summary}</p>
     </section>`;
@@ -423,11 +451,19 @@ class CrDecisionDeck extends LitElement {
   /** @param {Record<string, any>} card @param {ReturnType<typeof classifyDeckOptions>} classified */
   renderMultiOptions(card, classified) {
     if (classified.mode !== 'list') return nothing;
+    const picker = projectTodoPicker(this, card);
     return html`<section class="deck-section" data-deck-section="options">
       <h4 class="deck-section-label">${t('decisions.deck.chooseOption')}</h4>
+      ${picker.view}
       ${renderDecisionOptions({
+        disabledOption: picker.required ? 'start' : undefined,
         options: classified.allOptions, recommended: card.recommended,
         onSelect: (optionId) => this.commitChoice(card, optionId, 'right'),
+        multi: card.multiple === true && this.host ? {
+          selected: this.host.multiPicks?.get(card.id) || [],
+          onToggle: (optionId) => { this.host.toggleMultiPick(card, optionId); this.requestUpdate(); },
+          onSubmit: (optionIds) => this.commitMany(card, optionIds),
+        } : null,
       })}
     </section>`;
   }
@@ -518,6 +554,7 @@ class CrDecisionDeck extends LitElement {
             </section>` : nothing}
 
             ${this.renderContext(card)}
+            ${renderDecisionContext(card)}
             ${this.renderAiSection(card)}
             ${this.renderProposedSolution(card, classified)}
             ${this.renderMultiOptions(card, classified)}
@@ -537,6 +574,9 @@ class CrDecisionDeck extends LitElement {
                 onInput: (value) => this.host?.saveDraft(card, value),
                 onSend: (value) => this.commitChoice(card, OTHER_OPTION_ID, 'right', value),
               }) : nothing}
+
+              ${canAbandonQuestion(card) ? html`<cr-bar-button data-decision-abandon title=${t('decisions.abandonHint')} ?disabled=${Boolean(this.flyDirection)}
+                @click=${() => this.commitChoice(card, DISMISS_OPTION_ID, 'left')}>${t('decisions.abandon')}</cr-bar-button>` : nothing}
             </div>
           </div>
         </article>

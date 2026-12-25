@@ -1,0 +1,52 @@
+/* Browser handoff card: light DOM slotted into cr-chat-widget, so it cannot use cardContentStyles
+ * (components/ui/cr-card.js). Keep the title and the spacing in step with it. */
+.browser-handoff {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--cr-space-2);
+  font-size: var(--cr-font-size-md);
+
+  .cr-hint { margin: 0; }
+}
+
+.browser-handoff-title {
+  color: var(--cr-text);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.browser-handoff-origin {
+  font-family: var(--cr-font-mono);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.browser-handoff-login {
+  display: grid;
+  gap: var(--cr-space-2);
+  min-width: 0;
+}
+
+.browser-handoff-screen {
+  display: block;
+  width: 100%;
+  border-radius: var(--cr-radius-sm);
+  cursor: pointer;
+}
+
+.browser-handoff-type {
+  display: flex;
+  align-items: center;
+  gap: var(--cr-space-2);
+
+  cr-bar-input {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+.browser-handoff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cr-space-2);
+}

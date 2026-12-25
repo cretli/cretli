@@ -99,7 +99,16 @@ export async function refreshChromeExtSettings() {
     adoptLocalInstall(await request('/local-install'));
   });
 }
-export const pair = () => run(async () => { state.pairing = await request('/pairing', { method: 'POST' }, {}); });
+export const pair = () => run(async () => {
+  const pairing = await request('/pairing', { method: 'POST' }, {});
+  state.pairing = pairing;
+  const timer = setTimeout(() => {
+    if (state.pairing !== pairing) return;
+    state.pairing = null;
+    state.onChange();
+  }, pairing.ttlMs || 120000);
+  /** @type {any} */ (timer).unref?.();
+});
 export const unpair = () => run(async () => {
   adopt(await request('/install', { method: 'DELETE' }));
   state.pairing = null;
@@ -165,3 +174,14 @@ export function updateKey(s) {
   if (!update.available) return 'settings.chromeExtUpdateCurrent';
   return update.localInstall ? 'settings.chromeExtUpdateReload' : 'settings.chromeExtUpdateAvailable';
 }
+
+export const approveChromeQr = ticket => run(async () => {
+  try {
+    await request('/pairing/approve', { method: 'POST' }, { ticket });
+  } catch (error) {
+    if (error.message === 'invalid-qr') throw new Error(t('settings.chromeQrInvalid'));
+    throw error;
+  }
+  state.pairing = null;
+  state.message = t('settings.chromeQrApproved');
+});

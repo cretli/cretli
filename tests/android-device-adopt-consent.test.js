@@ -12,7 +12,7 @@ const PNG = (() => { const b = Buffer.alloc(32); b.writeUInt32BE(1, 16); b.write
 function fixture({ waitMs = 300, hasChatClients = () => true, adoptFails = null } = {}) {
   let adopted = false;
   const calls = [];
-  const fleet = { adopt: async (serial, opts) => { calls.push([serial, opts]); if (adoptFails) throw androidError(adoptFails, 400); adopted = true; return { adopted: 'global' }; } };
+  const fleet = { hiddenEntryId: () => 'dev-x', adopt: async (serial, opts) => { calls.push([serial, opts]); if (adoptFails) throw androidError(adoptFails, 400); adopted = true; return { adopted: 'shared' }; } };
   const policy = {
     check: async () => {
       if (adopted) return { serial: SERIAL, kind: 'registered' };
@@ -23,7 +23,7 @@ function fixture({ waitMs = 300, hasChatClients = () => true, adoptFails = null 
   const tools = Object.fromEntries(createAndroidMcpTools({ service: { list: async () => [{ serial: SERIAL }], screenshot: async () => PNG }, emulator: {}, policy, adoptConsent, hasChatClients }).map((t) => [t.name, t]));
   return { adoptConsent, tools, calls };
 }
-const run = (f) => f.tools.android_screenshot.handler({ serial: SERIAL }, { session: { workspaceFolder: WS, chatId: 'chat-1' } });
+const run = (f, workspaceFolder = WS) => f.tools.android_screenshot.handler({ serial: SERIAL }, { session: { workspaceFolder, chatId: 'chat-1' } });
 const settleSoon = () => new Promise((resolve) => setImmediate(resolve));
 
 test('a device known only in another project raises an adopt card; approve registers it here and the call continues', async () => {
@@ -37,7 +37,17 @@ test('a device known only in another project raises an adopt card; approve regis
   assert.deepEqual(await f.adoptConsent.resolve(card.id, 'approve', { chatId: 'chat-1' }), { ok: true, adopted: true });
   const result = await pending;
   assert.equal(result.structuredContent.width, 1);
-  assert.deepEqual(f.calls, [[SERIAL, { workspace: WS }]]);
+  assert.deepEqual(f.calls, [[SERIAL, { workspace: WS, all: false, entryId: 'dev-x' }]]);
+});
+
+test('approve_all makes the device available in every project', async () => {
+  const f = fixture({ waitMs: 2000 });
+  const pending = run(f);
+  await settleSoon();
+  const [card] = f.adoptConsent.list('chat-1');
+  assert.deepEqual(await f.adoptConsent.resolve(card.id, 'approve_all', { chatId: 'chat-1' }), { ok: true, adopted: true });
+  await pending;
+  assert.deepEqual(f.calls, [[SERIAL, { workspace: WS, all: true, entryId: 'dev-x' }]]);
 });
 
 test('deny and timeout never register; nobody answering reports a pending card; a headless chat gets no card', async () => {
@@ -66,4 +76,15 @@ test('a failed adoption settles the card with the refusal code and registers not
   const answer = await f.adoptConsent.resolve(card.id, 'approve', { chatId: 'chat-1' });
   assert.equal(answer.ok, false);
   await assert.rejects(pending, { code: 'device-not-active' });
+});
+
+test('approve uses the full project path, never a shortened one that names a parent project', async () => {
+  const f = fixture({ waitMs: 2000 });
+  const nested = `/${'p'.repeat(511)}/sub`;
+  const pending = run(f, nested);
+  await settleSoon();
+  const [card] = f.adoptConsent.list('chat-1');
+  await f.adoptConsent.resolve(card.id, 'approve', { chatId: 'chat-1' });
+  await pending;
+  assert.equal(f.calls[0][1].workspace, nested);
 });

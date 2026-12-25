@@ -29,8 +29,8 @@ cr-login-app .field {
 cr-login-app .field-label {
   display: block;
   margin-bottom: var(--cr-space-1);
-  color: var(--cr-text-muted);
-  font-size: 0.8rem;
+  color: var(--cr-dialog-label-color);
+  font: var(--cr-dialog-label-font);
 }
 
 cr-login-app .actions {

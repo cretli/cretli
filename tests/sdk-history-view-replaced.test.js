@@ -251,3 +251,61 @@ test('streamed snapshots of an answer the replay already holds are not rendered 
   assert.deepEqual(pageErrors, []);
   assert.deepEqual(result.answers, ['Copying the shop code to the new server.'], JSON.stringify(result));
 });
+
+test('live events reach the local mirror with their room position (Chromium)', { timeout: 180_000 }, async () => {
+  const { result, pageErrors } = await runRichViewScenario(async ({ viewUrl }) => {
+    const viewMod = await import(viewUrl);
+    const mount = document.getElementById('mount');
+    const records = [];
+    const chat = { id: 'mirror-ref', _sdkEventStreamId: 'room-a' };
+    const rich = viewMod.createSdkRichView(chat, mount, {
+      appendPlain() {},
+      onHistoryRecord(rec) { records.push(rec); },
+    });
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+    rich.applyEvent({ type: 'user', message: { content: [{ type: 'text', text: 'question' }] } }, { roomEventSeq: 1, eventStreamId: 'room-a' });
+    rich.applyEvent({ type: 'tool_call', call_id: 't1', name: 'Bash', status: 'completed', args: { command: 'ls' } }, { roomEventSeq: 2, eventStreamId: 'room-a' });
+    rich.applyEvent({ type: 'assistant', streamTextMode: 'delta', message: { content: [{ type: 'text', text: 'final answer' }] } }, { roomEventSeq: 3, eventStreamId: 'room-a' });
+    await frame();
+    rich.destroy();
+    return records
+      .filter((rec) => rec.kind === 'sdk')
+      .map((rec) => ({ type: rec.event?.type, eventStreamId: rec.eventStreamId, roomEventSeq: rec.roomEventSeq }));
+  });
+  assert.deepEqual(pageErrors, []);
+  assert.ok(result.length >= 3, JSON.stringify(result));
+  for (const rec of result) {
+    assert.equal(rec.eventStreamId, 'room-a', JSON.stringify(result));
+    assert.ok(rec.roomEventSeq >= 1 && rec.roomEventSeq <= 3, JSON.stringify(result));
+  }
+  assert.ok(result.some((rec) => rec.type === 'assistant' && rec.roomEventSeq === 3), JSON.stringify(result));
+});
+
+test('history merges a paired SDK user event with a queued or already displayed prompt (Chromium)', { timeout: 180_000 }, async () => {
+  const { result, pageErrors } = await runRichViewScenario(async ({ viewUrl }) => {
+    const { createSdkRichView } = await import(viewUrl);
+    const mount = document.getElementById('mount');
+    const rich = createSdkRichView({ id: 'paired' }, mount, { appendPlain() {} });
+    const counts = [];
+    for (const mode of ['queued', 'sent', 'identified']) {
+      const text = mode + '\n[Screenshot: /uploads/example.jpg]';
+      const opts = mode === 'identified' ? { requestId: 'req-1' } : {};
+      if (mode === 'queued') rich.appendQueuedPrompt(text, 1);
+      else rich.appendUserPrompt(text, opts);
+      const turn = async (seq, identity) => {
+        const createdAt = new Date(1700000000000 + seq * 1000).toISOString();
+        await rich.appendHistoryRecords([
+          { kind: 'localUser', historySeq: seq, text, createdAt, ...identity },
+          { kind: 'sdk', historySeq: seq + 1, eventStreamId: 'room-a', roomEventSeq: seq + 1, createdAt,
+            event: { type: 'user', message: { content: [{ type: 'text', text }] } } },
+        ], { instant: true });
+        counts.push([...mount.querySelectorAll('cr-sdk-block')].filter(b => b.variant === 'user' && b.copyText === text && !b.queued).length);
+      };
+      await turn(counts.length * 2 + 1, opts);
+      await turn(counts.length * 2 + 1, {});
+    }
+    return counts;
+  });
+  assert.deepEqual(pageErrors, []);
+  assert.deepEqual(result, [1, 2, 1, 2, 1, 2]);
+});

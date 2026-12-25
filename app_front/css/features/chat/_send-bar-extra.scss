@@ -264,34 +264,6 @@ body:has(#chat-panel.active:not(.hide-send-field)) #chat-context-meter {
     padding: 0.35rem 0 0.25rem;
   }
 
-  .extra-bar-context-picker-search {
-    width: 100%;
-    box-sizing: border-box;
-    margin: 0;
-    height: var(--cr-toolbar-control-height);
-    padding: 0 0.5rem;
-    background: var(--cr-control-idle-bg);
-    color: var(--cr-text);
-    border: 1px solid var(--cr-border-subtle);
-    border-radius: var(--cr-radius-sm, 4px);
-    font-size: var(--cr-font-size-legacy-08);
-    font-family: inherit;
-    line-height: 1.2;
-
-    &::placeholder {
-      color: var(--cr-text-muted);
-    }
-
-    &:hover {
-      border-color: var(--cr-border-strong);
-    }
-
-    &:focus {
-      outline: none;
-      border-color: var(--cr-input-focus-border);
-    }
-  }
-
   .extra-bar-context-picker-body {
     margin-top: 0.35rem;
     max-height: 28vh;
@@ -541,7 +513,7 @@ body:has(#chat-panel.active:not(.hide-send-field)) #chat-context-meter {
   input[type="password"],
   .send-keys-input,
   .lan-settings-box input {
-    font-size: var(--cr-font-size-legacy-16px) !important;
+    font-size: var(--cr-dialog-field-size, var(--cr-font-size-legacy-16px)) !important;
     padding: 0.4rem 0.5rem 0.4rem 0.55rem !important;
     -webkit-appearance: none;
     appearance: none;
@@ -555,6 +527,8 @@ body:has(#chat-panel.active:not(.hide-send-field)) #chat-context-meter {
   /* iOS zooms the whole page in when a focused field is under 16px, which
      breaks the layout mid-typing, so keep the larger size there. */
   @supports (-webkit-touch-callout: none) {
+    input[type="text"],
+    input[type="password"],
     .send-keys-input {
       font-size: var(--cr-font-size-legacy-16px) !important;
     }

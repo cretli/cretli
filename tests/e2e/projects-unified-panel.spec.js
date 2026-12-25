@@ -73,7 +73,9 @@ test('projects panel: tabs, human role toggle and the Settings -> Workspace poin
   await dialog.getByRole('tab', { name: pl.projects.unified.tabRelated, exact: true }).click();
   await expect(dialog.getByRole('checkbox', { name: 'Blog' })).toBeVisible();
   await dialog.getByRole('tab', { name: pl.projects.unified.tabAppearance, exact: true }).click();
-  await expect(dialog.getByText(pl.projects.unified.sidebarLabel)).toBeVisible();
+  await dialog.getByText(pl.projects.unified.sidebarLabel, { exact: true }).click();
+  await expect(dialog.locator('.appearance-label input')).toBeFocused();
+  await expect(dialog.locator('.appearance-label input')).toHaveAccessibleName(pl.projects.unified.sidebarLabel);
 
   await page.goto('/settings/workspace', { waitUntil: 'domcontentloaded' });
   const section = page.locator('.settings-section[data-settings-tab="workspace"]');

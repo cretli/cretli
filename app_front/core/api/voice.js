@@ -232,6 +232,24 @@ export async function getWakeups(query = '') {
   return apiFetchJson(`/api/wakeups${query}`, undefined, 'getWakeups');
 }
 
+/** Scheduled checks of every workspace with chat and project names. */
+export async function getScheduledWakeups() {
+  return apiFetchJson('/api/wakeups/scheduled', undefined, 'getScheduledWakeups');
+}
+
+/**
+ * @param {string} id wake-up row id
+ * @param {string} at ISO timestamp
+ * @returns {Promise<{ ok: boolean, item?: object, code?: string, error?: string }>}
+ */
+export async function rescheduleWakeup(id, at) {
+  return apiFetchJson(`/api/wakeups/${encodeURIComponent(id)}/reschedule`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ at }),
+  }, 'rescheduleWakeup');
+}
+
 /**
  * @returns {Promise<{ ok: boolean, kinds?: object[], error?: string }>}
  */

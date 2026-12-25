@@ -1,3 +1,4 @@
+import '../../components/ui/cr-form-field.js';
 import { LitElement, css, html } from 'lit';
 import { t } from '../../i18n/index.js';
 import '../../components/ui/cr-dialog.js';
@@ -23,7 +24,6 @@ class CrKeyTestDialog extends LitElement {
   static styles = css`
     :host { --cr-dialog-max-width:40rem; }
     .form { display:grid; gap:var(--cr-space-2); font-family:var(--cr-font-ui); color:var(--cr-text); }
-    label { display:grid; gap:var(--cr-space-1); color:var(--cr-text-muted); font-size:var(--cr-font-size-sm); }
     .muted { color:var(--cr-text-muted); font-size:var(--cr-font-size-sm); margin:0; overflow-wrap:anywhere; }
     .message { font-size:var(--cr-font-size-sm); margin:0; }
     .message[data-tone="error"] { color:var(--cr-error); }
@@ -127,10 +127,16 @@ class CrKeyTestDialog extends LitElement {
         <p class="muted">${host.user ? `${host.user}@` : ''}${host.hostname}:${host.port}${this.bastion ? ` · ${t('projects.jumpHost')}: ${this.bastion.alias}` : ''}</p>
         <p class="muted">${t('projects.keys.testIntro')}</p>
         ${this.error ? html`<p class="message" data-tone="error" role="alert">${this.error}</p>` : ''}
-        <label>${t('projects.keys.targetKey')}<cr-bar-select .options=${keyOptions(this.keys, this.candidates.target, t)} .value=${this.targetKey}
-          @change=${(/** @type {any} */ e) => { this.targetKey = e.target.value; }}></cr-bar-select></label>
-        ${this.bastion ? html`<label>${t('projects.keys.bastionKey', { alias: this.bastion.alias })}<cr-bar-select .options=${keyOptions(this.keys, this.candidates.bastion, t)} .value=${this.bastionKey}
-          @change=${(/** @type {any} */ e) => { this.bastionKey = e.target.value; }}></cr-bar-select></label>` : ''}
+        <cr-form-field>
+          <label slot="label" for="ssh-target-key">${t('projects.keys.targetKey')}</label>
+          <cr-bar-select id="ssh-target-key" aria-label=${t('projects.keys.targetKey')} .options=${keyOptions(this.keys, this.candidates.target, t)} .value=${this.targetKey}
+            @change=${(/** @type {any} */ e) => { this.targetKey = e.target.value; }}></cr-bar-select>
+        </cr-form-field>
+        ${this.bastion ? html`<cr-form-field>
+          <label slot="label" for="ssh-bastion-key">${t('projects.keys.bastionKey', { alias: this.bastion.alias })}</label>
+          <cr-bar-select id="ssh-bastion-key" aria-label=${t('projects.keys.bastionKey', { alias: this.bastion.alias })} .options=${keyOptions(this.keys, this.candidates.bastion, t)} .value=${this.bastionKey}
+            @change=${(/** @type {any} */ e) => { this.bastionKey = e.target.value; }}></cr-bar-select>
+        </cr-form-field>` : ''}
         ${this.keys.length ? '' : html`<p class="muted">${t('projects.keys.emptyForTest')}</p>`}
         ${this.renderOutcome()}
       </div>

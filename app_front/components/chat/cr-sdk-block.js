@@ -1,6 +1,12 @@
+import { cardSurface } from '../ui/cr-card.js';
+import '../ui/cr-badge.js';
+import { disclosureStyles } from '../ui/cr-disclosure.js';
 import { LitElement, css, html } from 'lit';
+import { queueFooterStyles, renderQueueFooter } from './sdk-block-queue-footer.js';
+import { renderSourceBar, sourceBarStyles } from './sdk-block-source-bar.js';
 import { writeTextToClipboard } from '../../lib/clipboard.js';
 import { writeChatMessageRef } from '../../../lib/chat-message-ref.js';
+import { bookmarkStore } from '../../features/bookmarks/bookmarkStore.js';
 import { t } from '../../i18n/index.js';
 import { formatChatTimestamp } from '../../lib/chat-timestamp.js';
 
@@ -15,7 +21,10 @@ class CrSdkBlock extends LitElement {
     variant: { type: String },
     label: { type: String },
     labelHref: { type: String, attribute: 'label-href' },
+    sourceTitle: { type: String, attribute: 'source-title' },
+    sourceHref: { type: String, attribute: 'source-href' },
     name: { type: String },
+    dictated: { type: Boolean, reflect: true },
     paths: { type: Array },
     open: { type: Boolean, reflect: true },
     copyText: { type: String, attribute: 'copy-text' },
@@ -45,70 +54,47 @@ class CrSdkBlock extends LitElement {
   };
 
   static styles = css`
+    ${disclosureStyles}
     :host {
       display: block;
     }
 
     details {
-      border-radius: var(--cr-radius-md, 6px);
-      border: 1px solid var(--cr-border);
+      ${cardSurface}
       background: var(--cr-code-bg);
     }
 
-    summary {
-      cursor: pointer;
-      padding: 0.35rem 0.5rem;
-      list-style: none;
-      user-select: none;
-      display: flex;
-      flex-wrap: nowrap;
-      align-items: center;
-      gap: 0.35rem;
+    details.cr-disclosure > summary:not([hidden]) {
+      flex-wrap: wrap;
+      gap: var(--cr-space-1);
     }
 
     .summary-main {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 0.35rem;
-      flex: 1;
-      min-width: 0;
+      gap: var(--cr-space-1);
+      flex: 1 1 min-content;
+      min-width: min(100%, 4rem);
     }
 
-    .copy-btn {
-      flex-shrink: 0;
+    .dictated {
       display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 1.45rem;
-      height: 1.45rem;
-      padding: 0;
-      border: 1px solid var(--cr-border-strong);
-      border-radius: var(--cr-radius-sm, 4px);
-      background: var(--cr-surface);
       color: var(--cr-text-muted);
-      cursor: pointer;
     }
 
-    .action-btn:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
+    .dictated svg {
+      width: 1rem;
+      height: 1rem;
     }
 
-    .copy-btn:focus {
-      outline: none;
-      border-color: var(--cr-input-focus-border);
-    }
-
-    .copy-btn svg {
-      display: block;
-      width: 0.82rem;
-      height: 0.82rem;
-    }
-
-    .copy-btn.is-copied {
-      color: var(--cr-success);
-      border-color: var(--cr-success-border);
+    .summary-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: var(--cr-space-1);
+      margin-inline-start: auto;
+      max-width: 100%;
     }
 
     .timestamp {
@@ -121,13 +107,13 @@ class CrSdkBlock extends LitElement {
       white-space: nowrap;
     }
 
-    .action-btn {
+    .copy-btn, .action-btn {
       flex-shrink: 0;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      width: 1.45rem;
-      height: 1.45rem;
+      width: var(--cr-control-height);
+      height: var(--cr-control-height);
       padding: 0;
       border: 1px solid var(--cr-border-strong);
       border-radius: var(--cr-radius-sm, 4px);
@@ -136,7 +122,7 @@ class CrSdkBlock extends LitElement {
       cursor: pointer;
     }
 
-    .action-btn:hover {
+    .copy-btn:hover, .action-btn:hover:not(:disabled) {
       background: var(--cr-hover);
       border-color: var(--cr-border-control);
       color: var(--cr-text);
@@ -147,54 +133,15 @@ class CrSdkBlock extends LitElement {
       cursor: not-allowed;
     }
 
-    .action-btn:focus {
-      outline: none;
-      border-color: var(--cr-input-focus-border);
+    .copy-btn:focus-visible, .action-btn:focus-visible {
+      outline: 2px solid var(--cr-field-focus-border);
+      outline-offset: 1px;
     }
 
-    .action-btn svg {
+    .copy-btn svg, .action-btn svg {
       display: block;
-      width: 0.82rem;
-      height: 0.82rem;
-    }
-
-    .action-btn--hold.is-held {
-      color: var(--cr-warn);
-      border-color: var(--cr-warn-border);
-    }
-
-    .action-btn--force:hover {
-      color: var(--cr-warn);
-      border-color: var(--cr-warn-border);
-    }
-
-    .action-btn--steer {
-      width: auto;
-      padding: 0 0.4rem;
-      gap: 0.25rem;
-      font: inherit;
-      font-size: 0.72rem;
-      line-height: 1;
-    }
-
-    .action-btn--steer:hover {
-      color: var(--cr-accent);
-      border-color: var(--cr-accent);
-    }
-
-    .action-btn--move:hover:not(:disabled) {
-      color: var(--cr-accent);
-      border-color: var(--cr-accent);
-    }
-
-    .action-btn--edit:hover {
-      color: var(--cr-accent);
-      border-color: var(--cr-accent);
-    }
-
-    .action-btn--remove:hover {
-      color: var(--cr-error);
-      border-color: var(--cr-error-border);
+      width: 0.95rem;
+      height: 0.95rem;
     }
 
     .action-btn--speak.is-speaking {
@@ -202,7 +149,16 @@ class CrSdkBlock extends LitElement {
       border-color: var(--cr-accent);
     }
 
-    .action-btn--copy-ref.is-copied {
+    .action-btn--bookmark.is-saved {
+      color: var(--cr-warn);
+    }
+
+    .action-btn--bookmark.is-error {
+      color: var(--cr-error);
+      border-color: var(--cr-error);
+    }
+
+    .copy-btn.is-copied, .action-btn--copy-ref.is-copied {
       color: var(--cr-success);
       border-color: var(--cr-success-border);
     }
@@ -212,57 +168,29 @@ class CrSdkBlock extends LitElement {
       border-color: var(--cr-error);
     }
 
-    summary::-webkit-details-marker {
-      display: none;
+    .summary-actions button {
+      width: 1.5rem;
+      height: 1.5rem;
     }
 
-    .badge {
-      display: inline-block;
-      font-size: 0.72rem;
-      padding: 0.12rem 0.38rem;
-      border-radius: var(--cr-radius-sm, 4px);
-      font-weight: 600;
+    .summary-actions button svg {
+      width: 0.875rem;
+      height: 0.875rem;
     }
 
-    .badge.ok {
-      background: var(--cr-success-bg);
-      color: var(--cr-success);
-    }
-    .badge.run {
-      background: var(--cr-warn-bg);
-      color: var(--cr-warn);
-    }
-    .badge.err {
-      background: var(--cr-error-bg);
-      color: var(--cr-error);
-    }
-    .badge.warn {
-      background: var(--cr-warn-bg);
-      color: var(--cr-warn);
-    }
-    .badge.thinking {
-      background: var(--cr-success-bg);
-      color: var(--cr-success);
-    }
-    .badge.status {
-      background: var(--cr-status-bg);
-      color: var(--cr-status);
-    }
-    .badge.assistant {
-      background: var(--cr-info-bg);
-      color: var(--cr-info);
-    }
-    .badge.plan {
-      background: var(--cr-plan-bg);
-      color: var(--cr-plan);
-    }
-    .badge.muted {
-      background: var(--cr-neutral-bg);
-      color: var(--cr-neutral);
-    }
-    .badge.user {
-      background: var(--cr-info-bg);
-      color: var(--cr-info);
+    @media (pointer: coarse) {
+      .summary-actions button {
+        position: relative;
+        width: 1.75rem;
+        height: 1.75rem;
+      }
+
+      /* Extend the touch target halfway into the gap between buttons. */
+      .summary-actions button::after {
+        content: '';
+        position: absolute;
+        inset: -0.25rem -0.125rem;
+      }
     }
 
     .spinner {
@@ -316,13 +244,19 @@ class CrSdkBlock extends LitElement {
       padding: 0.45rem var(--cr-sdk-body-pad-x, 0.55rem) var(--cr-sdk-body-pad-x, 0.55rem);
       border-top: 1px solid var(--cr-border);
     }
+    ${queueFooterStyles}
+    ${sourceBarStyles}
   `;
 
   constructor() {
     super();
     this.variant = 'muted';
+    /** @type {boolean | undefined} */
+    this.dictated = undefined;
     this.label = '';
     this.labelHref = '';
+    this.sourceTitle = '';
+    this.sourceHref = '';
     this.name = '';
     this.paths = [];
     this.open = false;
@@ -359,6 +293,9 @@ class CrSdkBlock extends LitElement {
     super.connectedCallback();
     this._onLangChanged = () => this.requestUpdate();
     window.addEventListener('cr-lang-changed', this._onLangChanged);
+    this._bookmarkUnsubscribe = bookmarkStore.subscribe(() => {
+      if (this.refCopyable) this.requestUpdate();
+    });
     this._onVoiceSpeaking = (event) => {
       const detail = event?.detail || {};
       if (!this._speakToken || detail.token !== this._speakToken) {
@@ -372,6 +309,7 @@ class CrSdkBlock extends LitElement {
 
   disconnectedCallback() {
     window.removeEventListener('cr-lang-changed', this._onLangChanged);
+    this._bookmarkUnsubscribe?.();
     window.removeEventListener('cr-voice-speaking', this._onVoiceSpeaking);
     super.disconnectedCallback();
   }
@@ -531,6 +469,39 @@ class CrSdkBlock extends LitElement {
     return true;
   }
 
+  async toggleBookmark(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    const result = await bookmarkStore.toggle(String(this.chatId || ''), Number(this.historySeq));
+    this.bookmarkFailed = !result.ok && result.error !== 'pending';
+    this.requestUpdate();
+  }
+
+  renderBookmarkButton() {
+    // Same eligibility as copy-ref: a user or agent message that already has a history seq.
+    if (!this.refCopyable || !bookmarkStore.isAvailable()) return null;
+    const chatId = String(this.chatId || '');
+    void bookmarkStore.ensureChat(chatId);
+    const saved = bookmarkStore.isSaved(chatId, this.historySeq);
+    const label = this.bookmarkFailed
+      ? t('bookmarks.saveFailed')
+      : t(saved ? 'bookmarks.unsave' : 'bookmarks.save');
+    return html`
+      <button
+        type="button"
+        class="action-btn action-btn--bookmark ${saved ? 'is-saved' : ''} ${this.bookmarkFailed ? 'is-error' : ''}"
+        title=${label}
+        aria-label=${label}
+        aria-pressed=${saved ? 'true' : 'false'}
+        @click=${this.toggleBookmark}
+        @mousedown=${(event) => event.stopPropagation()}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d=${saved
+          ? 'M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.62L12 2 9.19 8.62 2 9.24l5.45 4.73L5.82 21z'
+          : 'M12 15.39 8.24 17.66l1-4.28-3.32-2.88 4.38-.38L12 6.09l1.71 4.04 4.38.38-3.32 2.88 1 4.28M22 9.24l-7.19-.62L12 2 9.19 8.62 2 9.24l5.45 4.73L5.82 21 12 17.27 18.18 21l-1.64-7.03z'}/></svg>
+      </button>`;
+  }
+
   resetRefCopyFeedback(copied, failed) {
     this.refCopied = copied;
     this.refCopyFailed = failed;
@@ -574,8 +545,22 @@ class CrSdkBlock extends LitElement {
     };
   }
 
+  willUpdate() {
+    // Lets the source strip and the card join into one shape (square top corners).
+    this.toggleAttribute('has-source', !!(String(this.sourceTitle || '').trim() || String(this.sourceHref || '').trim()));
+  }
+
+  badgeTone(variant) {
+    if (variant === 'user') {
+      if (this.classList.contains('sdk-rich-block--origin-operator')) return 'warn';
+      if (this.matches('[class*="sdk-rich-block--origin-"]:not(.sdk-rich-block--decision-answer)')) return 'status';
+    }
+    return ({ ok: 'success', thinking: 'success', run: 'warn', err: 'error', assistant: 'info', user: 'info' })[variant] || variant;
+  }
+
   render() {
     const variant = this.normalizeVariant(this.variant);
+    const badge = this.queued && this.held ? 'warn' : variant;
     const paths = Array.isArray(this.paths) ? this.paths : [];
     const timestamp = this.getTimestampMeta();
     const copyLabel = this.copied ? t('sdkBlock.copied') : t('sdkBlock.copyContent');
@@ -587,10 +572,18 @@ class CrSdkBlock extends LitElement {
           ? (this.refCopyHint || t('sdkBlock.copyRefNeedsSavedHistory'))
           : t('sdkBlock.copyRef');
     return html`
-      <details ?open=${this.open} @toggle=${this.handleToggle}>
+      ${renderSourceBar(this)}
+      <details class="cr-disclosure" ?open=${this.open} @toggle=${this.handleToggle}>
         <summary>
           <span class="summary-main">
-            ${this.label ? html`<span class="badge ${variant}">${this.labelHref ? html`<a href=${this.labelHref}>${this.label}</a>` : this.label}</span>` : null}
+            ${this.label ? html`<cr-badge class="badge ${badge}" tone=${this.badgeTone(badge)}>${this.labelHref ? html`<a href=${this.labelHref}>${this.label}</a>` : this.label}</cr-badge>` : null}
+            ${this.dictated
+              ? html`<span class="dictated" role="img" title=${t('voice.dictatedDraft')} aria-label=${t('voice.dictatedDraft')}
+                  ><svg viewBox="0 0 24 24" aria-hidden="true"
+                    ><path fill="currentColor" d="M12 2A3 3 0 0 1 15 5V11A3 3 0 0 1 12 14A3 3 0 0 1 9 11V5A3 3 0 0 1 12 2M19 11C19 14.53 16.39 17.44 13 17.93V21H11V17.93C7.61 17.44 5 14.53 5 11H7A5 5 0 0 0 12 16A5 5 0 0 0 17 11H19Z"
+                  /></svg></span
+                >`
+              : null}
             ${this.running
               ? html`<span class="spinner" aria-hidden="true"
                   ><svg viewBox="0 0 24 24" aria-hidden="true"
@@ -608,179 +601,97 @@ class CrSdkBlock extends LitElement {
                 >${timestamp.label}</time
               >`
             : null}
-          <button
-            type="button"
-            class="copy-btn ${this.copied ? 'is-copied' : ''}"
-            title=${copyLabel}
-            aria-label=${copyLabel}
-            @click=${this.handleCopyClick}
-            @mousedown=${(event) => event.stopPropagation()}
-          >
-            ${this.copied
-              ? html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 7L9 19l-5.5-5.5 1.41-1.41L9 16.17 19.59 5.59 21 7z"/></svg>`
-              : html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19 21H8V7H19M19 5H8A2 2 0 0 0 6 7V21A2 2 0 0 0 8 23H19A2 2 0 0 0 21 21V7A2 2 0 0 0 19 5M16 1H4A2 2 0 0 0 2 3V17H4V3H16V1Z"/></svg>`}
-          </button>
-          ${this.refCopyable || this.refCopyDisabled
-            ? html`
-                <button
-                  type="button"
-                  class="action-btn action-btn--copy-ref ${this.refCopied ? 'is-copied' : ''} ${this.refCopyFailed ? 'is-error' : ''}"
-                  ?disabled=${this.refCopyDisabled}
-                  title=${copyRefLabel}
-                  aria-label=${copyRefLabel}
-                  @click=${this.handleCopyRefClick}
-                  @mousedown=${(event) => event.stopPropagation()}
-                >
-                  ${this.refCopied
-                    ? html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 7L9 19l-5.5-5.5 1.41-1.41L9 16.17 19.59 5.59 21 7z"/></svg>`
-                    : html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10.59 13.41c.41.39.41 1.03 0 1.42-.39.39-1.03.39-1.42 0a5.003 5.003 0 0 1 0-7.07l3.54-3.54a5.003 5.003 0 0 1 7.07 0 5.003 5.003 0 0 1 0 7.07l-1.49 1.49c.01-.82-.12-1.64-.4-2.42l.47-.48a2.982 2.982 0 0 0 0-4.24 2.982 2.982 0 0 0-4.24 0l-3.53 3.53a2.982 2.982 0 0 0 0 4.24m2.82-4.24c.39-.39 1.03-.39 1.42 0a5.003 5.003 0 0 1 0 7.07l-3.54 3.54a5.003 5.003 0 0 1-7.07 0 5.003 5.003 0 0 1 0-7.07l1.49-1.49c-.01.82.12 1.64.4 2.43l-.47.47a2.982 2.982 0 0 0 0 4.24 2.982 2.982 0 0 0 4.24 0l3.53-3.53a2.982 2.982 0 0 0 0-4.24.973.973 0 0 1 0-1.42Z"/></svg>`}
-                </button>`
-            : null}
-          ${this.speakable
-            ? html`
-                <button
-                  type="button"
-                  class="action-btn action-btn--speak ${this.speaking ? 'is-speaking' : ''}"
-                  title=${this.speaking ? t('sdkBlock.stopReading') : t('sdkBlock.readAloud')}
-                  aria-label=${this.speaking ? t('sdkBlock.stopReading') : t('sdkBlock.readAloud')}
-                  @click=${this.handleSpeakClick}
-                  @mousedown=${(event) => event.stopPropagation()}
-                >
-                  ${this.speaking
-                    ? html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 6h12v12H6z"/></svg>`
-                    : html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4-.91 7-4.49 7-8.77s-3-7.86-7-8.77M16.5 12c0-1.77-1-3.29-2.5-4.03v8.05c1.5-.74 2.5-2.25 2.5-4.02M3 9v6h4l5 5V4L7 9H3z"/></svg>`}
-                </button>`
-            : null}
-          ${this.forkable
-            ? html`
-                <button
-                  type="button"
-                  class="action-btn action-btn--fork"
-                  title=${t('sdkBlock.forkFromHere')}
-                  aria-label=${t('sdkBlock.forkFromHere')}
-                  @click=${this.handleForkClick}
-                  @mousedown=${(event) => event.stopPropagation()}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6,2A3,3 0 0,1 9,5C9,6.28 8.19,7.38 7.06,7.81C7.15,8.27 7.39,8.83 8,9.63C9,10.92 11,12.83 12,14.17C13,12.83 15,10.92 16,9.63C16.61,8.83 16.85,8.27 16.94,7.81C15.81,7.38 15,6.28 15,5A3,3 0 0,1 18,2A3,3 0 0,1 21,5C21,6.32 20.14,7.45 18.95,7.85C18.87,8.37 18.64,9 18,9.83C17,11.17 15,13.08 14,14.38C13.39,15.17 13.15,15.73 13.06,16.19C14.19,16.62 15,17.72 15,19A3,3 0 0,1 12,22A3,3 0 0,1 9,19C9,17.72 9.81,16.62 10.94,16.19C10.85,15.73 10.61,15.17 10,14.38C9,13.08 7,11.17 6,9.83C5.36,9 5.13,8.37 5.05,7.85C3.86,7.45 3,6.32 3,5A3,3 0 0,1 6,2M6,4A1,1 0 0,0 5,5A1,1 0 0,0 6,6A1,1 0 0,0 7,5A1,1 0 0,0 6,4M18,4A1,1 0 0,0 17,5A1,1 0 0,0 18,6A1,1 0 0,0 19,5A1,1 0 0,0 18,4M12,18A1,1 0 0,0 11,19A1,1 0 0,0 12,20A1,1 0 0,0 13,19A1,1 0 0,0 12,18Z"/></svg>
-                </button>`
-            : null}
-          ${this.passable || this.passDisabled
-            ? html`
-                <button
-                  type="button"
-                  class="action-btn action-btn--pass"
-                  ?disabled=${this.passDisabled}
-                  title=${this.passDisabled ? (this.passHint || t('sdkBlock.passNeedsSavedHistory')) : t('sdkBlock.passToChild')}
-                  aria-label=${this.passDisabled ? (this.passHint || t('sdkBlock.passNeedsSavedHistory')) : t('sdkBlock.passToChild')}
-                  @click=${this.handlePassClick}
-                  @mousedown=${(event) => event.stopPropagation()}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11H4z"/></svg>
-                </button>`
-            : null}
-          ${this.replyable
-            ? html`
-                <button
-                  type="button"
-                  class="action-btn action-btn--reply"
-                  ?disabled=${this.passDisabled}
-                  title=${this.passDisabled ? (this.passHint || t('sdkBlock.passNeedsSavedHistory')) : t('sdkBlock.replyToParent')}
-                  aria-label=${this.passDisabled ? (this.passHint || t('sdkBlock.passNeedsSavedHistory')) : t('sdkBlock.replyToParent')}
-                  @click=${this.handleReplyClick}
-                  @mousedown=${(event) => event.stopPropagation()}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11h12z"/></svg>
-                </button>`
-            : null}
-          ${this.queued && this.steerable
-            ? html`
-                <button
-                  type="button"
-                  class="action-btn action-btn--steer"
-                  title=${t('sdkBlock.steerQueuedTitle')}
-                  aria-label=${t('sdkBlock.steerQueuedTitle')}
-                  ?disabled=${!this.steerReady}
-                  @click=${this.handleSteerClick}
-                  @mousedown=${(event) => event.stopPropagation()}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 12h11.17l-4.58-4.59L13 6l7 6-7 6-1.41-1.41L16.17 13H5z"/></svg>
-                  <span>${t('sdkBlock.steerQueued')}</span>
-                </button>`
-            : null}
-          ${this.queued && (this.queueCanMoveUp || this.queueCanMoveDown)
-            ? html`
-                <button
-                  type="button"
-                  class="action-btn action-btn--move"
-                  title=${t('sdkBlock.moveQueuedUp')}
-                  aria-label=${t('sdkBlock.moveQueuedUp')}
-                  ?disabled=${!this.queueCanMoveUp}
-                  @click=${(event) => this.handleMoveClick(event, 'up')}
-                  @mousedown=${(event) => event.stopPropagation()}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7.41 15.41 12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></svg>
-                </button>
-                <button
-                  type="button"
-                  class="action-btn action-btn--move"
-                  title=${t('sdkBlock.moveQueuedDown')}
-                  aria-label=${t('sdkBlock.moveQueuedDown')}
-                  ?disabled=${!this.queueCanMoveDown}
-                  @click=${(event) => this.handleMoveClick(event, 'down')}
-                  @mousedown=${(event) => event.stopPropagation()}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M7.41 8.59 12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></svg>
-                </button>`
-            : null}
-          ${this.queued
-            ? html`
-                <button
-                  type="button"
-                  class="action-btn action-btn--edit"
-                  title=${t('sdkBlock.editQueued')}
-                  aria-label=${t('sdkBlock.editQueued')}
-                  @click=${this.handleEditQueuedClick}
-                  @mousedown=${(event) => event.stopPropagation()}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>
-                </button>
-                <button
-                  type="button"
-                  class="action-btn action-btn--hold ${this.held ? 'is-held' : ''}"
-                  title=${this.held ? t('sdkBlock.releaseQueued') : t('sdkBlock.holdQueued')}
-                  aria-label=${this.held ? t('sdkBlock.releaseQueued') : t('sdkBlock.holdQueued')}
-                  aria-pressed=${this.held ? 'true' : 'false'}
-                  @click=${this.handleHoldClick}
-                  @mousedown=${(event) => event.stopPropagation()}
-                >
-                  ${this.held
-                    ? html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>`
-                    : html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>`}
-                </button>
-                <button
-                  type="button"
-                  class="action-btn action-btn--force"
-                  title=${t('sdkBlock.forceSendTitle')}
-                  aria-label=${t('sdkBlock.forceSend')}
-                  @click=${this.handleForceSendClick}
-                  @mousedown=${(event) => event.stopPropagation()}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg>
-                </button>
-                <button
-                  type="button"
-                  class="action-btn action-btn--remove"
-                  title=${t('sdkBlock.removeFromQueue')}
-                  aria-label=${t('sdkBlock.removeFromQueue')}
-                  @click=${this.handleRemoveClick}
-                  @mousedown=${(event) => event.stopPropagation()}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 3v1H4v2h1v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V6h1V4h-5V3H9zm0 5h2v10H9V8zm4 0h2v10h-2V8z"/></svg>
-                </button>`
-            : null}
+          <span class="summary-actions">
+            <button
+              type="button"
+              class="copy-btn ${this.copied ? 'is-copied' : ''}"
+              title=${copyLabel}
+              aria-label=${copyLabel}
+              @click=${this.handleCopyClick}
+              @mousedown=${(event) => event.stopPropagation()}
+            >
+              ${this.copied
+                ? html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 7L9 19l-5.5-5.5 1.41-1.41L9 16.17 19.59 5.59 21 7z"/></svg>`
+                : html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M19 21H8V7H19M19 5H8A2 2 0 0 0 6 7V21A2 2 0 0 0 8 23H19A2 2 0 0 0 21 21V7A2 2 0 0 0 19 5M16 1H4A2 2 0 0 0 2 3V17H4V3H16V1Z"/></svg>`}
+            </button>
+            ${this.renderBookmarkButton()}
+            ${this.refCopyable || this.refCopyDisabled
+              ? html`
+                  <button
+                    type="button"
+                    class="action-btn action-btn--copy-ref ${this.refCopied ? 'is-copied' : ''} ${this.refCopyFailed ? 'is-error' : ''}"
+                    ?disabled=${this.refCopyDisabled}
+                    title=${copyRefLabel}
+                    aria-label=${copyRefLabel}
+                    @click=${this.handleCopyRefClick}
+                    @mousedown=${(event) => event.stopPropagation()}
+                  >
+                    ${this.refCopied
+                      ? html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M21 7L9 19l-5.5-5.5 1.41-1.41L9 16.17 19.59 5.59 21 7z"/></svg>`
+                      : html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M10.59 13.41c.41.39.41 1.03 0 1.42-.39.39-1.03.39-1.42 0a5.003 5.003 0 0 1 0-7.07l3.54-3.54a5.003 5.003 0 0 1 7.07 0 5.003 5.003 0 0 1 0 7.07l-1.49 1.49c.01-.82-.12-1.64-.4-2.42l.47-.48a2.982 2.982 0 0 0 0-4.24 2.982 2.982 0 0 0-4.24 0l-3.53 3.53a2.982 2.982 0 0 0 0 4.24m2.82-4.24c.39-.39 1.03-.39 1.42 0a5.003 5.003 0 0 1 0 7.07l-3.54 3.54a5.003 5.003 0 0 1-7.07 0 5.003 5.003 0 0 1 0-7.07l1.49-1.49c-.01.82.12 1.64.4 2.43l-.47.47a2.982 2.982 0 0 0 0 4.24 2.982 2.982 0 0 0 4.24 0l3.53-3.53a2.982 2.982 0 0 0 0-4.24.973.973 0 0 1 0-1.42Z"/></svg>`}
+                  </button>`
+              : null}
+            ${this.speakable
+              ? html`
+                  <button
+                    type="button"
+                    class="action-btn action-btn--speak ${this.speaking ? 'is-speaking' : ''}"
+                    title=${this.speaking ? t('sdkBlock.stopReading') : t('sdkBlock.readAloud')}
+                    aria-label=${this.speaking ? t('sdkBlock.stopReading') : t('sdkBlock.readAloud')}
+                    @click=${this.handleSpeakClick}
+                    @mousedown=${(event) => event.stopPropagation()}
+                  >
+                    ${this.speaking
+                      ? html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6 6h12v12H6z"/></svg>`
+                      : html`<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4-.91 7-4.49 7-8.77s-3-7.86-7-8.77M16.5 12c0-1.77-1-3.29-2.5-4.03v8.05c1.5-.74 2.5-2.25 2.5-4.02M3 9v6h4l5 5V4L7 9H3z"/></svg>`}
+                  </button>`
+              : null}
+            ${this.forkable
+              ? html`
+                  <button
+                    type="button"
+                    class="action-btn action-btn--fork"
+                    title=${t('sdkBlock.forkFromHere')}
+                    aria-label=${t('sdkBlock.forkFromHere')}
+                    @click=${this.handleForkClick}
+                    @mousedown=${(event) => event.stopPropagation()}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6,2A3,3 0 0,1 9,5C9,6.28 8.19,7.38 7.06,7.81C7.15,8.27 7.39,8.83 8,9.63C9,10.92 11,12.83 12,14.17C13,12.83 15,10.92 16,9.63C16.61,8.83 16.85,8.27 16.94,7.81C15.81,7.38 15,6.28 15,5A3,3 0 0,1 18,2A3,3 0 0,1 21,5C21,6.32 20.14,7.45 18.95,7.85C18.87,8.37 18.64,9 18,9.83C17,11.17 15,13.08 14,14.38C13.39,15.17 13.15,15.73 13.06,16.19C14.19,16.62 15,17.72 15,19A3,3 0 0,1 12,22A3,3 0 0,1 9,19C9,17.72 9.81,16.62 10.94,16.19C10.85,15.73 10.61,15.17 10,14.38C9,13.08 7,11.17 6,9.83C5.36,9 5.13,8.37 5.05,7.85C3.86,7.45 3,6.32 3,5A3,3 0 0,1 6,2M6,4A1,1 0 0,0 5,5A1,1 0 0,0 6,6A1,1 0 0,0 7,5A1,1 0 0,0 6,4M18,4A1,1 0 0,0 17,5A1,1 0 0,0 18,6A1,1 0 0,0 19,5A1,1 0 0,0 18,4M12,18A1,1 0 0,0 11,19A1,1 0 0,0 12,20A1,1 0 0,0 13,19A1,1 0 0,0 12,18Z"/></svg>
+                  </button>`
+              : null}
+            ${this.passable || this.passDisabled
+              ? html`
+                  <button
+                    type="button"
+                    class="action-btn action-btn--pass"
+                    ?disabled=${this.passDisabled}
+                    title=${this.passDisabled ? (this.passHint || t('sdkBlock.passNeedsSavedHistory')) : t('sdkBlock.passToChild')}
+                    aria-label=${this.passDisabled ? (this.passHint || t('sdkBlock.passNeedsSavedHistory')) : t('sdkBlock.passToChild')}
+                    @click=${this.handlePassClick}
+                    @mousedown=${(event) => event.stopPropagation()}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11H4z"/></svg>
+                  </button>`
+              : null}
+            ${this.replyable
+              ? html`
+                  <button
+                    type="button"
+                    class="action-btn action-btn--reply"
+                    ?disabled=${this.passDisabled}
+                    title=${this.passDisabled ? (this.passHint || t('sdkBlock.passNeedsSavedHistory')) : t('sdkBlock.replyToParent')}
+                    aria-label=${this.passDisabled ? (this.passHint || t('sdkBlock.passNeedsSavedHistory')) : t('sdkBlock.replyToParent')}
+                    @click=${this.handleReplyClick}
+                    @mousedown=${(event) => event.stopPropagation()}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11h12z"/></svg>
+                  </button>`
+              : null}
+          </span>
         </summary>
         <div class="body"><slot></slot></div>
       </details>
+      ${this.queued ? renderQueueFooter(this) : null}
     `;
   }
 }

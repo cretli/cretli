@@ -227,6 +227,39 @@ function pad(value, width = 2) {
   return String(Math.abs(Math.trunc(value))).padStart(width, '0');
 }
 
+/** Zones change their offset in steps of 15 minutes, so the hour and day keys are constant within a quarter. */
+const QUARTER_MS = 15 * 60 * 1000;
+/** Before this instant some zones still had offsets with odd seconds. */
+const QUARTER_KEYS_FROM_MS = Date.UTC(1975, 0, 1);
+const MAX_QUARTER_KEYS = 20_000;
+const quarterHourKeys: Map<string, Map<number, string>> = new Map();
+
+/**
+ * Hour key of an instant. Formatting a date through `Intl` costs microseconds, which adds up to a visible
+ * freeze over tens of thousands of events, so the key is remembered per quarter of an hour.
+ */
+function zoneHourKey(ms: number, tz: string): string {
+  if (!(ms >= QUARTER_KEYS_FROM_MS)) return computeZoneHourKey(ms, tz);
+  let keys = quarterHourKeys.get(tz);
+  if (!keys) {
+    keys = new Map();
+    quarterHourKeys.set(tz, keys);
+  }
+  const quarter = Math.floor(ms / QUARTER_MS);
+  let key = keys.get(quarter);
+  if (key === undefined) {
+    key = computeZoneHourKey(ms, tz);
+    if (keys.size >= MAX_QUARTER_KEYS) keys.clear();
+    keys.set(quarter, key);
+  }
+  return key;
+}
+
+function computeZoneHourKey(ms: number, tz: string): string {
+  const parts = getZoneParts(ms, tz);
+  return `${parts.year}-${pad(parts.month)}-${pad(parts.day)}T${pad(parts.hour)}:00`;
+}
+
 /**
  * Zone-local calendar day key (`YYYY-MM-DD`).
  *
@@ -235,8 +268,8 @@ function pad(value, width = 2) {
  * @returns {string}
  */
 export function formatZoneDay(ms, tz) {
-  const parts = getZoneParts(ms, tz);
-  return `${parts.year}-${pad(parts.month)}-${pad(parts.day)}`;
+  const key = zoneHourKey(ms, tz);
+  return key.slice(0, key.indexOf('T'));
 }
 
 /**
@@ -247,8 +280,7 @@ export function formatZoneDay(ms, tz) {
  * @returns {string}
  */
 export function formatZoneHour(ms, tz) {
-  const parts = getZoneParts(ms, tz);
-  return `${parts.year}-${pad(parts.month)}-${pad(parts.day)}T${pad(parts.hour)}:00`;
+  return zoneHourKey(ms, tz);
 }
 
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;

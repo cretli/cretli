@@ -120,7 +120,10 @@ export function selectArchiveVisibleWindow(
   startIndex = Math.max(0, startIndex - overscan);
   endIndex = Math.min(total, endIndex + overscan);
   if (endIndex - startIndex > maxMounted) {
-    endIndex = Math.min(total, startIndex + maxMounted);
+    // At the list end trim from the top: rows shorter than the default would
+    // otherwise leave the last ones unmounted with no scroll left to reach them.
+    if (endIndex === total) startIndex = total - maxMounted;
+    else endIndex = startIndex + maxMounted;
   }
   const anchorIndex = Number.isFinite(Number(options.anchorIndex))
     ? Math.round(Number(options.anchorIndex))

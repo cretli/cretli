@@ -12,7 +12,12 @@ import { deferTodoItem, restoreTodoItem } from './todoAgentStart.js';
 import { resetBatchWorkspaceView } from './todoBatchFlow.js';
 import { disposeAllRowMenus } from './todoCardActions.js';
 import { findItem, syncEditorItem } from './todoDetail.js';
-import { refreshTodoList } from './todoListRefresh.js';
+import {
+  buildAllScopePageParams,
+  buildServerPageQueryKey,
+  refreshTodoList,
+  shouldUseAllScopeServerPaging,
+} from './todoListRefresh.js';
 import { setEditorSaveState, setStatus } from './todoPanelContext.js';
 import { REVIEW_REFRESH_DEBOUNCE_MS, S, SAVE_SLOW_MS, detailCache } from '../state/todoPanelState.js';
 import { closeEditor } from '../views/todoEditor.js';
@@ -176,19 +181,38 @@ export function getReviewRefresher() {
     debounceMs: REVIEW_REFRESH_DEBOUNCE_MS,
     isActive: () => {
       const sidebarTree = document.getElementById('sidebar-todo-body');
-      return !!document.getElementById('todo-panel')?.classList.contains('active')
+      return !!S.editorTodoId
+        || !!document.getElementById('todo-panel')?.classList.contains('active')
         || (!!sidebarTree && !sidebarTree.hidden && !document.getElementById('app-sidebar')?.hidden);
     },
     load: async () => {
       const allScope = isTodoAllWorkspacesScope();
       const folder = getTodoWorkspaceFolder();
       const generation = S.refreshGeneration;
-      const data = await api.getTodos(folder, { slim: true, scope: allScope ? 'all' : 'workspace' });
+      const useServerPage = shouldUseAllScopeServerPaging();
+      const loadedLimit = Math.min(500, Math.max(80, S.serverPage?.enabled ? S.serverPage.offset + S.serverPage.limit : 80));
+      const page = useServerPage ? { ...buildAllScopePageParams(0), limit: loadedLimit } : null;
+      const data = await api.getTodos(folder, {
+        slim: true,
+        scope: allScope ? 'all' : 'workspace',
+        ...(page ? { page } : {}),
+      });
       // A newer full refresh or a workspace/scope switch owns the list now.
       if (generation !== S.refreshGeneration || isTodoAllWorkspacesScope() !== allScope) return null;
       if (!allScope && !todoWorkspaceMatches(folder)) return null;
       if (!data?.ok || !Array.isArray(data.items)) return null;
       if (!allScope && data.cwd && folder && !todoWorkspaceMatches(data.requestedFolder || data.cwd, folder)) return null;
+      if (useServerPage && data.paged === true && page) {
+        S.serverPage = {
+          enabled: true,
+          offset: Number(data.offset || 0),
+          limit: Number(data.limit || loadedLimit),
+          hasMore: Boolean(data.hasMore),
+          loading: false,
+          queryKey: buildServerPageQueryKey(page),
+          counts: data.counts || null,
+        };
+      }
       return data;
     },
     apply: (data) => renderList(data),

@@ -249,23 +249,47 @@ test('fleet deletion clears timed release and reconnect state for the removed id
   assert.equal(row?.state, 'offline');
 });
 
-test('adopt: unknown host:port becomes a personal pool device here; another workspace entry becomes global; USB/mDNS refused', async () => {
+test('adopt: unknown host:port becomes a personal pool device here; the entry of another project is shared with this one; USB/mDNS refused', async () => {
   const { fleet, devices, ids } = setup({ discovered: ['192.168.1.15:5555', '192.168.1.20:5555', 'R58M123 usb:1-1', 'adb-ABC._adb-tls-connect._tcp'] });
   const created = await fleet.adopt('192.168.1.20:5555', { workspace: WS });
   assert.equal(created.adopted, 'created');
   const stored = devices.store.list().find((d) => d.host === '192.168.1.20');
   assert.deepEqual([stored.workspace, stored.port, stored.testPool, stored.personal, stored.name], [WS, 5555, true, true, 'M']);
 
+  await assert.rejects(fleet.adopt('192.168.1.15:5555', {}), { code: 'workspace-required' });
+  assert.equal(devices.store.get(ids.foreign).workspace, '/projects/other', 'a scope without a folder shares nothing');
   const shared = await fleet.adopt('192.168.1.15:5555', { workspace: WS });
-  assert.equal(shared.adopted, 'global');
+  assert.equal(shared.adopted, 'shared');
   const foreign = devices.store.get(ids.foreign);
-  assert.deepEqual([foreign.workspace, foreign.testPool, foreign.personal], ['', true, false]);
+  assert.deepEqual([foreign.workspace, foreign.sharedWith, foreign.testPool, foreign.personal], ['/projects/other', [WS], true, false]);
   assert.equal(devices.store.list().filter((d) => d.host === '192.168.1.15').length, 1, 'no duplicate entry');
   assert.equal(fleet.resolve('192.168.1.15:5555', { workspace: '/projects/other' }).kind, 'registered', 'still visible to the original project');
+  assert.equal(fleet.resolve('192.168.1.15:5555', { workspace: '/projects/third' }).kind, 'unregistered', 'a third project does not get it');
+  const all = await fleet.adopt('192.168.1.15:5555', { workspace: '/projects/third', all: true });
+  assert.deepEqual([all.device.workspace, all.device.projects], ['', []]);
+  // Already shared here while the card waited: "every project" is applied all the same.
+  devices.update(ids.foreign, { workspace: '/projects/other', sharedWith: [WS] });
+  assert.deepEqual((await fleet.adopt('192.168.1.15:5555', { workspace: WS, all: true })).device.projects, []);
 
   assert.equal((await fleet.adopt('192.168.1.20:5555', { workspace: WS })).adopted, 'already');
   for (const serial of ['R58M123', 'adb-ABC._adb-tls-connect._tcp']) await assert.rejects(fleet.adopt(serial, { workspace: WS }), { code: 'device-not-registrable' });
   await assert.rejects(fleet.adopt('192.168.1.30:5555', { workspace: WS }), { code: 'device-not-active' });
+});
+
+test('adopt bound to an entry refuses when another device took its address, and never creates one', async () => {
+  const at = '192.168.1.15:5555';
+  const { fleet, devices, ids } = setup({ discovered: [at, '192.168.1.99:5555'] });
+  const entryId = fleet.hiddenEntryId(at, WS);
+  assert.equal(entryId, ids.foreign);
+  // The phone moved and a device this project already sees was registered at the old address.
+  devices.update(ids.foreign, { host: '192.168.1.98', port: 5555, serial: '192.168.1.98:5555' });
+  const other = devices.create({ platform: 'android', kind: 'adb-wifi', name: 'Y', host: '192.168.1.15', port: 5555, serial: at, workspace: WS }).device;
+  await assert.rejects(fleet.adopt(at, { workspace: WS, all: true, entryId }), { code: 'device-changed' });
+  assert.equal(devices.store.get(other.id).workspace, WS);
+  assert.deepEqual([devices.store.get(ids.foreign).workspace, devices.store.get(ids.foreign).sharedWith], ['/projects/other', []]);
+  const count = devices.store.list().length;
+  await assert.rejects(fleet.adopt('192.168.1.99:5555', { workspace: WS, entryId }), { code: 'device-changed' });
+  assert.equal(devices.store.list().length, count);
 });
 
 test('permanent release persists across restart, grants policy access, and closes cleanly', async () => {
@@ -512,4 +536,22 @@ test('rebind refuses mismatching hardware, unknown endpoints and non-alias seria
   await assert.rejects(() => silent.fleet.rebind(silent.entry.id, 'adb-TESTSERIAL1-Abc123._adb-tls-connect._tcp', {}), /endpoint-unknown/);
   const plain = staleAddressSetup();
   await assert.rejects(() => plain.fleet.rebind(plain.entry.id, '172.16.10.77:41234', {}), /invalid-serial/);
+});
+
+test('merge keeps a project the owner removed while adb was being listed out of the result; too many projects change nothing', async () => {
+  const { fleet, devices, ids, adbService } = setup();
+  const a = ids.tablet, b = devices.create({ platform: 'android', kind: 'adb-wifi', name: 'Tab again', host: '192.168.1.32', port: 5555, workspace: WS }).device.id;
+  for (const id of [a, b]) devices.store.setAndroidFacts(id, { serialno: 'TAB1', refreshedAt: '2026-01-01T00:00:00Z' });
+  devices.update(a, { sharedWith: ['/projects/gone'] });
+  const list = adbService.list;
+  adbService.list = async () => { const rows = await list(); devices.update(a, { sharedWith: [] }); return rows; };
+  const merged = await fleet.merge(a, b, { workspace: WS });
+  assert.deepEqual(merged.device.projects, [WS]);
+
+  const c = devices.create({ platform: 'android', kind: 'adb-wifi', name: 'Tab third', host: '192.168.1.33', port: 5555, workspace: WS, sharedWith: ['/z'] }).device.id;
+  devices.store.setAndroidFacts(c, { serialno: 'TAB1', refreshedAt: '2026-01-01T00:00:00Z' });
+  const full = Array.from({ length: 49 }, (_, n) => `/p${n}`);
+  adbService.list = async () => { const rows = await list(); devices.update(merged.device.id, { sharedWith: full }); return rows; };
+  await assert.rejects(fleet.merge(merged.device.id, c, { workspace: WS }), { code: 'project-limit' });
+  assert.ok(devices.store.get(c) && devices.store.get(merged.device.id));
 });

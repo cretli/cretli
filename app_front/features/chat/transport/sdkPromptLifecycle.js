@@ -1,3 +1,5 @@
+import { noteOutboxProof } from '../chatOutboxProof.js';
+
 export function handleSdkPromptLifecycleMessage(chat, msg, helpers) {
   if (msg.type === 'promptSuggestion') {
     chat._promptSuggestionChip?.set(msg.text
@@ -43,6 +45,7 @@ export function handleSdkPromptLifecycleMessage(chat, msg, helpers) {
     return true;
   }
   if (msg.type !== 'sdkPromptStarted') return false;
+  noteOutboxProof(msg.requestId);
 
   chat._lastShownSdkErrorText = '';
   chat._sdkRichView?.clearRetry?.();
@@ -68,6 +71,16 @@ export function handleSdkPromptLifecycleMessage(chat, msg, helpers) {
   } else {
     // A replay after a reconnect repeats the start of a turn this view already shows.
     if (promptOpts.requestId && chat._sdkRichView?.hasUserPromptRequestId?.(promptOpts.requestId)) {
+      helpers.setAgentState(chat, 'active');
+      return true;
+    }
+    // After a cold boot the prompt comes from the local cache, whose echo record has no
+    // request id; the replayed start then belongs to that unbound copy, not to a new prompt.
+    if (
+      msg.replay === true
+      && promptOpts.requestId
+      && chat._sdkRichView?.bindUserPromptRequestId?.(text, promptOpts.requestId, { openTurnOnly: true }) === true
+    ) {
       helpers.setAgentState(chat, 'active');
       return true;
     }

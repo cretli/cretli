@@ -1,5 +1,10 @@
 /** Settings panel for Cretli's own Chrome extension: pairing, domains, audit, kill switch. */
 import { html, render, nothing } from 'lit';
+import { getMobileBridge, MOBILE_FEATURES_EVENT } from '../../core/mobileBridge.js';
+import { crConfirm } from '../../lib/crDialogs.js';
+import { scanChromeQr } from './scanChromeQr.js';
+import { approveChromeQr } from './chromeExtModel.js';
+import { pairingQr } from './pairingQr.js';
 import { t } from '../../i18n/index.js';
 import '../../components/ui/index.js';
 import { getBrowserPolicy, patchBrowserPolicy } from '../../core/api/settings.js';
@@ -70,6 +75,60 @@ function paintSites() {
   `, root);
 }
 
+let scanner = null;
+async function scanPhone(root) {
+  if (scanner) return scanner.abort();
+  const mobile = getMobileBridge();
+  if (mobile) {
+    try { await mobile.scanChromeCode(); }
+    catch {
+      state.messageTone = 'error';
+      state.message = t('settings.chromeQrUpdateApp');
+      paint();
+    }
+    return;
+  }
+  const controller = new AbortController();
+  scanner = controller;
+  const stop = () => controller.abort();
+  const timeout = setTimeout(stop, 120000);
+  document.addEventListener('visibilitychange', stop);
+  window.addEventListener('pagehide', stop);
+  const cleanup = () => {
+    clearTimeout(timeout);
+    document.removeEventListener('visibilitychange', stop);
+    window.removeEventListener('pagehide', stop);
+    if (scanner === controller) {
+      scanner = null;
+      paint();
+    }
+  };
+  controller.signal.addEventListener('abort', cleanup, { once: true });
+  paint();
+  let ticket;
+  try {
+    ticket = await scanChromeQr(root.querySelector('[data-role="phone-camera"]'), controller.signal);
+  } catch {
+    if (!controller.signal.aborted) {
+      state.messageTone = 'error';
+      state.message = t('settings.chromeQrCameraError');
+    }
+    return;
+  } finally {
+    cleanup();
+  }
+  if (controller.signal.aborted || ticket == null) return;
+  if (!ticket) {
+    state.messageTone = 'error';
+    state.message = t('settings.chromeQrInvalid');
+    paint();
+    return;
+  }
+  if (await crConfirm(t('settings.chromeQrConfirm', { suffix: ticket.slice(-6).toUpperCase() }))) {
+    await approveChromeQr(ticket);
+  }
+}
+
 function paint() {
   paintSites();
   document.querySelectorAll('.chrome-ext-settings-root').forEach((root) => {
@@ -92,10 +151,14 @@ function paint() {
         <p class="cr-meta-text" data-role="remote-url">${t('settings.chromeExtRemoteUrl')}: <code>${urls.remoteUrl}</code></p>
       </div>
       <div class="cr-row">
-        <cr-bar-button data-role="pair" variant="primary" ?disabled=${state.busy} @click=${pair}>${t('settings.chromeExtPair')}</cr-bar-button>
+        ${getMobileBridge()?.supports('chromeScan') === false ? nothing : html`<cr-bar-button data-role="scan-phone" variant="primary" ?disabled=${state.busy} @click=${() => scanPhone(root)}>${t(scanner ? 'settings.chromeQrStop' : 'settings.chromeQrScan')}</cr-bar-button>`}
+        <cr-bar-button data-role="pair" ?disabled=${state.busy} @click=${pair}>${t('settings.chromeExtPair')}</cr-bar-button>
         <cr-bar-button data-role="unpair" variant="danger" ?disabled=${state.busy || !state.status?.paired} @click=${unpair}>${t('settings.chromeExtUnpair')}</cr-bar-button>
       </div>
+      ${getMobileBridge()?.supports('chromeScan') === false ? nothing : html`<p class="cr-hint">${t('settings.chromeQrHow')}</p>`}
+      <video data-role="phone-camera" muted playsinline width="280" style="max-width:100%" ?hidden=${!scanner}></video>
       ${state.pairing ? html`
+        <img src=${pairingQr(state.pairing.code)} alt=${t('settings.chromeExtQr')} width="198" height="198">
         <p class="cr-meta-text" data-role="pairing"><code>${state.pairing.code}</code></p>
         <p class="cr-hint">${t('settings.chromeExtPairingExpires', { at: fmtDate(state.pairing.expiresAt) })}</p>` : nothing}
 
@@ -148,3 +211,5 @@ function paint() {
 }
 
 state.onChange = paint;
+// The app may report its command groups after this panel was painted.
+globalThis.window?.addEventListener?.(MOBILE_FEATURES_EVENT, paint);

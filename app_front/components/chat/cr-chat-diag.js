@@ -1,3 +1,4 @@
+import '../ui/cr-badge.js';
 import { LitElement, css, html } from 'lit';
 
 /**
@@ -38,30 +39,6 @@ class CrChatDiag extends LitElement {
       user-select: none;
       font-weight: 600;
       color: var(--cr-text);
-    }
-
-    .badge {
-      font-size: 0.66rem;
-      padding: 0.08rem 0.4rem;
-      border-radius: 999px;
-      border: 1px solid var(--cr-neutral-border);
-      background: var(--cr-neutral-bg);
-      color: var(--cr-neutral);
-    }
-
-    .badge--ok {
-      color: var(--cr-success);
-      border-color: var(--cr-success-border);
-    }
-
-    .badge--warn {
-      color: var(--cr-warn);
-      border-color: var(--cr-warn-border);
-    }
-
-    .badge--bad {
-      color: var(--cr-error);
-      border-color: var(--cr-error-border);
     }
 
     .body {
@@ -118,12 +95,12 @@ class CrChatDiag extends LitElement {
     const d = this.data;
     if (!d) return { tone: 'warn', label: 'no data' };
     const wsOpen = d.wsState === 'OPEN';
-    if (!wsOpen) return { tone: 'bad', label: 'WS closed' };
+    if (!wsOpen) return { tone: 'error', label: 'WS closed' };
     if (d.serverBusy && d.serverStuckInSetup) {
-      return { tone: 'bad', label: 'stuck in setup' };
+      return { tone: 'error', label: 'stuck in setup' };
     }
     if (d.serverBusy && d.serverLastEventAgoMs != null && d.serverLastEventAgoMs > 30000) {
-      return { tone: 'bad', label: 'stuck (busy, no events)' };
+      return { tone: 'error', label: 'stuck (busy, no events)' };
     }
     if (d.roomEventSeqGap != null && d.roomEventSeqGap > 0) {
       return { tone: 'warn', label: `seq gap ${d.roomEventSeqGap}` };
@@ -131,7 +108,7 @@ class CrChatDiag extends LitElement {
     if (d.serverBusy) return { tone: 'warn', label: 'server working' };
     if (d.queuedCount > 0) return { tone: 'warn', label: 'queued' };
     if (d.agentState === 'active') return { tone: 'warn', label: 'active' };
-    return { tone: 'ok', label: 'ok' };
+    return { tone: 'success', label: 'ok' };
   }
 
   _fmtAgo(ms) {
@@ -151,7 +128,7 @@ class CrChatDiag extends LitElement {
       <div class="panel">
         <div class="head" @click=${this.toggle}>
           <span>Diagnostics</span>
-          <span class="badge badge--${v.tone}">${v.label}</span>
+          <cr-badge pill tone=${v.tone}>${v.label}</cr-badge>
           ${showBody ? null : html`<span class="k">…</span>`}
         </div>
         ${showBody

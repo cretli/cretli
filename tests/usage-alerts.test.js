@@ -1,19 +1,25 @@
+import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'fs';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import test from 'node:test';
 import {
   buildUsageAlertNotification,
   buildUsageAlertPushPayload,
+  collectUsageAlertSignals,
   collectUsageAlerts,
   dispatchUsageAlerts,
   evaluateBudgetAlerts,
   evaluateLockoutAlerts,
   evaluatePlanLimitAlerts,
+  readBudgetSpend,
   readUsageAlertState,
   shouldNotifyUsageAlert,
 } from '../lib/usage/usage-alerts.ts';
+import { getDayFileCacheStats, readUsageEvents, resolveUsageDataDir } from '../lib/persist/usage-persist.js';
+import { summarizeUsage } from '../lib/usage/usage-ledger.ts';
+import { filterEventsByWindow, resolveUsageWindow } from '../lib/usage/usage-window.ts';
 
 const NOW = Date.parse('2026-06-01T12:00:00.000Z');
 
@@ -214,4 +220,78 @@ test('dispatch records the crossing once at least one channel succeeds', async (
   assert.deepEqual(second.notified, []);
   assert.equal(pushed, 1);
   assert.equal(published, 1);
+});
+
+/** Legacy raw journal lines, grouped into UTC day files. */
+function writeJournal(events) {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'cretli-usage-spend-'));
+  const dir = resolveUsageDataDir(dataDir);
+  mkdirSync(dir, { recursive: true });
+  const days = new Map();
+  for (const event of events) {
+    const day = event.at.slice(0, 10);
+    days.set(day, `${days.get(day) || ''}${JSON.stringify(event)}\n`);
+  }
+  for (const [day, text] of days) writeFileSync(path.join(dir, `${day}.jsonl`), text);
+  return dataDir;
+}
+
+const dayFileReads = () => {
+  const { hits, parses } = getDayFileCacheStats();
+  return hits + parses;
+};
+
+test('signals no enabled alert needs are not read', () => {
+  const dataDir = writeJournal([{ at: '2026-06-01T10:00:00.000Z', provider: 'openrouter', usd: 3 }]);
+  const before = dayFileReads();
+  for (const alerts of [{}, { planLimit: true, lockout: true }, { budget: true }, { dailyBudgetUsd: 1 }]) {
+    const signals = collectUsageAlertSignals({ dataDir, now: NOW, settings: { alerts } });
+    assert.equal(signals.monthlySpendUsd, undefined);
+    assert.deepEqual([signals.windows, signals.lockouts], [[], []]);
+  }
+  assert.equal(dayFileReads(), before, 'no journal read without an armed budget');
+  const armed = collectUsageAlertSignals({ dataDir, now: NOW, settings: { alerts: { budget: true, monthlyBudgetUsd: 1 } } });
+  assert.equal(armed.monthlySpendUsd, 3);
+});
+
+test('dispatch reads the spend and alerts when a budget is armed', async () => {
+  const dataDir = writeJournal([{ at: '2026-06-01T10:00:00.000Z', provider: 'openrouter', usd: 3 }]);
+  const result = await dispatchUsageAlerts({
+    dataDir, now: NOW, settings: { alerts: { budget: true, dailyBudgetUsd: 2, monthlyBudgetUsd: 100 } },
+    notify: async () => {}, publishNotification: async () => {},
+  });
+  assert.deepEqual(result.notified, ['budget-daily']);
+});
+
+test('the budget spend equals the full usage summary', () => {
+  const at = (iso) => ({ at: iso, provider: 'openrouter' });
+  const events = [];
+  // Hourly across both month borders, so every zone offset gets events on each side.
+  for (let ms = Date.parse('2026-05-30T00:30:00Z'), n = 0; ms < Date.parse('2026-07-02T00:00:00Z'); ms += 3_600_000, n += 1) {
+    const event = { ...at(new Date(ms).toISOString()), usd: 0.0123457 * ((n % 7) + 1) };
+    if (n % 3 === 0) event.estimated = true;
+    if (n % 5 === 0) event.accountingScope = 'consolidated';
+    if (n % 11 === 0) event.eventType = 'run';
+    if (n % 13 === 0) event.usd = null;
+    events.push(event);
+  }
+  const dataDir = writeJournal(events);
+  for (const now of [NOW, Date.parse('2026-05-31T23:30:00Z'), Date.parse('2026-06-30T22:30:00Z')]) {
+    const expected = ['today', 'month'].map((range) => {
+      const window = resolveUsageWindow({ range, now });
+      const summary = summarizeUsage(filterEventsByWindow(
+        readUsageEvents({ from: window.readFrom, to: window.readTo, dataDir }), window));
+      return Number((summary.totalUsd + summary.estimatedUsd).toFixed(6));
+    });
+    const spend = readBudgetSpend({ dataDir, now });
+    assert.deepEqual([spend.dailySpendUsd, spend.monthlySpendUsd], expected);
+    assert.ok(spend.monthlySpendUsd > spend.dailySpendUsd || expected[0] === expected[1]);
+  }
+});
+
+test('a normal read still returns private copies after a shared one', () => {
+  const dataDir = writeJournal([{ at: '2026-06-01T10:00:00.000Z', provider: 'openrouter', usd: 3 }]);
+  assert.equal(readBudgetSpend({ dataDir, now: NOW }).dailySpendUsd, 3);
+  readUsageEvents({ from: '2026-06-01', to: '2026-06-01', dataDir })[0].usd = 99;
+  assert.equal(readBudgetSpend({ dataDir, now: NOW }).dailySpendUsd, 3);
 });

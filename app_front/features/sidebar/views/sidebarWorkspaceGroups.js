@@ -53,8 +53,24 @@ export function createSidebarWorkspaceGroups(ctx) {
     );
   }
 
-  function registerArchiveGroupEntry(sidebarKey, archivedChats, activeChatId, searching, hintCount = 0) {
-    const count = archivedChats.length || Number(hintCount) || 0;
+  /**
+   * What the archive pager reads for one group.
+   *
+   * @param {string} sidebarKey
+   * @param {any} [workspace]
+   */
+  function archivePageScope(sidebarKey, workspace) {
+    return {
+      file: workspace?.workspaceFile || sidebarKey,
+      folder: getPreferredWorkspaceFolder(sidebarKey),
+      folderOnly: workspace?.isClone === true,
+    };
+  }
+
+  function registerArchiveGroupEntry(sidebarKey, archivedChats, activeChatId, searching, hintCount = 0, workspace = null) {
+    // Search reads the whole catalog and the flat view has day rows, so neither pages.
+    const pager = !searching && workspace && workspace.isAllChats !== true ? ctx.archivePaging : null;
+    let count = archivedChats.length || Number(hintCount) || 0;
     if (!count) return false;
     if (!shouldShowArchiveSection({ hidden: readSidebarHideArchiveFlag(), searching, archivedChats, activeChatId })) return false;
     const openSection = resolveArchiveSectionOpen({
@@ -64,6 +80,9 @@ export function createSidebarWorkspaceGroups(ctx) {
       activeChatId,
       collapsedForChatId: archiveCollapsedForChatId(sidebarKey),
     });
+    const page = pager?.view(sidebarKey, archivePageScope(sidebarKey, workspace), openSection);
+    // Until the last page arrives, the server count is larger than the loaded rows.
+    if (page && !page.done) count = Math.max(archivedChats.length, Number(hintCount) || 0);
     const archiveTree = flattenChatsTree(archivedChats);
     if (openSection) {
       const virtualWindow = resolveArchiveVirtualWindowForPass(sidebarKey, archiveTree);
@@ -87,6 +106,11 @@ export function createSidebarWorkspaceGroups(ctx) {
       openSection,
       count,
       activeChatId,
+      paging: page ? {
+        ...page,
+        loadMore: () => pager.loadMore(sidebarKey),
+        retry: () => pager.retry(sidebarKey),
+      } : null,
       archiveTree: openSection ? /** @type {any[]} */ (archiveTree) : [],
       // The archive virtualiser re-registers its mounted slice with these deps
       // (`registerArchiveChatRowSliceDirect`), so they must be the full chat-row
@@ -314,12 +338,16 @@ export function createSidebarWorkspaceGroups(ctx) {
       activeChatId,
       searching,
       archiveHint,
+      workspace,
     )) {
       mergedEntries.push({
         kind: 'archive',
         key: sidebarArchiveRepeatKey(sidebarKey),
         sidebarKey,
       });
+    } else {
+      // No section on screen: the pager stops refreshing this group.
+      ctx.archivePaging?.hide(sidebarKey);
     }
     registerSidebarWorkspace(sidebarKey, {
       sidebarKey,
@@ -337,5 +365,5 @@ export function createSidebarWorkspaceGroups(ctx) {
     return !!sidebarKey;
   }
 
-  return { resolveArchiveVirtualWindowForPass, registerArchiveGroupEntry, registerWorkspaceGroupEntry, planWorkspaceDateSeparators };
+  return { resolveArchiveVirtualWindowForPass, archivePageScope, registerArchiveGroupEntry, registerWorkspaceGroupEntry, planWorkspaceDateSeparators };
 }

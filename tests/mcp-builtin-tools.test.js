@@ -429,7 +429,14 @@ const multiFolderStartClient = {
   ...multiFolderPlanClient,
   async listTodos(input) {
     observedTodoFolders.push(input.workspaceFolder);
-    return multiFolderClient.listTodos({ workspaceFolder: input.workspaceFolder === workspaceB ? workspaceB : todoHomeFolder });
+    assert.equal(input.forDelegationGuard, true);
+    const rows = await multiFolderClient.listTodos(input);
+    const leaf = rows.find((row) => row.id === multiFolderTodo.id);
+    assert.ok(leaf);
+    assert.equal('chats' in leaf, false);
+    assert.equal('leafMaterial' in leaf, false);
+    assert.equal(leaf.executionMode, multiFolderTodo.executionMode);
+    return rows;
   },
   async startDelegation(input) {
     observedStartInput = input;

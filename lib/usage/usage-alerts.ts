@@ -1,11 +1,12 @@
 /**
  * Optional usage alerts.
  *
- * Three conditions are evaluated server-side and, when the operator enables
+ * Four conditions are evaluated server-side and, when the operator enables
  * them, surfaced through the EXISTING channels:
  *   - a plan window crossed the configured utilization threshold,
  *   - a harness entered a lockout,
- *   - the configured daily/monthly USD budget was reached.
+ *   - the configured daily/monthly USD budget was reached,
+ *   - a large share of a weekly plan window is about to reset unused.
  *
  * All alerts default off (`usage-settings.js`). Every alert carries a stable
  * `key` + `period`, and `dispatchUsageAlerts` keeps a small durable state file
@@ -18,10 +19,15 @@ import path from 'node:path';
 import { writeJsonAtomic } from '../persist/atomic-write.js';
 import { resolveDataPath } from '../runtime-paths.js';
 import { readUsageEvents } from '../persist/usage-persist.js';
-import { summarizeUsage } from './usage-ledger.ts';
+import { resolveAccountingScope } from './usage-contract.js';
 import { filterEventsByWindow, resolveUsageWindow } from './usage-window.ts';
 import { readHarnessPlanLimitHistory } from './plan-limit-history.ts';
 import { forecastPlanWindows } from './plan-window-forecast.ts';
+import { planUnusedStage, trackPlanUnusedWindows } from './plan-unused.ts';
+import { planUnusedText, readWorkContext } from './limit-reminder-text.ts';
+import { PLAN_WINDOW_STALE_MS } from './plan-window-forecast.ts';
+import { isLegacyProfileId } from '../integration-profiles/contract.js';
+import { resolveCommunicationLanguage } from '../communication-language.js';
 import { listHarnessUsageLimits } from '../harness-usage-limits.js';
 import { getUsageSettings, normalizeUsageSettings } from './usage-settings.ts';
 
@@ -31,6 +37,7 @@ export const USAGE_ALERT_KINDS = Object.freeze([
   'lockout',
   'budget-daily',
   'budget-monthly',
+  'plan-unused',
 ]);
 
 /** Settings page opened by an alert tap. */
@@ -121,14 +128,45 @@ export function evaluateLockoutAlerts(lockouts, options: Partial<{ now?: any }> 
     const resetMs = Date.parse(text(row.resetAt));
     if (Number.isFinite(resetMs) && resetMs <= now) continue;
     const model = text(row.model);
+    // Two accounts of one harness lock independently; the host login keeps its old key.
+    const profileId = text(row.credentialProfileId);
+    const account = profileId && !isLegacyProfileId(profileId) ? `:${profileId}` : '';
     alerts.push({
       kind: 'lockout',
-      key: `lockout:${harness}:${model || '*'}`,
+      key: `lockout:${harness}:${model || text(row.quotaPool) || '*'}${account}`,
       period: text(row.resetAt) || text(row.code) || 'active',
       harness,
       model: model || null,
       code: text(row.code) || null,
       resetAt: text(row.resetAt) || null,
+    });
+  }
+  return alerts;
+}
+
+/**
+ * Weekly windows that will reset with at least `thresholdPercent` unused: once
+ * 48 h and once 12 h before the reset, separately per account.
+ *
+ * @param {Record<string, any>[]} windows `trackPlanUnusedWindows()` rows
+ * @param {{ thresholdPercent?: unknown, now?: unknown }} [options]
+ * @returns {Record<string, any>[]}
+ */
+export function evaluatePlanUnusedAlerts(windows, options: Partial<{ thresholdPercent?: any, now?: any }> = {}) {
+  const threshold = toFiniteNumber(options.thresholdPercent) ?? 20;
+  const now = nowFrom(options.now);
+  const alerts = [];
+  for (const window of Array.isArray(windows) ? windows : []) {
+    const stageHours = planUnusedStage(Date.parse(text(window?.resetsAt)), now);
+    if (stageHours == null || !(Number(window.unusedPercent) >= threshold)) continue;
+    alerts.push({
+      ...window,
+      kind: 'plan-unused',
+      key: `plan-unused:${window.accountKey}:${window.rateLimitType}:${stageHours}h`,
+      period: window.windowId,
+      stageHours,
+      thresholdPercent: threshold,
+      stale: now - Date.parse(text(window.observedAt)) > PLAN_WINDOW_STALE_MS,
     });
   }
   return alerts;
@@ -180,6 +218,7 @@ export function evaluateBudgetAlerts(input: Partial<{ dailySpendUsd?: unknown, m
  *
  * @param {{
  *   windows?: Record<string, any>[],
+ *   unusedWindows?: Record<string, any>[],
  *   lockouts?: Record<string, any>[],
  *   dailySpendUsd?: unknown,
  *   monthlySpendUsd?: unknown,
@@ -190,7 +229,7 @@ export function evaluateBudgetAlerts(input: Partial<{ dailySpendUsd?: unknown, m
  * }} [input]
  * @returns {Record<string, any>[]}
  */
-export function collectUsageAlerts(input: Partial<{ windows?: Record<string, any>[], lockouts?: Record<string, any>[], dailySpendUsd?: unknown, monthlySpendUsd?: unknown, dayKey?: unknown, monthKey?: unknown, settings?: unknown, now?: unknown }> = {}) {
+export function collectUsageAlerts(input: Partial<{ windows?: Record<string, any>[], unusedWindows?: Record<string, any>[], lockouts?: Record<string, any>[], dailySpendUsd?: unknown, monthlySpendUsd?: unknown, dayKey?: unknown, monthKey?: unknown, settings?: unknown, now?: unknown }> = {}) {
   const settings = normalizeUsageSettings(input.settings);
   const alerts = [];
   if (settings.alerts.planLimit) {
@@ -200,6 +239,12 @@ export function collectUsageAlerts(input: Partial<{ windows?: Record<string, any
         now: input.now,
       })
     );
+  }
+  if (settings.alerts.planUnused) {
+    alerts.push(...evaluatePlanUnusedAlerts(input.unusedWindows, {
+      thresholdPercent: settings.alerts.planUnusedThresholdPercent,
+      now: input.now,
+    }));
   }
   if (settings.alerts.lockout) {
     alerts.push(...evaluateLockoutAlerts(input.lockouts, { now: input.now }));
@@ -253,11 +298,17 @@ export function buildUsageAlertPushPayload(alert) {
   } else if (kind === 'budget-monthly') {
     title = 'Cretli — monthly budget reached';
     body = `This month's usage (${usd(alert.spendUsd)}) reached the monthly budget (${usd(alert.budgetUsd)}).`;
+  } else if (kind === 'plan-unused') {
+    const unused = planUnusedText(alert, text(alert.lang) || resolveCommunicationLanguage(), text(alert.timeZone) || undefined);
+    title = `Cretli — ${unused.title}`;
+    body = unused.body;
   }
+  // Accounts often share a reset time, so these tags also carry the key.
+  const tagScope = kind === 'plan-unused' ? `${text(alert?.key)}-` : '';
   return {
     title,
     body,
-    tag: `cretli-usage-${kind}-${text(alert?.period) || 'now'}`,
+    tag: `cretli-usage-${tagScope}${kind}-${text(alert?.period) || 'now'}`,
     data: {
       type: 'usage-alert',
       kind,
@@ -280,7 +331,7 @@ export function buildUsageAlertPushPayload(alert) {
 export function buildUsageAlertNotification(alert) {
   const payload = buildUsageAlertPushPayload(alert);
   const kind = text(alert?.kind);
-  const severity = kind === 'budget-daily' || kind === 'budget-monthly' ? 'warning' : 'important';
+  const severity = kind.startsWith('budget-') || kind === 'plan-unused' ? 'warning' : 'important';
   return {
     category: 'system',
     severity,
@@ -395,28 +446,66 @@ export function pruneUsageAlertState(state, now, options: Partial<{ maxAgeMs?: n
   return { version: 1, alerts: Object.fromEntries(capped) };
 }
 
+/** Budget alerts need the spend only when they are on and at least one budget is set. */
+function needsBudgetSpend(alerts) {
+  return alerts.budget && (alerts.dailyBudgetUsd != null || alerts.monthlyBudgetUsd != null);
+}
+
 /**
- * Read the current plan windows, active lockouts and today/month spend.
+ * Read the plan windows, active lockouts and today/month spend that the enabled alerts use. A signal
+ * no enabled alert needs stays empty: this runs on the main thread every few minutes, and the spend
+ * alone reads a whole month of events.
  *
- * @param {{ dataDir?: unknown, now?: unknown }} [input]
+ * @param {{ dataDir?: unknown, now?: unknown, settings?: unknown }} [input] default: saved settings
  * @returns {Record<string, any>}
  */
-export function collectUsageAlertSignals(input: Partial<{ dataDir?: any, now?: any }> = {}) {
+export function collectUsageAlertSignals(input: Partial<{ dataDir?: any, now?: any, settings?: unknown }> = {}) {
   const now = nowFrom(input.now);
+  const { alerts } = input.settings ? normalizeUsageSettings(input.settings) : getUsageSettings();
   let windows = [];
-  try {
-    windows = forecastPlanWindows({ readings: readHarnessPlanLimitHistory({ dataDir: input.dataDir }), now });
-  } catch (error) {
-    console.warn('[usage-alerts] plan windows failed:', error?.message || error);
+  if (alerts.planLimit) {
+    try {
+      windows = forecastPlanWindows({ readings: readHarnessPlanLimitHistory({ dataDir: input.dataDir }), now });
+    } catch (error) {
+      console.warn('[usage-alerts] plan windows failed:', error?.message || error);
+    }
+  }
+  let unusedWindows = [];
+  if (alerts.planUnused) {
+    try {
+      unusedWindows = trackPlanUnusedWindows({ dataDir: input.dataDir, now });
+    } catch (error) {
+      console.warn('[usage-alerts] unused plan windows failed:', error?.message || error);
+    }
   }
   let lockouts = [];
-  try {
-    lockouts = listHarnessUsageLimits(input.dataDir);
-  } catch (error) {
-    console.warn('[usage-alerts] lockouts failed:', error?.message || error);
+  if (alerts.lockout) {
+    try {
+      lockouts = listHarnessUsageLimits(input.dataDir);
+    } catch (error) {
+      console.warn('[usage-alerts] lockouts failed:', error?.message || error);
+    }
   }
-  const spend = readBudgetSpend({ dataDir: input.dataDir, now });
-  return { windows, lockouts, ...spend };
+  const spend = needsBudgetSpend(alerts) ? readBudgetSpend({ dataDir: input.dataDir, now }) : {};
+  return { windows, unusedWindows, lockouts, ...spend };
+}
+
+/**
+ * Own-scope spend (metered + estimated), matching `totalUsd + estimatedUsd` of `summarizeUsage`.
+ *
+ * @param {Record<string, any>[]} events
+ * @returns {number}
+ */
+function sumOwnSpend(events) {
+  let metered = 0;
+  let estimated = 0;
+  for (const event of events) {
+    // Run events carry no cost, and consolidated child cost is already counted in its own chat.
+    if (!Number.isFinite(event?.usd) || event.eventType === 'run' || resolveAccountingScope(event) !== 'own') continue;
+    if (event.estimated) estimated += event.usd;
+    else metered += event.usd;
+  }
+  return Number((Number(metered.toFixed(6)) + Number(estimated.toFixed(6))).toFixed(6));
 }
 
 /**
@@ -429,28 +518,23 @@ export function collectUsageAlertSignals(input: Partial<{ dataDir?: any, now?: a
 export function readBudgetSpend(input: Partial<{ dataDir?: any, now?: any }> = {}) {
   const now = nowFrom(input.now);
   const result = { dailySpendUsd: 0, monthlySpendUsd: 0, dayKey: '', monthKey: '' };
-  for (const range of ['today', 'month']) {
-    const window = resolveUsageWindow({ range, now });
-    if (!window.ok) continue;
-    let events = [];
-    try {
-      events = filterEventsByWindow(
-        readUsageEvents({ from: window.readFrom, to: window.readTo, dataDir: input.dataDir }),
-        window
-      );
-    } catch {
-      events = [];
-    }
-    const summary = summarizeUsage(events);
-    const total = Number((summary.totalUsd + summary.estimatedUsd).toFixed(6));
-    if (range === 'today') {
-      result.dailySpendUsd = total;
-      result.dayKey = window.labelFrom;
-    } else {
-      result.monthlySpendUsd = total;
-      result.monthKey = window.labelFrom.slice(0, 7);
-    }
+  const month = resolveUsageWindow({ range: 'month', now });
+  const today = resolveUsageWindow({ range: 'today', now });
+  if (!month.ok || !today.ok) return result;
+  result.dayKey = today.labelFrom;
+  result.monthKey = month.labelFrom.slice(0, 7);
+  let events = [];
+  try {
+    events = filterEventsByWindow(
+      readUsageEvents({ from: month.readFrom, to: month.readTo, dataDir: input.dataDir, shared: true }),
+      month
+    );
+  } catch {
+    events = [];
   }
+  result.monthlySpendUsd = sumOwnSpend(events);
+  // Today always lies inside the current month of the same zone, so one read serves both.
+  result.dailySpendUsd = sumOwnSpend(filterEventsByWindow(events, today));
   return result;
 }
 
@@ -491,13 +575,14 @@ async function defaultPublishNotification(notification, dataDir) {
  *   signals?: Record<string, any>,
  *   notify?: (payload: Record<string, any>) => Promise<unknown>|unknown,
  *   publishNotification?: (notification: Record<string, any>, dataDir?: unknown) => Promise<unknown>|unknown,
+ *   readWork?: typeof readWorkContext,
  * }} [input]
  * @returns {Promise<{ evaluated: number, notified: string[], skipped: number, alerts: Record<string, any>[] }>}
  */
-export async function dispatchUsageAlerts(input: Partial<{ dataDir?: unknown, now?: unknown, settings?: unknown, signals?: Record<string, any>, notify?: (payload: Record<string, any>) => Promise<unknown>|unknown, publishNotification?: (notification: Record<string, any>, dataDir?: unknown) => Promise<unknown>|unknown }> = {}) {
+export async function dispatchUsageAlerts(input: Partial<{ dataDir?: unknown, now?: unknown, settings?: unknown, signals?: Record<string, any>, notify?: (payload: Record<string, any>) => Promise<unknown>|unknown, publishNotification?: (notification: Record<string, any>, dataDir?: unknown) => Promise<unknown>|unknown, readWork?: typeof readWorkContext }> = {}) {
   const now = nowFrom(input.now);
   const settings = input.settings ? normalizeUsageSettings(input.settings) : getUsageSettings();
-  const signals = input.signals || collectUsageAlertSignals({ dataDir: input.dataDir, now });
+  const signals = input.signals || collectUsageAlertSignals({ dataDir: input.dataDir, now, settings });
   const alerts = collectUsageAlerts({ ...signals, settings, now });
   const state = readUsageAlertState(input.dataDir);
   const notify = typeof input.notify === 'function' ? input.notify : defaultBroadcastPush;
@@ -505,8 +590,14 @@ export async function dispatchUsageAlerts(input: Partial<{ dataDir?: unknown, no
     ? input.publishNotification
     : defaultPublishNotification;
   const notified = [];
+  let work = null;
   for (const alert of alerts) {
     if (!shouldNotifyUsageAlert(state, alert)) continue;
+    if (alert.kind === 'plan-unused') {
+      // Read only when such an alert is really sent: it visits every project.
+      work ??= await (input.readWork || readWorkContext)(input.dataDir);
+      alert.work = work;
+    }
     let delivered = false;
     try {
       await notify(buildUsageAlertPushPayload(alert));

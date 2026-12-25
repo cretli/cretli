@@ -22,11 +22,27 @@ export function ensureEditor() {
   dialog.closable = true;
   dialog.closeLabel = t('todo.closeEditor');
   dialog.style.setProperty('--cr-dialog-max-width', '40rem');
+  const back = document.createElement('button');
+  back.type = 'button';
+  back.slot = 'icon';
+  back.className = 'todo-editor-back';
+  back.dataset.agentNav = '';
+  back.hidden = true;
+  const backIcon = document.createElement('span');
+  backIcon.className = 'mdi mdi-arrow-left';
+  backIcon.setAttribute('aria-hidden', 'true');
+  const backTitle = document.createElement('span');
+  backTitle.className = 'todo-editor-back-title';
+  back.append(backIcon, backTitle);
+  back.addEventListener('click', () => { if (back.dataset.id) openEditor(back.dataset.id); });
+  dialog.appendChild(back);
+  S.editorBack = back;
   const wrap = document.createElement('div');
   wrap.className = 'todo-editor';
   const card = document.createElement('cr-todo-card');
   card.className = 'todo-card';
   bindCardHandlers(card);
+  card.addEventListener('todo-open-step', (e) => openEditor(String(/** @type {CustomEvent} */ (e).detail?.id || '')));
   card.addEventListener('cr-doc-open', () => closeEditor());
   wrap.appendChild(card);
   const attachments = document.createElement('cr-todo-attachments');
@@ -78,7 +94,6 @@ export function openEditor(id) {
   ensureEditor();
   if (!S.editorDialog || !S.editorCard) return;
   S.editorTodoId = id;
-  S.editorDialog.heading = t('todo.editTask');
   S.editorCard.item = item;
   if (S.editorAttachments) S.editorAttachments.item = item;
   S.editorCard.statusIcon = resolveTodoStatusIcon(item, S.latestItems, getChatsList(), getTerminalStateMetaPublic);
@@ -88,7 +103,7 @@ export function openEditor(id) {
   applyEditorRelatedTodos(item);
   S.editorCard.newChatHarness = '';
   S.editorCard.bodyPreview = false;
-  // A different todo always starts on its plan (or notes when it has none);
+  // Trees open on progress, leaves on the plan or notes. Live
   // re-renders of the same todo (renderList/syncEditorItem) keep the user's tab
   // and drafts.
   if (S.editorTabTodoId !== id) {
@@ -96,7 +111,7 @@ export function openEditor(id) {
     const hasPlan = typeof item.plan?.markdown === 'string' && item.plan.markdown.trim() !== '';
     // An open scope proposal needs a human decision, so start on Overview.
     const hasScopeRequest = Array.isArray(item.scopeRequest?.files) && item.scopeRequest.files.length > 0;
-    S.editorCard.activeTab = hasScopeRequest ? 'overview' : hasPlan ? 'plan' : 'notes';
+    S.editorCard.activeTab = S.editorCard.hasChildren || hasScopeRequest ? 'overview' : hasPlan ? 'plan' : 'notes';
   }
   S.editorDialog.show();
   // The card rendered while the dialog was hidden, so auto-grow saw a

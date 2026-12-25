@@ -2,6 +2,7 @@
   "appId": "com.cretli.mobile",
   "appName": "Cretli",
   "webDir": "bootstrap",
+  "loggingBehavior": "none",
   "server": { "cleartext": false },
   "android": { "allowMixedContent": false, "webContentsDebuggingEnabled": false }
 }

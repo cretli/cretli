@@ -28,10 +28,26 @@ const MEASURED_STEPS = new Set([
   'sidebar.activeOnly',
   'chat.history.fetch',
   'chat.history.replay',
+  'chat.history.firstFrame',
+  'chat.history.returnFrame',
+  'chat.decision.cardFrame',
+  'chat.decision.dialogFrame',
 ]);
 /** Hard cap on measures created until `resetPerfProbe()`. */
 export const MAX_PERF_MEASURES = 500;
 let measureCount = 0;
+
+// Store durations only. Sorting happens on inspection, never in the render path.
+const recent = new Map();
+const SAMPLE_LIMIT = 100;
+
+export function getRecentChatTimings() {
+  return [...recent].map(([name, values]) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    const percentile = (p) => Math.round(sorted[Math.ceil(sorted.length * p) - 1] * 100) / 100;
+    return { name, count: sorted.length, p50Ms: percentile(0.5), p95Ms: percentile(0.95) };
+  });
+}
 
 /** @type {Map<string, { name: string, count: number, totalMs: number, maxMs: number, lastMs: number }>} */
 const steps = new Map();
@@ -51,7 +67,12 @@ function record(name, start, end) {
   s.totalMs += ms;
   s.lastMs = ms;
   if (ms > s.maxMs) s.maxMs = ms;
-  if (!MEASURED_STEPS.has(name) || measureCount >= MAX_PERF_MEASURES) return;
+  if (!MEASURED_STEPS.has(name)) return;
+  if (name.startsWith('chat.')) {
+    if (!recent.has(name)) recent.set(name, []);
+    recent.get(name)[(s.count - 1) % SAMPLE_LIMIT] = ms;
+  }
+  if (measureCount >= MAX_PERF_MEASURES) return;
   try {
     if (typeof performance !== 'undefined' && typeof performance.measure === 'function') {
       measureCount += 1;
@@ -83,6 +104,7 @@ export function probeEnd(token) {
 
 export function resetPerfProbe() {
   steps.clear();
+  recent.clear();
   measureCount = 0;
   try {
     if (typeof performance !== 'undefined' && typeof performance.clearMeasures === 'function') {
@@ -108,6 +130,7 @@ export function getPerfProbeEntries() {
 export function installPerfProbe(target = typeof window !== 'undefined' ? window : null) {
   if (!target || Object.getOwnPropertyDescriptor(target, '__cretliPerf')) return;
   const api = {
+    get chatTimings() { return getRecentChatTimings(); },
     get entries() {
       return getPerfProbeEntries();
     },
@@ -115,7 +138,7 @@ export function installPerfProbe(target = typeof window !== 'undefined' ? window
     get totalSyncMs() {
       return Math.round(
         getPerfProbeEntries()
-          .filter((e) => e.name !== 'todo.tabSwitch' && e.name !== 'todo.fetch' && e.name !== 'sidebar.renderPass' && e.name !== 'chat.switch')
+          .filter((e) => e.name !== 'todo.tabSwitch' && e.name !== 'todo.fetch' && e.name !== 'sidebar.renderPass' && e.name !== 'chat.switch' && !e.name.endsWith('Frame') && e.name !== 'chat.history.fetch' && e.name !== 'chat.history.replay')
           .reduce((a, e) => a + e.durationMs, 0) * 100
       ) / 100;
     },

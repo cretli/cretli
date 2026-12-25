@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="pl"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jedna strona, trzy wersje Cretli · Cretli</title><meta name="description" content="Chciałem dopisać kilka zdań o tym, co ostatnio zrobiliśmy. Utknąłem na pierwszym pytaniu. Którą wersję widzi ktoś, kto dziś wchodzi na stronę?">
+<link rel="canonical" href="https://cretli.com/blog/pl/2026-12-20-three-versions.html">
+<link rel="alternate" hreflang="en" href="https://cretli.com/blog/en/2026-12-20-three-versions.html">
+<link rel="stylesheet" href="/docs/assets/docs.css">
+<script>try{var t=localStorage.getItem('cretli-docs-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch{}</script>
+</head><body>
+<header class="site-header"><a class="brand" href="/pl/">Cretli</a><a href="/blog/pl/">Blog</a><a href="/docs/pl/">Dokumentacja</a><a hreflang="en" href="/blog/en/2026-12-20-three-versions.html">English</a><button type="button" class="theme-toggle">Motyw</button></header>
+<main class="journal"><article><time datetime="2026-12-20">20 grudnia 2026</time><h1>Jedna strona, trzy wersje Cretli</h1><p class="lead">Chciałem dopisać kilka zdań o tym, co ostatnio zrobiliśmy. Utknąłem na pierwszym pytaniu. Którą wersję widzi ktoś, kto dziś wchodzi na stronę?</p><p>W stopce na serwerze znalazłem <strong>0.4.0</strong>. W pliku HTML w repozytorium było <strong>0.7.0</strong>. Tymczasem dwa dni wcześniej ukazała się <strong>0.8.0</strong>. Gdybym zaczął od poprawienia stopki, pewnie zamknąłbym temat w minutę. I przy kolejnym wydaniu miałbym tę samą zagadkę.</p>
+<h2>Co właściwie sprawdza zielony test?</h2>
+<p>Generator bierze numer wersji z <code>package.json</code>. Uruchomiłem <code>npm run docs:check</code> i dostałem dokładnie dwa zaległe pliki. To strona główna po polsku i po angielsku. Po przebudowaniu obie miały już dobry numer.</p>
+<p>Tyle że na serwerze był jeszcze inny układ strony. Test porównuje wynik generatora z plikami na dysku. Można go przejść, a czytelnik dalej będzie oglądał wrześniową wersję.</p>
+<h2>Czego nie chcę wysłać razem z wpisem</h2>
+<p>Przy okazji zajrzałem do instrukcji publikacji. Kazała wysłać cały katalog. Dziś obok stron leży tam instrukcja wdrożenia. Jutro ktoś może zostawić roboczy zrzut ekranu. Wystarczy nazwa projektu w rogu, żeby pokazać za dużo.</p>
+<p>Dlatego paczkę składamy od zera. Wpis musi trafić na listę publikacji, a podmiana obrazka zmienia jego sumę kontrolną. To ostatnie mówi tylko, że obraz jest inny. Nadal trzeba go obejrzeć.</p>
+<p>Przy następnym wydaniu zostawiam sobie jeszcze jeden krok. Po wdrożeniu otworzę publiczną stronę na telefonie, sprawdzę numer w stopce i spróbuję stamtąd dotrzeć do najnowszego wpisu. Właśnie tego zabrakło mi na początku.</p>
+</article><a href="/blog/pl/">← Wszystkie wpisy</a></main>
+<script src="/docs/assets/docs.js" defer></script></body></html>

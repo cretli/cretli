@@ -4,11 +4,15 @@ export const PINNED_TABS_STORAGE_KEY = 'cretli-pinned-tabs';
 
 export const TABS_MORE_ITEMS = Object.freeze([
   Object.freeze({ panel: 'tasks', i18nKey: 'tabs.tasks', icon: 'mdi-play-circle-outline' }),
+  Object.freeze({ panel: 'scheduled', i18nKey: 'tabs.scheduled', icon: 'mdi-alarm' }),
   Object.freeze({ panel: 'devices', i18nKey: 'tabs.devices', icon: 'mdi-devices' }),
+  Object.freeze({ panel: 'desktop', i18nKey: 'tabs.desktop', icon: 'mdi-remote-desktop' }),
 ]);
 
-/** @type {ReadonlyArray<'tasks' | 'devices'>} */
-const PINNABLE_PANEL_IDS = Object.freeze(['tasks', 'devices']);
+/** @typedef {'tasks' | 'scheduled' | 'devices' | 'desktop'} PinnablePanel */
+
+/** @type {ReadonlyArray<PinnablePanel>} */
+const PINNABLE_PANEL_IDS = Object.freeze(['tasks', 'scheduled', 'devices', 'desktop']);
 
 /**
  * Normalizes a list of pinned tab panel ids to the allowlisted order without duplicates.
@@ -21,7 +25,7 @@ export function normalizePinnedTabs(raw) {
   const selected = new Set(
     raw
       .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
-      .filter((panel) => PINNABLE_PANEL_IDS.includes(/** @type {'tasks' | 'devices'} */ (panel))),
+      .filter((panel) => PINNABLE_PANEL_IDS.includes(/** @type {PinnablePanel} */ (panel))),
   );
   return PINNABLE_PANEL_IDS.filter((panel) => selected.has(panel));
 }
@@ -59,7 +63,7 @@ export function writePinnedTabs(panels, storage = typeof localStorage !== 'undef
 }
 
 /**
- * Controls the "More" overflow menu in `.tabs` and optional pinning of `tasks` / `devices`.
+ * Controls the "More" overflow menu in `.tabs` and optional pinning of `tasks` / `scheduled` / `devices` / `desktop`.
  *
  * @param {{
  *   isPanelAllowed?: (panelId: string, modeConfig?: object) => boolean,
@@ -183,7 +187,7 @@ export function createTabsMoreMenu(options = {}) {
     const allowed = allowedItems();
     moreBtn.hidden = allowed.length === 0;
     const allowedSet = new Set(allowed.map((item) => item.panel));
-    const wanted = pinnedPanels.filter((panelId) => allowedSet.has(/** @type {'tasks' | 'devices'} */ (panelId)));
+    const wanted = pinnedPanels.filter((panelId) => allowedSet.has(/** @type {PinnablePanel} */ (panelId)));
 
     tabsBar.querySelectorAll?.('.tab[data-pinned-tab="true"]')?.forEach((node) => {
       /** @type {HTMLElement} */ (node).remove();

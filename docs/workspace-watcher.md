@@ -235,8 +235,10 @@ explicitly.
    cycle id as the request id. The lease is renewed while `starting`.
 8. **Run** — the orchestrator is the parent of exactly one multi-harness loop:
    it uses `model_pick` + `delegation_start` for plan/implement/review/fix,
-   marks the todo done only after an independent review PASS, and **never**
-   commits, pushes, merges or starts the next cycle.
+   closes the leaf only after the required check (see *Closing a leaf* below),
+   and **never** commits, pushes, merges or starts the next cycle. The
+   orchestrator-side procedure is the `cretli-watcher` skill
+   (`.agents/skills/cretli-watcher/`).
 
    **Two-reviewer review fanout.** `model_pick` with `role: review`, `count: 2`,
    `diverse: true` (plan and code reviews alike) normally drops a candidate
@@ -256,6 +258,34 @@ explicitly.
     when no sibling slot is left: while another cycle is still live the lease
     stays (closing one `maxParallel > 1` slot must not hand the workspace to a
     second driver). The next tick may start the next todo.
+
+### Closing a leaf
+
+The required check is an independent code review PASS; two different models plus
+a final root review on a `sensitive` track; with `checking: none` only a passing
+`delegation_verify` on the implementer (the review gate is satisfied and the
+prompt carries no review-gate lines). Who closes the leaf depends on where it ran:
+
+| Case | Closed by |
+|------|-----------|
+| Project folder | the orchestrator writes `status: done` |
+| Individual worktree | nobody yet: the leaf stays `doing` with an integration result until integrated |
+| Shared or parallel tree worktree | the server marks the leaf `done` at cycle close; the work waits for root integration and the server may record a leaf checkpoint commit |
+
+Integration of the recorded diff is a human confirm/reject by default. With
+`policy.autoIntegrate` the server integrates on a verified code review PASS only:
+the leaf result for an individual worktree, the root once every leaf is `done`
+with a verified independent PASS for a shared tree (see *Automatic tree
+integration*). A `checking: none` result has no PASS and waits for a human.
+
+A shared or parallel tree leaf is closed by the server only while
+`todo.review.code` is `passed`. A `success` report for a `checking: none` leaf
+there is recorded as a `cycle_incomplete` failure: the leaf can be picked again
+and a parallel leaf is not merged. The orchestrator therefore reports `blocked`
+with `needs_human`.
+
+The cycle start does not pass the todo list to the prompt builder, so for a child
+leaf the prompt cannot see inherited `checking` and asks for a code review.
 
 ## Guarantees
 

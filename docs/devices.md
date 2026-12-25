@@ -11,7 +11,7 @@ appear in the chat.
 `data/devices.json` (`store.devices`) holds, per device: id, name, platform
 (`android|macos|windows|ios`), connection kind (`adb-wifi|chrome-cdp`), host,
 port, optional `cdpPort` (local forward, default 9222), adb serial, workspace
-scope (empty = global), notes and hardware facts (GPU, CPU cores, DPR, model) refreshed from CDP
+scope (empty = every project, plus an optional `sharedWith` list of further projects), notes and hardware facts (GPU, CPU cores, DPR, model) refreshed from CDP
 (`SystemInfo.getInfo` plus `Runtime.evaluate` of `devicePixelRatio` and
 `hardwareConcurrency`) after a successful probe; a failed refresh keeps the
 previous facts. The adb transport is always `host:port`; a stored serial that

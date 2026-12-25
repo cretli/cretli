@@ -10,6 +10,8 @@ import {
 } from '../chat/chatListStateRefresh.js';
 import { writeIfChanged } from '../../lib/domWriteIfChanged.js';
 import { applySidebarChatStatusEl } from './sidebarChatStatus.js';
+import { getCurrentLang } from '../../i18n/index.js';
+import { formatScheduledLong, formatScheduledShort, scheduledWakeupForChat } from '../wakeups/scheduledChats.js';
 import { chats as allChats } from '../chat/state/chatRuntimeState.js';
 import {
   ARCHIVE_COUNTDOWN_IMMINENT_TONE,
@@ -17,6 +19,11 @@ import {
   collectChatForkDescendants,
   resolveChatArchiveCountdown,
 } from './sidebarChatArchiveCountdown.js';
+
+/** The server sweep skips starred chats and chats a scheduled wake-up still has to reach. */
+function isKeptFromAutoArchive(chatId) {
+  return isChatAutoArchiveFavorite(chatId) || Boolean(scheduledWakeupForChat(chatId));
+}
 
 /**
  * Auto-archive countdown of a chat judged together with its fork subtree, the
@@ -34,7 +41,7 @@ export function resolveChatFamilyArchiveCountdown(chat, getMeta, options = {}) {
     now: Number.isFinite(options.now) ? Number(options.now) : Date.now(),
     config: getChatAutoArchiveConfig(),
     state: stateOf(chat),
-    isFavorite: isChatAutoArchiveFavorite(chat.id),
+    isFavorite: isKeptFromAutoArchive(chat.id),
   };
   // The server sweeps a fork family as a whole, so an active child keeps its
   // parent's deadline off. Descendants can only hide the chip or push the
@@ -45,7 +52,7 @@ export function resolveChatFamilyArchiveCountdown(chat, getMeta, options = {}) {
     descendants: collectChatForkDescendants(chat.id || '', allChats).map((child) => ({
       chat: child,
       state: stateOf(child),
-      isFavorite: isChatAutoArchiveFavorite(child.id),
+      isFavorite: isKeptFromAutoArchive(child.id),
     })),
   });
 }
@@ -76,7 +83,10 @@ export function patchSidebarChatRowVisualState(li, chat, ctx) {
   const statusMeta = countdown
     ? { tone: countdown.tone, label: countdown.label }
     : meta;
-  const nextKey = chatListVisualKey(state, statusMeta.tone, statusMeta.label);
+  const wakeup = chat ? scheduledWakeupForChat(/** @type {any} */ (chat).id) : null;
+  const wakeupLabel = wakeup ? formatScheduledShort(wakeup.dueAt, getCurrentLang()) : '';
+  const nextKey = chatListVisualKey(state, statusMeta.tone, statusMeta.label)
+    + (wakeup ? `|wakeup:${wakeup.dueAt}:${wakeupLabel}` : '');
   const dataset = li.dataset || {};
   if (shouldSkipChatListItemWrite(dataset.visualKey, nextKey)) return;
   dataset.visualKey = nextKey;
@@ -90,6 +100,15 @@ export function patchSidebarChatRowVisualState(li, chat, ctx) {
   if (indicator) {
     writeIfChanged(indicator, 'className', 'sidebar-chat-item-state sidebar-chat-item-state--' + state);
     writeIfChanged(indicator, 'title', meta.label, true);
+  }
+  const wakeupEl = /** @type {HTMLElement | null} */ (li.querySelector('.sidebar-chat-item-wakeup-badge'));
+  if (wakeupEl) {
+    writeIfChanged(wakeupEl, 'hidden', !wakeup);
+    writeIfChanged(wakeupEl, 'textContent', wakeupLabel);
+    if (wakeup) {
+      const when = formatScheduledLong(wakeup.dueAt, getCurrentLang()) || t('scheduled.onCondition');
+      writeIfChanged(wakeupEl, 'title', t('scheduled.rowTitle', { when, title: wakeup.title }), true);
+    }
   }
   const awaitingEl = li.querySelector('.sidebar-chat-item-awaiting');
   if (awaitingEl) {

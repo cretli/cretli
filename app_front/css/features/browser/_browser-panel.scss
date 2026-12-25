@@ -9,17 +9,37 @@
 .browser-toolbar.panel-toolbar {
   justify-content: space-between;
   flex-wrap: wrap;
+  container-type: inline-size;
 }
 
 .browser-toolbar-label {
   font-size: var(--cr-font-size-sm);
-  color: var(--cr-text-muted, var(--cr-color-858585));
+  color: var(--cr-text-subtle);
 }
 
 .browser-toolbar-actions {
   display: flex;
-  gap: 0.35rem;
+  gap: var(--cr-space-2);
   margin-left: auto;
+  max-width: 100%;
+  flex-wrap: wrap;
+
+  @container (max-width: 39rem) {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+
+    .browser-new-session-mode {
+      grid-column: 1 / -1;
+      min-width: 0;
+    }
+
+    cr-bar-button::part(control) {
+      white-space: normal;
+      padding: var(--cr-space-1);
+      height: 100%;
+    }
+  }
 }
 
 .browser-new-session-mode {

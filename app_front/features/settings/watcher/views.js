@@ -165,7 +165,7 @@ export function renderWorkspaceOverridesHtml(t) {
         + `<span class="harness-model-role-badge" data-tone="${active ? 'active' : 'revoked'}">${escapeHtml(active ? t('harnessModelRole.overridesActive') : t('harnessModelRole.overridesRevoked'))}</span>`
         + `<strong>${escapeHtml(row.action)}</strong> ${escapeHtml(target)} `
         + `<span class="cr-hint">${escapeHtml(row.reason)}</span>`
-        + (active ? `<button type="button" class="cr-bar-button" data-watcher-override-revoke="${escapeAttr(row.id)}">${escapeHtml(t('harnessModelRole.overridesRevoke'))}</button>` : '')
+        + (active ? `<cr-bar-button data-watcher-override-revoke="${escapeAttr(row.id)}">${escapeHtml(t('harnessModelRole.overridesRevoke'))}</cr-bar-button>` : '')
         + '</li>');
     }
     parts.push('</ul>');
@@ -186,8 +186,8 @@ export function renderWorkspaceOverridesHtml(t) {
   parts.push(`<label class="cr-field"><span class="cr-field-label">${escapeHtml(t('harnessModelRole.overridesTtlHours'))}</span>`
     + '<input type="number" min="1" max="720" step="1" value="24" data-watcher-override-field="ttlHours"></label>');
   parts.push('</div>');
-  parts.push(`<div class="cr-row"><button type="button" class="cr-bar-button" data-watcher-override-create>${escapeHtml(t('harnessModelRole.overridesCreate'))}</button>`
-    + `<button type="button" class="cr-bar-button" data-watcher-override-reset>${escapeHtml(t('harnessModelRole.reset'))}</button></div>`);
+  parts.push(`<div class="cr-row"><cr-bar-button data-watcher-override-create>${escapeHtml(t('harnessModelRole.overridesCreate'))}</cr-bar-button>`
+    + `<cr-bar-button data-watcher-override-reset>${escapeHtml(t('harnessModelRole.reset'))}</cr-bar-button></div>`);
   parts.push('</section>');
   return parts.join('');
 }

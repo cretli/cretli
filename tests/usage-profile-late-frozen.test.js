@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { createAgentRoomKernel } from '../lib/agent-harness/room-kernel.ts';
 import { applyBillingAccountToUsagePartial } from '../lib/usage/billing-account-registry.ts';
-import { bindRunProfile, stageRunProfile } from '../lib/usage/run-profile.js';
+import { bindRunProfile, inheritRunProfile, stageRunProfile } from '../lib/usage/run-profile.js';
 import { resolvePinnedProfileScopes } from '../lib/usage/profile-scope.js';
 import { pinNewChatProfile } from '../lib/integration-profiles/execution.js';
 import { applyChatUpdates } from '../lib/persist/chats-backend-domain.js';
@@ -71,6 +71,21 @@ test('late usage after more than 32 newer runs still resolves to A; explicit unk
   assert.equal(applied.billingAccountIdentityStatus, 'pending_identity');
   // The finished run event of A also keeps A.
   assert.equal(buildHarnessRunUsage(room, 'codex', { runId: 'run-a', status: 'completed' }).credentialProfileId, 'prof-a');
+});
+
+test('a run the room starts by itself keeps the profile of the previous run', () => {
+  const { kernel, recorded } = kernelWithRecorder();
+  const room = kernel.createRoomState({ sessionKey: 's4', chatId: 'chat-4' });
+  stageRunProfile(room, snap('prof-a', 'acct-a'));
+  kernel.broadcastRoom(room, { type: 'sdkPromptStarted', runId: 'run-a' });
+  inheritRunProfile(room);
+  kernel.broadcastRoom(room, { type: 'sdkPromptStarted', runId: 'run-follow-up' });
+  kernel.broadcastRoom(room, { type: 'sdkEvent', runId: 'run-follow-up', event: usageEvent });
+  assert.equal(recorded.find((p) => p.eventType === 'delta').credentialProfileId, 'prof-a');
+  // A snapshot staged by the accept path wins.
+  stageRunProfile(room, snap('prof-b', 'acct-b'));
+  inheritRunProfile(room);
+  assert.equal(room._pendingRunProfile.id, 'prof-b');
 });
 
 test('a room without profiled runs keeps legacy behaviour for explicit run ids', () => {

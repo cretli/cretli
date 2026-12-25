@@ -1,4 +1,5 @@
 /** Resume advice banner wiring and send-action chat creation. */
+import { withVoiceDictationMarker } from '../../../../lib/voice-dictation-marker.js';
 import { createResumeAdviceController, createResumeAdviceScheduler } from '../chatResumeAdviceBanner.js';
 import * as api from '../../../core/api/index.js';
 import { t } from '../../../i18n/index.js';
@@ -95,7 +96,7 @@ export function createReferenceChatFromAdvice(parentChat, options = {}) {
   }, options);
 }
 
-export async function createChatFromSendAction(parentChat, message, forkConversation) {
+export async function createChatFromSendAction(parentChat, message, forkConversation, { dictated = false } = {}) {
   if (!parentChat?.id || !message?.trim()) return false;
   const parentTransport = normalizeNewChatHarness(parentChat?.agentTransport || 'sdk');
   let data;
@@ -152,7 +153,9 @@ export async function createChatFromSendAction(parentChat, message, forkConversa
         sourceChatId: parentChat.id,
         sourceChatTitle: parentChat.title,
       });
-  const live = openCreatedChatWithPrompt(data.chat, initialPrompt, message);
+  // Marked after composing: the marker only counts at the very start of the prompt.
+  const mark = dictated ? withVoiceDictationMarker : (text) => text;
+  const live = openCreatedChatWithPrompt(data.chat, mark(initialPrompt), mark(message));
   syncWidgetPinUrlUi(live || data.chat);
   notifyWidgetParentPagePinChanged();
   chatHost.writeChatDraft(parentChat.id, '');

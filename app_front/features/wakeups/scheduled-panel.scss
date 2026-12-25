@@ -1,0 +1,146 @@
+cr-scheduled-panel {
+  display: block;
+  min-width: 0;
+  color: var(--cr-text);
+  font-size: var(--cr-font-size-sm);
+
+  .scheduled-view {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cr-space-4);
+    max-width: 52rem;
+    margin-inline: auto;
+    padding: var(--cr-space-3);
+  }
+
+  p { margin: 0; line-height: 1.45; }
+
+  .scheduled-day h3 {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--cr-space-2);
+    margin: 0 0 var(--cr-space-2);
+    color: var(--cr-text-strong);
+    font-size: var(--cr-font-size-md);
+    font-weight: 600;
+
+    span { color: var(--cr-text-muted); font-size: var(--cr-font-size-sm); font-weight: 400; }
+  }
+
+  .scheduled-rows {
+    gap: 0;
+    margin: 0;
+    padding: 0;
+    border-radius: var(--cr-radius-md);
+    list-style: none;
+  }
+
+  .scheduled-row {
+    display: grid;
+    grid-template-columns: 3.25rem minmax(0, 1fr) auto;
+    align-items: start;
+    gap: var(--cr-space-2);
+    padding: var(--cr-space-3);
+
+    + .scheduled-row { border-top: 1px solid var(--cr-border); }
+  }
+
+  .scheduled-time {
+    display: flex;
+    flex-direction: column;
+    color: var(--cr-text-strong);
+    font-size: var(--cr-font-size-md);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    line-height: 1.4;
+  }
+
+  .scheduled-main {
+    display: flex;
+    flex-direction: column;
+    gap: var(--cr-space-1);
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .scheduled-title {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--cr-text-strong);
+    font: inherit;
+    font-size: var(--cr-font-size-md);
+    font-weight: 600;
+    line-height: 1.4;
+    text-align: start;
+  }
+
+  button.scheduled-title {
+    border-radius: var(--cr-radius-sm);
+    cursor: pointer;
+
+    &:hover { color: var(--cr-accent); }
+    &:focus-visible { outline: 2px solid var(--cr-field-focus-border); outline-offset: 2px; }
+  }
+
+  .scheduled-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--cr-space-1) var(--cr-space-3);
+    color: var(--cr-text-muted);
+
+    > span { display: inline-flex; align-items: flex-start; gap: var(--cr-space-1); min-width: 0; line-height: 1.4; }
+    .mdi { flex: none; margin-top: 0.05em; line-height: 1; }
+  }
+
+  .scheduled-meta .sidebar-ws-marker { align-self: center; }
+  .scheduled-meta .sidebar-ws-marker.has-icon { width: 1.1rem; height: 1.1rem; font-size: var(--cr-font-size-sm); line-height: 1; }
+
+  .scheduled-problem {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cr-space-2);
+
+    > span { flex: 1 1 12rem; }
+    cr-bar-button { width: auto; }
+  }
+
+  .scheduled-brief {
+    color: var(--cr-text-muted);
+
+    // Line the chevron up with the icons above it.
+    &.cr-disclosure > summary::before { margin-inline: 0.1rem var(--cr-space-1); }
+    > p { margin-top: var(--cr-space-1); color: var(--cr-text); white-space: pre-wrap; }
+  }
+
+  .scheduled-history > .scheduled-rows { margin-top: var(--cr-space-2); }
+  .scheduled-history .scheduled-time { font-size: var(--cr-font-size-sm); font-weight: 400; color: var(--cr-text-muted); }
+
+  .scheduled-empty {
+    align-items: center;
+    gap: var(--cr-space-2);
+    padding: var(--cr-space-6) var(--cr-space-4);
+    border-radius: var(--cr-radius-md);
+    color: var(--cr-text-muted);
+    text-align: center;
+
+    .mdi { font-size: 2rem; line-height: 1; }
+  }
+
+  .scheduled-edit { display: flex; flex-direction: column; gap: var(--cr-space-3); }
+  .scheduled-presets { display: flex; flex-wrap: wrap; gap: var(--cr-space-2); }
+  .scheduled-presets cr-bar-button { width: auto; }
+
+  // Quiet until used: one per row, so a border on each would compete with the titles.
+  cr-icon-button[data-scheduled-menu]:not(:hover, :focus-within)::part(control) { border-color: transparent; background: transparent; }
+
+  @media (pointer: coarse) {
+    cr-icon-button[data-scheduled-menu] { --cr-control-height: 2.75rem; margin-block: calc(-1 * var(--cr-space-2)); }
+    button.scheduled-title { padding-block: var(--cr-space-1); margin-block: calc(-1 * var(--cr-space-1)); }
+    .scheduled-brief > summary { padding-block: var(--cr-space-2); }
+  }
+}

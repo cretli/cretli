@@ -1,0 +1,12 @@
+cr-firebase-settings {
+  display: block;
+  max-width: 42rem;
+  font-size: var(--cr-font-size-md);
+  overflow-wrap: anywhere;
+
+  .cr-row { flex-wrap: wrap; }
+  .cr-badge { color: var(--cr-success); }
+  cr-bar-input, cr-bar-select { width: 100%; min-width: 0; }
+  a { color: var(--cr-link, var(--cr-accent)); align-self: flex-start; font-size: var(--cr-font-size-sm); }
+}
+cr-firebase-services { display: contents; }

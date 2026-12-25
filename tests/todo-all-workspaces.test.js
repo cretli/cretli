@@ -239,3 +239,36 @@ test('shared chat groups retain store order across aliases and exclude unrelated
     assert.deepEqual(actual.byTodoId, expected.byTodoId);
   }
 });
+
+test('concurrent all-project reads share a build until a write invalidates it', async () => {
+  const { setTodosBackend } = await import('../lib/persist/todos-store.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'todo-concurrent-'));
+  let reads = 0;
+  const previous = setTodosBackend({
+    getRevision: () => 'fixed',
+    async listTodos() {
+      reads++;
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      return { version: 1, items: [{ id: 'task', title: 'Current', status: 'idea' }] };
+    },
+  });
+  try {
+    let list, invalidate;
+    registerTodosRoutes({
+      use(route, fn) { if (route === '/api/todos') invalidate = fn; },
+      post() {}, patch() {}, delete() {},
+      get(route, fn) { if (route === '/api/todos') list = fn; },
+    }, { dataDir: tmp, getCurrentCwd: () => tmp });
+    const read = () => list({ query: { scope: 'all', slim: '1' } }, { json: (body) => body });
+    const [first, second] = await Promise.all([read(), read()]);
+    assert.ok(first.items.length);
+    assert.deepEqual(first, second);
+    assert.equal(reads, first.items.length);
+    invalidate({ method: 'PATCH' }, {}, () => {});
+    await read();
+    assert.equal(reads, first.items.length * 2);
+  } finally {
+    setTodosBackend(previous);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

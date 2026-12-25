@@ -14,7 +14,7 @@ test('rejects a reviewer on the orchestrator base model (effort suffix and alias
   const res = inspectReviewIndependence({
     ...base,
     executor: { transport: 'claude', model: 'sonnet::effort=medium' },
-    controller: { harness: 'claude', model: 'claude-sonnet-5-5' },
+    controller: { harness: 'claude', model: 'claude-sonnet-5-6' },
   });
   assert.equal(res.ok, false);
   assert.equal(res.code, 'review_not_independent');

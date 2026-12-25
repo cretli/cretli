@@ -115,13 +115,13 @@ test('embedded panel registry covers all 6 ops/diagnostic panels and resolves ca
   assert.deepEqual(SETTINGS_EMBEDDED_PANELS, {
     'integrations-ssh': 'projects',
     'integrations-fleet': 'fleet',
-    'integrations-devices': 'devices',
     'diagnostics-logs': 'logs',
     'diagnostics-instances': 'instances',
     'diagnostics-tests': 'tests',
   });
   // Only genuinely shared multi-view containers (Usage sub-views) remain in SETTINGS_SECTION_FALLBACK_MAP.
   assert.deepEqual(SETTINGS_SECTION_FALLBACK_MAP, {
+    'usage-api-keys': 'usage',
     'usage-analytics': 'usage',
     'usage-billing': 'usage',
     'usage-limits': 'usage',
@@ -157,6 +157,7 @@ test('embedded panel registry covers all 6 ops/diagnostic panels and resolves ca
   assert.equal(resolveSettingsSectionTab('mcp-operator-playbook'), 'mcp-operator');
   assert.deepEqual(Object.keys(SETTINGS_USAGE_TAB_VIEWS), [
     'usage',
+    'usage-api-keys',
     'usage-analytics',
     'usage-billing',
     'usage-limits',
@@ -395,7 +396,7 @@ function createSettingsTabsDom() {
   const usageViews = new Map();
   const usageParts = new Map();
   const usageTabs = new Map();
-  for (const view of ['overview', 'analysis', 'billing', 'limits', 'delegations', 'settings']) {
+  for (const view of ['overview', 'keys', 'analysis', 'billing', 'limits', 'delegations', 'settings']) {
     const tabEl = makeElement('button', { id: `usage-view-tab-${view}`, attrs: { 'data-usage-view-tab': view } });
     usageSection.appendChild(tabEl);
     usageTabs.set(view, tabEl);
@@ -409,8 +410,8 @@ function createSettingsTabsDom() {
   usageViews.set('overview', sharedOverview);
   usageParts.set('overview', overviewPart);
   usageParts.set('analysis', analysisPart);
-  for (const view of ['billing', 'limits', 'delegations', 'settings']) {
-    const viewEl = makeElement('div', { id: `usage-view-${view}`, attrs: { 'data-usage-view': view } });
+  for (const view of ['keys', 'billing', 'limits', 'delegations', 'settings']) {
+    const viewEl = makeElement('div', { id: `usage-view-${view}`, attrs: { 'data-usage-view': view === 'keys' ? 'overview keys' : view } });
     usageSection.appendChild(viewEl);
     usageViews.set(view, viewEl);
   }
@@ -615,6 +616,7 @@ test('applySettingsTab shows exact section, active state, and footer for mainten
     assert.deepEqual(visibleSections().map((s) => s.dataset.settingsTab), ['usage']);
     assert.deepEqual(visibleFooters(), []);
     assert.deepEqual(activeButtonsIn(dom.bars.mainBar), ['usage']);
+    assert.equal(dom.usageViews.get('keys').hidden, !['overview', 'keys'].includes(expectedView));
     assert.equal(dom.usageTabs.get(expectedView).getAttribute('aria-selected'), 'true', `usage tab ${usageTab}`);
     if (expectedView === 'overview' || expectedView === 'analysis') {
       assert.equal(dom.usageViews.get('overview').hidden, false, `${usageTab} shows shared ledger view`);

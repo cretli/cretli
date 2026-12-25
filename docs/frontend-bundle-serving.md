@@ -24,7 +24,7 @@ rebuilds; the PWA update banner and the hot fallback watch the served directory.
 
 - Content negotiation: brotli (`br`), then gzip, using `node:zlib` only.
   Compressed bodies are cached in memory per file version (path, mtime, size),
-  so brotli quality 11 is paid once. Files under 1 KiB are sent as is.
+  so Brotli runs once per version at quality 6 in production and 4 in development. Matching ETags skip compression even on a cold server. Files under 1 KiB are sent as is.
 - `Vary: Accept-Encoding` and a weak `ETag` per encoding (304 on match).
 - `Cache-Control`:
   - content-hashed files (lazy chunks `name.<hash8>.chunk.js`, hashed fonts):

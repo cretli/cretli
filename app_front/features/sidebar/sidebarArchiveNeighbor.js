@@ -8,14 +8,15 @@
  * @param {string[]} orderedIds visible live rows of one sidebar list, top to bottom
  * @param {string} chatId archived chat
  * @param {Set<string>} removedIds chats leaving the list with it (its archived subtree)
+ * @param {(id: string) => boolean} [canOpen] rejects rows that are no longer live
  * @returns {string}
  */
-export function pickSidebarArchiveNeighbor(orderedIds, chatId, removedIds) {
+export function pickSidebarArchiveNeighbor(orderedIds, chatId, removedIds, canOpen = () => true) {
   const list = Array.isArray(orderedIds) ? orderedIds : [];
   const index = list.indexOf(chatId);
   if (index < 0) return '';
   const removed = removedIds instanceof Set ? removedIds : new Set();
-  const keep = (id) => Boolean(id) && id !== chatId && !removed.has(id);
+  const keep = (id) => Boolean(id) && id !== chatId && !removed.has(id) && canOpen(id);
   for (let i = index + 1; i < list.length; i += 1) {
     if (keep(list[i])) return list[i];
   }
@@ -47,4 +48,39 @@ export function readSidebarVisibleRowIds(chatId, root = typeof document !== 'und
     .filter((el) => !el.hidden && !el.closest('[hidden]'))
     .map((el) => el.getAttribute('data-chat-id') || '')
     .filter(Boolean);
+}
+
+/** @type {string[][]} live rows of every sidebar workspace, top to bottom */
+let rememberedLists = [];
+
+/**
+ * Remember the live sidebar order of each render. The rendered rows alone are not
+ * enough: a collapsed workspace mounts none, and the server can report the archive
+ * (which drops the row) before the client asks for the neighbor. So an order that
+ * lost the open chat does not replace the last one that still had it.
+ *
+ * @param {string[][]} lists one list per visible workspace
+ * @param {string | null | undefined} activeChatId
+ */
+export function rememberSidebarOrder(lists, activeChatId) {
+  const active = String(activeChatId || '').trim();
+  const holdsActive = (entries) => entries.some((ids) => ids.includes(active));
+  if (active && !holdsActive(lists) && holdsActive(rememberedLists)) return;
+  rememberedLists = lists;
+}
+
+/**
+ * The next chat in the sidebar tree: from the rendered rows when the chat is on
+ * screen, otherwise from the remembered order.
+ *
+ * @param {string} chatId
+ * @param {Set<string>} removedIds
+ * @param {(id: string) => boolean} [canOpen]
+ * @returns {string}
+ */
+export function findNextSidebarChatId(chatId, removedIds, canOpen) {
+  const id = String(chatId || '').trim();
+  if (!id) return '';
+  return pickSidebarArchiveNeighbor(readSidebarVisibleRowIds(id), id, removedIds, canOpen)
+    || pickSidebarArchiveNeighbor(rememberedLists.find((ids) => ids.includes(id)) || [], id, removedIds, canOpen);
 }

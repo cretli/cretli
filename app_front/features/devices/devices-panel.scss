@@ -1,9 +1,7 @@
-#devices-panel > .cr-page {
+#devices-panel > .cr-page,
+#desktop-panel > .cr-page {
   flex: 1 1 0%;
 }
-
-// The settings header already names the embedded panel.
-#devices-panel.is-settings-embedded > .cr-page > .panel-toolbar { display: none; }
 
 .devices-root {
   box-sizing: border-box;

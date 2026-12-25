@@ -1,8 +1,9 @@
 import { LitElement, css, html } from 'lit';
 
 /**
- * Reusable countdown banner with a live progress bar and optional action button (e.g. Undo).
- * Pure UI primitive with no app-level dependencies; emits `cr-action` when the button is clicked.
+ * Reusable countdown banner with a live progress bar and up to two buttons (e.g. Undo, Send now).
+ * Pure UI primitive with no app-level dependencies; emits `cr-action` and `cr-secondary-action`.
+ * `held` freezes the countdown at its full length; `size="large"` gives glance-and-tap sizing.
  */
 class CrCountdownBar extends LitElement {
   static properties = {
@@ -12,6 +13,9 @@ class CrCountdownBar extends LitElement {
     secondsTemplate: { type: String, attribute: 'seconds-template' },
     summary: { type: String },
     actionLabel: { type: String, attribute: 'action-label' },
+    secondaryLabel: { type: String, attribute: 'secondary-label' },
+    held: { type: Boolean, reflect: true },
+    size: { type: String, reflect: true },
     tone: { type: String, reflect: true },
     _remainingMs: { state: true },
   };
@@ -43,6 +47,7 @@ class CrCountdownBar extends LitElement {
       display: flex;
       align-items: center;
       justify-content: space-between;
+      flex-wrap: wrap;
       gap: var(--cr-space-3, 0.75rem);
       padding: var(--cr-space-2, 0.5rem) var(--cr-space-3, 0.75rem);
       min-height: 2.5rem;
@@ -54,7 +59,7 @@ class CrCountdownBar extends LitElement {
       align-items: center;
       gap: var(--cr-space-2, 0.5rem);
       min-width: 0;
-      flex: 1 1 auto;
+      flex: 1 1 10rem;
     }
 
     .dot {
@@ -88,6 +93,12 @@ class CrCountdownBar extends LitElement {
       text-overflow: ellipsis;
       white-space: nowrap;
       line-height: 1.25;
+    }
+
+    .actions {
+      display: flex;
+      gap: var(--cr-space-2, 0.5rem);
+      margin-inline-start: auto;
     }
 
     .action {
@@ -130,6 +141,46 @@ class CrCountdownBar extends LitElement {
       will-change: transform;
     }
 
+    :host([size='large']) .row {
+      flex-direction: column;
+      align-items: stretch;
+      padding: var(--cr-space-3, 0.75rem);
+    }
+
+    :host([size='large']) .content {
+      flex: 0 0 auto;
+    }
+
+    :host([size='large']) .primary {
+      font-size: var(--cr-font-size-md);
+    }
+
+    :host([size='large']) .summary {
+      font-size: var(--cr-font-size-lg);
+      color: var(--cr-text);
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+
+    :host([size='large']) .actions {
+      margin-inline-start: 0;
+    }
+
+    :host([size='large']) .action {
+      flex: 1 1 0;
+      min-height: 3.5rem;
+      font-size: var(--cr-font-size-lg);
+    }
+
+    :host([size='large']) .action[part='action'] {
+      border-color: var(--cr-accent);
+      background: var(--cr-primary);
+    }
+
+    :host([size='large']) .track {
+      height: 0.5rem;
+    }
+
     @keyframes cr-countdown-pulse {
       0%, 100% { opacity: 1; transform: scale(1); }
       50% { opacity: 0.4; transform: scale(0.82); }
@@ -148,6 +199,9 @@ class CrCountdownBar extends LitElement {
     this.secondsTemplate = '';
     this.summary = '';
     this.actionLabel = '';
+    this.secondaryLabel = '';
+    this.held = false;
+    this.size = '';
     this.tone = 'accent';
     this._remainingMs = 5000;
     this._rafId = 0;
@@ -167,7 +221,7 @@ class CrCountdownBar extends LitElement {
 
   /** @param {Map<string, unknown>} changed */
   willUpdate(changed) {
-    if (changed.has('startedAt') || changed.has('durationMs')) {
+    if (changed.has('startedAt') || changed.has('durationMs') || changed.has('held')) {
       if (!this.startedAt) this._fallbackStart = Date.now();
       this._syncRemaining();
       this._startTick();
@@ -184,14 +238,14 @@ class CrCountdownBar extends LitElement {
 
   _syncRemaining() {
     const duration = this._effectiveDuration();
-    const elapsed = Math.max(0, Date.now() - this._effectiveStart());
+    const elapsed = this.held ? 0 : Math.max(0, Date.now() - this._effectiveStart());
     this._remainingMs = Math.max(0, duration - elapsed);
   }
 
   _startTick() {
     this._stopTick();
     this._syncRemaining();
-    if (typeof requestAnimationFrame !== 'function' || this._remainingMs <= 0) return;
+    if (typeof requestAnimationFrame !== 'function' || this.held || this._remainingMs <= 0) return;
     const step = () => {
       this._syncRemaining();
       if (this._remainingMs > 0 && this.isConnected) {
@@ -210,8 +264,8 @@ class CrCountdownBar extends LitElement {
     this._rafId = 0;
   }
 
-  _onAction() {
-    this.dispatchEvent(new CustomEvent('cr-action', { bubbles: true, composed: true }));
+  _emit(name) {
+    this.dispatchEvent(new CustomEvent(name, { bubbles: true, composed: true }));
   }
 
   render() {
@@ -231,7 +285,10 @@ class CrCountdownBar extends LitElement {
             ${this.summary ? html`<span class="summary">${this.summary}</span>` : ''}
           </div>
         </div>
-        ${this.actionLabel ? html`<button type="button" class="action" part="action" @click=${this._onAction}>${this.actionLabel}</button>` : ''}
+        ${this.actionLabel || this.secondaryLabel ? html`<div class="actions">
+          ${this.actionLabel ? html`<button type="button" class="action" part="action" @click=${() => this._emit('cr-action')}>${this.actionLabel}</button>` : ''}
+          ${this.secondaryLabel ? html`<button type="button" class="action" part="secondary-action" @click=${() => this._emit('cr-secondary-action')}>${this.secondaryLabel}</button>` : ''}
+        </div>` : ''}
       </div>
       <div class="track" aria-hidden="true">
         <div class="fill" style=${`transform: scaleX(${ratio.toFixed(4)})`}></div>

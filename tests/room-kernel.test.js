@@ -24,6 +24,16 @@ assert.equal(inputError?.rec.variant, 'error');
 assert.equal(inputError?.rec.payload, 'boom');
 assert.equal(inputError?.flushNow, true);
 
+const fallbackNotice = mapWsPayloadToHistoryRecord(
+  'sdkRunProgress',
+  { type: 'sdkRunProgress', phase: 'notice', noticeType: 'model_fallback', message: 'Now on model B' },
+  { harness: 'claude', eventStreamId: 'stream', roomEventSeq: 3 },
+);
+assert.equal(fallbackNotice?.rec.variant, 'notice');
+assert.equal(fallbackNotice?.rec.payload, 'Now on model B');
+assert.equal(isValidSdkHistoryRecord(fallbackNotice?.rec), true);
+assert.equal(mapWsPayloadToHistoryRecord('sdkRunProgress', { phase: 'notice', noticeType: 'api_retry', message: 'x' }, { harness: 'claude' }), null);
+
 const inputMode = mapWsPayloadToHistoryRecord(
   'sdkMode',
   { type: 'sdkMode', mode: 'plan' },

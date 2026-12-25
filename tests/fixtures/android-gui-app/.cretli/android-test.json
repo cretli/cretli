@@ -1,0 +1,12 @@
+{
+  "build": {
+    "commands": [["./gradlew", "--console=plain", ":app:assembleDebug"]]
+  },
+  "apks": {
+    "app": "app/build/outputs/apk/debug/app-debug.apk",
+    "package": "com.cretli.guifixture"
+  },
+  "suites": {
+    "smoke": { "type": "smoke", "monkeyEvents": 0 }
+  }
+}

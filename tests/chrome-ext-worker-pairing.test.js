@@ -17,7 +17,7 @@ import { createAgentTabRegistry } from '../extensions/cretli-chrome/agent-tabs.j
 const source = fs.readFileSync(new URL('../extensions/cretli-chrome/service-worker.js', import.meta.url), 'utf8')
   .replace(/^import .*;\n/gm, '');
 
-function worker({ url, socketClass, slowStorage = false, timers = globalThis } = {}) {
+function worker({ hostGranted = false, url, socketClass, slowStorage = false, timers = globalThis } = {}) {
   const data = { serverUrl: url };
   const sockets = [];
   let receive;
@@ -29,7 +29,11 @@ function worker({ url, socketClass, slowStorage = false, timers = globalThis } =
     }
   }
   const chrome = {
-    storage: { local: {
+    permissions: {
+      contains: async ({ origins }) => hostGranted && origins[0] === 'https://localhost/*',
+      getAll: async () => ({ origins: [] }),
+    },
+    storage: { session: { get: async () => ({}) }, local: {
       get: async () => ({ ...data }),
       set: async (values) => {
         if (slowStorage && values.token) await new Promise((resolve) => setTimeout(resolve, 25));
@@ -160,3 +164,26 @@ test('Concurrent keepalive alarms cannot create duplicate sockets', async () => 
     assert.equal((await ext.ask({ type: 'status' })).connected, true);
   } finally { await ext.close(); await fx.close(); }
 });
+
+for (const hostGranted of [true, false]) {
+  test(`chat self access respects Chrome permission (granted=${hostGranted}) and ends on disconnect`, async () => {
+    const fx = await createFixture();
+    const ext = worker({ url: fx.url, hostGranted });
+    const origin = 'https://localhost:3011';
+    const waitFor = async (state) => {
+      for (let i = 0; i < 100 && fx.bridge.selfAccess(OWNER, origin) !== state; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.equal(fx.bridge.selfAccess(OWNER, origin), state);
+    };
+    try {
+      await ext.ask({ type: 'pair', code: fx.store.createPairingCode(OWNER).code, serverUrl: fx.url });
+      await waitFor('available');
+      assert.equal(fx.bridge.requestSelfAccess(OWNER, origin), true);
+      await waitFor(hostGranted ? 'ready' : 'confirm');
+      assert.equal(domains.getSelfOrigin(), hostGranted ? origin : '');
+      assert.equal(ext.data.selfOrigin, undefined);
+    } finally { await ext.close(); await fx.close(); }
+    assert.equal(domains.getSelfOrigin(), '');
+  });
+}

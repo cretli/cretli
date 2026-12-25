@@ -205,6 +205,7 @@ export function createCommandHandlers(deps = {}) {
       return runOnce(`${steer ? 'steer' : 'send'}:${chatId}:${prompt}`, async () => {
         if (options?.isCurrent && !options.isCurrent()) return cancelled;
         sendBar.input.value = prompt;
+        sendBar.markDictated?.();
         const before = findActiveChat(chatModule);
         // The steer was checked when it was requested; the window may have closed since (the turn ended).
         const degraded = steer && !(before && canSteerSdkChat(before));

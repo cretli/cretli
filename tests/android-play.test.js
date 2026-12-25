@@ -144,7 +144,15 @@ test('Play routes enforce owner session, CSRF, explicit workspace; GET is redact
   const vault = fixture(t), service = new PlayService({ vault });
   const app = express(); app.use(express.json({ limit: '2mb' }));
   app.use((req, _res, next) => { if (req.get('X-Widget')) req.widgetAccess = {}; if (req.get('X-Mcp')) req.mcpIntegration = {}; next(); });
-  registerPlayRoutes(app, { service, playImport: new PlayImport({ directory: null }), readSettings: () => ({}) });
+  const folder = path.join(path.dirname(vault.directory), 'my-app');
+  fs.mkdirSync(path.join(folder, 'app'), { recursive: true });
+  fs.writeFileSync(path.join(folder, 'app/build.gradle.kts'), 'applicationId = "com.example.app"');
+  const workspaceId = '/example.code-workspace';
+  const readSettings = () => ({
+    workspaces: [{ id: workspaceId }],
+    workspaceSidebarConfig: { [workspaceId]: { folders: { [folder]: { enabled: true } } } },
+  });
+  registerPlayRoutes(app, { service, playImport: new PlayImport({ directory: null }), readSettings });
   const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve)); t.after(() => new Promise(resolve => server.close(resolve)));
   const base = `http://127.0.0.1:${server.address().port}/api/devices/android/play`, query = '?workspaceFolder=/project';
   assert.equal((await fetch(base + '/status' + query)).status, 401);
@@ -159,7 +167,9 @@ test('Play routes enforce owner session, CSRF, explicit workspace; GET is redact
   const unavailableResponse = await fetch(base + '/import/sources' + query, { headers });
   assert.equal(unavailableResponse.status, 200);
   assert.deepEqual(await unavailableResponse.json(), { ok: true, available: false, reason: 'import-not-configured' });
-  for (const route of ['/import/sources', '/release-defaults']) {
+  const list = await (await fetch(base + '/projects', { headers })).json();
+  assert.deepEqual(list.projects, [{ folder, packageName: 'com.example.app' }]);
+  for (const route of ['/import/sources', '/release-defaults', '/projects']) {
     assert.equal((await fetch(base + route + query)).status, 403);
     assert.equal((await fetch(base + route + query, { headers: { ...headers, [BROWSER_AGENT_PAGE_HEADER]: getBrowserAgentPageToken() } })).status, 403);
     for (const flag of ['X-Widget', 'X-Mcp']) assert.equal((await fetch(base + route + query, { headers: { ...headers, [flag]: '1' } })).status, 403);
@@ -478,7 +488,7 @@ test('OAuth apply clears pending only after rename and consumes preview on eithe
 });
 
 test('Play MCP tool set remains limited to chat proposals', () => {
-  assert.deepEqual(Object.keys(MCP_PLAY_TOOL_NAMES).sort(), ['request', 'status', 'wait']);
+  assert.deepEqual(Object.keys(MCP_PLAY_TOOL_NAMES).sort(), ['installStats', 'listing', 'request', 'status', 'wait']);
 });
 
 test('OAuth inheritance resolves own > inherited > none, isolates owners, and supports reset', async t => {

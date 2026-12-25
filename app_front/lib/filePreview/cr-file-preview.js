@@ -4,6 +4,7 @@
  * binary file download fallbacks.
  */
 import { LitElement, html, nothing } from 'lit';
+import '../../components/ui/cr-bar-input.js';
 import { unsafeHTML } from 'lit/directives/unsafe-html.js';
 import { t } from '../../i18n/index.js';
 import { preloadMarkdown, renderMarkdownHtml } from '../render-markdown.js';
@@ -43,6 +44,7 @@ class CrFilePreview extends LitElement {
     _jsonExpandDepth: { state: true },
     _copied: { state: true },
     _mdReady: { state: true },
+    _fullscreen: { state: true },
   };
 
   createRenderRoot() {
@@ -78,6 +80,7 @@ class CrFilePreview extends LitElement {
     this._jsonExpandDepth = 2;
     this._copied = false;
     this._mdReady = false;
+    this._fullscreen = false;
     /** @type {any} */
     this._cachedCsv = null;
     this._cachedCsvKey = '';
@@ -87,16 +90,21 @@ class CrFilePreview extends LitElement {
     /** @type {ReturnType<typeof setTimeout> | null} */
     this._copyTimer = null;
     this._onLangChanged = () => this.requestUpdate();
+    this._onFullscreenChange = () => {
+      this._fullscreen = document.fullscreenElement === this;
+    };
   }
 
   connectedCallback() {
     super.connectedCallback();
     this.classList.add('cr-file-preview');
     window.addEventListener('cr-lang-changed', this._onLangChanged);
+    document.addEventListener('fullscreenchange', this._onFullscreenChange);
   }
 
   disconnectedCallback() {
     window.removeEventListener('cr-lang-changed', this._onLangChanged);
+    document.removeEventListener('fullscreenchange', this._onFullscreenChange);
     if (this._copyTimer) {
       clearTimeout(this._copyTimer);
       this._copyTimer = null;
@@ -145,6 +153,8 @@ class CrFilePreview extends LitElement {
           this._mdReady = true;
           this.requestUpdate();
         });
+      } else if (info.kind === 'html') {
+        this._viewMode = 'parsed';
       } else {
         this._viewMode = 'raw';
       }
@@ -212,6 +222,20 @@ class CrFilePreview extends LitElement {
     return html`<pre class="cr-file-preview-code-host"><code class="hljs files-preview-code-with-lines">${lines.map((line, idx) => html`<span class="files-preview-line"><span class="files-preview-line-no">${idx + 1}</span><span class="files-preview-line-code">${line.length ? unsafeHTML(line) : NBSP}</span></span>`)}</code></pre>`;
   }
 
+  _renderRowSearch() {
+    return html`
+      <div class="cr-file-preview-search">
+        <span class="mdi mdi-magnify" aria-hidden="true"></span>
+        <cr-bar-input type="search" class="cr-file-preview-search-input"
+          placeholder=${t('filePreview.filterRows')}
+          aria-label=${t('filePreview.filterRows')}
+          .value=${this._searchQuery}
+          @input=${(e) => { this._searchQuery = e.target.value; this._visibleRows = INITIAL_VISIBLE_ROWS; }}
+        ></cr-bar-input>
+      </div>
+    `;
+  }
+
   _renderTabularGrid({ headers, bodyRows, totalRows, truncated, preambleRows = [] }) {
     const indexed = bodyRows.map((cells, index) => ({ index, cells }));
     const filtered = filterCsvRows(indexed, this._searchQuery);
@@ -221,7 +245,7 @@ class CrFilePreview extends LitElement {
 
     return html`
       ${preambleRows.length > 0 ? html`
-        <details class="cr-file-preview-preamble">
+        <details class="cr-file-preview-preamble cr-disclosure">
           <summary>${t('filePreview.preambleRows', { count: preambleRows.length })}</summary>
           <div class="cr-file-preview-preamble-list">
             ${preambleRows.map((row) => html`<div class="cr-file-preview-preamble-line">${row.filter(Boolean).join(' · ')}</div>`)}
@@ -332,14 +356,7 @@ class CrFilePreview extends LitElement {
               <span>${t('filePreview.skipPreamble')}</span>
             </label>
           ` : nothing}
-          <div class="cr-file-preview-search">
-            <span class="mdi mdi-magnify" aria-hidden="true"></span>
-            <input type="search" class="cr-file-preview-search-input"
-              placeholder=${t('filePreview.filterRows')}
-              aria-label=${t('filePreview.filterRows')}
-              .value=${this._searchQuery}
-              @input=${(e) => { this._searchQuery = e.target.value; this._visibleRows = INITIAL_VISIBLE_ROWS; }} />
-          </div>
+          ${this._renderRowSearch()}
         ` : nothing}
 
         <div class="cr-file-preview-spacer"></div>
@@ -386,7 +403,7 @@ class CrFilePreview extends LitElement {
     const summaryLabel = isArray ? `[${entries.length}]` : `{${entries.length}}`;
 
     return html`
-      <details class="cr-json-branch" ?open=${open}>
+      <details class="cr-json-branch cr-disclosure cr-disclosure--compact" ?open=${open}>
         <summary class="cr-json-summary">${keyPart}<span class="cr-json-meta">${summaryLabel}</span></summary>
         <div class="cr-json-children">
           ${entries.map(([childKey, childVal]) => this._renderJsonTreeNode(childKey, childVal, depth + 1, counter))}
@@ -438,14 +455,7 @@ class CrFilePreview extends LitElement {
         ` : nothing}
 
         ${parsed.ok && this._viewMode === 'table' ? html`
-          <div class="cr-file-preview-search">
-            <span class="mdi mdi-magnify" aria-hidden="true"></span>
-            <input type="search" class="cr-file-preview-search-input"
-              placeholder=${t('filePreview.filterRows')}
-              aria-label=${t('filePreview.filterRows')}
-              .value=${this._searchQuery}
-              @input=${(e) => { this._searchQuery = e.target.value; this._visibleRows = INITIAL_VISIBLE_ROWS; }} />
-          </div>
+          ${this._renderRowSearch()}
         ` : nothing}
 
         <div class="cr-file-preview-spacer"></div>
@@ -462,6 +472,18 @@ class CrFilePreview extends LitElement {
             : this._renderCode(parsed.ok && info.kind === 'json' && this._viewMode !== 'raw' ? parsed.pretty : this.content, 'data.json')}
       </div>
     `;
+  }
+
+  async _toggleFullscreen() {
+    try {
+      if (document.fullscreenElement === this) {
+        await document.exitFullscreen?.();
+      } else if (typeof this.requestFullscreen === 'function') {
+        await this.requestFullscreen();
+      }
+    } catch {
+      // Fullscreen may be blocked by browser permissions or unsupported on this device.
+    }
   }
 
   _renderMarkdown() {
@@ -488,6 +510,48 @@ class CrFilePreview extends LitElement {
         ${this._viewMode === 'parsed'
           ? html`<div class="cr-file-preview-markdown files-preview-markdown">${unsafeHTML(renderMarkdownHtml(this.content || '', markdownRenderer))}</div>`
           : this._renderCode(this.content, this.filePath || this.fileName || 'doc.md')}
+      </div>
+    `;
+  }
+
+  _renderHtml(info, label) {
+    const canFullscreen = typeof this.requestFullscreen === 'function';
+    return html`
+      <div class="cr-file-preview-toolbar">
+        <div class="cr-file-preview-mode-group" role="tablist">
+          <button type="button" role="tab" aria-selected=${this._viewMode === 'parsed' ? 'true' : 'false'}
+            class="cr-file-preview-tab ${this._viewMode === 'parsed' ? 'is-active' : ''}"
+            @click=${() => { this._viewMode = 'parsed'; }}>
+            <span class="mdi mdi-eye-outline" aria-hidden="true"></span>
+            ${t('filePreview.modePreview')}
+          </button>
+          <button type="button" role="tab" aria-selected=${this._viewMode === 'raw' ? 'true' : 'false'}
+            class="cr-file-preview-tab ${this._viewMode === 'raw' ? 'is-active' : ''}"
+            @click=${() => { this._viewMode = 'raw'; }}>
+            <span class="mdi mdi-code-tags" aria-hidden="true"></span>
+            ${t('filePreview.modeRaw')}
+          </button>
+        </div>
+        ${this.byteSize ? html`<span class="cr-file-preview-meta">${formatFileBytes(this.byteSize)}</span>` : nothing}
+        ${this.encoding && this.encoding !== 'utf-8' ? html`<span class="cr-file-preview-badge">${this.encoding}</span>` : nothing}
+        <div class="cr-file-preview-spacer"></div>
+        ${this._viewMode === 'parsed' && canFullscreen ? html`
+          <button type="button" class="cr-file-preview-btn" @click=${() => void this._toggleFullscreen()}>
+            <span class="mdi ${this._fullscreen ? 'mdi-fullscreen-exit' : 'mdi-fullscreen'}" aria-hidden="true"></span>
+            ${this._fullscreen ? t('filePreview.exitFullscreen') : t('filePreview.fullscreen')}
+          </button>
+        ` : nothing}
+        ${this._renderCommonActions()}
+      </div>
+      <div class="cr-file-preview-stage ${this._viewMode === 'parsed' ? 'cr-file-preview-stage--html' : ''}">
+        ${this._viewMode === 'parsed'
+          // Sandbox without allow-same-origin keeps interactive HTML isolated in an opaque origin.
+          ? html`<iframe class="cr-file-preview-html-frame"
+              sandbox="allow-scripts allow-forms allow-downloads"
+              referrerpolicy="no-referrer"
+              .srcdoc=${this.content || ''}
+              title=${label}></iframe>`
+          : this._renderCode(this.content, this.filePath || this.fileName || 'index.html')}
       </div>
     `;
   }
@@ -627,6 +691,9 @@ class CrFilePreview extends LitElement {
     }
     if (info.kind === 'markdown') {
       return this._renderMarkdown();
+    }
+    if (info.kind === 'html') {
+      return this._renderHtml(info, label);
     }
 
     return html`

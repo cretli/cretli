@@ -1,3 +1,4 @@
+import { resolveTerminalShell } from '../pty-env.js';
 import pty from 'node-pty';
 import type { IPty } from 'node-pty';
 import type { RawData, WebSocket } from 'ws';
@@ -84,7 +85,7 @@ export function handlePtyConnection(
   ctx: PtyWsHandlerContext,
   ptyScopedSelector: boolean = false,
 ): void {
-  const command = isAgent ? ctx.agentCmd : (process.env.SHELL || 'bash');
+  const command = isAgent ? ctx.agentCmd : resolveTerminalShell();
   const agentDir = workspaceFolder || ctx.workspaceDirForAgent(workspacePath);
   const agentCwd = agentDir;
   let effectiveModel = model || ctx.agentModel;
@@ -142,7 +143,7 @@ export function handlePtyConnection(
     const ptyCols = ptySize.cols;
     const ptyRows = ptySize.rows;
     const baseEnv = ctx.buildInteractivePtyEnv({ COLUMNS: String(ptyCols), ROWS: String(ptyRows) });
-    const spawnEnv = { ...baseEnv, TERM_PROGRAM: 'cursor', TERM_PROGRAM_VERSION: process.env.TERM_PROGRAM_VERSION || '' };
+    const spawnEnv = { ...baseEnv, ...(isAgent ? {} : { SHELL: command }), TERM_PROGRAM: isAgent ? 'cursor' : 'Cretli', TERM_PROGRAM_VERSION: process.env.TERM_PROGRAM_VERSION || '' };
     try {
       // The operator terminal is the manual remediation path under memory
       // pressure (kill a runaway process), so only agent PTYs are gated.

@@ -3,3 +3,5 @@ include ':capacitor-cordova-android-plugins'
 project(':capacitor-cordova-android-plugins').projectDir = new File('./capacitor-cordova-android-plugins/')
 
 apply from: 'capacitor.settings.gradle'
+// Standalone ADB device helper (no Capacitor); see docs/android-device-helper.md
+include ':device-helper'

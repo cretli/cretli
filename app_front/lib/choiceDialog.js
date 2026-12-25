@@ -1,3 +1,4 @@
+import { choiceListStyles } from './choiceList.styles.js';
 import '../components/ui/cr-bar-button.js';
 import '../components/ui/cr-checkbox.js';
 import '../components/ui/cr-dialog.js';
@@ -40,68 +41,7 @@ function ensureChoiceDialogStyles() {
       font-size: 0.85rem;
       line-height: 1.4;
     }
-    .cr-choice-list {
-      display: flex;
-      flex-direction: column;
-      gap: var(--cr-space-2);
-    }
-    .cr-choice-item {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 0.2rem;
-      width: 100%;
-      box-sizing: border-box;
-      margin: 0;
-      padding: var(--cr-space-2) var(--cr-space-3);
-      text-align: left;
-      cursor: pointer;
-      font-family: var(--cr-font-ui);
-      color: var(--cr-text);
-      background: var(--cr-input-bg);
-      border: 1px solid var(--cr-border-control);
-      border-radius: var(--cr-radius-sm);
-      transition: background var(--cr-transition), border-color var(--cr-transition);
-    }
-    .cr-choice-item:hover,
-    .cr-choice-item:focus-visible {
-      background: var(--cr-hover);
-      border-color: var(--cr-border-strong);
-      outline: none;
-    }
-    .cr-choice-item:focus-visible {
-      border-color: var(--cr-input-focus-border);
-      box-shadow: 0 0 0 2px var(--cr-focus-ring);
-    }
-    .cr-choice-item[data-variant='primary'] {
-      background: var(--cr-primary);
-      color: var(--cr-text-inverse);
-      border-color: var(--cr-primary-hover);
-    }
-    .cr-choice-item[data-variant='primary']:hover,
-    .cr-choice-item[data-variant='primary']:focus-visible {
-      background: var(--cr-primary-hover);
-    }
-    .cr-choice-item[data-variant='danger'] {
-      background: var(--cr-danger-bg);
-      color: var(--cr-danger-text);
-      border-color: var(--cr-danger-border);
-    }
-    .cr-choice-item[data-variant='danger']:hover,
-    .cr-choice-item[data-variant='danger']:focus-visible {
-      background: var(--cr-danger-hover);
-    }
-    .cr-choice-item-label {
-      font-size: 0.9rem;
-      font-weight: 600;
-    }
-    .cr-choice-item-hint {
-      font-size: 0.78rem;
-      font-weight: 400;
-      opacity: 0.85;
-      line-height: 1.35;
-      white-space: normal;
-    }
+    ${choiceListStyles.cssText}
     .cr-choice-dialog > [slot='actions'] {
       display: flex;
       justify-content: flex-end;
@@ -209,7 +149,6 @@ export function showChoiceDialog(params) {
     const finish = (value) => {
       if (isSettled) return;
       isSettled = true;
-      document.removeEventListener('keydown', onKeyDown, true);
       dialog.removeEventListener('cr-dialog-close', onClose);
       window.setTimeout(() => {
         if (dialog.open) dialog.hide();
@@ -228,19 +167,12 @@ export function showChoiceDialog(params) {
       });
     };
     const onClose = () => finish(null);
-    const onKeyDown = (event) => {
-      if (event.key !== 'Escape') return;
-      event.preventDefault();
-      event.stopPropagation();
-      finish(null);
-    };
     for (const option of options) {
       const item = createChoiceItem(option, finishWithValue);
       if (item) list.appendChild(item);
     }
     bodyWrap.appendChild(list);
-    dialog.persistent = true;
-    dialog.setAttribute('persistent', '');
+    dialog.setAttribute('no-backdrop-close', '');
     dialog.appendChild(bodyWrap);
     if (cancelLabel) {
       const actions = document.createElement('div');
@@ -256,7 +188,6 @@ export function showChoiceDialog(params) {
       dialog.appendChild(actions);
     }
     dialog.addEventListener('cr-dialog-close', onClose);
-    document.addEventListener('keydown', onKeyDown, true);
     document.body.appendChild(dialog);
     dialog.show();
     list.querySelector('.cr-choice-item')?.focus();

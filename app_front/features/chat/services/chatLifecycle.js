@@ -80,6 +80,7 @@ export function unmountChatPane(chat) {
   if (!chat?.pane) return;
   chatRuntime.chatDiagnosticsApi?.stopChatDiagPolling?.(chat);
   chat.pane?._sendBar?.destroy?.();
+  chat._decisionBanners?.destroy();
   try {
     chat._sdkRichView?.destroy?.();
   } catch {
@@ -178,6 +179,7 @@ export function replaceMountedPersistedLocalChatBlockedPane(chat) {
   }
   chatRuntime.chatDiagnosticsApi?.stopChatDiagPolling?.(chat);
   chat.pane?._sendBar?.destroy?.();
+  chat._decisionBanners?.destroy();
   try {
     chat._sdkRichView?.destroy?.();
   } catch {
@@ -252,6 +254,7 @@ export function teardownChatRuntime(chat) {
     chat._reconnectTimer = null;
   }
   chatHost.chatTransport.teardownBlockedChatRuntime(chat);
+  chat._decisionBanners?.destroy();
   if (chat._sdkRichView && typeof chat._sdkRichView.destroy === 'function') {
     chat._sdkRichView.destroy();
     chat._sdkRichView = null;

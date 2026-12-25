@@ -57,7 +57,7 @@ class CrDocsSettings extends LitElement {
         <div class="cr-row docs-toolbar"><cr-bar-button variant="primary" ?disabled=${this.busy} @click=${() => { this.consentOpen = true; }}>${t('docs.grant')}</cr-bar-button>
         <cr-bar-button variant="danger" ?disabled=${this.busy || !this.config.root.consented} @click=${() => void this.action((api) => api.revoke())}>${t('docs.revoke')}</cr-bar-button></div></div>` : nothing}
       <p class="cr-status" role="status">${this.message}</p>
-      <cr-dialog ?open=${this.consentOpen} .heading=${t('docs.grant')} @cr-dialog-close=${() => { if (!this.busy) this.consentOpen = false; }}>
+      <cr-dialog ?open=${this.consentOpen} .persistent=${this.busy} .heading=${t('docs.grant')} @cr-dialog-close=${() => { if (!this.busy) this.consentOpen = false; }}>
         <p>${t('docs.consentHint')}</p><p>${this.config?.root?.realpath}</p><p>${this.agentRead ? t('docs.agentEnabled') : t('docs.agentDisabled')}</p>
         <cr-bar-button slot="actions" ?disabled=${this.busy} @click=${() => { this.consentOpen = false; }}>${t('docs.cancel')}</cr-bar-button>
         <cr-bar-button slot="actions" variant="primary" ?disabled=${this.busy} @click=${() => { const agentRead = this.agentRead; void this.action((api) => api.consent(agentRead)); }}>${t('docs.confirm')}</cr-bar-button>

@@ -4,7 +4,7 @@ import test from 'node:test';
 import { createChatArchiveIdleProbe } from '../lib/chat-archive-idle.js';
 import { sweepIdleChats } from '../lib/chat-auto-archive.js';
 import { registerChatRunAdapter, unregisterChatRunAdapter } from '../lib/chat-run-service.js';
-import { openRecoveryStore, closeRecoveryStore } from '../lib/recovery/recovery-store.ts';
+import { openRecoveryStore, closeRecoveryStore, listRunKeys, listRuns } from '../lib/recovery/recovery-store.ts';
 import { beginRunLaunch } from '../lib/recovery/recovery-lifecycle.ts';
 
 test('auto-archive handles a cold chat after restart and protects an unfinished run', async () => {
@@ -151,4 +151,25 @@ test('a ghost registry run older than staleRunMs no longer pins a cold chat', ()
   assert.equal(idle({ chatId: 'fresh' }), false);
   assert.equal(idle({ chatId: 'asking' }), false);
   assert.equal(idle({ chatId: 'bad-date' }), false);
+});
+
+test('run keys match the full records and are read from an index alone', () => {
+  const store = openRecoveryStore();
+  try {
+    for (const chatId of ['keys-b', 'keys-a']) {
+      beginRunLaunch({ family: 'chat', owner: 'chat-run-service', chatId, harness: 'claude' }, store);
+    }
+    const pick = ({ chatId, state, createdAt }) => `${chatId} ${state} ${createdAt}`;
+    const full = listRuns({ limit: 1000 }, store).map(pick).sort();
+    const states = [...new Set(listRuns({ limit: 1000 }, store).map((run) => run.state))];
+    const keys = states.flatMap((state) => listRunKeys({ state, limit: 1000 }, store)).map(pick).sort();
+    assert.ok(keys.length >= 2);
+    assert.deepEqual(keys, full);
+    assert.equal(listRunKeys({ state: states[0], limit: 1, offset: 1 }, store).length, 1);
+    const plan = store.db.prepare('EXPLAIN QUERY PLAN SELECT chat_id, state, created_at FROM recovery_runs WHERE state = ? ORDER BY chat_id, created_at, rowid').all('running');
+    assert.match(String(plan[0].detail), /COVERING INDEX idx_recovery_runs_state_chat/);
+    assert.equal(plan.length, 1, 'no sorting step');
+  } finally {
+    closeRecoveryStore(store);
+  }
 });

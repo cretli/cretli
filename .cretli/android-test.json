@@ -1,0 +1,12 @@
+{
+  "build": {
+    "commands": [["./mobile/android/gradlew", "-p", "mobile/android", "--console=plain", ":app:assembleDebug"]]
+  },
+  "apks": {
+    "app": "mobile/android/app/build/outputs/apk/debug/app-debug.apk",
+    "package": "com.cretli.mobile"
+  },
+  "suites": {
+    "smoke": { "type": "smoke", "monkeyEvents": 0 }
+  }
+}

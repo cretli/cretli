@@ -328,7 +328,7 @@ const todoDeps = {
     setItem: (/** @type {string} */ k, /** @type {string} */ v) => { memory.set(k, String(v)); },
   };
   try {
-    assert.equal(getChatWidgetCrossWorkspaceMode(), 'allow');
+    assert.equal(getChatWidgetCrossWorkspaceMode(), 'ask');
     setChatWidgetCrossWorkspaceMode('ask');
     assert.equal(memory.get(CHAT_WIDGET_CROSS_WORKSPACE_KEY), 'ask');
     assert.equal(getChatWidgetCrossWorkspaceMode(), 'ask');

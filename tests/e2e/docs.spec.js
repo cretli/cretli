@@ -29,6 +29,7 @@ for (const width of [1440, 375]) {
     let previousRoot;
     let previousConsent;
     try {
+      await page.addInitScript(() => localStorage.setItem('cretli-sidebar-only-active-workspace', '1'));
       await ensureAuthenticatedPage(page);
       const scope = await ensureScopedRouteContext(page.request);
       const configRequest = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/docs/config');
@@ -50,7 +51,7 @@ for (const width of [1440, 375]) {
       const sidebar = await showDocsTree(page);
       await expect(page.locator('.sidebar-head > #sidebar-content-modes')).toBeVisible();
       await expect(page.locator('#sidebar-search')).toBeHidden();
-      await expect(page.locator('#sidebar-docs-refresh')).toBeVisible();
+      await expect(page.locator('#sidebar-docs-filter-btn')).toBeVisible();
       await expect(page.locator('#sidebar-filter-btn')).toBeHidden();
       const headSize = await page.locator('.sidebar-head').evaluate((el) => ({ width: el.clientWidth, scroll: el.scrollWidth }));
       expect(headSize.scroll).toBeLessThanOrEqual(headSize.width + 1);
@@ -75,8 +76,10 @@ for (const width of [1440, 375]) {
       await showDocsTree(page);
       await folder.locator(':scope > summary').click();
       await expect(nestedNote).not.toBeVisible();
-      await page.locator('#sidebar-docs-refresh').click();
-      await expect(page.locator('#sidebar-docs-refresh')).not.toHaveAttribute('disabled');
+      await page.locator('#sidebar-docs-filter-btn').click();
+      const refreshed = page.waitForResponse(res => new URL(res.url()).pathname === '/api/docs/tree');
+      await page.locator('.docs-mode-menu [data-value="action:refresh"]').click();
+      expect((await refreshed).ok()).toBe(true);
       const chatBody = await page.locator('#sidebar-chat-body').elementHandle();
       await page.locator('button[data-sidebar-content="chats"]').click();
       await expect(page.locator('#sidebar-view-modes')).toBeVisible();
@@ -184,10 +187,11 @@ test('Workspace Docs settings separate panel consent and agent read; note dialog
   let configUrl;
   let previousConfig;
   try {
+    await page.addInitScript(() => localStorage.setItem('cretli-sidebar-only-active-workspace', '1'));
     await ensureAuthenticatedPage(page);
     const scope = await ensureScopedRouteContext(page.request);
     const initialResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/docs/config');
-    await page.goto(buildScopedPanelPath(scope.workspaceKey, scope.folderKey, 'settings', 'workspace'));
+    await page.goto(buildScopedPanelPath(scope.workspaceKey, scope.folderKey, 'settings', 'workspace-docs'));
     const response = await initialResponse;
     configUrl = response.url(); previousConfig = await response.json();
     const settings = page.locator('cr-docs-settings');
@@ -211,11 +215,18 @@ test('Workspace Docs settings separate panel consent and agent read; note dialog
     expect(config.agentRead).toBe(true);
     await page.goto(buildScopedPanelPath(scope.workspaceKey, scope.folderKey, 'docs'));
     const panel = page.locator('cr-docs-panel');
-    const docsSidebar = await showDocsTree(page);
-    const create = docsSidebar.locator('[data-docs-create]');
+    await showDocsTree(page);
+    const create = page.locator('#sidebar-docs-new-btn');
     await expect(create).not.toHaveAttribute('disabled');
     await create.click();
-    await panel.locator('[data-docs-name] input').fill('  created.md  ');
+    const nameInput = panel.locator('[data-docs-name] input');
+    await panel.locator('cr-dialog label[for="docs-note-path"]').click();
+    await expect(nameInput).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(panel.locator('cr-dialog[open]')).toHaveCount(0);
+    await expect(create).toBeFocused();
+    await create.click();
+    await nameInput.fill('  created.md  ');
     await panel.locator('cr-dialog cr-bar-button[variant="primary"]').click();
     await expect(panel.locator('.docs-note h2')).toHaveText('created');
     await panel.locator('.docs-note .docs-toolbar cr-bar-button').nth(1).click();

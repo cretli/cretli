@@ -30,7 +30,7 @@
  * The chat module's public send-bar declaration only describes its multiline
  * controls. Voice also uses the input and the shared submit action.
  *
- * @typedef {{ input?: HTMLTextAreaElement | HTMLInputElement, submit?: (options?: { actionId: string }) => boolean | void | Promise<boolean | void> }} VoiceSendBar
+ * @typedef {{ input?: HTMLTextAreaElement | HTMLInputElement, submit?: (options?: { actionId: string }) => boolean | void | Promise<boolean | void>, markDictated?: () => void }} VoiceSendBar
  * @typedef {{ id: string, title?: string, workspaceFile?: string, archived?: boolean, archivedAt?: string, agentTransport?: string }} VoiceChat
  * @typedef {Omit<typeof import('../chat/index.js'), 'getActiveSendBar' | 'getChatsList'> & {
  *   getActiveSendBar: () => VoiceSendBar | null,

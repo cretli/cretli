@@ -14,6 +14,10 @@ import {
   JOURNAL_COMPACT_LINES,
   ASYNC_COMPACT_MIN_BYTES,
   waitForContextManifestCompaction,
+  packStore,
+  pruneStore,
+  unpackStore,
+  STORE_MAX_BYTES,
 } from '../lib/persist/context-send-manifests-persist.js';
 
 test.after(() => removeIsolatedDataDir());
@@ -114,4 +118,36 @@ test('a corrupt oversized snapshot is left untouched by the compaction worker', 
   await waitForContextManifestCompaction();
   assert.equal(fs.statSync(snap).size, Buffer.byteLength(corrupt));
   assert.ok(fs.readFileSync(`${snap}.journal`, 'utf8').includes('after-corruption'));
+});
+
+const manifest = (sendId, entries, at = Date.now()) => ({
+  sendId, recordedAt: new Date(at).toISOString(), entries, blocks: [{ id: 'b', entryIds: ['e0'] }], budget: { used: 1 },
+});
+const bigEntries = (tag, count = 60) => Array.from({ length: count }, (_, i) => ({ id: `${tag}-${i}`, contentHash: 'h'.repeat(300) }));
+
+test('the snapshot stores repeated entries once and loads back the same rows', async () => {
+  const snap = resolveDataPath('context-send-manifests.json');
+  fs.rmSync(`${snap}.journal`, { force: true });
+  const chats = Object.fromEntries(Array.from({ length: 100 }, (_, i) => [`dup-${i}`, [manifest(`d${i}`, bigEntries(`p${i % 2}`))]]));
+  const expected = structuredClone(chats);
+  fs.writeFileSync(snap, JSON.stringify({ v: 1, chats, previews: {} }));
+  const legacyBytes = fs.statSync(snap).size;
+  appendContextSendManifest('dup-new', manifest('n1', bigEntries('p0')));
+  const cold = await import(`../lib/persist/context-send-manifests-persist.js?dup=${Date.now()}`);
+  assert.deepEqual(cold.listContextSendManifests('dup-7'), expected['dup-7']);
+  assert.deepEqual(cold.listContextSendManifests('dup-new')[0].entries, bigEntries('p0'));
+  assert.ok(fs.statSync(snap).size < legacyBytes / 10, 'repeated lists are stored once');
+  assert.equal(JSON.parse(fs.readFileSync(snap, 'utf8')).v, 2);
+  assert.deepEqual(unpackStore(JSON.parse(JSON.stringify(packStore({ chats: structuredClone(expected), previews: {} })))).chats, expected);
+});
+
+test('the byte cap also holds when every chat has only protected rows', () => {
+  const now = Date.now();
+  const chats = Object.fromEntries(Array.from({ length: 700 }, (_, i) => [`own-${i}`, [manifest(`o${i}`, bigEntries(`own${i}`), now - (700 - i) * 1000)]]));
+  const store = { chats, previews: {} };
+  assert.equal(pruneStore(store, now), true);
+  assert.ok(Buffer.byteLength(JSON.stringify(packStore(store))) <= STORE_MAX_BYTES * 1.01);
+  assert.equal(Object.keys(store.chats).length, 700, 'no chat loses its newest row');
+  assert.equal(store.chats['own-0'][0].compacted, true);
+  assert.equal(store.chats['own-699'][0].entries.length, 60);
 });

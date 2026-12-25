@@ -19,7 +19,7 @@ const { getPoolRoundMembershipReadCount } = await import('../lib/delegation-pool
 const file = getDelegationWorkflowsDataPath();
 const poolRound = { key: 'k', mode: 'audit', started: ['a'], memberships: { a: 'member' } };
 
-test('repeated loads without a write parse and normalize once', () => {
+test('repeated loads after a save neither parse nor normalize again', () => {
   assert.ok(file.includes('delegation-workflows.json'));
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const backup = fs.existsSync(file) ? fs.readFileSync(file) : null;
@@ -32,8 +32,8 @@ test('repeated loads without a write parse and normalize once', () => {
     let row = null;
     for (let i = 0; i < 25; i += 1) row = getDelegationWorkflow('chat-cache-1', 'leaf');
     for (let i = 0; i < 25; i += 1) loadDelegationWorkflows();
-    assert.equal(getDelegationWorkflowsParseCount() - parsesBefore, 1);
-    assert.equal(getPoolRoundMembershipReadCount() - readsBefore, 1);
+    assert.equal(getDelegationWorkflowsParseCount() - parsesBefore, 0);
+    assert.equal(getPoolRoundMembershipReadCount() - readsBefore, 0);
     assert.deepEqual(row?.codeReviewPoolRound?.memberships, { a: 'member' });
 
     // Cached rows cannot be poisoned by callers.
@@ -48,6 +48,14 @@ test('repeated loads without a write parse and normalize once', () => {
     const parsesAfterSave = getDelegationWorkflowsParseCount();
     getDelegationWorkflow('chat-cache-1', 'leaf');
     assert.equal(getDelegationWorkflowsParseCount(), parsesAfterSave);
+
+    // The kept rows equal what a reload from disk gives, and the returned row is not the stored one.
+    const saved = upsertDelegationWorkflow({ parentChatId: 'chat-cache-1', leafId: 'other', findingsText: 'a', maxCodeReviewClosures: undefined });
+    saved.findingsText = 'changed by the caller';
+    const kept = loadDelegationWorkflows();
+    resetDelegationWorkflowsCache();
+    assert.deepEqual(loadDelegationWorkflows(), kept);
+    assert.equal(getDelegationWorkflow('chat-cache-1', 'other')?.findingsText, 'a');
 
     // An external rewrite (different size) is picked up via stat.
     fs.writeFileSync(file, JSON.stringify({ v: 1, items: [{ parentChatId: 'chat-cache-2', role: 'plan' }, { parentChatId: 'c3' }] }));

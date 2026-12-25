@@ -110,7 +110,7 @@ export function toRecoveryRunView(run: Record<string, any>, capabilities?: Recov
 export function listChatRecoveryViews(chatId: string, store?: Record<string, any>, getCapabilities?: ((harness: string) => RecoveryCapabilities | null) | null): Record<string, any>[] {
   const id = text(chatId);
   if (!id) return [];
-  const [latest] = listRuns({ chatIds: [id], order: 'desc', limit: 1 }, store);
+  const [latest] = listRuns({ family: 'chat', chatIds: [id], order: 'desc', limit: 1 }, store);
   if (!latest || !UI_STATES.includes(text(latest.state))) return [];
   let capabilities: RecoveryCapabilities | null = null;
   if (typeof getCapabilities === 'function') {

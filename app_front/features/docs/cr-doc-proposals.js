@@ -1,3 +1,4 @@
+import { disclosureStyles } from '../../components/ui/cr-disclosure.js';
 import { LitElement, css, html, nothing } from 'lit';
 import { t } from '../../i18n/index.js';
 import { proposalActions, proposalPreview, proposalStatusKey } from './docsProposalLogic.js';
@@ -8,6 +9,7 @@ export class CrDocProposals extends LitElement {
     items: { state: true }, busy: { state: true }, error: { state: true },
   };
   static styles = css`
+    ${disclosureStyles}
     :host { display:block; max-height:45vh; overflow:auto; color:var(--cr-text); font-size:var(--cr-font-size-sm); }
     article { border:1px solid var(--cr-border-strong); padding:var(--cr-space-2); margin-bottom:var(--cr-space-2); }
     pre { white-space:pre-wrap; overflow-wrap:anywhere; overflow:auto; max-height:24rem; font-family:var(--cr-font-mono); }
@@ -49,7 +51,7 @@ export class CrDocProposals extends LitElement {
   }
   render() {
     if (!this.human) return nothing;
-    return html`<details><summary>${t('docs.proposals.title')} (${this.items.filter((c) => c.status === 'pending').length})</summary>
+    return html`<details class="cr-disclosure"><summary>${t('docs.proposals.title')} (${this.items.filter((c) => c.status === 'pending').length})</summary>
       <p role="alert">${this.error}</p>
       ${!this.items.length ? html`<p>${t('docs.proposals.empty')}</p>` : nothing}
       ${this.items.map((card) => {
@@ -59,7 +61,7 @@ export class CrDocProposals extends LitElement {
           <p class="meta">${t('docs.proposals.source')}: ${card.subject.chatId} · ${card.createdAt}</p>
           ${card.decidedAt ? html`<p class="meta">${t('docs.proposals.decided')}: ${t('docs.proposals.human')} · ${card.decidedAt}</p>` : nothing}
           <pre>${preview.text}</pre>${preview.truncated ? html`<p>${t('docs.proposals.truncated')}</p>
-            <details><summary>${t('docs.proposals.fullText')}</summary><pre>${card.proposal.text}</pre></details>` : nothing}
+            <details class="cr-disclosure"><summary>${t('docs.proposals.fullText')}</summary><pre>${card.proposal.text}</pre></details>` : nothing}
           ${proposalActions(card, this.human) ? html`<div class="actions">
             <cr-bar-button data-proposal-apply ?disabled=${this.busy} @click=${() => this.resolve(card, 'apply')}>${t('docs.proposals.apply')}</cr-bar-button>
             <cr-bar-button data-proposal-reject ?disabled=${this.busy} @click=${() => this.resolve(card, 'reject')}>${t('docs.proposals.reject')}</cr-bar-button>

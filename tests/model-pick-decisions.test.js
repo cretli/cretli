@@ -20,6 +20,7 @@ import {
   getModelPickRecord,
   normalizeModelPickRecord,
   loadModelPickRecords,
+  loadModelPickRecordsReadonly,
   modelPickDocumentStats,
   purgeStaleModelPickRecords,
   reserveModelPickSlot,
@@ -850,6 +851,7 @@ test('document cache: mutating a returned record never changes the stored pick',
   assert.equal(replay.replay, true);
   replay.record.slots['0'].delegationId = 'x';
   assert.equal(getModelPickRecord('iso', { file }).slots['0'].delegationId, 'd1');
+  assert.deepEqual(loadModelPickRecordsReadonly({ file }), loadModelPickRecords({ file }));
   const loaded = loadModelPickRecords({ file });
   loaded.iso.slots = {};
   assert.equal(Object.keys(getModelPickRecord('iso', { file }).slots).length, 1);

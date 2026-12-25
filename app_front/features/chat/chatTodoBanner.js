@@ -1,13 +1,13 @@
 /** Persistent navigation to the task linked to a chat, outside the transcript. */
 export function createChatTodoBanner(chat, { t, loadSummary, onOpen }) {
   const root = document.createElement('div');
-  root.className = 'chat-todo-banner';
+  root.className = 'chat-pinned-banner chat-todo-banner';
   root.hidden = true;
   const icon = document.createElement('span');
   icon.className = 'mdi mdi-checkbox-marked-outline';
   icon.setAttribute('aria-hidden', 'true');
   const title = document.createElement('span');
-  title.className = 'chat-todo-banner-title';
+  title.className = 'chat-pinned-banner-title';
   const open = document.createElement('cr-bar-button');
   open.textContent = t('sendBar.todoChipOpen');
   root.append(icon, title, open);
@@ -26,6 +26,7 @@ export function createChatTodoBanner(chat, { t, loadSummary, onOpen }) {
     const id = String(chat.todoId || '').trim();
     root.hidden = !id;
     if (!id) return;
+    open.textContent = t('sendBar.todoChipOpen');
     paint(id, chat._todoRowMeta?.[id]);
     if (pendingId === id) return;
     pendingId = id;

@@ -19,6 +19,7 @@ const LIVE_SYNC_MAX_WAIT_MS = 600;
  *   onTitlePatched?: (chatId: string, title: string, titleSource: string) => boolean,
  *   onReadPatched?: (chatId: string, lastFinishedAt: string, lastSeenAt: string, autoArchivePostponedAt?: string, lastPromptAt?: string) => boolean,
  *   onWatcherChanged?: () => unknown,
+ *   onChatDeleted?: (chatId: string) => unknown,
  *   onChatsChangedFrame?: (info: { reason?: string, chatId?: string | null, title?: string, titleSource?: string, lastFinishedAt?: string, lastSeenAt?: string, autoArchivePostponedAt?: string }) => unknown,
  *   shouldSuppressChatsChanged?: (frame: { reason?: string, chatId?: string | null, title?: string, titleSource?: string, lastFinishedAt?: string, lastSeenAt?: string, autoArchivePostponedAt?: string }) => boolean,
  *   onBeforeListReload?: () => void,
@@ -39,6 +40,8 @@ export function createChatListLiveSync({
   onTitlePatched = () => false,
   onReadPatched = () => false,
   onWatcherChanged = () => {},
+  // A deleted chat: paged archive rows are not covered by the list reload.
+  onChatDeleted = () => {},
   // Opt-in trace seam only: defaults to a no-op so the existing behaviour and
   // the chat-list-live-sync test are untouched. The caller wraps it in
   // `isUiFreezeTraceActive()`, so production does no work here.
@@ -106,6 +109,12 @@ export function createChatListLiveSync({
         } catch (_) {}
       }
       const frame = msg || {};
+      // Before the echo suppression: forgetting a deleted chat is safe to repeat.
+      if (frame.reason === 'delete' && typeof frame.chatId === 'string' && frame.chatId) {
+        try {
+          onChatDeleted(frame.chatId);
+        } catch (_) {}
+      }
       if (shouldSuppressChatsChanged(frame) === true) return;
       const reason = typeof frame.reason === 'string' ? frame.reason : '';
       const chatId = typeof frame.chatId === 'string' && frame.chatId ? frame.chatId : '';

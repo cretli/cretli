@@ -143,6 +143,7 @@ export function createPanelRouter(deps = {}) {
     refreshDevicesPanel = () => {},
     refreshBrowserPanel = () => {},
     refreshDecisionsPanel = () => import('../../features/decisions/decisionsPanel.js').then((mod) => mod.refreshDecisionsPanel()),
+    refreshScheduledPanel = () => import(/* webpackChunkName: "panel-misc" */ '../../features/wakeups/scheduledPanel.js').then((mod) => mod.refreshScheduledPanel()),
     refreshDocsPanel = () => import(/* webpackChunkName: "panel-docs" */ '../../features/docs/docsPanel.js').then((mod) => mod.refreshDocsPanel()),
     refreshInitiativesPanel = () => import(/* webpackChunkName: "panel-plans" */ '../../features/initiatives/initiativesPanel.js').then((mod) => mod.refreshInitiativesPanel()),
     onShowSettings = () => {},
@@ -361,6 +362,10 @@ export function createPanelRouter(deps = {}) {
       runPanelReady('devices', () => refreshDevicesPanel());
     }
 
+    if (panelId === 'desktop') {
+      runPanelReady('desktop', () => {});
+    }
+
     if (panelId === 'logs') {
       refreshLogsPanelDom();
     }
@@ -397,6 +402,10 @@ export function createPanelRouter(deps = {}) {
 
     if (panelId === 'decisions') {
       void refreshDecisionsPanel();
+    }
+
+    if (panelId === 'scheduled') {
+      void refreshScheduledPanel();
     }
 
     if (panelId === 'docs') {

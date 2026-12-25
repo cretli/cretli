@@ -731,6 +731,8 @@ export function createChatController(deps) {
         if (!chat?.id) return false;
         if (chat._fromBootCache === true) return false;
         if (nextChatIds.has(chat.id)) return false;
+        // Exists only in the outbox until the server confirms it.
+        if (chat._localCreate) return true;
         if (chat.pane) return true;
         const readyState = chat.ws?.readyState;
         return readyState === 0 || readyState === 1;

@@ -565,3 +565,27 @@ test('Performance JSON transfers validate content, command, ownership and diagno
     assert.equal(doc.error?.code, 'E_TYPE');
   } finally { await fx.close(); }
 });
+
+test('Chrome handoff requires same-chat focus, hides the path and blocks extension calls until cancellation', async () => {
+  const { handoffAction, releaseChromeOwner } = await import('../lib/browser/handoff.js');
+  const fx = await createFixture();
+  try {
+    const client = await fx.pairedClient();
+    fx.store.approveDomain(OWNER, 'example.com');
+    client.respondWith(() => ({ ok: true, data: { tabId: 7, url: 'https://example.com/login?private=1', focused: true } }));
+    await fx.bridge.execute(ctxFor(), 'open_url', { url: 'https://example.com' });
+    const item = { type: 'browser_handoff', state: 'live', id: 'login', chatId: 'chat-1', props: { tabId: 7 } };
+    const act = action => handoffAction({ owner: 'ui', item, body: { action }, settle: done => done,
+      chromeTarget: (chat, tab) => fx.bridge.handoffOrigin(OWNER, chat, tab) });
+    await assert.rejects(act('start'));
+    await fx.bridge.execute(ctxFor(), 'focus_tab', { tabId: 7 });
+    assert.equal(fx.bridge.handoffOrigin(OWNER, 'other-chat', 7), '');
+    assert.deepEqual(await act('start'), { origin: 'https://example.com' });
+    assert.equal((await fx.bridge.execute(ctxFor(), 'list_tabs', {})).error.code, 'E_BUSY');
+    assert.equal(await act('cancel'), false);
+    assert.equal((await fx.bridge.execute(ctxFor(), 'focus_tab', { tabId: 7 })).ok, true);
+  } finally {
+    releaseChromeOwner('ui');
+    await fx.close();
+  }
+});

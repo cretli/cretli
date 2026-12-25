@@ -180,4 +180,20 @@ export async function initThemeSelect() {
   await import('../../features/settings/themeGallery.js');
   gallery.controller = createThemeGalleryState({ getTheme, setTheme, getSystemTheme, storage: localStorage });
   gallery.systemTheme = getSystemTheme;
+  const catalog = document.querySelector('#ui-catalog');
+  if (catalog instanceof HTMLDetailsElement && !catalog.ontoggle) {
+    const refresh = async () => {
+      const host = catalog.querySelector('.ui-catalog-host');
+      if (!host) return;
+      if (!catalog.open) {
+        host.replaceChildren();
+        return;
+      }
+      const { renderCatalog } = await import('../../features/settings/uiCatalog.js');
+      if (catalog.open) renderCatalog(host);
+    };
+    catalog.ontoggle = refresh;
+    window.addEventListener('cr-lang-changed', refresh);
+    if (catalog.open) void refresh();
+  }
 }

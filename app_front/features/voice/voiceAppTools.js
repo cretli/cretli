@@ -135,7 +135,8 @@ export function createAppToolHandlers(deps) {
     let healthy = 0;
     for (const [id, entry] of Object.entries(map || {})) {
       const errors = Math.max(0, Number(entry?.errorRuns) || 0);
-      if (entry?.activeLimit) problems.push(`${id}: usage limit reached`);
+      const pool = entry?.activeLimit?.quotaPool;
+      if (entry?.activeLimit) problems.push(pool ? `${id}: ${pool} quota reached` : `${id}: usage limit reached`);
       else if (errors > 0) problems.push(`${id}: ${errors} failed run${errors === 1 ? '' : 's'} in 7 days`);
       else if ((Number(entry?.runs) || 0) > 0) healthy += 1;
     }

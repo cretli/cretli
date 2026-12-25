@@ -12,6 +12,7 @@ import { getRun, openRecoveryStore, transitionRun, writeRunIntent } from '../lib
 import { createRecoveryIds } from '../lib/recovery/recovery-ids.ts';
 import { markRunWaiting, requestRunCancel } from '../lib/recovery/recovery-queue.ts';
 import { createRecoveryResumeService } from '../lib/recovery/recovery-resume.ts';
+import { seedInterruptedRuns } from './helpers/recovery-run-seed.js';
 import { createRecoveryScheduler } from '../lib/recovery/recovery-scheduler.ts';
 import { automaticResumeKey } from '../lib/recovery/recovery-policy.ts';
 import { createRuntimeRecoveryScheduler } from '../lib/delegation-runtime-boot.js';
@@ -339,4 +340,20 @@ test('periodic timer is unrefed and its stop callback clears it', () => {
     globalThis.setTimeout = originalSetInterval;
     globalThis.clearTimeout = originalClearInterval;
   }
+});
+
+test('old interruptions are refused by age without a query per run', async () => {
+  const { store, scheduler } = build();
+  const queriesFor = async () => {
+    const prepare = store.db.prepare;
+    let count = 0;
+    store.db.prepare = function counted(...args) { count += 1; return prepare.apply(this, args); };
+    try { await scheduler.tick(); } finally { store.db.prepare = prepare; }
+    return count;
+  };
+  seedInterruptedRuns(store, { count: 5, chatId: (index) => `old-${index}` });
+  const few = await queriesFor();
+  seedInterruptedRuns(store, { count: 300, chatId: (index) => `older-${index}` });
+  assert.equal(await queriesFor(), few);
+  assert.ok((await scheduler.tick()).decisions.every((d) => d.reason === 'too_old'));
 });

@@ -30,6 +30,17 @@
   --cr-text-inverse: #fff;
   --cr-link: #6cb6ff;
 
+  // Dialog widths and metrics shared with portaled dropdowns.
+  --cr-dialog-width-compact: 22rem;
+  --cr-dialog-width-form: 28rem;
+  --cr-dialog-width-wide: 42rem;
+  --cr-form-row-height: 2.25rem;
+  --cr-form-value-size: var(--cr-font-size-legacy-0875);
+  --cr-select-chevron-size: 0.875rem;
+  @media (max-width: 768px) {
+    --cr-form-row-height: 2.5rem;
+  }
+
   // --- Controls ---
   --cr-accent: #007acc;
   --cr-primary: #094771;
@@ -228,6 +239,10 @@
   // --- Control density (compact toolbar / Settings default) ---
   --cr-control-height: 1.75rem;
   --cr-toolbar-control-height: var(--cr-control-height);
+  // Resolve the inner segment before nested forms override local control heights.
+  --cr-segment-height: var(--cr-control-height);
+  // Match the sidebar strip including both device-pixel-snapped borders.
+  --cr-standard-control-height: calc(var(--cr-control-height) + 4px + 2 * var(--cr-rendered-border-width, 1px));
   // --- Literal colour tokens (one per distinct legacy literal; identical in both themes) ---
   --cr-color-000: #000;
   --cr-color-006ab1: #006ab1;

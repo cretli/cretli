@@ -139,7 +139,7 @@ test('permission denial and revocation never break recovery or reconnect; denied
 test('native settings select native permission path without VAPID; isolated service worker suppresses PWA duplicate', () => {
   const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
   const subscription = read('app_front/features/pwa/pushSubscription.js');
-  assert.match(subscription, /if \(getMobileBridge\(\)\) return setMobilePushEnabled/);
+  assert.match(subscription, /await setMobilePushEnabled\(native, enabled\)/);
   const sw = read('public/sw.js');
   assert.match(sw, /if \(await nativeOwner === true\) return/);
   assert.match(sw, /const nativeOwner = readDevicePreference\('mobile-native-notifications'\)/);
@@ -198,4 +198,34 @@ test('foreground and restored network refetch durable state; cold/warm taps navi
   assert.equal(navigations[1], '/?panel=chat&chat=cold-chat');
   assert.equal(db.rows.get('mobile-native-notifications'), true);
   stop();
+});
+
+test('Admin alerts expire, deduplicate and only target the matching chat on the configured origin', async () => {
+  const { initMobileNotifications } = await import('../app_front/core/mobileNotifications.js');
+  const db = persistence();
+  const preferences = createPushPreferencesStore(db);
+  await preferences.save('', { enabled: true });
+  const id = 'a'.repeat(36);
+  const win = new EventTarget();
+  const posted = [], urls = [];
+  let tick;
+  Object.assign(win, { document: new EventTarget(), location: { origin, assign: url => urls.push(url) },
+    setInterval: fn => { tick = fn; return 1; }, clearInterval: () => {},
+    fetch: async path => ({ ok: path === '/api/admin/history?alerts=1', json: async () => ({ items: [
+      { id, chatId: 'demo', expiresAt: Date.now() + 50000, command: 'secret-command' },
+      { id: 'b'.repeat(36), chatId: 'old', expiresAt: Date.now() - 1 },
+    ] }) }),
+  });
+  const bridge = { supportsAdminPhone: true, activate: async () => true,
+    notificationTarget: async () => ({ origin, chatId: 'demo', adminConsent: id }),
+    showNotification: async payload => posted.push(payload) };
+  const stop = initMobileNotifications(bridge, win, { persistence: db, preferences, endpoint: async () => '' });
+  await new Promise(setImmediate);
+  tick();
+  await new Promise(setImmediate);
+  stop();
+  assert.deepEqual(urls, ['/?panel=chat&chat=demo&adminConsent=' + id]);
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].notificationId, 'admin-' + id);
+  assert.ok(!JSON.stringify(posted).includes('secret-command'));
 });

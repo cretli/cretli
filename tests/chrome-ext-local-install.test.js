@@ -37,6 +37,10 @@ test('sync copies exactly the package files once per published version', () => {
     assert.deepEqual(fs.readdirSync(fx.dir).sort(), [...CHROME_EXT_PACKAGE_FILES, LOCAL_INSTALL_MARKER].sort());
     assert.deepEqual(fx.mirror.sync(), { ok: true, version: sourceVersion, copied: false });
     assert.equal(fx.mirror.status().installedVersion, sourceVersion);
+    const modulePath = path.join(fx.dir, 'human-login.js');
+    fs.unlinkSync(modulePath);
+    assert.equal(fx.mirror.sync().copied, true);
+    assert.deepEqual(fs.readFileSync(modulePath), fs.readFileSync(path.join(repoSource, 'human-login.js')));
   } finally { fx.cleanup(); }
 });
 

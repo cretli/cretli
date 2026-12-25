@@ -332,7 +332,8 @@ export async function apiFetchJson(url, init, label, fetchOptions = {}) {
     if (cachedValidator) {
       finalInit.headers = { ...(finalInit.headers || {}), 'If-None-Match': cachedValidator.etag };
     }
-    const response = await cretliApiFetch(url, finalInit);
+    // Read-only batches use POST to carry large lists of IDs.
+    const response = await cretliApiFetch(url, finalInit, { skipWriteNotify: fetchOptions.skipWriteNotify === true });
     const finishedAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const elapsedMs = (finishedAtMs - startedAtMs).toFixed(1);
     debugApiLog('END', label, `${response.status} (${elapsedMs}ms)`);

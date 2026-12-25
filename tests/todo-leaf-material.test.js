@@ -7,6 +7,7 @@ import './fixtures/fake-transport.js';
 import { ISOLATED_DATA_DIR } from './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -240,7 +241,7 @@ test('project mode records manifest delta without committing and ignores pre-exi
   assert.equal(withBase?.leafMaterial?.reviewRulesCommit, mainHead);
   assert.ok(withBase?.leafMaterial?.baseManifest?.['foreign.js']);
   fs.writeFileSync(path.join(suite.repo, 'leaf-only.js'), 'leaf\n');
-  const diff = diffProjectLeafManifest(
+  const diff = await diffProjectLeafManifest(
     suite.repo,
     /** @type {Record<string, string>} */ (withBase.leafMaterial.baseManifest),
   );
@@ -338,6 +339,25 @@ test('worktree checkpoint failure keeps todo done and records diagnostic', async
   assert.match(diag, /checkpoint_error=/);
 });
 
+test('the leaf revision follows commits and uncommitted files', async (t) => {
+  const { dir } = createTempRepo();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  const baseCommit = git('rev-parse', 'HEAD');
+  const todo = { leafMaterial: { mode: 'worktree', baseCommit, baseCapturedAt: new Date().toISOString() } };
+  const revision = (folder = dir) => readLeafScopedMaterialRevisionForTodo(todo, folder);
+  const clean = await revision();
+  assert.ok(clean);
+  fs.writeFileSync(path.join(dir, 'dirty file.js'), 'x\n');
+  const dirty = await revision();
+  assert.notEqual(dirty, clean);
+  git('add', '.');
+  git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'leaf');
+  assert.notEqual(await revision(), dirty);
+  assert.equal(await revision(''), '');
+  assert.equal(await readLeafScopedMaterialRevisionForTodo(null, dir), '');
+});
+
 test('inprocess workflow_update rewrites material_revision from leaf base', async (t) => {
   const repo = createTempRepo().dir;
   t.after(() => {
@@ -355,7 +375,7 @@ test('inprocess workflow_update rewrites material_revision from leaf base', asyn
   }).item;
   await ensureLeafMaterialBase({ dataDir, workspaceFolder: repo, leafId: leaf.id });
   fs.writeFileSync(path.join(repo, 'scoped.js'), 'scoped\n');
-  const scoped = readLeafScopedMaterialRevisionForTodo(
+  const scoped = await readLeafScopedMaterialRevisionForTodo(
     getTodoById(dataDir, repo, leaf.id),
     repo,
   );
@@ -471,7 +491,7 @@ test('checkpoint guard rejects non-todo branch without mutating main', async (t)
   assert.equal(git(suite.repo, ['rev-parse', 'HEAD']).trim(), mainBefore, 'main branch HEAD unchanged');
 });
 
-test('project manifest hashes symlink-to-dir without throwing', (t) => {
+test('project manifest hashes symlink-to-dir without throwing', async (t) => {
   const suite = makeSuite('symlink-dir');
   t.after(suite.cleanup);
   fs.mkdirSync(path.join(suite.repo, 'linked-dir'), { recursive: true });
@@ -479,7 +499,7 @@ test('project manifest hashes symlink-to-dir without throwing', (t) => {
   fs.symlinkSync('linked-dir', path.join(suite.repo, 'link-to-dir'));
   git(suite.repo, ['add', 'link-to-dir']);
   git(suite.repo, ['commit', '-qm', 'symlink dir']);
-  const manifest = captureProjectLeafManifest(suite.repo);
+  const manifest = await captureProjectLeafManifest(suite.repo);
   assert.ok(manifest['link-to-dir']);
   assert.notEqual(manifest['link-to-dir'], 'deleted');
 });

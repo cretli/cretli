@@ -145,7 +145,8 @@
 }
 
 .notifications-panel {
-  z-index: 1200;
+  /* Above the drawer (1200): on a phone the bell is in its footer. */
+  z-index: 1210;
 }
 
 .notifications-panel-body {
@@ -238,7 +239,6 @@
   gap: var(--cr-space-2);
   padding: var(--cr-space-2) var(--cr-space-3);
   border-bottom: 1px solid var(--cr-border-subtle);
-  border-left: 3px solid transparent;
 
   &:last-child {
     border-bottom: 0;
@@ -252,20 +252,20 @@
     cursor: pointer;
   }
 
-  &[data-severity='info'] {
-    border-left-color: var(--cr-info);
+  &[data-severity='info'] .notification-item-icon {
+    color: var(--cr-info);
   }
 
-  &[data-severity='important'] {
-    border-left-color: var(--cr-accent);
+  &[data-severity='important'] .notification-item-icon {
+    color: var(--cr-accent);
   }
 
-  &[data-severity='warning'] {
-    border-left-color: var(--cr-warn);
+  &[data-severity='warning'] .notification-item-icon {
+    color: var(--cr-warn);
   }
 
-  &[data-severity='error'] {
-    border-left-color: var(--cr-error);
+  &[data-severity='error'] .notification-item-icon {
+    color: var(--cr-error);
   }
 }
 
@@ -476,7 +476,6 @@
   gap: 0.5rem;
   margin-bottom: 0.45rem;
   padding: 0.15rem 0.35rem;
-  border-left: 3px solid var(--cr-accent, var(--cr-color-007acc));
 }
 
 .chat-model-settings-provider-name {
@@ -592,6 +591,8 @@
 }
 
 .model-role-shortcut {
+  min-width: var(--cr-toolbar-control-height);
+  min-height: var(--cr-toolbar-control-height);
   flex: 0 0 auto;
   margin: -0.2rem 0 -0.2rem 0.4rem;
   padding: 0.2rem 0.3rem;

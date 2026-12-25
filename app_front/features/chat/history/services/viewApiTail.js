@@ -1,3 +1,4 @@
+import { warmReplayWidgets } from '../../widgets/widgetReplay.js';
 import { resetSdkStreamState } from '../../../../lib/sdk-chat-format.js';
 import { probeEnd, probeStart } from '../../../../lib/perfProbe.js';
 import { splitSdkFormattedConversation } from '../../../../../lib/sdk/sdk-chat-history.ts';
@@ -155,6 +156,11 @@ export function installViewApiTail(rv) {
           rv.handleMetaNotice(notice, { silent });
           return;
         }
+        if (progress.noticeType === 'model_fallback') {
+          // The server saves a sequenced notice itself; a second copy would show it twice after a reload.
+          rv.handleMetaNotice(message, { silent, persist: !(Number(progress.roomEventSeq) > 0) });
+          return;
+        }
         if (!silent) hooks.appendPlain(`\n${notice}\n`);
         if (!silent && typeof hooks.onHistoryRecord === 'function' && !rv.suppressHistoryPersist) {
           hooks.onHistoryRecord({
@@ -241,7 +247,7 @@ export function installViewApiTail(rv) {
       if (!silent) hooks.appendPlain(`\n[Mode: ${modeLabel}]\n`);
       rv.lineMeta(
         'sdk-rich-line--notice',
-        `<span class="sdk-rich-badge sdk-rich-badge--status">${escapeHtml(t('sdkView.modeBadge'))}</span> ${escapeHtml(modeLabel)}`
+        `<cr-badge tone="status">${escapeHtml(t('sdkView.modeBadge'))}</cr-badge> ${escapeHtml(modeLabel)}`
       );
     },
 
@@ -340,6 +346,7 @@ export function installViewApiTail(rv) {
       if (!Array.isArray(records) || records.length === 0) {
         return Promise.resolve(emptyHistoryReplayResult());
       }
+      warmReplayWidgets(chat, records);
       const viewportBeforeReplay = rv.viewportController.snapshot();
       rv.viewportReplaySnapshot = viewportBeforeReplay.following ? null : viewportBeforeReplay;
       resetSdkStreamState(chat);

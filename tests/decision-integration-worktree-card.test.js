@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ISOLATED_DATA_DIR as dataDir } from './helpers/isolated-data-dir.js';
-import { addTodo, getTodo, updateTodo } from '../lib/persist/todos-store.js';
+import { addTodo, getTodo, updateTodo, getActiveTodosBackend, setTodosBackend } from '../lib/persist/todos-store.js';
 import { closeDecisionStores, createDecision } from '../lib/decisions/decision-store.js';
 import { executeDecision, syncDecisionCards } from '../lib/decisions/decision-adapters.js';
 import { integrationContext } from '../lib/decisions/decision-context.js';
@@ -36,6 +36,19 @@ test('a done todo with changes left in its worktree gets a card that does not re
       subject: { todoId: done.id, updatedAt: done.updatedAt },
       dedupeKey: `integration:${repo.dir}:${done.id}`, recommended: 'confirm',
     });
+
+    const backend = getActiveTodosBackend();
+    let listReads = 0;
+    setTodosBackend({ ...backend, listTodos(...args) {
+      listReads++;
+      return backend.listTodos(...args);
+    } });
+    try {
+      await syncDecisionCards(dataDir, repo.dir);
+      assert.equal(listReads, 0, 'advisory checks must reuse the read-only todo snapshot');
+    } finally {
+      setTodosBackend(backend);
+    }
 
     for (let pass = 0; pass < 2; pass += 1) {
       const cards = (await syncDecisionCards(dataDir, repo.dir)).items.filter((card) => card.kind === 'integration');
@@ -143,6 +156,66 @@ test('the card offers confirm once the worktree changes reach the branch, withou
     assert.notEqual(again.id, blocked.id);
   } finally {
     Date.now = realNow;
+    fs.rmSync(base, { recursive: true, force: true });
+    fs.rmSync(repo.dir, { recursive: true, force: true });
+  }
+});
+
+/** A done todo awaiting integration whose result still sits in its worktree. */
+async function blockedTodo(repo, base, title) {
+  const todo = (await addTodo(dataDir, repo.dir, { title, status: 'doing' })).item;
+  const registryOptions = { dataDir };
+  const created = ensureWorktree({ todoId: todo.id, workspaceFolder: repo.dir, mode: 'worktree', config: worktreeConfig(base), registryOptions });
+  updateWorktreeState({ todoId: todo.id, registryOptions, executionState: 'active' });
+  fs.writeFileSync(path.join(created.record.worktreePath, 'README.md'), 'changed by the task\n');
+  await updateTodo(dataDir, repo.dir, todo.id, { status: 'done' });
+  const prepared = await prepareManualTodoIntegration({ todoId: todo.id, workspaceFolder: repo.dir, dataDir });
+  assert.equal(prepared.ok, true, prepared.reason);
+  return todo;
+}
+
+test('a list sync leaves Git checks to the full sync and reuses its fresh answer', async () => {
+  const repo = createTempRepo();
+  const base = tempDir('cretli-card-deferred-');
+  try {
+    await blockedTodo(repo, base, 'Deferred card');
+    const timing = /** @type {Record<string, number>} */ ({});
+    const listed = await syncDecisionCards(dataDir, repo.dir, timing, { deferGit: true });
+    assert.equal(timing.deferredIntegration, 1);
+    assert.equal(timing.integration, undefined, 'no Git check may run in a list sync');
+    assert.equal(listed.items.some((card) => card.kind === 'integration'), false);
+
+    const [full] = (await syncDecisionCards(dataDir, repo.dir)).items.filter((card) => card.kind === 'integration');
+    assert.equal(full.recommended, 'smart_merge');
+    const again = /** @type {Record<string, number>} */ ({});
+    const cards = (await syncDecisionCards(dataDir, repo.dir, again, { deferGit: true })).items.filter((card) => card.kind === 'integration');
+    assert.deepEqual(cards.map((card) => card.id), [full.id]);
+    assert.equal(again.deferredIntegration, undefined, 'a fresh answer needs no further background sync');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+    fs.rmSync(repo.dir, { recursive: true, force: true });
+  }
+});
+
+test('a todo changed while Git runs gets no card for its old revision', async () => {
+  const repo = createTempRepo();
+  const base = tempDir('cretli-card-changed-');
+  const backend = getActiveTodosBackend();
+  try {
+    const todo = await blockedTodo(repo, base, 'Changed during check');
+    let reads = 0;
+    // The first read is the snapshot of the sync; every later one sees the todo with a newer revision.
+    setTodosBackend({ ...backend, async peekTodos(...args) {
+      const doc = await backend.peekTodos(...args);
+      reads += 1;
+      if (reads === 1) return doc;
+      return { ...doc, items: doc.items.map((row) => (row.id === todo.id ? { ...row, updatedAt: '2099-01-01T00:00:00.000Z' } : row)) };
+    } });
+    const cards = (await syncDecisionCards(dataDir, repo.dir)).items.filter((card) => card.kind === 'integration');
+    assert.ok(reads > 1, 'the revision is read again after the Git check');
+    assert.deepEqual(cards, []);
+  } finally {
+    setTodosBackend(backend);
     fs.rmSync(base, { recursive: true, force: true });
     fs.rmSync(repo.dir, { recursive: true, force: true });
   }

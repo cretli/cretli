@@ -11,7 +11,7 @@ process.env.CRETLI_DATA_DIR = dataDir;
 
 await useChatsBackendFromEnv();
 const { addChatAsync, applyAutoTitleAsync, deleteChatAsync, inferChatTitleSource, loadChatsAsync, setChatTitleLockedAsync, updateChatAsync } = await import('../lib/persist/chats-persist.js');
-const { appendChatTitleHistory, getChatTitleHistory, MAX_TITLE_HISTORY, setChatTitleHistorySeq } = await import(
+const { titleCorrectionStats, appendChatTitleHistory, getChatTitleHistory, MAX_TITLE_HISTORY, setChatTitleHistorySeq } = await import(
   '../lib/persist/chat-title-history-persist.js'
 );
 const { __clearChatListUpdateClientsForTest, subscribeChatListUpdates } = await import(
@@ -23,6 +23,12 @@ function fakeWs(sent) {
 }
 
 try {
+  appendChatTitleHistory('quality', { source: 'auto', title: 'Search' });
+  appendChatTitleHistory('quality', { kind: 'summary', source: 'auto', summary: 'Updated' });
+  appendChatTitleHistory('quality', { source: 'manual', title: 'Search UI' });
+  appendChatTitleHistory('quality', { source: 'manual', title: 'Search panel' });
+  appendChatTitleHistory('quality', { source: 'auto', title: 'Search bar' });
+  assert.deepEqual(titleCorrectionStats(), { automatic: 2, corrected: 1 });
   // migration: placeholder names => default, everything else => manual, temp skipped
   await seedChatRows([
     { id: 'm1', title: 'Claude chat 872', cursorSessionId: 's1' },

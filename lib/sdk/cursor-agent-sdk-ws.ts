@@ -84,6 +84,7 @@ import { msg } from '../messages.js';
 import { isUserCancelledSetupMessage } from '../notices.js';
 import { executePageCommandForChat, getPageSessionForChat } from '../page-bridge.js';
 import { executeBrowserTool } from '../mcp/builtin/browser-tools.js';
+import { getDesktopLock, desktopLockError } from '../desktop/agent-lock.js';
 import {
   BROWSER_AGENT_MUTATION_TOOLS,
   BROWSER_AGENT_READ_TOOLS,
@@ -622,6 +623,10 @@ export function denyCustomToolsForOperatorRuns(sessionKey: string, tools: Record
     guarded[name] = {
       ...tool,
       execute: async (...args: unknown[]) => {
+        // These in-process tools (browser_*, page and chat-host tools) never pass callContextTool, so the
+        // desktop self-approval lock is checked here as well: none of them is a desktop_* tool.
+        const lock = getDesktopLock();
+        if (lock.state !== 'inactive') throw desktopLockError(lock);
         const live = await getChatByCursorSessionIdAsync(sessionKey);
         const liveChatId = live?.id || sdkRooms.get(sessionKey)?.chatId || '';
         if (liveChatId && isOperatorIsolatedChatId(liveChatId)) throw new Error('Host tools are not available to an operator run.');

@@ -166,6 +166,9 @@ test('mutating a returned registry document does not affect later reads', () => 
     draft.items['a'] = sampleRecord('a');
     return { result: null };
   }, { dataDir });
+  const single = getWorktreeRecord('a', { dataDir });
+  single.cycles.push('private');
+  assert.deepEqual(getWorktreeRecord('a', { dataDir }).cycles, []);
   const first = readWorktreeRegistry({ dataDir });
   first.items['a'].branch = 'tampered';
   first.items['a'].cycles.push('x');

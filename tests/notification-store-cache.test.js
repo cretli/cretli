@@ -8,8 +8,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  NOTIFICATION_MAX_AGE_MS,
+  NOTIFICATION_MAX_RECORDS,
   __resetNotificationStoreQueueForTest,
   listNotifications,
+  pruneNotificationStore,
   publishNotification,
   readNotificationStoreSync,
 } from '../lib/notifications/notification-store.ts';
@@ -89,4 +92,45 @@ test('fields the reader drops are not served from the cache either', async () =>
   __resetNotificationStoreQueueForTest();
   const parsed = readNotificationStoreSync({ storePath }).items[0];
   assert.deepEqual(cached, parsed);
+});
+
+test('evicted rows are added to the retained tombstones exactly as a full prune would do it', async () => {
+  fresh();
+  const start = Date.UTC(2026, 0, 1);
+  const day = 24 * 60 * 60 * 1000;
+  const total = NOTIFICATION_MAX_RECORDS + 40;
+  /** @type {any} */
+  let expected = { items: [], tombstones: [] };
+  for (let i = 0; i < total; i += 1) {
+    const now = start + i * 60_000;
+    const result = await publishNotification(input(`run "${i}" ż`), { storePath, broadcast: false, now: () => now });
+    const doc = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+    expected = pruneNotificationStore([doc.items.find((row) => row.id === result.id), ...expected.items], expected.tombstones, now);
+    if (i % 90 === 0 || i > NOTIFICATION_MAX_RECORDS - 3) {
+      assert.deepEqual({ items: doc.items, tombstones: doc.tombstones }, expected);
+      assert.deepEqual(readNotificationStoreSync({ storePath }), doc);
+    }
+  }
+  assert.equal(expected.tombstones.length, 40);
+  // The dedupe answer is the same from the running index and from a cold read of the file.
+  const replay = () => publishNotification(input('run "3" ż'), { storePath, broadcast: false, now: () => start + total * 60_000 });
+  assert.equal((await replay()).created, false);
+  __resetNotificationStoreQueueForTest();
+  assert.equal((await replay()).created, false);
+
+  // Retention still ends: everything is past the window, so the old occurrence may appear again.
+  const later = start + NOTIFICATION_MAX_AGE_MS + 2 * day;
+  await publishNotification(input('later'), { storePath, broadcast: false, now: () => later });
+  const pruned = JSON.parse(fs.readFileSync(storePath, 'utf8'));
+  assert.deepEqual([pruned.items.length, pruned.tombstones.length], [1, 0]);
+  assert.equal((await publishNotification(input('run "3" ż'), { storePath, broadcast: false, now: () => later })).created, true);
+});
+
+test('a failed write does not leave a fingerprint marked as known', async (t) => {
+  fresh();
+  await publishNotification(input('kept'), { storePath, broadcast: false });
+  t.mock.method(fs, 'renameSync', () => { throw new Error('disk full'); }, { times: 1 });
+  await assert.rejects(publishNotification(input('lost'), { storePath, broadcast: false }), /disk full/);
+  assert.equal((await publishNotification(input('lost'), { storePath, broadcast: false })).created, true);
+  assert.equal(readNotificationStoreSync({ storePath }).items.length, 2);
 });

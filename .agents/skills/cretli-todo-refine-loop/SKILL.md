@@ -10,13 +10,19 @@ return a report. One invocation runs the whole loop: do **not** ask "shall I run
 the next round?" after each review. Stop only on the rules in
 [Stop and ask](#stop-and-ask).
 
-This skill builds on `cretli-multi-harness` (`fanout-review` mode). Do **not**
-read that skill in full; read only the two sections this loop needs:
+This skill builds on `cretli-multi-harness` (`fanout-review` mode) and on the
+`cretli-todo` skill for todo tools, CAS and plan drafts. Do **not** read those
+skills in full; read only what the step needs:
 
-- `../cretli-multi-harness/references/loop-protocol.md` — wait, verdict → next
-  step, `delegation_ack`, `delegation_rate`;
-- `../cretli-multi-harness/references/model-picking.md` — `model_pick`,
-  start errors and the infra-retry rule.
+- `../cretli-multi-harness/references/delegation-cycle.md` — start keys, wait,
+  full report, `delegation_verify`, `delegation_ack`;
+- `../cretli-multi-harness/references/loop-protocol.md` — verdict → next step;
+- `../cretli-multi-harness/references/model-picking.md` — `model_pick`, start
+  errors;
+- `../cretli-multi-harness/references/recovery.md` — infra retry, interrupted
+  jobs, no silent fallback to local subagents;
+- `../cretli-multi-harness/references/ratings.md` — `delegation_rate`;
+- `../cretli-todo/references/tools.md` — keys, statuses, `expected_updated_at`.
 
 ## Invariants
 
@@ -31,8 +37,10 @@ read that skill in full; read only the two sections this loop needs:
 
 0. Treat notes from earlier chats (a session being "closed", a provider being
    "exhausted", a round cap being "reached") as stale hints, never as facts.
-   The prompt carries the cooperation mode, not a session id: prepare the
-   session as described below. Only a rejected `delegation_start`
+   The prompt carries the cooperation mode and, when the server already opened
+   one, a plan-reviewer session id for the current plan revision: use that id
+   for the first round, and prepare a new session (`reviewer_session`) after
+   every plan rewrite. Only a rejected `delegation_start`
    (`phase_closed`, `stale`) shows a session is unusable. Pick reviewers fresh and let `model_pick` skip models under
    lockout.
 
@@ -48,6 +56,13 @@ read that skill in full; read only the two sections this loop needs:
    review. Save any justified tree changes and the matching plan together so
    both reviewers audit the same proposed execution structure.
 
+## Human-resumed round
+
+When the prompt says a human asked for one more round after the round cap (or
+repeated findings) and the server lifted that stop, run exactly one round on the
+unchanged plan, using the session id from the prompt. Do not save or edit the
+plan, do not open another session, then report.
+
 ## One round
 
 1. **Prepare the version session** — after normalising/saving the plan, and
@@ -58,8 +73,8 @@ read that skill in full; read only the two sections this loop needs:
    `references/round-protocol.md`.
 2. **Pick two reviewers** — apply the mechanical rotation rule of
    `references/round-protocol.md` §1 to build `exclude_models`, then
-   `model_pick({ role: "review", count: 2, diverse:
-   true, exclude_models? })`; forward the returned `pickId` as `pick_id` on both
+   `model_pick({ role: "review", review_subject: "plan",
+   count: 2, diverse: true, exclude_models? })`; forward the returned `pickId` as `pick_id` on both
    starts. A tier 4+ pick needs a `pick_reason`. Rotation rules:
    `references/round-protocol.md`.
    If the pick fails with `cost_ceiling`: Report it and ask the human to re-run explicitly with `premium: true` (or a named premium model); never silently escalate to an expensive model.
@@ -67,12 +82,10 @@ read that skill in full; read only the two sections this loop needs:
    `review_subject: "plan"`, `leaf_id: <root id>`, a distinct
    `idempotency_key` per reviewer and version, and the shared `task_text`
    template from `references/round-protocol.md`.
-4. **Wait, read, verify, ack** — `delegation_wait` until both are terminal and
-   `slot_occupied` is false, page `delegation_show` for the full report, call
-   `delegation_verify` on a PASS attempt with `verify_required`, then
-   `delegation_ack` each report. Run `delegation_verify` for one delegation at
-   a time; on a timeout follow the recovery order in
-   `references/round-protocol.md`. Pass `cursor` only with a value copied
+4. **Wait, read, verify, ack, rate** — follow `delegation-cycle.md` and
+   `ratings.md` of the shared procedure, with the plan-loop additions in
+   `references/round-protocol.md` §3 (a PASS attempt with `verify_required`
+   needs `delegation_verify`; the verify-timeout order). Pass `cursor` only with a value copied
    verbatim from the previous response's `next_cursor`; never invent one.
 5. **Judge the findings** — aggregate conservatively (BLOCKED, then FAIL, then
    conflict; PASS only when every reviewer PASSes the same version). Open the
@@ -119,13 +132,15 @@ End the loop and report when one of these holds:
   options, what each model answered, and your recommendation.
 - **Verify fails:** `delegation_verify` fails on a PASS attempt. Retry once; a
   second failure is deterministic. Replace that reviewer with a fresh pick for
-  one extra round, and report the failing verify with its exit code.
+  one extra round (a plan save opens it, see `references/round-protocol.md`
+  §1), and report the failing verify with its exit code.
 - **Blocked:** no eligible reviewer, a reviewer returns BLOCKED, or a slot stays
-  occupied after a cancel.
+  occupied after a cancel. An infra failure gets the one retry of
+  `recovery.md`; never retry a FAIL or BLOCKED.
 - **Delegation unavailable:** `delegation_start` refuses for an environment
   reason (for example the workspace is not a Git repository). Do not switch to
-  local subagents on your own: ask the user first, as described in
-  `cretli-multi-harness` ("No silent fallback to local subagents").
+  local subagents on your own: ask the user first, as in the "No silent fallback"
+  paragraph of `cretli-multi-harness` (`SKILL.md`, "Start refused").
 
 ## Final report
 

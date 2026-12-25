@@ -1,0 +1,15 @@
+[Unit]
+Description=Cretli Admin signed update
+[Service]
+Type=oneshot
+UMask=0077
+ExecStartPre=/usr/bin/sleep 2
+ExecStart=/usr/bin/python3 -IB /usr/local/lib/cretli-admin/update.py
+ProtectSystem=strict
+ReadWritePaths=/var/lib/cretli-admin /usr/local/lib/cretli-admin
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+TimeoutStartSec=360

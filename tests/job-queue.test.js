@@ -7,6 +7,7 @@ import test from 'node:test';
 import {
   JOB_PRIORITIES,
   buildImportIndex,
+  buildImportIndexAsync,
   buildTscIncrementalArgs,
   computeTestHash,
   createJobQueue,
@@ -223,6 +224,18 @@ test('result cache never stores failures', async () => {
   queue.close();
   fs.rmSync(root, { recursive: true, force: true });
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('the import index built in slices equals the one-pass index and follows edits', async () => {
+  const root = makeRepo();
+  assert.deepEqual(await buildImportIndexAsync(root), buildImportIndex(root));
+  const before = buildImportIndex(root).get('tests/uses-c.test.js') || [];
+  fs.writeFileSync(path.join(root, 'tests', 'uses-c.test.js'), "import '../lib/a.js';\nimport 'node:fs';\n");
+  const after = await buildImportIndexAsync(root);
+  assert.deepEqual(after.get('tests/uses-c.test.js'), ['lib/a.js']);
+  assert.notDeepEqual(before, ['lib/a.js']);
+  assert.deepEqual(after, buildImportIndex(root));
+  fs.rmSync(root, { recursive: true, force: true });
 });
 
 test('leaf selection = affected + control; integration = everything', () => {

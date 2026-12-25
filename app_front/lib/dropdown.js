@@ -1,6 +1,6 @@
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom';
 
-/** @type {Set<{ forceClose: (reason?: string) => void, isOpen: () => boolean, containsNode?: (node: Node) => boolean, onDocumentClick: (e: any) => void, onDocumentKeydown: (e: any) => void }>} */
+/** @type {Set<{ triggerEl: HTMLElement, forceClose: (reason?: string) => void, isOpen: () => boolean, containsNode?: (node: Node) => boolean, onDocumentClick: (e: any) => void, onDocumentKeydown: (e: any) => void }>} */
 const openDropdownApis = new Set();
 let sharedListenersAttached = false;
 
@@ -10,7 +10,15 @@ function dispatchToOpenDropdowns(method, event) {
   }
 }
 const sharedDocumentClick = (event) => dispatchToOpenDropdowns('onDocumentClick', event);
-const sharedDocumentKeydown = (event) => dispatchToOpenDropdowns('onDocumentKeydown', event);
+// Dialogs trap keys in capture phase, before a portalled menu receives them.
+export function dismissTopDropdown(event, dialogElements = null) {
+  if (event.defaultPrevented || event.isComposing || event.key !== 'Escape') return false;
+  const stack = Array.from(openDropdownApis).filter(api => api.isOpen());
+  if (!stack.length || (dialogElements && !dialogElements.includes(stack[0].triggerEl))) return false;
+  stack.at(-1).onDocumentKeydown(event);
+  return true;
+}
+const sharedDocumentKeydown = event => dismissTopDropdown(event);
 
 /**
  * One document-level click/keydown pair serves every dropdown instance and only
@@ -194,14 +202,19 @@ export function initDropdown(options = {}) {
   function openDropdown() {
     if (open) return;
     closeOtherOpenDropdowns(api, triggerEl);
+    // Registration order can differ from opening order for nested menus.
+    openDropdownApis.delete(api);
+    openDropdownApis.add(api);
     open = true;
     floatingEl.hidden = false;
     triggerEl.setAttribute('aria-expanded', 'true');
     cleanupPositioning();
-    cleanupAutoUpdate = autoUpdate(triggerEl, floatingEl, () => {
+    if (!options.embedded) {
+      cleanupAutoUpdate = autoUpdate(triggerEl, floatingEl, () => {
+        applyPosition().catch(() => {});
+      });
       applyPosition().catch(() => {});
-    });
-    applyPosition().catch(() => {});
+    }
     if (onOpen) onOpen();
   }
 
@@ -229,6 +242,7 @@ export function initDropdown(options = {}) {
     // The menu consumes Escape before an enclosing drawer handles the same key.
     event.preventDefault?.();
     close('escape');
+    triggerEl.focus?.({ preventScroll: true });
   }
 
   /** Visible, enabled, focusable options inside the panel. */
@@ -256,7 +270,7 @@ export function initDropdown(options = {}) {
   }
 
   function onFloatingKeydown(event) {
-    if (!open) return;
+    if (!open || event.defaultPrevented || event.isComposing) return;
     const target = event.target instanceof HTMLElement ? event.target : null;
     if (!target) return;
     // A search field inside the panel (cr-searchable-select) must keep normal
@@ -283,12 +297,15 @@ export function initDropdown(options = {}) {
   }
 
   function onTriggerKeydown(event) {
-    if (options.triggerKeyboardNavigation === false) return;
-    if (event.key !== 'ArrowDown') return;
+    if (options.triggerKeyboardNavigation === false || event.defaultPrevented || event.isComposing) return;
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const last = event.key === 'ArrowUp';
     event.preventDefault();
     if (!open) openDropdown();
     // Let the panel render before moving focus into it.
-    requestAnimationFrame(() => focusOptionAt(0));
+    requestAnimationFrame(() => {
+      if (open) focusOptionAt(last ? readOptions().length - 1 : 0);
+    });
   }
 
   floatingEl.addEventListener('keydown', onFloatingKeydown);
@@ -297,6 +314,7 @@ export function initDropdown(options = {}) {
   close();
 
   const api = {
+    triggerEl,
     open: openDropdown,
     close,
     forceClose,

@@ -90,7 +90,7 @@ export class CrDocsPanel extends LitElement {
   }
   open(path) {
     if (this.busy) return;
-    if (this.dirty) { this.pendingPath = path; this.dialog = 'discard'; return; }
+    if (this.dirty) { this.pendingPath = path; this.showDialog('discard'); return; }
     void this.read(path);
   }
   cancelSearch() {
@@ -189,8 +189,9 @@ export class CrDocsPanel extends LitElement {
       if (epoch === this.epoch) { this.showError(error); this.message += ` ${t('docs.partialRefreshFailed')}`; }
     }
   }
-  showDialog(kind) {
+  showDialog(kind, opener = null) {
     if (this.busy || (this.dirty && ['create', 'rename', 'trash'].includes(kind))) return;
+    this.dialogOpener = opener;
     this.dialog = kind; this.name = kind === 'rename' ? this.note.path : '';
   }
   cancelDialog() { if (!this.busy) this.dialog = ''; }
@@ -220,9 +221,8 @@ export class CrDocsPanel extends LitElement {
   }
   renderTree(node, select = (path) => this.open(path), collapsed = new Set(), parent = '') {
     return html`${repeat([...node.folders].sort(([a], [b]) => a.localeCompare(b)), ([name]) => name, ([name, folder]) => html`
-      <details class="docs-tree-folder" ?open=${!collapsed.has(`${parent}${name}/`)} @toggle=${(event) => this.rememberFolder(event, `${parent}${name}/`, collapsed)}>
+      <details class="docs-tree-folder cr-disclosure" ?open=${!collapsed.has(`${parent}${name}/`)} @toggle=${(event) => this.rememberFolder(event, `${parent}${name}/`, collapsed)}>
         <summary class="docs-tree-row" title=${name}>
-          <span class="docs-tree-chevron mdi mdi-chevron-right" aria-hidden="true"></span>
           <span class="docs-tree-icon mdi mdi-folder-outline" aria-hidden="true"></span>
           <span class="docs-tree-label">${name}</span>
           <span class="docs-tree-count">${folder.noteCount}</span>
@@ -239,9 +239,8 @@ export class CrDocsPanel extends LitElement {
     </button>`;
   }
   renderNavigation(select, collapsed) {
-    return html`<nav class="docs-tree" aria-label=${t('docs.tree')}><details class="docs-tree-root" ?open=${!collapsed.has('')} @toggle=${(event) => this.rememberFolder(event, '', collapsed)}>
+    return html`<nav class="docs-tree" aria-label=${t('docs.tree')}><details class="docs-tree-root cr-disclosure" ?open=${!collapsed.has('')} @toggle=${(event) => this.rememberFolder(event, '', collapsed)}>
       <summary class="docs-tree-row docs-tree-heading">
-        <span class="docs-tree-chevron mdi mdi-chevron-right" aria-hidden="true"></span>
         <span class="docs-tree-label">${t('docs.tree')}</span>
         <span class="docs-tree-count">${this.query ? this.results.length : this.items.length}</span>
       </summary>
@@ -250,14 +249,19 @@ export class CrDocsPanel extends LitElement {
         ${!(this.query ? this.results.length : this.items.length) ? html`<p class="docs-tree-empty">${t('docs.empty')}</p>` : nothing}
       </div>
     </details>
-    ${this.skipped.length ? html`<details class="docs-skipped"><summary>${t('docs.skipped')} (${this.skipped.length})</summary><ul>${this.skipped.map((entry) => html`<li>${entry.path}: ${t(skippedReasonKey(entry.reason))}</li>`)}</ul></details>` : nothing}</nav>`;
+    ${this.skipped.length ? html`<details class="docs-skipped cr-disclosure"><summary>${t('docs.skipped')} (${this.skipped.length})</summary><ul>${this.skipped.map((entry) => html`<li>${entry.path}: ${t(skippedReasonKey(entry.reason))}</li>`)}</ul></details>` : nothing}</nav>`;
   }
   renderDialog() {
     if (!this.dialog) return nothing;
     const nameRequired = ['create', 'rename'].includes(this.dialog);
-    return html`<cr-dialog open .heading=${t(`docs.dialog.${this.dialog}`)} @cr-dialog-close=${() => this.cancelDialog()}>
+    return html`<cr-dialog open .returnFocusTo=${this.dialogOpener} .persistent=${this.busy} .heading=${t(`docs.dialog.${this.dialog}`)} @cr-dialog-close=${() => this.cancelDialog()}>
       ${this.message ? html`<p role="alert">${this.message}</p>` : nothing}
-      ${nameRequired ? html`<label class="cr-field"><span class="cr-field-label">${t('docs.path')}</span><cr-bar-input data-docs-name ?disabled=${this.busy} .value=${this.name} @input=${(e) => { this.name = e.target.value; }}></cr-bar-input></label>` : nothing}
+      ${nameRequired ? html`
+        <cr-form-field>
+          <label slot="label" for="docs-note-path">${t('docs.path')}</label>
+          <cr-bar-input id="docs-note-path" data-docs-name aria-label=${t('docs.path')}
+            ?disabled=${this.busy} .value=${this.name} @input=${(e) => { this.name = e.target.value; }}></cr-bar-input>
+        </cr-form-field>` : nothing}
       ${this.dialog === 'trash' ? html`<p>${t('docs.trashHint')}</p>` : nothing}
       ${['discard', 'reload'].includes(this.dialog) ? html`<p>${t('docs.discardHint')}</p>` : nothing}
       ${this.dialog === 'review' ? html`<p>${t('docs.reviewHint')}</p><div class="docs-review"><section><h3>${t('docs.disk')}</h3><pre>${this.remote?.text}</pre></section><section><h3>${t('docs.draft')}</h3><pre>${this.draft}</pre></section></div>` : nothing}

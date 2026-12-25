@@ -1,3 +1,5 @@
+import { initHeaderCompactActions } from './headerCompactActions.js';
+import { initResourceIndicator } from './resourceIndicator.js';
 /** Header chrome: fullscreen/settings buttons, account logout and notification deep links. */
 import * as api from '../../core/api/index.js';
 import { openChatFromNotification } from '../../features/chat/index.js';
@@ -9,6 +11,8 @@ import { setFullscreenIcon } from './embedWidgetBridge.js';
 import { getLastMainPanel } from './panelRegistry.js';
 import { parseNotificationActionRoute } from './spaNavigation.js';
 import { getSharedSpaNavigation } from './spaNavigationBridge.js';
+import { countUnsentChatMessages } from '../../features/chat/chatOutboxSend.js';
+import { crConfirm } from '../../lib/crDialogs.js';
 
 /**
  * Navigate to a notification's `actionUrl` inside the SPA. The URL is validated
@@ -54,6 +58,8 @@ export function openNotificationActionUrl(url) {
  */
 export function createHeaderChrome({ embedBridge }) {
   function initHeaderSettings() {
+    initHeaderCompactActions();
+    initResourceIndicator();
     const resetChatFullscreenMode = () => {
       if (!document.body.classList.contains('chat-fullscreen-active')) return;
       document.body.classList.remove('chat-fullscreen-active');
@@ -179,6 +185,11 @@ export function createHeaderChrome({ embedBridge }) {
     btn.addEventListener('click', async () => {
       if (btn.disabled) return;
       btn.disabled = true;
+      const unsent = await countUnsentChatMessages().catch(() => 0);
+      if (unsent > 0 && !(await crConfirm(t('chatOutbox.logoutWarning', { count: unsent }), { danger: true }))) {
+        btn.disabled = false;
+        return;
+      }
       if (status) status.textContent = t('app.logoutProgress');
       try {
         await api.logout();

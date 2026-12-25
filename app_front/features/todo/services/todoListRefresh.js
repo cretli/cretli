@@ -2,7 +2,8 @@ import * as api from '../../../core/api/index.js';
 import { probeSync, probeStart, probeEnd } from '../../../lib/perfProbe.js';
 import { offlineRetryDelay } from '../todoOfflineState.js';
 import { t } from '../../../i18n/index.js';
-import { getTodoWorkspaceFolder, isTodoAllWorkspacesScope, todoWorkspaceMatches } from '../todoWorkspaceScope.js';
+import { getTodoWorkspaceFolder, isTodoAllWorkspacesScope, isTodoGroupedByWorkspace, todoWorkspaceMatches } from '../todoWorkspaceScope.js';
+import { readHiddenWorkspacesSet } from '../../sidebar/state/sidebarPersistence.js';
 import {
   getViewContextState,
   isViewContextScopedAccessAllowed,
@@ -19,7 +20,7 @@ import {
   loadTodoSort,
   setStatus,
 } from './todoPanelContext.js';
-import { LIST_SKELETON_ROWS, S, batchListGate, listModel } from '../state/todoPanelState.js';
+import { LIST_SKELETON_ROWS, S, batchListGate, listModel, todoList } from '../state/todoPanelState.js';
 import { applyIntegrationLock } from '../views/todoBatchView.js';
 import { renderList } from '../views/todoListRender.js';
 import { syncStatusFilterTriggerLabel, syncTodoSortTrigger } from '../views/todoToolbar.js';
@@ -55,7 +56,112 @@ export function isUnchangedListPayload(data) {
   return typeof data.rev === 'string' && data.rev !== '' && data.rev === S.latestListRev;
 }
 
+const TODO_SERVER_PAGE_SIZE = 80;
+/** @type {ReturnType<typeof setTimeout> | 0} */
+let serverPageQueryTimer = 0;
+
+/**
+ * True when the flat cross-workspace list can be paginated server-side instead
+ * of downloading every task from every workspace at once.
+ */
+export function shouldUseAllScopeServerPaging() {
+  return isTodoAllWorkspacesScope()
+    && !isTodoGroupedByWorkspace()
+    && S.todoTab !== 'blocked'
+    && S.todoTab !== 'watcher';
+}
+
+/** @param {number} [offset] */
+export function buildAllScopePageParams(offset = 0) {
+  const statusSet = todoList.rootStatus.get();
+  const integrationSet = todoList.integration.get();
+  const hiddenSet = readHiddenWorkspacesSet();
+  return {
+    limit: TODO_SERVER_PAGE_SIZE,
+    offset,
+    sort: S.todoSort || 'manual',
+    tab: S.todoTab || 'list',
+    status: statusSet && statusSet.size ? [...statusSet].sort().join(',') : '',
+    integration: integrationSet && integrationSet.size ? [...integrationSet].sort().join(',') : '',
+    review: todoList.review.get() || '',
+    q: S.todoSearchQuery.trim(),
+    useFilters: S.todoSearchUseFilters ? '1' : '',
+    deferredOpen: S.deferredSectionOpen ? '1' : '',
+    hiddenWorkspaces: hiddenSet && hiddenSet.size ? [...hiddenSet].sort().join(',') : '',
+  };
+}
+
+/** @param {Record<string, any>} params */
+export function buildServerPageQueryKey(params) {
+  return JSON.stringify([
+    params.sort || 'manual',
+    params.tab || 'list',
+    params.status || '',
+    params.integration || '',
+    params.review || '',
+    params.q || '',
+    params.useFilters || '',
+    params.deferredOpen || '',
+    params.hiddenWorkspaces || '',
+  ]);
+}
+
+export async function loadNextTodoServerPage() {
+  const sp = S.serverPage;
+  if (!sp?.enabled || !sp.hasMore || sp.loading) return false;
+  if (!shouldUseAllScopeServerPaging()) return false;
+  const generation = S.refreshGeneration;
+  const nextOffset = sp.offset + sp.limit;
+  const page = buildAllScopePageParams(nextOffset);
+  if (buildServerPageQueryKey(page) !== sp.queryKey) {
+    void refreshTodoList();
+    return false;
+  }
+  sp.loading = true;
+  try {
+    const data = await api.getTodos(getTodoWorkspaceFolder(), { slim: true, scope: 'all', page });
+    if (generation !== S.refreshGeneration || S.serverPage !== sp) return false;
+    sp.loading = false;
+    if (!data?.ok || !Array.isArray(data.items)) return false;
+    const seen = new Set(S.latestItems.map((item) => String(item?.id || '')));
+    const merged = [...S.latestItems];
+    for (const item of data.items) {
+      const id = String(item?.id || '');
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      merged.push(item);
+    }
+    sp.offset = Number(data.offset ?? nextOffset);
+    sp.hasMore = Boolean(data.hasMore);
+    if (data.counts) sp.counts = data.counts;
+    S.renderedRowLimit = Math.max(Number(S.renderedRowLimit) || 100, merged.length);
+    renderList({ items: merged, scope: 'all', counts: sp.counts });
+    return true;
+  } catch {
+    if (S.serverPage === sp) sp.loading = false;
+    return false;
+  }
+}
+
+/** @param {boolean} [debounced] */
+function scheduleRefreshForServerPageQuery(debounced = false) {
+  if (serverPageQueryTimer) {
+    clearTimeout(serverPageQueryTimer);
+    serverPageQueryTimer = 0;
+  }
+  if (debounced) {
+    serverPageQueryTimer = setTimeout(() => {
+      serverPageQueryTimer = 0;
+      void refreshTodoList();
+    }, 160);
+    return;
+  }
+  void refreshTodoList();
+}
+
 export function refreshTodoList() {
+  S.loadNextServerPage = loadNextTodoServerPage;
+  S.refreshForServerPageQuery = scheduleRefreshForServerPageQuery;
   if (!isViewContextScopedAccessAllowed()) {
     return Promise.resolve();
   }
@@ -93,10 +199,17 @@ export function refreshTodoList() {
       S.sdkReady = !!data?.ready;
     }).catch(() => {});
   }
+  const useServerPage = shouldUseAllScopeServerPaging();
+  const pageParams = useServerPage ? buildAllScopePageParams(0) : null;
+  const pageQueryKey = pageParams ? buildServerPageQueryKey(pageParams) : '';
   setListLoading(true);
   const fetchSpan = probeStart('todo.fetch');
   return api
-    .getTodos(folder, { slim: true, scope: allScope ? 'all' : 'workspace' })
+    .getTodos(folder, {
+      slim: true,
+      scope: allScope ? 'all' : 'workspace',
+      ...(pageParams ? { page: pageParams } : {}),
+    })
     .finally(() => {
       probeEnd(fetchSpan);
       if (generation !== S.refreshGeneration) return;
@@ -110,9 +223,21 @@ export function refreshTodoList() {
       if (!data?.ok) {
         setStatus(data?.error || t('todo.loadFailed'), true);
         if (S.hintEl) S.hintEl.textContent = '';
+        S.serverPage = null;
         renderList({ items: [] });
         return;
       }
+      S.serverPage = useServerPage && data.paged === true
+        ? {
+            enabled: true,
+            offset: Number(data.offset || 0),
+            limit: Number(data.limit || TODO_SERVER_PAGE_SIZE),
+            hasMore: Boolean(data.hasMore),
+            loading: false,
+            queryKey: pageQueryKey,
+            counts: data.counts || null,
+          }
+        : null;
       if (S.hintEl) {
         if (data.cwd) {
           S.hintEl.textContent = data.cwd;

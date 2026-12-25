@@ -75,9 +75,10 @@ test('the top bar exposes mode, pause, why and the orchestrator link', () => {
     snapshot: { readyTodoCount: 1 },
   }, { getTodoTitle: () => 'Ship it', whyOpen: true });
   assert.match(html, /data-watcher-mode/);
-  assert.match(html, /value="off"/);
-  assert.match(html, /value="observe"/);
-  assert.match(html, /value="autopilot" selected/);
+  const select = html.match(/<cr-bar-select data-watcher-mode value="([^"]*)" options="([^"]*)"/);
+  assert.equal(select?.[1], 'autopilot');
+  assert.deepEqual(JSON.parse(select[2].replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')).map((o) => o.value), ['off', 'observe', 'autopilot']);
+  assert.doesNotMatch(html, /<select|<button/, 'controls come from the shared cr-* components');
   assert.match(html, /data-watcher-action="pause"/);
   assert.match(html, /data-watcher-why aria-expanded="true"/);
   assert.match(html, /data-watcher-open-chat="orch-chat-1234"/);
@@ -262,7 +263,7 @@ test('duplicate review 404 clears only its optional panel and preserves Todo ren
   assert.doesNotMatch(loader, /window\.alert|watcherLoadError/);
   // The list fetch may carry extra options (e.g. the all-workspaces `scope`); it must stay slim,
   // and a failed payload must still render an empty list before the success path renders data.
-  assert.match(todoRefresh, /\.getTodos\(folder, \{ slim: true(?:, [^}]*)? \}\)[\s\S]*?if \(!data\?\.ok\)\s*\{[\s\S]*?renderList\(\{ items: \[\] \}\);\s*return;\s*\}[\s\S]*?renderList\(data\)/);
+  assert.match(todoRefresh, /\.getTodos\(folder, \{\s*slim: true,[\s\S]*?if \(!data\?\.ok\)\s*\{[\s\S]*?renderList\(\{ items: \[\] \}\);\s*return;\s*\}[\s\S]*?renderList\(data\)/);
   assert.match(todoRefresh, /void refreshWatcherPanel\(\);[\s\S]*?return api\s*\.getTodos/);
   assert.match(todoRefresh, /\.catch\(\(error\) => \{[\s\S]*?setStatus\(t\('todo\.loadError'\), true\);\s*renderList\(\{ items: \[\] \}\);/);
 });

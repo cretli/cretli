@@ -202,6 +202,7 @@ function enabledHarnessOptions() {
 function fillNativeHarnessSelect(selectEl) {
   const current = selectEl.value;
   const options = enabledHarnessOptions();
+  const localOptions = Array.from(selectEl.querySelectorAll('option[data-local-harness="1"]'));
   selectEl.replaceChildren();
   for (const option of options) {
     const el = document.createElement('option');
@@ -209,10 +210,11 @@ function fillNativeHarnessSelect(selectEl) {
     el.textContent = option.label;
     selectEl.appendChild(el);
   }
+  selectEl.append(...localOptions);
   // A usage/cache refresh must never drop the user's current choice when it is still available.
   const nextValue = resolveHarnessSelectValue({
     current,
-    options: options.map((option) => option.value),
+    options: Array.from(selectEl.options, (option) => option.value),
     fallback: cachedDefaultHarness,
   });
   if (nextValue) selectEl.value = nextValue;
@@ -346,6 +348,7 @@ async function saveHarnessOrderFromUi(ids) {
     applyHarnessOrder(data.harnessOrder);
     applyEnabledHarnesses(data.enabledHarnesses);
     cachedDefaultHarness = normalizeDefaultHarness(data.defaultNewChatHarness);
+    defaultsLoadedAt = Date.now();
     fillHarnessChoiceSelects();
     if (statusEl) statusEl.textContent = t('settings.harnessOrderSaved');
     emitHarnessListChanged();
@@ -394,6 +397,7 @@ async function saveEnabledHarnessesFromUi() {
     applyHarnessOrder(data.harnessOrder);
     applyEnabledHarnesses(data.enabledHarnesses || next);
     cachedDefaultHarness = normalizeDefaultHarness(data.defaultNewChatHarness);
+    defaultsLoadedAt = Date.now();
     fillHarnessChoiceSelects();
     renderHarnessSetupStatus(data);
     if (statusEl) statusEl.textContent = t('settings.harnessEnabledSaved');
@@ -404,6 +408,8 @@ async function saveEnabledHarnessesFromUi() {
     if (statusEl) statusEl.textContent = t('settings.harnessEnabledSaveError');
   }
 }
+
+let defaultsLoadedAt = 0;
 
 /**
  * @param {{ includeModelUsage?: boolean }} [options]
@@ -433,6 +439,7 @@ async function loadDefaultHarnessFromServer(options = {}) {
     applyHarnessOrder(data.harnessOrder);
     applyEnabledHarnesses(data.enabledHarnesses);
     cachedDefaultHarness = normalizeDefaultHarness(data.defaultNewChatHarness);
+    defaultsLoadedAt = Date.now();
     fillHarnessChoiceSelects();
     renderDefaultSummary();
     if (field) field.hidden = false;
@@ -465,6 +472,7 @@ function isHarnessSettingsPanelActive() {
  * @returns {Promise<void>}
  */
 export function ensureHarnessDefaultsLoaded() {
+  if (Date.now() - defaultsLoadedAt < 30_000) return Promise.resolve();
   return loadDefaultHarnessFromServer({ includeModelUsage: false });
 }
 
@@ -514,6 +522,7 @@ export function initHarnessSettings() {
         return;
       }
       cachedDefaultHarness = normalizeDefaultHarness(data.defaultNewChatHarness);
+      defaultsLoadedAt = Date.now();
       applyHarnessOrder(data.harnessOrder);
       applyEnabledHarnesses(data.enabledHarnesses);
       if (statusEl) statusEl.textContent = t('settings.harnessDefaultsSaved');

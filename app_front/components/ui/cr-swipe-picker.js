@@ -67,7 +67,7 @@ class CrSwipePicker extends LitElement {
       background: transparent;
       color: var(--cr-text-muted);
       font: inherit;
-      font-size: var(--cr-font-size-md);
+      font-size: var(--cr-dialog-field-size, var(--cr-font-size-md));
       cursor: pointer;
       white-space: nowrap;
       transition: background var(--cr-transition), color var(--cr-transition);
@@ -203,7 +203,13 @@ class CrSwipePicker extends LitElement {
     const strip = this.renderRoot.querySelector('.strip');
     const chip = this.renderRoot.querySelector('.chip[aria-selected="true"]');
     if (!(strip instanceof HTMLElement) || !(chip instanceof HTMLElement)) return;
-    this._scrollTarget = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
+    const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+    const rawTarget = chip.offsetLeft - (strip.clientWidth - chip.offsetWidth) / 2;
+    this._scrollTarget = Math.min(maxScroll, Math.max(0, rawTarget));
+    if (Math.abs(this._scrollTarget - strip.scrollLeft) < 0.5) {
+      strip.scrollLeft = this._scrollTarget;
+      return;
+    }
     if (!this._raf) this._raf = requestAnimationFrame(this._chase);
   }
 
@@ -211,9 +217,14 @@ class CrSwipePicker extends LitElement {
     this._raf = 0;
     const strip = this.renderRoot.querySelector('.strip');
     if (!(strip instanceof HTMLElement)) return;
-    const diff = this._scrollTarget - strip.scrollLeft;
-    if (Math.abs(diff) < 0.5) { strip.scrollLeft = this._scrollTarget; return; }
-    strip.scrollLeft += diff * 0.28;
+    const maxScroll = Math.max(0, strip.scrollWidth - strip.clientWidth);
+    const target = Math.min(maxScroll, Math.max(0, this._scrollTarget));
+    const before = strip.scrollLeft;
+    const diff = target - before;
+    if (Math.abs(diff) < 0.5) { strip.scrollLeft = target; return; }
+    strip.scrollLeft = before + diff * 0.28;
+    // Stop when the browser clamps scrollLeft (e.g. hidden or zero-width strip).
+    if (Math.abs(strip.scrollLeft - before) < 0.01) return;
     this._raf = requestAnimationFrame(this._chase);
   };
 

@@ -497,3 +497,38 @@ node --test tests/android-host-performance.test.js
 
 Real host benchmark measurements (1/2/3 emulator variants, 3-trial medians or documented skip
 reasons): [Android Host Benchmark & Pool Diagnostics Report](android-host-benchmark-report.md).
+
+## Managed APK flow (GUI Use)
+
+Active only with `CRETLI_GUI_USE_ENABLED=1`; with the flag off every tool behaves
+as before.
+
+**Preflight** proves the APK before a device is reserved: the path after following
+links stays inside the project or module, the application id, the SHA-256 and the
+profile (`api`, `abi`, package) match. It grants no device or screen access.
+
+| Tool | What the managed flow adds |
+| --- | --- |
+| `android_prepare` | Validates the APK of the chat's module and returns `apk.validated`. Reserves and binds nothing. |
+| `android_acquire`, `android_lease` | Optional `apk`, `package`, `profile`, `expect_sha256`: validated before the reservation. If the file changes while waiting, only a reservation created by that call is released. |
+| `android_install` | Validates again (same optional arguments), requires the own lease, refuses a file that differs from the one validated for that reservation, and installs a private copy with the verified checksum. |
+| `android_deploy`, `android_preview`, `android_scenario` | Validate before reserving, re-check after it and install the verified copy. |
+| `android_test_run` (and runs started over REST) | After the build, validates the app APK (path, package, checksum, profile) and the test APK (path, checksum) before any device is selected or reserved. A file that changes while devices are being reserved fails the run and releases only the run's own leases; one that changes later fails that device before `adb install`. Each install reads the verified copy. A failed run reports `error`, and `android_test_runs` adds `next`/`hint`. |
+
+Consent cards, the access policy and leases are unchanged.
+
+After `android_deploy`, `android_preview`/`android_scenario` or `android_launch`
+proves that the package is in the foreground, a **GUI binding** is stored per
+workspace, chat, serial and instance generation (in memory only). A GUI read must
+pass it through `checkGuiPackageAccess` (`lib/android/gui-binding.js`), which
+hands the package to the access policy as `allowPackages` and keeps any refusal.
+No binding means no read.
+
+Errors carry the next step: `lease-required`/`lease-lost` (take a lease),
+`consent-pending` (answer the card), `apk-changed-before-install` (run
+`android_prepare`, validate again), other `apk-*` codes (fix or rebuild the APK).
+
+Limits: the preflight needs `aapt2` on the host (`apk-tools-missing` otherwise).
+Devices without a managed instance generation use generation 0, so a later read
+must still verify the foreground package.
+

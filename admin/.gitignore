@@ -1,0 +1,4 @@
+__pycache__/
+release.signed
+release.pub
+*.key

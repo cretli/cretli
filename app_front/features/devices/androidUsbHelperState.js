@@ -1,6 +1,6 @@
 import { createAndroidLabApi } from '../../core/api/androidLab.js';
 
-const BUSY_STATUSES = new Set(['requesting_permission', 'connecting', 'waiting_rsa', 'reading_info', 'enabling_tcpip']);
+const BUSY_STATUSES = new Set(['downloading', 'checking_target', 'installing', 'provision', 'whitelist', 'firewall', 'grant', 'launch', 'requesting_permission', 'connecting', 'waiting_rsa', 'reading_info', 'enabling_tcpip']);
 
 /**
  * Pure state controller for the mobile USB ADB helper (testable without DOM).
@@ -11,12 +11,13 @@ export class AndroidUsbHelperState {
    *   bridge?: {
    *     isAndroid?: boolean,
    *     usbAdbStatus?: () => Promise<any>,
+   *     usbAdbInstall?: (workspaceFolder: string) => Promise<any>,
    *     usbAdbStart?: () => Promise<any>,
    *     usbAdbRetry?: () => Promise<any>,
    *     usbAdbReset?: () => Promise<any>,
    *     usbAdbOpenUsbSettings?: () => Promise<any>,
    *   } | null,
-   *   apiFactory?: (scope: { workspaceFolder: string }) => { registerTcpip: (input: Record<string, any>) => Promise<any> },
+   *   apiFactory?: (scope: { workspaceFolder: string }) => { enableHelper?: Function, connectDevice?: Function, registerTcpip: (input: Record<string, any>) => Promise<any> },
    *   changed?: () => void,
    *   onRegistered?: (result: any) => void,
    * }} [options]
@@ -27,6 +28,10 @@ export class AndroidUsbHelperState {
     this.changed = changed;
     this.onRegistered = onRegistered;
     this.workspace = '';
+    this.canInstall = false;
+    this.installingHelper = false;
+    this.portMayHaveOpened = false;
+    this.installedWorkspace = '';
     this.supported = true;
     this.restored = false;
     this.registrationId = 0;
@@ -43,6 +48,7 @@ export class AndroidUsbHelperState {
     this.updatedAt = 0;
     this.registerState = '';
     this.registerError = '';
+    this.registerStep = '';
     this.registerEndpoint = '';
     this.registerConnectState = '';
     this.lastRegisteredStamp = '';
@@ -54,11 +60,16 @@ export class AndroidUsbHelperState {
   }
 
   get busy() {
-    return BUSY_STATUSES.has(this.status) || this.registerState === 'registering';
+    return BUSY_STATUSES.has(this.status) || ['registering', 'marking', 'connecting'].includes(this.registerState);
   }
 
   get endpoint() {
     return this.ip ? `${this.ip}:${this.port || 5555}` : '';
+  }
+
+  get showAdbStart() {
+    if (!this.supported || this.busy || (this.installingHelper && this.canInstall)) return false;
+    return !this.endpoint || Boolean(this.usbDevice && !this.installedWorkspace);
   }
 
   get showUsbRoleHint() {
@@ -92,6 +103,9 @@ export class AndroidUsbHelperState {
 
   applyNativeState(detail) {
     if (this.disposed || !detail || typeof detail !== 'object') return;
+    // A USB detach/reattach is not a cancellation of the server transaction.
+    // Workspace changes and disposal still invalidate it via registrationId.
+    if (this.installedWorkspace && ['registering', 'marking', 'connecting'].includes(this.registerState)) return;
     this.revision++;
     if (typeof detail.supported === 'boolean') this.supported = detail.supported;
     if (typeof detail.status === 'string' && detail.status) this.status = detail.status;
@@ -102,6 +116,10 @@ export class AndroidUsbHelperState {
     } else if (detail.hasUsbDevice && ['waiting_device', 'no_usb_device'].includes(this.status)) {
       this.status = 'no_adb_interface';
     }
+    this.canInstall = Boolean(detail.canInstall && this.bridge?.usbAdbInstall);
+    this.installingHelper = Boolean(detail.installingHelper);
+    this.portMayHaveOpened = Boolean(detail.portMayHaveOpened);
+    this.installedWorkspace = detail.installedWorkspace || '';
     this.restored = Boolean(detail.restored);
     this.ip = this.status === 'ready' && typeof detail.ip === 'string' ? detail.ip : '';
     this.port = Number(detail.port) || 5555;
@@ -141,6 +159,27 @@ export class AndroidUsbHelperState {
     }
   }
 
+  async install() {
+    if (!this.workspace || this.busy || !this.canInstall || !this.bridge?.usbAdbInstall) return;
+    const revision = this.revision;
+    this.installingHelper = true;
+    this.portMayHaveOpened = false;
+    this.status = 'downloading';
+    this.error = '';
+    this.registerState = '';
+    this.changed();
+    try {
+      const detail = await this.bridge.usbAdbInstall(this.workspace);
+      if (!detail?.status) throw new Error();
+      if (revision === this.revision) this.applyNativeState(detail);
+    } catch {
+      if (revision !== this.revision) return;
+      this.status = 'error';
+      this.error = 'downloading';
+      this.changed();
+    }
+  }
+
   async start() {
     if (!this.available || !this.bridge?.usbAdbStart) return;
     this.registerState = '';
@@ -173,6 +212,7 @@ export class AndroidUsbHelperState {
     this.lastRegisteredStamp = '';
     this.registerState = '';
     this.registerError = '';
+    this.registerStep = '';
     this.registerEndpoint = '';
     this.registerConnectState = '';
     try {
@@ -201,6 +241,12 @@ export class AndroidUsbHelperState {
     if (!this.ip || this.disposed || this.busy) return null;
     const id = ++this.registrationId;
     const endpoint = this.endpoint;
+    if (this.installedWorkspace && this.installedWorkspace !== this.workspace) {
+      this.registerState = 'failed';
+      this.registerError = 'workspace-changed';
+      this.changed();
+      return null;
+    }
     if (!this.workspace) {
       this.registerState = 'noWorkspace';
       this.registerEndpoint = endpoint;
@@ -209,19 +255,34 @@ export class AndroidUsbHelperState {
     }
     const stamp = `${this.ip}:${this.port}:${this.updatedAt}`;
     this.lastRegisteredStamp = stamp;
+    this.registerStep = '';
     this.registerState = 'registering';
     this.registerError = '';
     this.registerEndpoint = endpoint;
     this.changed();
     try {
       const api = this.apiFactory({ workspaceFolder: this.workspace });
-      const result = await api.registerTcpip({
+      let result = await api.registerTcpip({
         host: this.ip,
         port: this.port,
         name: this.model || undefined,
         serialno: this.serialno || undefined,
       });
       if (this.disposed || id !== this.registrationId) return null;
+      if (this.installedWorkspace) {
+        const deviceId = result.device?.id;
+        if (!deviceId || !api.enableHelper || !api.connectDevice) throw new Error();
+        this.registerState = 'marking';
+        this.changed();
+        await api.enableHelper(deviceId, this.serialno);
+        if (this.disposed || id !== this.registrationId) return null;
+        this.registerState = 'connecting';
+        this.changed();
+        const response = await api.connectDevice(deviceId);
+        if (this.disposed || id !== this.registrationId) return null;
+        const connection = response.results[0];
+        result = { ...result, state: connection.state, endpoint: connection.serial || endpoint };
+      }
       this.registerEndpoint = result.endpoint || endpoint;
       this.registerConnectState = result.state || '';
       this.registerState = result.state === 'connected' ? 'connected' : 'offline';
@@ -230,8 +291,10 @@ export class AndroidUsbHelperState {
       return result;
     } catch (err) {
       if (this.disposed || id !== this.registrationId) return null;
+      const step = this.registerState;
       this.registerState = 'failed';
       this.registerError = /** @type {any} */ (err)?.code || 'registration-failed';
+      if (step === 'marking' || step === 'connecting') this.registerStep = step;
       this.changed();
       return null;
     }

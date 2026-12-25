@@ -98,9 +98,9 @@ test('panel and widget render the same options component through the shared card
   assert.doesNotMatch(flattenLit(renderDecisionCard(host, { ...card, otherOption: null })), /data-decision-other/);
 });
 
-test('a card whose answer is in flight shows a sending line instead of its options', () => {
+test('a card whose answer is in flight shows a held status bar instead of its options', () => {
   const markup = flattenLit(renderDecisionCard({ ...host, sending: new Set(['dec-1']) }, card));
-  assert.match(markup, /data-decision-sending/);
+  assert.match(markup, /<cr-countdown-bar\s+data-decision-sending\s+held\s+\.label=/);
   assert.equal(optionStructure(markup).length, 0, 'no second chance to answer while the request is in flight');
 });
 
@@ -119,9 +119,10 @@ test('done state: the shared card shows the chosen option and who resolved it', 
 test('consent cards use the same options component', () => {
   const consent = read('app_front/features/chat/widgets/consent/cr-consent-widget.js');
   assert.match(consent, /import \{ decisionOptionStyles, renderDecisionOptions \} from '..\/..\/..\/decisions\/decisionOptions\.js'/);
-  assert.match(consent, /static styles = \[decisionOptionStyles,/);
+  assert.match(consent, /static styles = \[(?:actionHeaderStyles, )?decisionOptionStyles,/);
   assert.match(consent, /renderDecisionOptions\(\{/);
-  assert.doesNotMatch(consent, /<cr-bar-button/, 'no separate consent button look');
+  assert.doesNotMatch(consent, /<cr-bar-button(?! size="small")/, 'answers have no separate button look; only small helper buttons (explain, more, retry)');
+  assert.doesNotMatch(consent, /class="explain-btn"/);
   // A consent prompt has no recommendation: label-only options, all secondary, no badge.
   assert.match(consent, /recommended: '',/);
   const markup = flattenLit(renderDecisionOptions({ options: [{ id: 'once', label: 'Allow once' }, { id: 'deny', label: 'Deny' }], recommended: '', onSelect: () => {} }));

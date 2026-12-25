@@ -409,8 +409,8 @@ export function installUserBlocks(rv) {
     const sourceChatId = String(origin?.sourceChatId || '').trim();
     const labels = {
       operator: `${t('sdkView.operator')}${String(origin?.clientName || '').trim() ? ` · ${String(origin.clientName).trim()}` : ''}`,
-      delegation: `${t('sdkView.parentChat')}${sourceTitle ? ` · ${sourceTitle}` : ''}`,
-      mailbox: `${text === 'Child reply' ? t('sdkView.childChat') : t('sdkView.parentChat')}${sourceTitle ? ` · ${sourceTitle}` : ''}`,
+      delegation: t('sdkView.parentChat'),
+      mailbox: text === 'Child reply' ? t('sdkView.childChat') : t('sdkView.parentChat'),
       watcher: t('sdkView.watcher'),
       system: ({
         resume: t('sdkView.systemResume'),
@@ -422,7 +422,16 @@ export function installUserBlocks(rv) {
     };
     if (labels[kind]) block.label = labels[kind];
     if (kind && labels[kind]) block.classList.add(`sdk-rich-block--origin-${kind}`);
-    if (sourceChatId) block.labelHref = `?chat=${encodeURIComponent(sourceChatId)}`;
+    // The human's own answer looks like any other turn, not like an injected message.
+    if (kind === 'system' && origin?.subtype === 'decision') block.classList.add('sdk-rich-block--decision-answer');
+    // The source chat goes to a one-line strip above the card: a long title in the
+    // badge wrapped into a multi-line link and pushed the header actions aside.
+    if (kind === 'delegation' || kind === 'mailbox') {
+      if (sourceTitle) block.sourceTitle = sourceTitle;
+      if (sourceChatId) block.sourceHref = `?chat=${encodeURIComponent(sourceChatId)}`;
+    } else if (sourceChatId) {
+      block.labelHref = `?chat=${encodeURIComponent(sourceChatId)}`;
+    }
     if (requestId) block.originRequestId = requestId;
   }
 
@@ -447,7 +456,7 @@ export function installUserBlocks(rv) {
     if (voice.isVoice) {
       shown = voice.text;
       block.classList.add('sdk-rich-block--voice');
-      block.label = `${block.label} · 🎙`;
+      block.dictated = true;
     }
     const extracted = extractTodoRefsFromMessage(shown);
     const continuePrompt = t('sendBar.todoContinuePrompt');

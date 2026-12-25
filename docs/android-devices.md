@@ -95,7 +95,7 @@ process exited is dropped before the next start, without a `status()` call, so
 its port can be reused.
 
 **Limit and pool settings.** Host pool policy is configured under `androidPool`
-in server settings (`lib/android/pool-settings.js`, editable in Settings → Connection → Devices),
+in server settings (`lib/android/pool-settings.js`, editable in Settings → Devices → Android),
 with trial defaults: `maxEmulators: 2` (1–8), `minEmulators: 0` (0–`maxEmulators`),
 `autoLeaseMinutes: 10` (1–30), `queueTimeoutMinutes: 5` (1–60),
 `idleShutdownMinutes: 30` (1–240), `maxGradleBuilds: 1` (1–4), `maxAdbOps: 8` (1–32),
@@ -248,6 +248,12 @@ uses `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
 - `input`: `{ "id": "...", "event": { "type": "tap", "x": 0.5, "y": 0.5 } }`.
   Supported events are `tap {x,y}`, `swipe {x1,y1,x2,y2,durationMs}`,
   `hold {x,y,ms}`, `key {code}` and `text {text}`.
+- `events`: `{ "id": "...", "after": 0 }` returns `{ "ok": true, "events": [...] }`
+  with what happened on the device since `after` (the last `seq` the view has seen).
+  Works for control and observe sessions. Without news the request waits up to 8 s;
+  a newer request of the same session ends the older one. Only actions of the
+  session's own project and lifetime are returned, also on a phone shared by projects.
+  This request never prolongs the session or its lease.
 - `stop`: `{ "id": "..." }` releases the session and aborts active ADB commands.
 
 Only one control session may reserve a device, including while its start is
@@ -280,10 +286,34 @@ Android input. The entire text argument is single-quoted with embedded quotes
 escaped for the remote shell, including shell metacharacters. This inherits
 Android `input text` limitations; no Unicode keyboard injection is attempted.
 
+### Actions shown over the picture
+
+`lib/android/action-events.js` is the only schema for device actions:
+`{ seq, action, ts, serial, actor, chatId?, tool, kind, phase, point?, from?, to?, box?, orientation?, durationMs?, code?, length?, error? }`.
+`actor` is `agent`, `human` or `test`; `kind` is `tap`, `swipe`, `hold`, `key`, `text`,
+`scroll` or `wait`; `phase` is `start`, then `result` or `error` with the same `action`.
+Coordinates are fractions of the native screen. Typed text is never stored, only its
+length. The log is in memory: at most 100 events per serial, for 60 seconds.
+
+Events come from `android_tap` (coordinates and refs), `android_fill`, `android_scroll`,
+`android_swipe`, `android_key`, `android_text`, human
+input in the live view, and flow steps of tests and `android_scenario`. Nothing else is
+visible: raw `adb`, instrumentation tests, monkey, installs and app launches do not
+appear, and touches on the phone itself are not reported. A tap has no marker until the
+screen size is known from a screenshot or a live frame.
+
+The live view draws a frame around the picture: green for an agent or a test, blue for
+a human, yellow while an action waits for approval, a queue or a test condition, and
+red for 5 seconds after an error. It fades 3 seconds after the last action, and plain
+observation has no frame. Taps, holds, swipes, the target element and a short label are
+drawn as page elements, so they never enter frames or screenshots. **Demo mode** (per
+browser) slows the markers and keeps labels longer; it never delays ADB.
+`prefers-reduced-motion` turns the animations off.
+
 Focused server verification:
 
 ```sh
-node --test tests/android-live.test.js tests/android-routes.test.js tests/android-devices.test.js
+node --test tests/android-live.test.js tests/android-action-events.test.js tests/android-routes.test.js tests/android-devices.test.js
 npm run lint
 npm run typecheck
 ```
@@ -379,6 +409,197 @@ open), `consent-limit` (5 cards per chat), `device-busy`, `device-not-found`.
 Pairing and editing (address update, pool, privacy) stay owner-only; MCP has no
 pairing path.
 
+### Waiting for one device (`android_wait_dev`)
+
+A bounded, read-only wait for one device instead of polling `android_fleet`. It
+belongs to GUI Use: without `CRETLI_GUI_USE_ENABLED=1` it answers
+`feature-disabled` before any device work; apart from `android_read` /
+`android_find`, the [ref actions](#acting-on-a-ref-android_tap-android_fill-android_wait-android_scroll)
+and the APK preflight, the other `android_*` tools do not read the flag. (`android_wait_device` would exceed the 64-character bridge tool
+name limit.)
+
+Arguments: exactly one of `serial` (exact adb serial) or `id` (registry id from
+`android_fleet`); `need` (`screen`, default, or `background` for install and
+lease work that does not need a free screen); `timeout_ms` (0-25000, default
+20000; 0 observes once within a budget of 2000 ms; a positive value is a strict bound
+of the whole call, including the first observation, even when ADB hangs; call
+again to wait longer. When no observation finished in time the result is
+`probe-failed` / `observation-timeout`); `request_id`; `cancel: true`
+(cancels this chat's waits, or only the one with `request_id`). An aborted MCP
+request ends the wait as well. At most 8 waits per chat run at once
+(`wait-limit`, 429).
+
+The wait takes and renews no lease, raises no consent card, runs no `adb
+connect` / `tcpip` and never moves to another device. It reads `adb devices`,
+`getprop`, the [access policy](#access-policy) probes and the lease table;
+concurrent waiters share those reads. The result carries `state`, `ready`,
+`target`, `nextAction` (`code`, `hint`), `retry` (`after-delay`, `after-action`,
+`never`), `retryAfterMs` (with `after-delay`), `timedOut` and `waitedMs`. Run a
+device action only when `ready` is true; the action still checks the policy and
+lease itself.
+
+| `state` | Meaning | Keeps waiting |
+|---|---|---|
+| `ready` | usable now (`ownLease` tells whether this chat holds it) | no |
+| `needs-verification` | after human Live control: take a screenshot first | no |
+| `offline` | not connected (`aliasConnected`: the same phone is on USB/mDNS, a hint only) | yes |
+| `tcpip-lost` | TCP ADB stopped listening on the last reconnect | no |
+| `unauthorized` | the phone refuses this ADB host | yes |
+| `booting` | emulator not booted yet | yes |
+| `locked`, `in-human-use`, `use-unknown` | screen locked, a person uses it (also Live control), or use unknown | yes |
+| `reserved` | another holder's lease (only `ownerType` and `expiresAt`) | yes |
+| `consent-pending` | the access card is open | yes |
+| `not-released` | personal device not handed over | no |
+| `access-denied` | the user denied access or the card expired (last 10 minutes) | no |
+| `not-accessible` | not a pool device of this project (no owner details) | no |
+| `target-changed` | the address moved, or another phone answers at it | no |
+| `emulator-uncertain` | instance replaced, closing, or assignment uncertain | no |
+| `adb-unavailable`, `probe-failed`, `cancelled` | host or read problem, or cancelled | only `probe-failed` |
+
+A `cancelled` result has `retry: after-action` and no `retryAfterMs`: call again
+only when the wait is still wanted.
+
+Limitations: `tcpip-lost` is only known after a reconnect attempt in this server
+process (otherwise the device shows `offline`). A denial answered while another
+call was waiting is remembered in memory only. An unmanaged emulator that
+leaves `adb devices` and returns (or loses and regains `device`) within one call
+is `emulator-uncertain`, while one that is only `offline` so far (still coming
+up) keeps waiting; a replacement
+between two calls cannot be detected. A phone without a stored hardware serial
+(`androidFacts.serialno`) cannot be told apart from another one that takes over
+its address. A client that drops an HTTP bridge request
+may not abort it, so the wait then ends at its timeout.
+
+### Reading the app under test (`android_read`, `android_find`)
+
+A structured view instead of a screenshot or a raw `uiautomator dump`. Both are
+GUI Use tools (`CRETLI_GUI_USE_ENABLED=1`, otherwise `feature-disabled` before
+any device work), send no input and return the GUI v1 snapshot
+(`lib/gui-use/contract.js`).
+
+- `android_read { serial, package, mode, max_nodes, max_chars, timeout_ms }`:
+  `mode: "text"` (default) adds an indented outline in `text`, `"wireframe"`
+  adds `bounds` in screen pixels. `max_nodes` 1-1000 (default 200), `max_chars`
+  100-50000 (default 8000; caps the labels and the outline).
+- `android_find { serial, package, query, limit, timeout_ms }`: case-insensitive
+  substring of a label or resource name, `limit` 1-50 (default 10). Each hit
+  comes with its nearest clickable ancestor; `matches` lists the refs that hit.
+
+`truncated` and `view.partial` mean the answer is incomplete (a limit was
+reached, the tree is empty, or a WebView exposes no nodes). `timeout_ms`
+(1000-30000, default 15000) bounds the whole call including dump retries;
+cancelling the request aborts the running ADB process.
+
+**Requirements, checked before the dump and again after it:**
+
+1. The chat's own explicit lease (`android_lease` or `android_acquire`);
+   otherwise `lease-required`, `lease-lost` or `device-busy`. A read neither
+   takes nor renews a lease.
+2. `package` equals the package bound to this chat, device and instance by
+   `android_launch`, `android_deploy` or `android_preview` (not
+   `android_prepare`). A server restart drops bindings (`access-denied`).
+3. The [access policy](#access-policy), with the bound package as tested app. A
+   read raises no consent card.
+4. The focused window is an activity or dialog of that package, every node of
+   the dump belongs to it, and no visible overlay window of another package
+   exists. The launcher, a focused keyboard, permission and system dialogs,
+   popup windows and unreadable window data give `unsupported-window` with no
+   content and no refs.
+5. No Live takeover, instance replacement or window change happened during the
+   read (`stale-view`, `stale-generation`).
+
+A read never clears `state-verification-required`: after human Live control a
+screenshot is still needed before any change.
+
+**Privacy.** Input fields (`EditText`, `AutoCompleteTextView` and subclasses)
+and password nodes never give their text or content description; a field is
+named by its hint, a visible caption or `id:<resource name>`. Copies of a typed
+value elsewhere in the view are removed (exact match, or contained when the
+value has 4 or more characters). This happens before refs are stored or the
+result is built; raw XML is never written, logged or returned.
+
+**Refs** are opaque, live in server memory, and each read or find of a window
+replaces the earlier ones. A ref is used by the action tools below.
+
+**Limitations.** A custom-drawn input that does not report an `EditText` class
+and is not marked `password` is read as ordinary text. A reformatted or very
+short echo of a value is not recognised. A field's content description is
+dropped even when it was only a caption. An own `PopupWindow` (for example a
+dropdown) is refused as `unsupported-window`. Overlay detection relies on
+`dumpsys window`, so a device whose system keeps a visible overlay window is
+always refused. Canvas and game screens return little or nothing: use
+`android_screenshot`.
+
+### Acting on a ref (`android_tap`, `android_fill`, `android_wait`, `android_scroll`)
+
+Agent rules and tool choice: [GUI Use for agents](gui-use-agents.md).
+
+GUI Use only. With the flag off `android_tap` takes coordinates exactly as
+before and the other three answer `feature-disabled`.
+
+- `android_tap { serial, ref, package, timeout_ms }`: taps the centre of the
+  element as it is on screen now. `ref` and `x`/`y` cannot be combined;
+  `{ serial, x, y }` keeps working. A ref tap invalidates the chat's refs of the
+  device, so read again before the next action.
+- `android_fill { serial, package, ref, text, timeout_ms }`: replaces the value
+  of one input field. 1-512 printable ASCII characters (`%s` is typed as a
+  space, as with `android_text`), never a password field. It focuses the field,
+  deletes the current value and types; the field is read again between these
+  steps. It types only when the field is proven empty: no text and no content
+  description, or a text equal to the `hint` attribute of the dump. After a
+  delete pass the field is observed up to three times; a second pass follows
+  only when the value changed. Otherwise nothing is typed (`status: "unknown"`,
+  `code: "action-unavailable"`). The result never contains the value.
+- `android_wait { serial, package, query, role, state, timeout_ms }`: `state`
+  `appear` (default) returns the matching elements with fresh refs like
+  `android_find`; `disappear` succeeds only on a complete view without a match.
+- `android_scroll { serial, package, query, role, direction, max_steps,
+  timeout_ms }`: swipes the largest scrollable area (`down` reveals content
+  below) until exactly one element matches and returns its ref and `scrolled`.
+  At most `max_steps` (1-10, default 10) swipes; it stops earlier when a swipe
+  changes nothing.
+
+`timeout_ms` (1000-30000, default 15000) bounds the whole call with retries. The
+stdio bridge cuts a request after 30 s, so keep it below that there.
+
+**Checks before every input**, inside the device slot: the chat's explicit
+lease (same allocation), instance generation, no human Live control since the
+call began, `state-verification-required`, the package binding, the access
+policy, the focused window and a fresh sanitized view. No consent card is
+raised. After human Live control a fresh `android_screenshot` is still needed.
+
+**A ref acts only when it names exactly one element**: same chat, device,
+generation, package, window and rotation, same place, role, label, class and
+resource name and, inside a list, the same row content (so a recycled row is
+refused). Two elements that differ only in position are `ambiguous-element`,
+whether they were both there at read time or a copy appeared later, anywhere on
+the screen. A single element that moved in the hierarchy is
+`element-not-found`: read again. An element under the shown keyboard is `unsupported-window`
+(hide it with `android_key` 111 or 4). There is no fallback to earlier
+coordinates.
+
+**Results.** Success of a tap or fill is `{ schemaVersion, status: "dispatched" }`:
+input was sent, the effect is not verified. With
+`expect` the wait, `confirmed`/`unknown` and the reported changes are described
+in [GUI Use effects](gui-use-effects.md), as are `remember`/`since` of
+`android_read`. A refusal before any input is
+`{ schemaVersion, ok: false, code, retry }`; lease, policy and ADB refusals are
+mapped to `access-denied`, `target-busy`, `target-unavailable` or `timeout`
+(`state-verification-required` keeps its own error). A failure after input may
+have been sent is `status: "unknown"`: nothing is repeated, read the view first.
+
+**Limitations.** A ref cannot see that another view covers part of an element
+inside the same app window, or that the screen changed to a different one that
+has an identical element at the same place. Keyboard position comes from
+`dumpsys window`; when it cannot be read, ref taps are refused while a keyboard
+is shown. Replacing a value uses the delete key: a field that resists it (some
+multi-line or formatted inputs) is not typed into. A dump may omit
+the `hint` attribute and report a placeholder as text; such an
+empty field cannot be told from one that keeps its value, so `android_fill`
+refuses it (use `android_tap` and `android_text` there). The same applies to an
+input that keeps a content description while empty.
+`android_scroll` chooses the container itself.
+
 ## Android fleet
 
 The fleet is the set of devices from `adb devices -l` joined with the device
@@ -389,14 +610,24 @@ serial, which for registered phones is always `host:port`.
   workspaces; pool-managed AVDs are visible and allowed only to their bound
   project (persisted across lease releases and server restarts; uncertain
   assignments fail closed).
-- Registered Android `adb-wifi` entries that are global or belong to the
-  caller's workspace are fleet members. An entry of another workspace counts as
+- Registered Android `adb-wifi` entries that are available in every project or list
+  the caller's workspace among their projects are fleet members. An entry of another workspace counts as
   unregistered for this caller, also when it is selected by serial.
 - Any other physical transport (USB, unregistered Wi-Fi, ADB mDNS serials such
   as `adb-<id>._adb-tls-connect._tcp`) is `unregistered` and is never driven by
   an agent or the runner. To add a phone, connect it as `host:port` (for example
   `adb tcpip 5555` over USB once, then `adb connect <ip>:5555`) and register
   that endpoint with `testPool: true`.
+
+Projects of an entry: `workspace` holds the first project folder (`''` = every
+project) and `sharedWith` the further ones (`lib/devices/scope.js`). The owner picks
+them under **Projects** on the device tile in Settings → Devices → Android, or in the
+chat card after connecting; the request is `PATCH /api/devices/android/fleet/:id`
+with `projects: 'all' | string[]` and `expectedProjects`, the list the owner saw; when it is
+no longer current, the server answers `projects-changed` and changes nothing. A consent card
+is bound to the registry entry it was raised for (`device-changed` otherwise). Registering a phone over USB in another project
+shares the existing entry when the connected phone itself reports the registered
+hardware serial; a serial only named by the caller never widens an entry.
 
 Registry profile fields: `formFactor` (`phone|tablet|auto`; `auto` is a tablet
 at a smallest width of 600 dp or more), `testPool` (default `false`),
@@ -436,15 +667,16 @@ Only `free` permits use outside a release window; `unknown` always blocks.
 
 ### Human-release window
 
-A signed-in owner can hand a device to agents for 1–240 minutes (or permanently)
+A signed-in owner can hand a device to agents for 1–1440 minutes (or permanently)
 and take it back at any time. Timed windows are process memory: a server restart
 closes them. MCP tools and widgets cannot open a window directly. When an
 `android_*` MCP tool hits `device-not-released` or `device-in-human-use` (`busy`
 foreground app) in a chat with a connected UI client, the server raises an
 `android_device_access` consent card in the chat stream (`once` = 15 min,
-`session` = 60 min, `deny`); answering it through the owner-only
+`session` = 60 min, `hours8` = 8 h, `hours24` = 24 h, `permanent` after a second
+confirmation, or `deny`); answering it through the owner-only
 `POST /api/devices/android/access-consents/:consentId` route (browser owner
-session + CSRF) opens the timed release window and unblocks the waiting or
+session + CSRF) grants the selected access on approval and unblocks the waiting or
 retried tool call. `device-locked`, `device-not-in-pool`, `unknown` use states,
 and headless chats without UI clients never show a consent card.
 
@@ -452,11 +684,12 @@ and headless chats without UI clients never show a consent card.
 
 When an `android_*` MCP tool hits `device-not-in-pool` for a serial registered in
 another project, and the chat has a connected UI client, the server raises an
-`android_device_adopt` consent card (`approve` | `deny`) instead of only reporting
-the error. `approve` runs the same `fleet.adopt` as "Use in this project too" in
-Settings → Connection → Devices, through the owner-only
+`android_device_adopt` consent card (`approve` | `approve_all` | `deny`) instead of only
+reporting the error. `approve` runs the same `fleet.adopt` as "Use in this project too" in
+Settings → Devices → Android, through the owner-only
 `POST /api/devices/android/adopt-consents/:consentId` route (browser owner session
-+ CSRF); the entry becomes visible to every project and the tool call then re-runs
++ CSRF); it adds the chat's project to the entry (`approve_all`: every project, also ones
+added later), and the tool call then re-runs
 the access policy, so a personal device still needs its separate access card.
 Headless chats get the error with a pointer to the Devices panel.
 
@@ -504,11 +737,18 @@ records what is needed to reach it later (`lib/android/adb-link.js`):
   reported them on a VPN interface.
 - A USB phone that is not registered yet can be registered with one click.
 
-**Settings → Connection → Devices** shows per registered phone the TCP port and
+**Settings → Devices → Android** shows per registered phone the TCP port and
 the stored addresses (with the last successful connection), and offers
 **Connect**, **Enable / Disable TCPIP**, **Forget** and adding a VPN address by
 hand. The **Enable TCPIP automatically** checkbox (`autoTcpip`, default on) turns
 the automatic switch off for one phone; disabling TCPIP also unchecks it.
+
+**Keep the screen on** (`keepAwake`, default off, owner-only) holds the screen of a
+connected, unlocked phone or tablet on. Every 8 seconds `lib/android/keep-awake.js`
+sends KEYCODE_UNKNOWN, which counts as user activity (KEYCODE_WAKEUP does not
+restart the timeout). It also works on battery, changes no Android setting, and
+never wakes a screen that is off or shows the lock screen. The device helper has its own
+choice that works without a connection ([Keep the screen on](android-device-helper.md#keep-the-screen-on)).
 
 Chats use the MCP tool `android_connect { id? }` (test-pool devices only): it
 connects with the same fallback and returns state, `via`, stored addresses and
@@ -578,8 +818,7 @@ with `androidFacts` refreshed).
 - **Existing registry entries**: if `<ip>:5555` already belongs to the same
   workspace (or is global), only `androidFacts` (and an empty `name`) are
   updated without duplicating the entry or changing `workspace`, `testPool` or
-  `personal`. If it belongs to another workspace, pairing ends with
-  `failed(device-registered-elsewhere)` without writing to `devices.json`.
+  `personal`. If it belongs to other projects only, the same entry is shared with this one.
 - **Pairing UI** (`app_front/features/devices/androidPairingWizard.js`,
   `androidPairingState.js`): in Devices → Android → Android Lab, **Pair device**
   opens a `cr-dialog` with **Pairing code** (default) and **QR code** tabs.
@@ -638,14 +877,37 @@ smoke suites, artifacts and the `android_test_*` MCP tools) is described in
 
 ### Initializing an isolated AVD
 
-An unknown AVD is not evidence of an empty profile. Project acquisition refuses
-AVDs without a compatible persistent binding or verified clean registration.
-The client `cleanProfile` flag does not certify cleanliness and never triggers
-an automatic wipe. On the host, create a separate, new AVD with Android SDK
-`avdmanager` (or verify an intentionally reset, stopped profile). Only then may
-trusted host initialization call `getAndroidEmulatorService().markAvdClean(name)`
-to persist that verification. This internal method is not exposed through REST
-or MCP. Never certify an existing profile merely because its binding is missing.
+An unknown AVD is not evidence of an empty profile. Starting or acquiring an AVD
+without a persistent assignment fails with `avd-unassigned` (403), which only a
+human can resolve. It is never bound on first use: Cretli cannot tell a
+never-started AVD from one that already holds data (Android Studio, an earlier
+installation, a lost registry), so agents stay fail-closed.
+
+From a chat the agent only asks: `android_emu_start` and `android_acquire` raise an
+`android_avd_assign` consent card (`approve` | `clean` | `deny`) and continue once
+it is approved. The card lasts 24 hours and is created even when no Cretli UI is
+open; a late answer resumes the chat. It is answered through the owner-only
+`POST /api/devices/android/avd-consents/:consentId` (browser owner session +
+CSRF), which uses the AVD and workspace recorded on the card. Pending cards are
+kept in `data/android-avd-consents.json` and survive a server restart.
+
+The owner can also approve it in **Settings → Devices → Android → Emulators without a
+project**:
+
+- **Assign to this project** binds the AVD, with its data, to the selected project.
+- **Mark as clean** certifies that it holds no data; the project that starts it
+  first gets it.
+
+The buttons call `POST /api/devices/android/emulator/approve`
+(`{ avd, mode: "project" | "clean" }`), which needs the owner browser session,
+CSRF and a workspace scope. Widget, MCP, agent and browser-preview sessions are
+refused, and no MCP tool can approve. It never changes an existing assignment
+(`avd-already-assigned`, 409) and refuses a running AVD (`already-running`, 409).
+
+`emulator-assignment-uncertain` is kept for state that cannot be proven (corrupt
+registry, uncertain running instance); approval cannot override it. The client
+`cleanProfile` flag does not certify cleanliness and never triggers an automatic
+wipe.
 
 ## Pool and chat Live cards
 

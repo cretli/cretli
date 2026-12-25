@@ -1,3 +1,4 @@
+import { withSavedClaudeVariants } from './savedClaudeVariants.js';
 import { AGENT_MODELS } from '../../config.js';
 import '../../components/ui/cr-searchable-select.js';
 import { t } from '../../i18n/index.js';
@@ -101,10 +102,30 @@ export function createChatModelSelect(deps) {
     availableAgentModels = getModelOptionsForHarness(resolvedHarness);
   }
 
+  // Both arrays are replaced on writes. Cache each view until either input changes.
+  const views = new Map();
+  function catalogView(harness) {
+    const { catalog, keys } = getCatalogStateForHarness(harness);
+    const cached = views.get(harness);
+    if (cached?.catalog === catalog && cached.keys === keys) return cached;
+    const view = { catalog, keys, rows: harness === 'claude' ? withSavedClaudeVariants(catalog, keys) : catalog };
+    views.set(harness, view);
+    return view;
+  }
+
+  function getCombinedPickerModels(harness) {
+    const view = catalogView(harness);
+    return view.combined ??= getModelOptionsForHarness(harness, { includeDisabled: true }).map((row) => ({
+      ...row, settingsDisabled: !isModelEnabled(harness, row.value),
+    }));
+  }
+
   /** Read a harness catalog without changing the active chat's model picker. */
   function getModelOptionsForHarness(resolvedHarness, { includeDisabled = false } = {}) {
-    const { catalog, keys } = getCatalogStateForHarness(resolvedHarness);
-    if (includeDisabled) return sortModelOptionsByStrength(catalog).map((row) => ({ ...row }));
+    const view = catalogView(resolvedHarness);
+    const { rows: catalog, keys } = view;
+    if (includeDisabled) return view.all ??= sortModelOptionsByStrength(catalog).map((row) => ({ ...row }));
+    if (view.enabled) return view.enabled;
     const filtered = resolvedHarness === 'claude' && keys.length > 0
       ? catalog.filter((row) => {
         const effort = Array.isArray(row.params)
@@ -114,7 +135,8 @@ export function createChatModelSelect(deps) {
           || (effort === 'medium' && keys.includes(row.modelId));
       })
       : filterCatalogByEnabled(catalog, keys);
-    return toLegacyModelOptions(sortModelOptionsByStrength(filtered));
+    view.enabled = toLegacyModelOptions(sortModelOptionsByStrength(filtered));
+    return view.enabled;
   }
 
   /**
@@ -367,10 +389,12 @@ export function createChatModelSelect(deps) {
    */
   /** Last options markup written per select, so identical re-renders can be skipped. */
   const renderedOptionsHtml = new WeakMap();
+  const hiddenCatalogs = new WeakMap();
 
   function renderModelSelectOptions(selectEl, selectedValue, options = {}) {
     if (!selectEl) return false;
-    const activity = getModelActivityMap();
+    // The hidden pair only backs form submission. Activity belongs to visible selectors.
+    const hiddenModel = selectEl.id === 'chat-new-model-select';
     const desiredValue = selectedValue || selectEl.value || 'auto';
     const models = availableAgentModels.slice();
     let resolvedDesired = desiredValue;
@@ -385,8 +409,15 @@ export function createChatModelSelect(deps) {
     ) {
       models.push({ value: resolvedDesired, label: resolvedDesired });
     }
+    const cacheable = hiddenModel && models.length === availableAgentModels.length;
+    if (cacheable && hiddenCatalogs.get(selectEl) === availableAgentModels && selectEl.options?.length === models.length) {
+      if (selectEl.value === resolvedDesired) return false;
+      selectEl.value = resolvedDesired;
+      return true;
+    }
+    const activity = hiddenModel ? null : getModelActivityMap();
     const html = models.map((m) => {
-      const label = formatModelOptionLabel(m.label, activity.get(m.value));
+      const label = formatModelOptionLabel(m.label, activity?.get(m.value));
       return '<option value="' + escapeHtml(m.value) + '">' + escapeHtml(label) + '</option>';
     }).join('');
     // Rewriting identical options would rebuild the DOM subtree on every chat-state refresh.
@@ -395,6 +426,8 @@ export function createChatModelSelect(deps) {
       selectEl.innerHTML = html;
       renderedOptionsHtml.set(selectEl, html);
     }
+    if (cacheable) hiddenCatalogs.set(selectEl, availableAgentModels);
+    else hiddenCatalogs.delete(selectEl);
     const valueChanged = selectEl.value !== resolvedDesired;
     if (valueChanged) selectEl.value = resolvedDesired;
     return !unchanged || valueChanged;
@@ -608,7 +641,7 @@ export function createChatModelSelect(deps) {
   /**
    * Updates the new-chat model picker for the selected harness (sync, uses cached catalog).
    * @param {'sdk' | 'openrouter' | 'opencode'} harness
-   * @param {{ forceCloseDropdown?: boolean }} [options]
+   * @param {{ forceCloseDropdown?: boolean, preferredModel?: string }} [options]
    */
   function refreshNewChatModelPicker(harness, options = {}) {
     const resolvedHarness = normalizeModelPickerHarness(harness);
@@ -616,7 +649,7 @@ export function createChatModelSelect(deps) {
     const newModelSel = document.getElementById('chat-new-model-select');
     if (!newModelSel) return;
     const models = availableAgentModels.slice();
-    let nextValue = String(newModelSel.value || '').trim();
+    let nextValue = String(options.preferredModel || newModelSel.value || '').trim();
     if (!models.some((row) => row.value === nextValue)) {
       const sibling = findCatalogSiblingModel(models, nextValue);
       const codexDefault = resolvedHarness === 'codex'
@@ -724,6 +757,7 @@ export function createChatModelSelect(deps) {
     resolveSdkPresetModel,
     getAvailableAgentModels,
     getModelOptionsForHarness,
+    getCombinedPickerModels,
     renderModelSelectOptions,
     getSdkModeBarModelOptions,
     isModelEnabled,

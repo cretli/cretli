@@ -29,6 +29,9 @@ export const USAGE_DEFAULT_PLAN_LIMIT_THRESHOLD_PERCENT = 80;
 export const USAGE_MIN_PLAN_LIMIT_THRESHOLD_PERCENT = 1;
 export const USAGE_MAX_PLAN_LIMIT_THRESHOLD_PERCENT = 100;
 
+/** Weekly quota expected to go unused at/above this share triggers the optional alert. */
+export const USAGE_DEFAULT_PLAN_UNUSED_THRESHOLD_PERCENT = 20;
+
 /** Budget bounds so a typo cannot arm an absurd threshold. */
 export const USAGE_MIN_BUDGET_USD = 0.01;
 export const USAGE_MAX_BUDGET_USD = 1_000_000;
@@ -51,10 +54,14 @@ export const DEFAULT_USAGE_SETTINGS = Object.freeze({
     planLimit: false,
     lockout: false,
     budget: false,
+    planUnused: false,
     planLimitThresholdPercent: USAGE_DEFAULT_PLAN_LIMIT_THRESHOLD_PERCENT,
+    planUnusedThresholdPercent: USAGE_DEFAULT_PLAN_UNUSED_THRESHOLD_PERCENT,
     dailyBudgetUsd: null,
     monthlyBudgetUsd: null,
   }),
+  // Empty = no feed of deadline offers is read.
+  offers: Object.freeze({ feedUrl: '' }),
   resumeAdvice: Object.freeze({
     enabled: true,
     minContextTokens: USAGE_DEFAULT_RESUME_ADVICE_MIN_TOKENS,
@@ -80,6 +87,37 @@ function clampInt(value, min, max, fallback) {
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return fallback;
   return Math.min(max, Math.max(min, Math.round(numeric)));
+}
+
+/**
+ * Address of the optional JSON feed with deadline offers: this computer only,
+ * without credentials. Anything else normalizes to '' (no feed).
+ *
+ * @param {unknown} value
+ * @returns {string}
+ */
+export function normalizeOffersFeedUrl(value) {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw || raw.length > 500) return '';
+  let url;
+  try { url = new URL(raw); } catch { return ''; }
+  if (!['http:', 'https:'].includes(url.protocol) || !['127.0.0.1', 'localhost'].includes(url.hostname)) return '';
+  if (url.username || url.password) return '';
+  url.hash = '';
+  return url.href;
+}
+
+/**
+ * True when a settings patch carries a feed address that would not be stored,
+ * so the writers can refuse it instead of silently keeping the old one.
+ *
+ * @param {unknown} patch
+ * @returns {boolean}
+ */
+export function hasInvalidOffersFeedUrl(patch) {
+  if (!isPlainObject(patch) || !isPlainObject(patch.offers) || patch.offers.feedUrl == null) return false;
+  if (typeof patch.offers.feedUrl !== 'string') return true;
+  return patch.offers.feedUrl.trim() !== '' && !normalizeOffersFeedUrl(patch.offers.feedUrl);
 }
 
 /**
@@ -124,10 +162,13 @@ function resolveBudgetPatch(value, current) {
  *     planLimit: boolean,
  *     lockout: boolean,
  *     budget: boolean,
+ *     planUnused: boolean,
  *     planLimitThresholdPercent: number,
+ *     planUnusedThresholdPercent: number,
  *     dailyBudgetUsd: number|null,
  *     monthlyBudgetUsd: number|null,
  *   },
+ *   offers: { feedUrl: string },
  *   resumeAdvice: { enabled: boolean, minContextTokens: number },
  * }}
  */
@@ -148,15 +189,23 @@ export function normalizeUsageSettings(raw) {
       planLimit: rawAlerts.planLimit === true,
       lockout: rawAlerts.lockout === true,
       budget: rawAlerts.budget === true,
+      planUnused: rawAlerts.planUnused === true,
       planLimitThresholdPercent: clampInt(
         rawAlerts.planLimitThresholdPercent,
         USAGE_MIN_PLAN_LIMIT_THRESHOLD_PERCENT,
         USAGE_MAX_PLAN_LIMIT_THRESHOLD_PERCENT,
         USAGE_DEFAULT_PLAN_LIMIT_THRESHOLD_PERCENT
       ),
+      planUnusedThresholdPercent: clampInt(
+        rawAlerts.planUnusedThresholdPercent,
+        USAGE_MIN_PLAN_LIMIT_THRESHOLD_PERCENT,
+        USAGE_MAX_PLAN_LIMIT_THRESHOLD_PERCENT,
+        USAGE_DEFAULT_PLAN_UNUSED_THRESHOLD_PERCENT
+      ),
       dailyBudgetUsd: normalizeBudgetUsd(rawAlerts.dailyBudgetUsd),
       monthlyBudgetUsd: normalizeBudgetUsd(rawAlerts.monthlyBudgetUsd),
     },
+    offers: { feedUrl: normalizeOffersFeedUrl(isPlainObject(source.offers) ? source.offers.feedUrl : '') },
     resumeAdvice: {
       enabled: rawAdvice.enabled !== false,
       minContextTokens: clampInt(
@@ -192,7 +241,7 @@ export function getUsageSettings(settings = null) {
 export function applyUsageSettingsPatch(current, patch) {
   if (!isPlainObject(patch)) return normalizeUsageSettings(current);
   const base = normalizeUsageSettings(current);
-  const next = { ...base, alerts: { ...base.alerts }, resumeAdvice: { ...base.resumeAdvice } };
+  const next = { ...base, alerts: { ...base.alerts }, offers: { ...base.offers }, resumeAdvice: { ...base.resumeAdvice } };
   if (Object.prototype.hasOwnProperty.call(patch, 'retentionDays') && patch.retentionDays != null && patch.retentionDays !== '') {
     next.retentionDays = clampInt(
       patch.retentionDays,
@@ -207,16 +256,14 @@ export function applyUsageSettingsPatch(current, patch) {
     if (typeof alerts.planLimit === 'boolean') next.alerts.planLimit = alerts.planLimit;
     if (typeof alerts.lockout === 'boolean') next.alerts.lockout = alerts.lockout;
     if (typeof alerts.budget === 'boolean') next.alerts.budget = alerts.budget;
-    if (
-      Object.prototype.hasOwnProperty.call(alerts, 'planLimitThresholdPercent')
-      && alerts.planLimitThresholdPercent != null
-      && alerts.planLimitThresholdPercent !== ''
-    ) {
-      next.alerts.planLimitThresholdPercent = clampInt(
-        alerts.planLimitThresholdPercent,
+    if (typeof alerts.planUnused === 'boolean') next.alerts.planUnused = alerts.planUnused;
+    for (const key of ['planLimitThresholdPercent', 'planUnusedThresholdPercent']) {
+      if (!Object.prototype.hasOwnProperty.call(alerts, key) || alerts[key] == null || alerts[key] === '') continue;
+      next.alerts[key] = clampInt(
+        alerts[key],
         USAGE_MIN_PLAN_LIMIT_THRESHOLD_PERCENT,
         USAGE_MAX_PLAN_LIMIT_THRESHOLD_PERCENT,
-        base.alerts.planLimitThresholdPercent
+        base.alerts[key]
       );
     }
     if (Object.prototype.hasOwnProperty.call(alerts, 'dailyBudgetUsd')) {
@@ -225,6 +272,11 @@ export function applyUsageSettingsPatch(current, patch) {
     if (Object.prototype.hasOwnProperty.call(alerts, 'monthlyBudgetUsd')) {
       next.alerts.monthlyBudgetUsd = resolveBudgetPatch(alerts.monthlyBudgetUsd, base.alerts.monthlyBudgetUsd);
     }
+  }
+  if (isPlainObject(patch.offers) && typeof patch.offers.feedUrl === 'string') {
+    const feedUrl = normalizeOffersFeedUrl(patch.offers.feedUrl);
+    // Only an explicit empty string clears the feed; an invalid address keeps it.
+    if (feedUrl || !patch.offers.feedUrl.trim()) next.offers.feedUrl = feedUrl;
   }
   if (isPlainObject(patch.resumeAdvice)) {
     const advice = patch.resumeAdvice;

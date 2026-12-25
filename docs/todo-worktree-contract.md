@@ -643,6 +643,19 @@ delegated children must not run `git commit`, `git push`, `git merge`,
 `git rebase`, `git cherry-pick`, `git reset --hard` or `git clean` as part of
 the worktree flow. Integration is manual in the first version.
 
+Later stages added two explicit, narrow exceptions that this section does not
+cover: a user-started integration agent (skill `cretli-integrate`, modes
+`smart-merge`, `git-branch`, `verify`) commits under the user's attestation for
+that one integration, and the server's automatic integrator commits only under
+the per-workspace opt-in `policy.autoIntegrate`. Neither pushes, rebases,
+resets or cherry-picks, and neither may overwrite or commit changes that are
+not part of the authorized scope. The integration agent commits only task
+paths that are clean in the main folder and stops and reports when a task path
+holds foreign content (it never merges a mixed file itself); commits that
+landed after the base are merged three-way. The server may also commit a leaf
+checkpoint on the todo worktree branch after an independent review PASS; it is
+not integration proof. Details: `docs/todo-integration-contract.md`.
+
 ### 9.4 Integration result record — SETTLED (shape)
 
 The record shown to the operator contains at least: branch, base commit,

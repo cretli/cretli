@@ -1,0 +1,8 @@
+[Unit]
+Description=Install sysbench from configured APT repositories on explicit approval
+After=network-online.target
+[Service]
+Type=oneshot
+Environment=DEBIAN_FRONTEND=noninteractive
+ExecStart=/usr/bin/apt-get --no-install-recommends --no-upgrade --no-remove --yes install sysbench
+TimeoutStartSec=infinity

@@ -227,6 +227,34 @@ function buildClaudeCompactNotice(rec: Record<string, unknown>): Record<string, 
 }
 
 /**
+ * `system`/`model_refusal_fallback` → advisory notice: a safety classifier
+ * stopped the picked model and the CLI answered with an older one. Without it
+ * the chat would silently run on another model than the one shown.
+ */
+function buildClaudeModelFallbackNotices(rec: Record<string, unknown>): Array<Record<string, unknown>> {
+  // The SDK keeps 'revert' and 'sticky' only for old consumers.
+  if (rec.direction && rec.direction !== 'retry') return [];
+  const originalModel = typeof rec.original_model === 'string' ? rec.original_model.trim() : '';
+  const fallbackModel = typeof rec.fallback_model === 'string' ? rec.fallback_model.trim() : '';
+  if (!originalModel || !fallbackModel) return [];
+  // An absent scope comes from an older CLI, which always swapped the session.
+  const scope = rec.scope === 'local' ? 'local' : 'session';
+  const refusalCategory = typeof rec.api_refusal_category === 'string' ? rec.api_refusal_category.trim() : '';
+  const notice: Record<string, unknown> = {
+    kind: 'notice',
+    noticeType: 'model_fallback',
+    message: scope === 'local'
+      ? `A safety filter stopped ${originalModel}. One side answer came from ${fallbackModel}.`
+      : `A safety filter stopped ${originalModel}. This session continues on ${fallbackModel}.`,
+    originalModel,
+    fallbackModel,
+    scope,
+  };
+  if (refusalCategory) notice.refusalCategory = refusalCategory;
+  return [notice];
+}
+
+/**
  * Notices carried by a `system` message.
  */
 function buildClaudeSystemNotices(rec: Record<string, unknown>): Array<Record<string, unknown>> {
@@ -258,6 +286,7 @@ function buildClaudeSystemNotices(rec: Record<string, unknown>): Array<Record<st
     }];
   }
   if (subtype === 'compact_boundary') return [buildClaudeCompactNotice(rec)];
+  if (subtype === 'model_refusal_fallback') return buildClaudeModelFallbackNotices(rec);
   return [];
 }
 

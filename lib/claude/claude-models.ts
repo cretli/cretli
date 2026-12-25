@@ -74,6 +74,8 @@ const FALLBACK_CLAUDE_MODELS: ReadonlyArray<ModelCatalogEntry> = Object.freeze([
  */
 const CLAUDE_KNOWN_MODELS: ReadonlyArray<ModelCatalogEntry> = Object.freeze([
   createClaudeCatalogEntry('claude-haiku-5-5', 'Claude Haiku 5.5'),
+  createClaudeCatalogEntry('claude-sonnet-5-6', 'Claude Sonnet 5.6'),
+  createClaudeCatalogEntry('claude-opus-5-6', 'Claude Opus 5.6'),
   createClaudeCatalogEntry('claude-sonnet-5-5', 'Claude Sonnet 5.5'),
   createClaudeCatalogEntry('claude-opus-5-5', 'Claude Opus 5.5'),
 ]);
@@ -102,7 +104,7 @@ function compareVersions(a: number[], b: number[]): number {
 /**
  * Canonical (model-only, no params) Claude id: a moving alias such as `sonnet`
  * maps to the newest numbered id of its family known to the catalog (fallback,
- * known, session and live caches), so `sonnet` and `claude-sonnet-5-5` compare
+ * known, session and live caches), so `sonnet` and `claude-sonnet-5-6` compare
  * equal. Derived from the catalog, never hardcoded; ids that are not a moving
  * alias are returned lower-cased unchanged.
  */

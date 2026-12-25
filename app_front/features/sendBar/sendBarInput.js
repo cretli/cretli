@@ -38,6 +38,8 @@ export function createSendBarInput(options) {
     basePlaceholder = '',
     getTextareaBarWrap,
     getAttachmentPlaceholder,
+    /** Kept on the field across input/textarea swaps. */
+    inputId = '',
   } = options;
 
   if (!(root instanceof HTMLElement)) {
@@ -54,7 +56,9 @@ export function createSendBarInput(options) {
   let onSendShortcut = null;
 
   function getInputElement() {
-    return inputElementOverride ?? root.querySelector('.send-keys-input');
+    const el = inputElementOverride ?? root.querySelector('.send-keys-input');
+    if (inputId && el && el.id !== inputId) el.id = inputId;
+    return el;
   }
 
   function getInputPlaceholder() {

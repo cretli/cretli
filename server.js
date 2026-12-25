@@ -2,6 +2,7 @@ import './lib/server-health/node-report-policy.js';
 import { stopAndroidBuilds } from './lib/android/test-runner.js';
 import { chatRetentionJob } from './lib/chat-retention-worker.js';
 import { uploadsRetentionJob } from './lib/uploads-retention.js';
+import { tempFilesJob, tempFilesMonitor } from './lib/temp-files/temp-files-job.js';
 import { routeHistogram } from './lib/server-health/route-histogram.js';
 import { performanceMiddleware, startLoopBlockAttribution, withPerformanceContext } from './lib/server-health/loop-blocks.js';
 import { parsePlayJson } from './lib/android/play/body.js';
@@ -23,12 +24,14 @@ process.title = 'cretli';
 
 import { publishSupervisorAlert } from './lib/notifications/supervisor-producer.ts';
 import { createServerStallWatchdog } from './lib/server-health/server-stall-watchdog.js';
+import { startMemoryRelease } from './lib/server-health/memory-release.js';
 import { peekChatsAsync, peekChatsByIdsAsync } from './lib/persist/chats-persist.js';
 import { addTodo, listTodos } from './lib/persist/todos-store.js';
 import { closeTodosService, openTodosService } from './lib/persist/todos-runtime.js';
 import { publishNotification } from './lib/notifications/notification-store.ts';
 import express from 'express';
 import compression from 'compression';
+import { compressionOptions } from './lib/http-compression.js';
 import { resolveServedFrontBundle } from './lib/front-bundle.js';
 import { createDistStaticMiddleware } from './lib/dist-static.js';
 import { guardAsyncRoutes } from './lib/http-async-guard.js';
@@ -88,6 +91,9 @@ import {
   requireAuth,
   verifyAgentCallback,
 } from './lib/auth.js';
+import { isSeparateOwnerDevice } from './lib/desktop/remote-owner.js';
+import { desktopLockMiddleware } from './lib/desktop/agent-lock.js';
+import { cleanupDesktopShotsAtStart } from './lib/desktop/agent-runtime.js';
 import {
   applyWidgetCorsResponse,
   handleWidgetCorsPreflight,
@@ -113,6 +119,7 @@ import { runBeforeDeadline, runExternalStop, EXTERNAL_STOP_TOTAL_MS } from './li
 import { prepareDegradedRestartStore, readBootSnapshot, markDeferredBootFailed, getPeriodicJobRunner, bootDelegationRuntime, shutdownDelegationRuntime, installDelegationTestAdapters, beginDelegationShutdown, recordShutdownIntent, flushChatStateForShutdown } from './lib/delegation-runtime-boot.js';
 import { settleDelegationHistoryTasks } from './lib/delegation-service.js';
 import { prefetchDelegationSqliteFile } from './lib/persist/delegation-sqlite.js';
+import { warmDelegationsReadonly } from './lib/persist/delegations-persist.js';
 import { resolveShutdownIntentReason } from './lib/recovery/recovery-shutdown.ts';
 import { beginServerShutdown, isServerShuttingDown, resolveRestartScheduled } from './lib/update-gate.js';
 import { getServerLifecycleSnapshot, markServerReady, markServerStopping } from './lib/server-lifecycle.js';
@@ -126,6 +133,8 @@ import {
   registerServerDescendants,
   startChildProcessDiscovery,
 } from './lib/child-process-registry.js';
+import { enableSpawnHelper } from './lib/spawn-helper.js';
+import { setupChildCgroups } from './lib/child-cgroup.js';
 import { setDelegationLifecycleState } from './lib/delegation-lifecycle.js';
 import { logServerReady, bootPhase, bootListenTotal } from './lib/boot-log.js';
 import { resolveBootDeferMs } from './lib/boot-deferred-tasks.js';
@@ -405,12 +414,7 @@ function buildInteractivePtyEnv(overrides = {}) {
   return buildPtyEnv({ localRuntimeHome: LOCAL_RUNTIME_HOME, overrides });
 }
 
-app.use(compression({
-  filter: (req, res) => {
-    if (String(res.getHeader('Content-Type') || '').includes('text/event-stream')) return false;
-    return compression.filter(req, res);
-  },
-}));
+app.use(compression(compressionOptions()));
 // Browser navigation is GET/HEAD and must never need JSON parsing. Chromium
 // can expose an empty navigation body as the literal JSON value `null`; trying
 // to parse that body makes body-parser reject a normal page navigation with 400.
@@ -453,7 +457,11 @@ app.use((req, res, next) => {
 installWidgetSecurityHeaders(app, { useHttps });
 app.use(handleWidgetCorsPreflight);
 registerApkRoutes(app);
+// A crash can leave agent screenshots in the instance's private temp directory: sweep them before serving.
+cleanupDesktopShotsAtStart();
 app.use(requireAuth);
+// Fail-closed self-approval lock while an agent controls the desktop (any path, any auth kind).
+app.use(desktopLockMiddleware(isSeparateOwnerDevice));
 app.use(applyWidgetCorsResponse);
 installWidgetApiGate(app);
 registerTlsSettingsRoutes(app, { server, certificate: tlsCertificate, keyPath, certPath });
@@ -849,6 +857,14 @@ const delegationStorePrefetch = prefetchDelegationSqliteFile().then((result) => 
   bootPhase('delegation-store-prefetched');
   console.log(`[boot] delegation-store-prefetch bytes=${result.bytes} ms=${result.ms}`);
 });
+// Then parse the rows in short slices, so the first full load does not block the loop either.
+const delegationStoreWarmup = warmDelegationsReadonly({ after: delegationStorePrefetch }).then((result) => {
+  bootPhase('delegation-store-warmed');
+  console.log(`[boot] delegation-store-warmup rows=${result.rows} slices=${result.slices}`);
+}).catch((err) => {
+  // The first reader loads the rows itself and reports a broken store.
+  console.error(`Cretli: delegation store warm-up failed (${err?.code || 'error'}): ${err?.message || err}`);
+});
 const lanSetupGuard = assertLanSetupGuard({
   authConfigured: isAuthConfigured(),
   setupToken: readSetupToken(),
@@ -908,7 +924,7 @@ async function runDeferredBoot() {
   }
   await installDelegationTestAdapters();
   // Best effort: a slow disk must not hold the delegation runtime back for long.
-  await withTimeout(delegationStorePrefetch, 30_000, 'delegation_store_prefetch_timeout').catch(() => {});
+  await withTimeout(delegationStoreWarmup, 30_000, 'delegation_store_warmup_timeout').catch(() => {});
   if (delegationShutdownStarted) return;
   await withPerformanceContext('Watcher tick', () => bootDelegationRuntime({
     shouldSkipAutomaticWork: /** @type {any} */ (restoreGate).shouldSkipAutomaticWork,
@@ -916,12 +932,16 @@ async function runDeferredBoot() {
   }));
   // Re-register the immutable retention definitions with named execution contexts.
   const runner = getPeriodicJobRunner();
+  tempFilesMonitor.setDiagnosticRecorder((event, details) => serverDiagnostics.record(event, details));
+  runner?.register(tempFilesJob);
   for (const job of [chatRetentionJob, uploadsRetentionJob]) {
     runner?.register({ ...job, run: () => withPerformanceContext(`retention: ${job.id}`, () => job.run()) });
   }
   bootPhase('delegation-runtime-boot-done');
   markServerReady();
 }
+/** @type {ReturnType<typeof startMemoryRelease>} */
+let memoryRelease = null;
 const stallWatchdog = createServerStallWatchdog({
   repoRoot: __dirname,
   dataDir,
@@ -985,6 +1005,7 @@ async function shutdownDelegationAndExit(signal, options = {}) {
   if (delegationShutdownStarted) return;
   delegationShutdownStarted = true;
   stallWatchdog.stop();
+  memoryRelease?.stop();
   const forcedExitCode = Number.isInteger(options.exitCode) ? options.exitCode : null;
   const deadlineAt = Number.isFinite(options.deadlineAt) ? options.deadlineAt : Infinity;
   // Captured before any child is signalled, while the sender (kill helper,
@@ -1242,7 +1263,9 @@ try {
 // Register harness CLI children at spawn time and keep periodic discovery as a
 // backstop for SDK subprocesses that bypass our spawn sites.
 bootPhase('external-build-sweep');
+if (setupChildCgroups()) console.log('[cretli] agents run in their own memory groups');
 installChildProcessSpawnTracking();
+enableSpawnHelper();
 startChildProcessDiscovery();
 // A post-integrate restart leaves the start gate blocked (owned); release it
 // once the new process is up. An operator-set block is never touched.
@@ -1271,6 +1294,7 @@ listenHandle = listenOnHosts(server, {
   onListening: () => {
     bootListenTotal();
     if (!delegationShutdownStarted) stallWatchdog.start();
+    if (!delegationShutdownStarted) memoryRelease = startMemoryRelease();
     setImmediate(() => { void runDeferredBoot().catch((err) => {
       if (delegationShutdownStarted) return;
       console.error('[cretli] deferred boot failed:', err?.message || err);

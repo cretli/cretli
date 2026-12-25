@@ -3,10 +3,58 @@
 Settings → Chat and agents → Archiving contains a completion assessment panel.
 Load the report, assess a candidate, then choose **Archive family** for an
 assessment marked completed. Assessment alone never archives or resumes a chat.
-The original idle auto-archive and technical retention jobs remain independent;
-this feature does not add a new automatic sweep.
+## Automatic local assessment
 
-## Assessment
+Enable both automatic archiving and local AI in the Archiving tab. With
+`chatAutoArchive.localAI` enabled, the HTTP server checks at most one eligible
+chat per minute using local Ollama (`qwen3:8b`). The legacy idle worker
+skips this mode. Technical retention remains independent. Provider failure
+leaves chats open and never routes automatic requests to another provider.
+
+Automatic assessment starts with individual chats that have no live descendants.
+A finished subchat can be archived while its parent is still working. Delegated
+runs require a completed, slot-free newest job. Their report usually arrives through
+the `delegation_reply` tool, not as assistant text. When the only user messages are
+kickoff prompts posted by the delegation service (`origin.kind: "delegation"`), the
+accepted final report is the evidence and the prompt names its citation. Any
+message typed by a person, or activity more than ten minutes after acceptance,
+disables this path. Human chats never get a citation hint: in a comparison on real chats
+it made the local model close unfinished conversations.
+A parent becomes eligible after its last live child is archived, even when the
+tree has more than ten members. Archive and undo preserve earlier child archives.
+A changed subtree invalidates the write.
+
+The configured idle period, postponements, unread preference and family gates
+apply. Favorites and pending chat decisions are protected. The model sees
+linked task status, including tasks created by this chat. An open task blocks
+archiving unless another existing, unarchived chat in the same workspace
+outside the family owns the task in progress. Automatic closure requires a
+completed verdict citing each final assistant response and an unchanged
+snapshot. Unfinished work is checked again after seven days or a chat update.
+The last user message and the last message may carry 8,000 characters instead of
+3,000. `EVIDENCE_RULES` versions these rules: every undecided
+(`pending`) result from an older version is assessed once more. A keep decision is not.
+
+Local assessment compares the latest user request with subsequent task updates.
+A completed task can supersede an earlier plan request for the same work.
+Optional commit offers alone do not establish unfinished work. A conflicting
+model verdict goes to review. A live todo card in the last exchange is checked
+against its referenced tasks, including references outside the direct chat
+links. Missing cards, unresolved choices and recognized requests to restart
+or deploy require human review. A task or card change invalidates an old
+archive assessment. Once an hour has elapsed the sweep can recheck one saved
+snapshot per tick and reconsider changes without a new message in the source
+chat. The keep action suppresses this recheck.
+
+Uncertain results appear in Archiving and above the chat composer. A daily
+notification links to the queue. Keeping a chat suppresses repeat questions
+until its update timestamp changes. Archiving preserves the conversation
+and its branches and rechecks the assessed snapshot. Pending decisions and
+skip markers persist in `chat-archivist.json.reviews.json` independently of
+journal rotation. Session routes are `GET /api/chat-archivist/pending` and
+`POST /api/chat-archivist/decide` with `assessmentId` and `choice` (keep or archive).
+
+## Manual assessment
 
 Candidates are unarchived conversations idle for at least seven days by default.
 The report lists up to 100 oldest candidates across workspaces. Each assessment

@@ -1,30 +1,26 @@
-// Keep scrolled-to cards clear of the sticky banner.
-#chat-panel .sdk-rich-chat-mount:has(> .chat-todo-banner:not([hidden])) {
-  scroll-padding-top: calc(var(--cr-control-height) + 4 * var(--cr-space-1) + 2px);
+// Keep scrolled-to cards clear of the sticky banners.
+#chat-panel .sdk-rich-chat-mount:has(> .chat-pinned-stack > :not([hidden])) {
+  scroll-padding-top: var(--cr-notices-bottom, 0px);
 }
 
-// Sticky inside `.sdk-rich-chat-mount` so the banner matches message-card width
-// across desktop, mobile and scrollbar states while scrolled messages pass beneath it.
-.chat-todo-banner {
+// Sticky inside `.sdk-rich-chat-mount` so the banners match message-card width
+// across desktop, mobile and scrollbar states while scrolled messages pass beneath them.
+.chat-pinned-stack {
   position: sticky;
   z-index: 4;
   top: var(--cr-space-1);
   display: flex;
-  align-items: center;
-  gap: var(--cr-space-2);
+  flex-direction: column;
+  gap: var(--cr-space-1);
   min-width: 0;
-  margin: var(--cr-space-1) 0 0.45rem;
-  padding: var(--cr-space-1) var(--cr-space-2);
-  border: 1px solid var(--cr-border-strong);
-  border-radius: var(--cr-radius-md);
-  background: color-mix(in srgb, var(--cr-accent) 10%, var(--cr-surface));
-  color: var(--cr-text);
-  font-size: var(--cr-font-size-sm);
-  box-sizing: border-box;
 }
 
-// Mask scrolled messages peeking through the top gap above the sticky banner.
-.chat-todo-banner::before {
+.chat-pinned-stack > .chat-todo-banner {
+  margin: var(--cr-space-1) 0 0.45rem;
+}
+
+// Mask scrolled messages peeking through the top gap above the sticky banners.
+.chat-pinned-stack > .chat-todo-banner:not([hidden])::before {
   content: '';
   position: absolute;
   left: -1px;
@@ -35,11 +31,52 @@
   pointer-events: none;
 }
 
-.chat-todo-banner[hidden] {
+// Overlays the transcript: rows come and go while scrolling and must not shift it.
+// Many pending decisions must not cover the conversation.
+.chat-pinned-notices {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-1);
+  max-height: 30dvh;
+  overflow-y: auto;
+}
+
+.chat-decision-banners {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cr-space-1);
+}
+
+.chat-pinned-banner {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--cr-space-2);
+  min-width: 0;
+  padding: var(--cr-space-1) var(--cr-space-2);
+  border: 1px solid var(--cr-border-strong);
+  border-radius: var(--cr-radius-md);
+  background: color-mix(in srgb, var(--cr-accent) 10%, var(--cr-surface));
+  color: var(--cr-text);
+  font-size: var(--cr-font-size-sm);
+  box-sizing: border-box;
+}
+
+.chat-decision-banner {
+  .mdi { color: var(--cr-warn); }
+}
+
+.chat-pinned-banner[hidden],
+.chat-decision-banners[hidden] {
   display: none;
 }
 
-.chat-todo-banner-title {
+.chat-pinned-banner-title {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -47,6 +84,17 @@
   white-space: nowrap;
 }
 
-.chat-todo-banner cr-bar-button {
+.chat-pinned-banner cr-bar-button {
   flex-shrink: 0;
+}
+
+.chat-decision-dialog {
+  --cr-dialog-max-width: 40rem;
+}
+
+/* Harness recovery offer: an inline footer card below the message stream (cr-harness-recovery-card). */
+.chat-harness-recovery {
+  margin-top: var(--cr-space-2);
+
+  &[hidden] { display: none; }
 }

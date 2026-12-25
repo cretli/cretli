@@ -9,6 +9,7 @@ import {
   matchFolderBySpokenName,
 } from '../../voice/voiceWorkspaceMatch.js';
 import { isEmbedWidgetMode, normalizeNewChatHarness } from './newChatHarnessState.js';
+import { autoAccountFields } from '../../accounts/newChatAccount.js';
 import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 import { chatHost } from './chatHost.js';
 
@@ -64,8 +65,9 @@ function voiceWorkspaceSnapshot() {
 
 /**
  * Creates a chat from voice Live: active workspace, or the one the user named.
+ * The Android bubble names it exactly with `workspaceId`.
  *
- * @param {{ title?: string, workspace?: string }} [options]
+ * @param {{ title?: string, workspace?: string, workspaceId?: string }} [options]
  * @returns {Promise<{
  *   ok: boolean,
  *   chatId?: string,
@@ -86,7 +88,10 @@ export async function createVoiceChat(options = {}) {
   const activeChat = chats.find((chat) => chat.id === chatRuntime.activeChatId) || null;
   const ctx = chatHost.getWorkspaceContextForChat();
   let chosen = null;
-  if (spoken) {
+  if (options.workspaceId) {
+    chosen = items.find((entry) => entry.id === options.workspaceId) || null;
+    if (!chosen) return { ok: false, error: 'Workspace not found' };
+  } else if (spoken) {
     const result = matchWorkspaceBySpokenName(items, spoken);
     if (result.ambiguous) {
       return {
@@ -134,6 +139,7 @@ export async function createVoiceChat(options = {}) {
   if (title) payload.title = title;
   let data;
   try {
+    if (!isEmbedWidgetMode()) Object.assign(payload, await autoAccountFields(harness));
     data = await api.postChat(payload);
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };

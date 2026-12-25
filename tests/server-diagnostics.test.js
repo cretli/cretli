@@ -1,3 +1,7 @@
+import { recentWatcherReadTimings, startWatcherReadTiming } from '../lib/watcher-read-timing.js';
+import './helpers/isolated-data-dir.js';
+import { EventEmitter } from 'node:events';
+import { startDecisionTiming } from '../lib/server-health/decision-timings.js';
 import { recordWriteStat, resetWriteStats } from '../lib/persist/atomic-write.js';
 import { resolveDataPath } from '../lib/runtime-paths.js';
 import assert from 'node:assert/strict';
@@ -257,6 +261,7 @@ test('preserves bounded long-stall incidents after the daily cap', (context) => 
     })),
   };
   assert.equal(recorder.record('sample'), null);
+  assert.equal(recorder.record('event-loop-cpu-profile', incident), null);
   const saved = recorder.record('long-event-loop-stall', incident);
   assert.equal(saved.details.samples.length, 8);
   assert.equal(recorder.readRecent(1)[0].details.attribution, 'test-operation');
@@ -398,4 +403,84 @@ test('shutdown-step keeps the fixed step name and its duration only', (context) 
   const odd = recorder.record('shutdown-step', { step: 'Not A Step!', ms: Number.NaN });
   assert.equal(odd.details.step, undefined);
   assert.equal(odd.details.ms, undefined);
+});
+
+test('minute samples keep the slowest decision request per view and reset', (context) => {
+  const dir = createTempDirectory();
+  const recorder = createRecorder(dir);
+  context.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [view, duration] of [['pending', 800], ['pending', 10], ['badges', 20]]) {
+    let now = 0;
+    const res = Object.assign(new EventEmitter(), { statusCode: 200 });
+    const mark = startDecisionTiming({ query: { view } }, res, () => now);
+    now = duration;
+    mark('store');
+    res.emit('finish');
+  }
+  recorder.record('sample');
+  recorder.record('sample');
+  const [first, second] = recorder.readRecent(2);
+  assert.deepEqual(first.details.decisionReads.map(row => [row.view, row.ms.store]), [['pending', 800], ['badges', 20]]);
+  assert.equal(second.details.decisionReads, undefined);
+});
+
+test('minute samples keep the slowest Watcher read with fixed phases only', (context) => {
+  const dir = createTempDirectory();
+  const recorder = createRecorder(dir);
+  context.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const duration of [30, 400, 10]) {
+    let now = 0;
+    const res = new EventEmitter();
+    const mark = startWatcherReadTiming(res, () => now);
+    now = duration;
+    mark('todos');
+    mark('/home/private');
+    now += 5;
+    res.emit('finish');
+  }
+  assert.deepEqual(recentWatcherReadTimings().slice(-3).map((row) => row.totalMs), [35, 405, 15]);
+  recorder.record('sample');
+  recorder.record('sample');
+  const [first, second] = recorder.readRecent(2);
+  assert.deepEqual(first.details.watcherRead.ms, { todos: 400, response: 5 });
+  assert.equal(second.details.watcherRead, undefined);
+});
+
+test('minute samples separate delegation waits from other calls without retaining tool names', async context => {
+  const { routeHistogram } = await import('../lib/server-health/route-histogram.js');
+  const dir = createTempDirectory();
+  const recorder = createRecorder(dir);
+  context.after(() => rmSync(dir, { recursive: true, force: true }));
+  const middleware = routeHistogram.middleware();
+  for (const detail of ['builtin/delegation_wait', 'private-tool', '', null]) {
+    const res = Object.assign(new EventEmitter(), { statusCode: 200 });
+    const backup = detail === null;
+    middleware({ method: backup ? 'GET' : 'POST', route: { path: backup ? '/api/local-backups' : '/api/mcp/bridge/call' },
+      [Symbol.for('cretli.perf.detail')]: detail }, res, () => {});
+    res.emit('finish');
+  }
+  recorder.record('sample');
+  recorder.record('sample');
+  const [first, second] = recorder.readRecent(2);
+  const stats = first.details.intervalLatency;
+  assert.equal(stats.bridgeWait.count, 1);
+  assert.equal(stats.bridgeOther.count, 2);
+  assert.equal(stats.backupList.count, 1);
+  assert.ok(!JSON.stringify(stats).includes('private-tool'));
+  assert.equal(second.details.intervalLatency, undefined);
+});
+
+test('early CPU diagnostics persist bounded frame summaries without raw profiles', (context) => {
+  const dataDir = createTempDirectory();
+  const recorder = createRecorder(dataDir);
+  context.after(() => { recorder.stop(); rmSync(dataDir, { recursive: true, force: true }); });
+  const frame = { functionName: 'hot', file: 'lib/test.js', line: 42, selfMs: 120 };
+  recorder.record('event-loop-cpu-profile', {
+    stalledForMs: 640, samples: [{ summary: { top: [frame, frame, frame], raw: 'discard' } }],
+  });
+  const [entry] = recorder.readRecent(1);
+  assert.equal(entry.details.stalledForMs, 640);
+  assert.equal(entry.details.samples[0].top.length, 2);
+  assert.equal(entry.details.samples[0].top[0].ms, 120);
+  assert.ok(!JSON.stringify(entry).includes('discard'));
 });

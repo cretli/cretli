@@ -21,6 +21,7 @@ import {
 } from '../usageLimitResumeView.js';
 import { formatInteger } from '../usageCharts.js';
 import { renderUsage } from '../usageDom.js';
+import { refreshLimitOffersPanel } from './limitOffersPanel.js';
 import { html } from 'lit';
 
 /** @param {string} id @returns {any} */
@@ -99,12 +100,17 @@ function paintUsageSettingsForm(payload) {
   }
   const thresholdEl = byId('usage-alert-plan-threshold');
   if (thresholdEl) thresholdEl.value = String(alerts.planLimitThresholdPercent ?? 80);
+  const unusedThresholdEl = byId('usage-alert-unused-threshold');
+  if (unusedThresholdEl) unusedThresholdEl.value = String(alerts.planUnusedThresholdPercent ?? 20);
+  const feedEl = byId('usage-offers-feed-url');
+  if (feedEl) feedEl.value = settings.offers?.feedUrl || '';
   const dailyEl = byId('usage-budget-daily');
   if (dailyEl) dailyEl.value = alerts.dailyBudgetUsd == null ? '' : String(alerts.dailyBudgetUsd);
   const monthlyEl = byId('usage-budget-monthly');
   if (monthlyEl) monthlyEl.value = alerts.monthlyBudgetUsd == null ? '' : String(alerts.monthlyBudgetUsd);
   const toggles = [
     ['usage-alert-plan-limit', alerts.planLimit],
+    ['usage-alert-plan-unused', alerts.planUnused],
     ['usage-alert-lockout', alerts.lockout],
     ['usage-alert-budget', alerts.budget],
   ];
@@ -153,6 +159,7 @@ function collectUsageSettingsPatch() {
   const patch = {
     alerts: {
       planLimit: byId('usage-alert-plan-limit')?.checked === true,
+      planUnused: byId('usage-alert-plan-unused')?.checked === true,
       lockout: byId('usage-alert-lockout')?.checked === true,
       budget: byId('usage-alert-budget')?.checked === true,
       dailyBudgetUsd: parseOptionalUsd(byId('usage-budget-daily')?.value),
@@ -168,6 +175,10 @@ function collectUsageSettingsPatch() {
   }
   const threshold = parseOptionalInt(byId('usage-alert-plan-threshold')?.value);
   if (threshold != null) patch.alerts.planLimitThresholdPercent = threshold;
+  const unusedThreshold = parseOptionalInt(byId('usage-alert-unused-threshold')?.value);
+  if (unusedThreshold != null) patch.alerts.planUnusedThresholdPercent = unusedThreshold;
+  const feedEl = byId('usage-offers-feed-url');
+  if (feedEl) patch.offers = { feedUrl: String(feedEl.value ?? '').trim() };
   patch.resumeAdvice = { enabled: byId('usage-resume-advice-enabled')?.checked !== false };
   const adviceMin = parseOptionalInt(byId('usage-resume-advice-min-tokens')?.value);
   if (adviceMin != null) patch.resumeAdvice.minContextTokens = adviceMin;
@@ -184,6 +195,10 @@ export async function submitUsageSettings(pruneNow) {
   try {
     const patch = collectUsageSettingsPatch();
     const result = await saveUsageSettings(pruneNow ? { ...patch, pruneNow: true } : patch);
+    if (result?.error === 'offers_feed_url_invalid') {
+      if (statusEl) statusEl.textContent = t('usage.offers.feedUrlInvalid');
+      return;
+    }
     if (!result?.ok) throw new Error(result?.error || 'save failed');
     paintUsageSettingsForm(result);
     if (statusEl) statusEl.textContent = pruneNow ? t('usage.pruned') : t('usage.saved');
@@ -242,7 +257,12 @@ async function refreshLimitResumePanel() {
  */
 export async function submitLimitResumeSettings() {
   const statusEl = byId('usage-resume-status');
-  if (statusEl) statusEl.textContent = t('usageLimitResume.saving');
+  const save = byId('usage-resume-save');
+  if (save?.disabled) return;
+  if (save) save.disabled = true;
+  const footer = byId('usage-resume-footer-status');
+  if (footer) footer.textContent = t('usageLimitResume.saving');
+  if (statusEl) statusEl.textContent = '';
   try {
     const values = {};
     for (const id of Object.keys(LIMIT_RESUME_TOGGLE_FIELDS)) values[id] = byId(id)?.checked === true;
@@ -250,10 +270,13 @@ export async function submitLimitResumeSettings() {
     const result = await saveUsageLimitResumeSettings(buildLimitResumePatch(values));
     if (!result?.ok) throw new Error(result?.error || 'save failed');
     paintLimitResumeForm(result.settings);
+    if (footer) footer.textContent = t('usageLimitResume.title');
     if (statusEl) statusEl.textContent = t('usageLimitResume.saved');
   } catch (error) {
     console.warn('[usage] auto-resume settings save failed:', error);
-    if (statusEl) statusEl.textContent = t('usageLimitResume.saveFailed');
+    if (footer) footer.textContent = t('usageLimitResume.saveFailed');
+  } finally {
+    if (save) save.disabled = false;
   }
 }
 
@@ -274,7 +297,7 @@ export async function cancelLimitResumePause(id) {
 }
 
 /**
- * Load the retention/alerts form and the directory size.
+ * Load the retention/alerts form, the directory size and the cards below the plan limits.
  *
  * @returns {Promise<void>}
  */
@@ -286,5 +309,5 @@ export async function refreshUsageSettingsPanel() {
   } catch (error) {
     console.warn('[usage] settings load failed:', error);
   }
-  await refreshLimitResumePanel();
+  await Promise.all([refreshLimitResumePanel(), refreshLimitOffersPanel()]);
 }

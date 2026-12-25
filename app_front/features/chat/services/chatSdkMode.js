@@ -5,7 +5,7 @@ import { isActiveDelegationStatus } from '../../../../lib/delegation-status.js';
 import { isReviewDelegationRow } from '../../../../lib/delegation-width.js';
 import { t } from '../../../i18n/index.js';
 import { openNewChatModal } from '../views/newChatModal.js';
-import { normalizeNewChatHarness, localChatHarnessIds, syncSdkModeBarPicker, loadNewChatModelCatalogs } from './newChatHarnessState.js';
+import { normalizeNewChatHarness, localChatHarnessIds, syncSdkModeBarPicker, loadNewChatModelCatalogs, refreshPickerAccounts } from './newChatHarnessState.js';
 import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 import { getEnabledHarnessIds } from '../../settings/models/harnessSettings.js';
 import { buildApprovedPlanImplementPrompt } from '../../../../lib/chat-plan-path.js';
@@ -161,7 +161,8 @@ export function getSharedSdkModeBar() {
   bar.addEventListener('cr-sdk-harness-commit', (event) => {
     const chat = chatRuntime.activeChatId ? chats.find((c) => c.id === chatRuntime.activeChatId) : null;
     if (!chat) return;
-    void switchChatHarnessInWidget(chat, event?.detail?.harness, event?.detail?.model);
+    const { harness, model, account } = /** @type {CustomEvent} */ (event).detail || {};
+    void switchChatHarnessInWidget(chat, harness, model, account);
   });
   bar.addEventListener('cr-sdk-favorite-toggle', (event) => {
     const choice = decodeNewChatModelChoice(event.detail?.value);
@@ -172,6 +173,7 @@ export function getSharedSdkModeBar() {
   });
   bar.addEventListener('cr-sdk-picker-open', () => {
     void loadNewChatModelCatalogs({ fromToolbar: true });
+    void refreshPickerAccounts();
   });
   bar.addEventListener('cr-context-details-open', () => {
     const chat = chatRuntime.activeChatId ? chats.find((c) => c.id === chatRuntime.activeChatId) : null;

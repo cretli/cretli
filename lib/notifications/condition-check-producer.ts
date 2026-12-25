@@ -13,6 +13,7 @@ export interface ConditionCheckRecord {
   subjectId?: string;
   action?: { type?: string; todoId?: string; chatId?: string; brief?: string } | null;
   reason?: string;
+  predicate?: { id?: string } | null;
   startedChatId?: string;
 }
 
@@ -38,7 +39,9 @@ function describe(record: ConditionCheckRecord): { severity: string; title: stri
     };
   }
   if (record.state === 'expired') {
-    return { severity: 'info', title: 'Scheduled check expired without firing', body: `${title}: the condition was not met in time.` };
+    return { severity: 'info', title: 'Scheduled check expired without firing', body: record.predicate?.id
+      ? `${title}: the condition was not met in time.`
+      : `${title}: the chat was busy or its model was unavailable until the deadline.` };
   }
   return { severity: 'warning', title: 'Scheduled check blocked', body: `${title}: ${record.reason || 'unknown'}.` };
 }

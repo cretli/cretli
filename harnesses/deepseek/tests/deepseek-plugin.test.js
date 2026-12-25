@@ -17,15 +17,20 @@ const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const read = (file) => readFileSync(path.join(projectRoot, file), 'utf8');
 const FORBIDDEN_LIGHT_IMPORT = /room-kernel|builtin-harness-providers|optional-harness-plugins/;
 
-/** Relative-import closure of a module (the light entry may not pull in the heavy side). */
+/**
+ * Relative-import closure of a module (the light entry may not pull in the heavy side). A lazy `import()` counts
+ * only inside the plugin folder: core modules loaded on use are not part of the entry's load-time cost.
+ */
 function collectRelativeImports(entryFile, seen = new Set()) {
   if (seen.has(entryFile)) return seen;
   seen.add(entryFile);
   // lib/ modules were migrated to TypeScript; a `.js` specifier may now resolve to `.ts`.
   const onDisk = !existsSync(entryFile) && entryFile.endsWith('.js') && existsSync(entryFile.replace(/\.js$/, '.ts')) ? entryFile.replace(/\.js$/, '.ts') : entryFile;
   const source = readFileSync(onDisk, 'utf8');
-  for (const match of source.matchAll(/(?:from\s+|import\s+|import\()\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
-    collectRelativeImports(path.resolve(path.dirname(entryFile), match[1]), seen);
+  for (const match of source.matchAll(/(from\s+|import\s+|import\()\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
+    const target = path.resolve(path.dirname(entryFile), match[2]);
+    if (match[1] === 'import(' && !target.startsWith(path.join(projectRoot, 'harnesses', 'deepseek') + path.sep)) continue;
+    collectRelativeImports(target, seen);
   }
   return seen;
 }

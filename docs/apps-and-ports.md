@@ -132,7 +132,7 @@ it started itself for that app.
 | `start` | Exactly one form: `{ "taskLabel": "<label from .vscode/tasks.json>" }`, `{ "command", "args"?, "cwd"?, "env"? }` or `{ "external": true }`. `cwd` is relative to the workspace folder, or an absolute path; at launch its real path must stay inside the workspace folder or one of its Git worktrees (`git worktree list`), so an app can run from a sibling worktree. `..` escapes and symlinks leaving those roots are rejected (`invalid-cwd`). Without `args`, `command` runs through the shell |
 | `ports[]` | `{ port (1-65535, unique across all apps), bind (default 127.0.0.1; an IP address, `localhost` or `*`), role: http|api|db|other (default other), healthPath?, expectCommand? }`. `expectCommand` is the process name expected on the port (for example `node`); when another process listens there, `app_status` and the Apps panel show the warning `unexpected-listener`. `port_expose` fills it in for the apps it registers. `healthPath` must start with a single `/` (no whitespace, backslash or `#`). Health probes only connect to loopback (wildcards probe 127.0.0.1 / ::1) or to an address of a local network interface; anything else is skipped |
 | `exposure` | `local` (default) or `lan`; the monitor warns when the real bind address contradicts it |
-| `autoStart` | Optional. Starts this non-external app once on Cretli boot; an unexpected exit also raises a notification |
+| `autoStart` | Optional. Starts this non-external app once on Cretli boot, in every enabled project and whichever project is selected in the header (see [Autostart](#autostart)); an unexpected exit also raises a notification |
 | `widget` | Optional chat widget view, see [Chat widget](#chat-widget). `{ port, path?, title?, height?, permissions? }`: `port` must be one of this app's ports with role `http`; `path` (default `/`) follows the `healthPath` rule and may not contain `.`/`..` segments; `title` 1-120 characters; `height` 80-2000 px; `permissions` is `{ "tools": [tool names] }`. Unknown fields are refused |
 | `notes` | Optional free text |
 
@@ -228,9 +228,23 @@ Unknown or cyclic task labels return `task-dependency-invalid`; a non-zero
 dependency exit returns `task-dependency-failed` with the failing label, and a
 dependency that exceeds the wait limit returns `task-dependency-timeout`. While
 dependencies run, start and restart return `app-starting`; Stop cancels the wait
-and stops its active dependency. At boot, autoStart apps are queued in registry
-order once the runtime is ready (never while it is degraded) and the update gate is open (up to ten minutes); `port-in-use` and
-`app-starting` are recorded and do not prevent later apps from starting.
+and stops its active dependency.
+
+#### Autostart
+
+After every Cretli start, one pass goes through all enabled projects of the project list and
+starts their `autoStart` apps one at a time. It runs once the runtime is ready (never while it is
+degraded) and the update gate is open (up to ten minutes). The current project comes first, then
+the list order. A folder listed in several projects counts once, by its real path. Disabled
+projects, disabled folders, and checkouts or worktrees outside the project list are not read.
+
+Each app runs in its own folder and its task run belongs to its own project. A missing folder, a
+missing or invalid `apps.json`, `port-in-use` and `app-starting` are logged with the project
+folder and do not stop the rest. An external or already running app is not started.
+
+A project that you add to Cretli with `autoStart: true` already in its `apps.json` runs that command
+on the next start without a click. Check the file of a repository you did not write, or disable the
+project.
 
 Every route takes an optional `?workspaceFolder=`: the Apps panel sends the folder selected in
 the header and MCP tools use the chat's folder, so definitions and runs follow the workspace.
@@ -302,7 +316,7 @@ definition you review.
 The exposure layer opens a port to the local network (LAN) and keeps a record of
 everything it opened. It lives in `lib/port-exposure/` and is exposed through
 `GET /api/port-exposures`, `POST /api/port-exposures` (`{ port, reason?, ttlMs?,
-owner? }`) and `DELETE /api/port-exposures/:port`. All routes require a Cretli
+owner?, workspaceFolder? }`) and `DELETE /api/port-exposures/:port`. All routes require a Cretli
 login session; widget and MCP integration tokens are refused. The same service
 layer will back the future MCP tools, so every rule below is enforced on the
 server regardless of the caller.
@@ -316,7 +330,7 @@ be overridden with `portExposure.backend` in `data/config.json`.
 | --- | --- | --- |
 | `wsl-nat` | WSL2, NAT networking | `portproxy v4tov4 0.0.0.0:P -> <WSL IP>:P` plus a firewall rule |
 | `wsl-mirrored` | WSL2, mirrored networking | A per-port Hyper-V firewall rule only |
-| `linux` | Native Linux | Nothing by default; a command is suggested when ufw or firewalld is active |
+| `linux` | Native Linux | Nothing without an active firewall. With ufw and the [Linux firewall helper](#linux-firewall-helper) the rule is added and removed; otherwise a command is suggested |
 | `manual` | Anything else | Returns the ready command |
 
 Changes on Windows are made by an executor: the Windows helper described in
@@ -334,10 +348,36 @@ Public) and `-RemoteAddress LocalSubnet`. For mirrored mode the response also
 lists the `DefaultInboundAction Allow` switch under `alternatives`, flagged
 `broader: true`, because it opens every port to WSL.
 
+### Linux firewall helper
+
+On native Linux, changing ufw needs root. `sudo bash scripts/linux-firewall/install.sh`
+installs `/usr/local/sbin/cretli-fw`, a sudoers rule for your account and turns ufw on
+(SSH 22, RDP 3389 and Cretli 3011 stay allowed from private networks). Pass extra private
+CIDRs, such as a VPN subnet, as arguments; `--uninstall` removes the helper.
+
+The helper opens or removes one TCP port at a time, for the local subnet and the sources in
+`/etc/cretli-fw.conf`, refuses ports of remote access and databases, and deletes only rules
+it tagged `cretli:<port>`. **Trade-off:** the sudoers rule lets any process of that account
+call it without a password, so consent cards guard Cretli's API, not the account itself.
+Docker-published ports bypass ufw and are not covered.
+
+An active share does not confirm that a phone on a routed VPN can reach it.
+The Apps panel and status card compare the direct IPv4 peer with the LAN
+interface subnet and the helper configuration. This is advisory. Behind a
+reverse proxy the peer may be the proxy. The check never adds a source.
+For a relative-URL app, the embedded chat view works over the authenticated
+Cretli connection without opening the app port to the VPN.
+
+Reinstalling the helper without source arguments preserves the existing source
+list. Supplying arguments replaces it. Use a /32 only for a reserved client
+address. Close existing shares before removing trusted sources. The helper
+reports a port as configured only when every configured source has a matching
+rule, so reconciliation can restore a missing VPN rule.
+
 ### Ledger
 
 Entries live in `data/port-exposures.json` (`store.port-exposures`):
-`{ port, backend, owner, createdBy, reason, createdAt, expiresAt, state }` with
+`{ port, backend, owner, workspace?, createdBy, reason, createdAt, expiresAt, state }` with
 `owner` one of `user`, `chat:<id>`, `app:<id>`, `operator:<clientId>` (an external MCP client in
 operator mode, see [Agents (MCP)](#agents-mcp)). States: `pending_manual`,
 `active`, `drift`, `close_pending`, `closed`. Closed entries are kept (last 100) with `closedAt`,
@@ -361,6 +401,9 @@ again refreshes the commands. Backends whose rules diagnostics cannot observe
 - An agent context may close only `owner = chat:<its own id>` (`403 close-forbidden` otherwise).
 - An external MCP operator may close only `owner = operator:<its own client id>`.
 - An entry closes when its TTL elapses and when its owning app (`app:<id>`) stops or exits.
+  App ids are unique only within one project, so the Apps panel sends `workspaceFolder` and the entry
+  keeps it as `workspace`: stopping an app with the same id in another project leaves the entry open.
+  An entry without `workspace` (made before this field existed) closes on any app with that id.
 - A close the backend fails (`502 close-failed`, for example a helper error) keeps the entry
   open and managed. The entry records `closeFailures`, `closeFailingSince` and
   `nextCloseAttemptAt`; the TTL sweep retries only once that time has passed, with the delay

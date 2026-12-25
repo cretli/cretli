@@ -25,6 +25,7 @@ import { initTerminalFontSizeSettings } from '../../features/terminal/services/t
 import { initConnectionStatus } from '../../features/connection/connectionStatus.js';
 import { initConnectionStatusPanel } from '../../features/connection/views/connectionStatusPanel.js';
 import { initServerRestartCoordinator } from '../serverRestartCoordinator.js';
+import { getTerminalReadOnly } from '../../features/terminal/services/terminalSettings.js';
 import { initSpecialChars, setSpecialCharHandler } from '../../features/terminal/components/specialChars.js';
 import { initExtraBarContextPicker } from '../../features/sendBar/sendBarContextPicker.js';
 import { initTheme, initThemeSelect } from '../../core/theme/theme.js';
@@ -76,6 +77,8 @@ import { initSettingsTabs } from './settingsTabs.js';
 import { initBrowserSelfOriginSetting, initBrowserStorageTools } from './browserStorageTools.js';
 import { initBrowserAccessDialog } from '../../features/browser/browserAccessDialog.js';
 import { APP_MODES, measureStartupStep, startupLog } from './startup.js';
+import { invalidateStartupGetCache } from '../../core/api/runtime.js';
+import { initWorkspacesLiveRefresh } from './workspacesLiveRefresh.js';
 
 /**
  * A notification click with no open window lands on ?source=pwa (full reload).
@@ -123,6 +126,7 @@ export function createBootApp(deps) {
     switchWorkspace,
     seedWorkspacesListFromBootCache,
     ensureWorkspacesListLoaded,
+    getWorkspacesList,
   } = deps;
 
   function bootApp() {
@@ -291,7 +295,16 @@ export function createBootApp(deps) {
           .then(() => sidebarView.forceRerender())
           .then(() => (seededBootWorkspaces ? ensureWorkspacesListLoaded({ refresh: true }) : null))
           .then(() => sidebarView.forceRerender());
-        sidebarWorkspaceRender.catch(() => {});
+        sidebarWorkspaceRender.catch(() => {}).then(() => initWorkspacesLiveRefresh({
+          getWorkspacesList,
+          ensureWorkspacesListLoaded,
+          invalidateCache: invalidateStartupGetCache,
+          onChanged: () => {
+            window.dispatchEvent(new CustomEvent('cretli-workspace-updated'));
+            sidebarView.forceRerender();
+            headerContextTitle.refresh();
+          },
+        }));
       });
       measureStartupStep('initSettingsTabs', () => initSettingsTabs());
       // GitHub only needs to exist to hide/show its tab — load after first paint.
@@ -322,8 +335,9 @@ export function createBootApp(deps) {
         const chatPanel = document.getElementById('chat-panel');
         const tasksPanel = document.getElementById('tasks-panel');
         if (terminalPanel?.classList.contains('active')) {
-          const active = getTerminalPanelState()?.getActiveTerminal?.();
-          if (active?.term) { active.term.write(text + '\r'); return true; }
+          const bar = getActiveSendBarForPanel();
+          if (getTerminalReadOnly() || !bar?.input || bar.input.value.trim()) return false;
+          return bar.setValue?.(text, { focus: true }) ?? false;
         } else if (chatPanel?.classList.contains('active')) {
           const input = getActiveSendInput();
           if (input) {
@@ -360,7 +374,8 @@ export function createBootApp(deps) {
         const tasksPanel = document.getElementById('tasks-panel');
         if (terminalPanel?.classList.contains('active')) {
           const active = getTerminalPanelState()?.getActiveTerminal?.();
-          if (sendSequenceToTerminalState(active, sequence, { focusDelayMs })) return;
+          if (!getTerminalReadOnly()) sendSequenceToTerminalState(active, sequence, { focusDelayMs });
+          return;
         }
         if (chatPanel?.classList.contains('active')) {
           if (sendSequenceToTerminalState(getActiveChatTerminalState(), sequence, { focusDelayMs })) return;

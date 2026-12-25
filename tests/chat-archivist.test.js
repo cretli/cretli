@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createChatArchivist, parseArchivistVerdict } from '../lib/chat-archivist.js';
 import { ISOLATED_DATA_DIR, removeIsolatedDataDir } from './helpers/isolated-data-dir.js';
 import { collectForkSubtreeIds } from '../lib/chat-tree.js';
+import { buildChatFamilyIndex, collectForkSubtreeIdsFromIndex } from '../lib/chat-archive-policy.js';
 
 test.after(removeIsolatedDataDir);
 const NOW = Date.parse('2026-11-19T12:00:00Z');
@@ -318,4 +319,401 @@ test('a refused family names the gate: pinned, running, recent fork, too large',
   for (let i = 0; i < 10; i += 1) large.chats.push({ id: `fork-${i}`, forkParentChatId: 'root', updatedAt: OLD });
   await assert.rejects(() => large.service.assess('root', { mode: 'manual' }), { code: 'family_too_large', details: { count: 11, max: 10 } });
   assert.deepEqual([pinned, running, recentFork, large].flatMap((w) => w.updates), []);
+});
+
+function localWorld(extra = {}) {
+  return world({
+    config: () => ({ enabled: true, localAI: true, idleMs: 86400000, skipUnread: true }),
+    listPending: async () => ({ items: [] }),
+    ...extra,
+  });
+}
+const unsure = async () => ({ text: JSON.stringify({ verdict: 'uncertain', reason: 'Missing details.' }) });
+
+test('automatic assessment accepts explicit handoff and never archives the other owner', async () => {
+  const w = localWorld({ listTodos: async () => ({ items: [
+    { id: 'todo', createdByChatId: 'root', status: 'doing', claimedByChatId: 'owner' },
+  ] }) });
+  w.chats.push({ id: 'owner', workspaceFolder: '/workspace', updatedAt: new Date(NOW).toISOString() });
+  const generate = w.deps.generate;
+  w.deps.generate = input => {
+    assert.match(input.prompt, /"transferred":true/);
+    return generate(input);
+  };
+  await w.service.sweep();
+  assert.deepEqual(w.updates, [{ id: 'root', patch: { archived: true, archivedDescendants: [] } }]);
+  assert.equal(w.chats[1].archivedAt, undefined);
+});
+
+test('open tasks, pending decisions, unread results, missing owners and disabled AI block automatic calls', async () => {
+  for (const extra of [
+    { listTodos: async () => ({ items: [{ createdByChatId: 'root', status: 'ready' }] }) },
+    { listTodos: async () => ({ items: [{ linkedChatIds: ['root'], status: 'doing', claimedByChatId: 'missing' }] }) },
+    { listPending: async () => ({ items: [{ subject: { chatId: 'root' } }] }) },
+    { config: () => ({ enabled: true, localAI: false, idleMs: 1 }) },
+    { unread: true },
+  ]) {
+    const w = localWorld(extra);
+    if (extra.unread) w.chats[0].lastFinishedAt = OLD;
+    await w.service.sweep();
+    assert.equal((await w.service.report()).items.length, 0);
+    assert.equal(w.updates.length, 0);
+  }
+});
+
+test('uncertainty survives restart and keeping a chat suppresses repeat assessments', async () => {
+  const w = localWorld({ generate: unsure });
+  await Promise.all([w.service.sweep(), w.service.sweep()]);
+  const service = createChatArchivist(w.deps);
+  const [row] = service.pending('root');
+  assert.equal(row.reason, 'Missing details.');
+  await service.decide(row.id, 'keep');
+  await service.sweep();
+  assert.deepEqual(service.pending(), []);
+  assert.equal((await service.report()).items.length, 1);
+  assert.equal(w.updates.length, 0);
+});
+
+test('human archive tolerates opening the chat but refuses new messages', async () => {
+  for (const changed of [true, false]) {
+    const w = localWorld({ generate: unsure });
+    await w.service.sweep();
+    const [row] = w.service.pending();
+    w.chats[0].lastSeenAt = new Date(NOW).toISOString();
+    if (changed) {
+      w.pages.set('root', { ...w.page(), headSeq: 3 });
+      await assert.rejects(w.service.decide(row.id, 'archive'), /chat_changed/);
+      assert.equal(w.updates.length, 0);
+    } else {
+      const action = await w.service.decide(row.id, 'archive');
+      assert.equal(action.status, 'archived');
+      await w.service.restore(action.id);
+      assert.equal(w.updates.length, 2);
+    }
+    assert.deepEqual(w.service.pending(), []);
+  }
+});
+
+test('a later user question prevents automatic archive even with valid earlier evidence', async () => {
+  const w = localWorld();
+  const page = w.page();
+  page.events.push({ seq: 3, rec: { kind: 'localUser', text: 'What about the second issue?' } });
+  w.pages.set('root', page);
+  await w.service.sweep();
+  assert.equal(w.updates.length, 0);
+  assert.equal(w.service.pending().length, 1);
+});
+
+test('provider outage and disable during inference never fall back to idle archiving', async () => {
+  const w = localWorld({ generate: async () => { throw new Error('offline'); } });
+  assert.equal((await w.service.sweep()).reason, 'provider_unavailable');
+  assert.deepEqual(w.service.pending(), []);
+  assert.equal(w.updates.length, 0);
+  const other = localWorld();
+  const generate = other.deps.generate;
+  const cfg = other.deps.config();
+  other.deps.config = () => cfg;
+  other.deps.generate = async input => {
+    cfg.enabled = false;
+    return generate(input);
+  };
+  const service = createChatArchivist(other.deps);
+  await service.sweep();
+  assert.equal(other.updates.length, 0);
+});
+
+test('a server-posted decision blocks archival without an assistant marker', async () => {
+  const w = localWorld({ getWidget: id => id === 'choice' ? { type: 'decision', state: 'live' } : null });
+  const page = w.page();
+  page.events.push({ seq: 3, rec: { kind: 'meta', variant: 'chatWidget', payload: JSON.stringify({ widgetId: 'choice' }) } });
+  w.pages.set('root', page);
+  await w.service.sweep();
+  assert.equal(w.service.pending()[0].reason, 'unresolved_widget');
+  assert.equal(w.updates.length, 0);
+});
+
+function widgetWorld(extra = {}) {
+  const w = localWorld(extra);
+  const page = w.page();
+  page.events[1].rec.event.message.content[0].text = 'Choose a task.\ncretli-widget id=choice';
+  w.pages.set('root', page);
+  return w;
+}
+
+test('live choices and missing cards require human review even after a linked task was completed', async () => {
+  for (const widget of [null, { type: 'consent' }, { type: 'decision' }, { type: 'secret_request' },
+    { type: 'todo', props: { todo_ids: ['done', 'other'] } }]) {
+    const w = widgetWorld({
+      getWidget: (id, chatId) => {
+        assert.equal(id, 'choice');
+        assert.equal(chatId, 'root');
+        return widget && { ...widget, state: 'live' };
+      },
+      listTodos: async () => ({ items: [
+        { id: 'done', status: 'done', createdByChatId: 'root' },
+        { id: 'other', status: 'doing' },
+      ] }),
+    });
+    await w.service.sweep();
+    assert.equal(w.service.pending()[0].reason, 'unresolved_widget');
+    assert.equal(w.updates.length, 0);
+  }
+});
+
+test('completed card supplies newer status and optional offers do not expand the user request', async () => {
+  const w = widgetWorld({
+    getWidget: () => ({ type: 'todo', state: 'live', props: { todo_ids: ['task'] } }),
+    listTodos: async () => ({ items: [{ id: 'task', status: 'done', updatedAt: new Date(NOW).toISOString(), createdByChatId: 'root' }] }),
+  });
+  let prompt;
+  const generate = w.deps.generate;
+  w.deps.generate = input => { prompt = input.prompt; return generate(input); };
+  await w.service.sweep();
+  assert.match(prompt, /"updatedAfterChat":true/);
+  assert.match(prompt, /Optional offers/);
+  assert.match(prompt, /"unresolved":false/);
+  assert.equal(w.updates.length, 1);
+});
+
+test('a widget that changes after assessment invalidates the archive action', async () => {
+  let state = 'done';
+  const w = widgetWorld({ getWidget: () => ({ type: 'decision', state }) });
+  const assessment = await w.service.assess('root', { automatic: true, idleDays: 1 });
+  state = 'live';
+  await assert.rejects(w.service.archive(assessment.id), /chat_changed/);
+  assert.equal(w.updates.length, 0);
+});
+
+test('completion elsewhere refreshes an unresolved card without a new source message', async () => {
+  let time = NOW;
+  const task = { id: 'target', status: 'ready' };
+  const w = widgetWorld({
+    now: () => time,
+    getWidget: () => ({ type: 'todo', state: 'live', props: { todo_ids: ['target'] } }),
+    listTodos: async () => ({ items: [task] }),
+  });
+  await w.service.sweep();
+  assert.equal(w.service.pending().length, 1);
+  time += 3600001;
+  await w.service.sweep();
+  assert.equal((await w.service.report()).items.length, 1);
+  task.status = 'done';
+  time += 3600001;
+  await w.service.sweep();
+  assert.equal(w.service.pending().length, 0);
+  assert.equal(w.updates.length, 1);
+});
+
+test('a completed task cannot answer an explicit request for deployment permission', async () => {
+  for (const question of ['Zrestartować teraz?', 'Should I deploy now?']) {
+    const w = localWorld({ listTodos: async () => ({ items: [{ id: 'todo', status: 'done', createdByChatId: 'root' }] }) });
+    const page = w.page();
+    page.events[1].rec.event.message.content[0].text += '\n' + question;
+    w.pages.set('root', page);
+    await w.service.sweep();
+    assert.equal(w.service.pending()[0]?.reason, 'pending_operation');
+    assert.equal(w.updates.length, 0);
+  }
+});
+
+test('a disputed optional commit is reviewed while an explicit commit request stays open', async () => {
+  for (const explicit of [true, false]) {
+    const w = localWorld({ generate: async () => ({ text: JSON.stringify({ verdict: 'needs_action', reason: 'Missing commit.' }) }) });
+    const page = w.page();
+    page.events[0].rec.text = explicit ? 'Commit the changes.' : 'Show progress.';
+    page.events[1].rec.event.message.content[0].text += ' If you want, I can commit.';
+    w.pages.set('root', page);
+    const result = await w.service.sweep();
+    assert.equal(result.verdict, explicit ? 'needs_action' : 'uncertain');
+    assert.equal(w.updates.length, 0);
+  }
+});
+
+test('local sweep processes 22 finished delegates independently, then their parent', async () => {
+  const delegates = Array.from({ length: 22 }, (_, i) => ({
+    id: 'child-' + i, forkParentChatId: 'root', delegationParentChatId: 'root', updatedAt: OLD,
+  }));
+  const jobs = delegates.map(({ id }) => ({ childChatId: id, status: 'completed',
+    assignment: 'Test the patch', report: 'All tests passed', finalReportAcceptedAt: OLD }));
+  const w = localWorld({
+    listForChat: id => jobs.filter(job => job.childChatId === id),
+    listChildren: id => id === 'root' ? jobs : [],
+    generate: async ({ prompt }) => {
+      const id = w.chats.slice(1).find(chat => !chat.archivedAt)?.id || 'root';
+      if (id !== 'root') assert.match(prompt, /All tests passed/);
+      return { text: JSON.stringify({ verdict: 'completed', reason: 'Done', evidence: [{ chatId: id, seq: 2 }] }) };
+    },
+  });
+  w.chats.push(...delegates);
+  for (const chat of delegates) w.pages.set(chat.id, { ok: true, headSeq: 2, events: [] });
+  for (let i = 0; i <= delegates.length; i++) await w.service.sweep();
+  assert.deepEqual(w.updates.map(row => row.id), [...delegates.map(chat => chat.id), 'root']);
+  assert.equal(w.updates.at(-1).patch.archivedDescendants.length, 22);
+});
+
+test('local sweep keeps protected siblings and their parent while archiving an idle fork', async () => {
+  const w = localWorld({
+    loadLayout: () => ({ favoriteChatIds: ['star'] }),
+    listForChat: id => id === 'active' ? [{ status: 'running', childChatId: id }] : [],
+    generate: async () => ({ text: JSON.stringify({ verdict: 'completed', reason: 'Done',
+      evidence: [{ chatId: 'done', seq: 2 }] }) }),
+  });
+  for (const id of ['star', 'unread', 'active', 'done']) w.chats.push({
+    id, forkParentChatId: 'root', updatedAt: OLD,
+    ...(id === 'active' ? { delegationParentChatId: 'root' } : {}),
+    ...(id === 'unread' ? { lastFinishedAt: OLD } : {}),
+  });
+  await w.service.sweep();
+  await w.service.sweep();
+  assert.deepEqual(w.updates.map(row => row.id), ['done']);
+});
+
+test('local assessment traverses archived intermediates to protect a live grandchild', async () => {
+  const w = localWorld();
+  w.chats.push({ id: 'middle', forkParentChatId: 'root', archivedAt: OLD, updatedAt: OLD },
+    { id: 'new', forkParentChatId: 'middle', updatedAt: new Date(NOW).toISOString() });
+  await w.service.sweep();
+  assert.equal(w.updates.length, 0);
+});
+
+test('accepted delegation report cannot override a later human request or a blocked outcome', async () => {
+  for (const taskOutcome of ['blocked', 'failure', 'success']) {
+    const w = localWorld({ listForChat: id => [{ childChatId: id, status: 'completed', taskOutcome,
+      assignment: 'Test', report: 'Passed', finalReportAcceptedAt: OLD }] });
+    w.chats[0].delegationParentChatId = 'controller';
+    if (taskOutcome === 'success') {
+      const page = w.page();
+      page.events.push({ seq: 3, rec: { kind: 'localUser', text: 'Also test on another device.' } });
+      page.headSeq = 3;
+      w.pages.set('root', page);
+    }
+    await w.service.sweep();
+    assert.equal(w.updates.length, 0);
+  }
+});
+
+test('automatic history records the project, model and reason even after a chat move', async () => {
+  const w = localWorld();
+  await w.service.sweep();
+  w.chats[0].workspaceFolder = '/moved';
+  const [action, assessment] = (await w.service.report()).items;
+  assert.equal(action.kind, 'archive');
+  assert.equal(action.status, 'archived');
+  for (const row of [action, assessment]) {
+    assert.equal(row.project, '/workspace');
+    assert.equal(row.automatic, true);
+    assert.equal(row.provider, 'fake');
+    assert.equal(row.model, 'test');
+    assert.equal(row.reason, 'Explicit completion.');
+  }
+});
+
+const REPORT = 'All five findings were verified. PASS.';
+function delegatedWorld({ jobs, events = [], extra = {} } = {}) {
+  let prompt = '';
+  const w = localWorld({
+    listForChat: id => jobs || [{ childChatId: id, status: 'completed', taskOutcome: 'success', assignment: 'review',
+      report: REPORT, finalReportAcceptedAt: OLD, createdAt: OLD }],
+    generate: async (input) => {
+      prompt = input.prompt;
+      return { text: JSON.stringify({ verdict: 'completed', reason: 'Report delivered.', evidence: [{ chatId: 'root', seq: 9 }] }) };
+    },
+    ...extra,
+  });
+  w.chats[0].delegationParentChatId = 'controller';
+  const text = 'Review the delegated task.';
+  w.pages.set('root', { ok: true, headSeq: 9, events: [
+    { seq: 1, rec: { kind: 'localUser', text, contextMessageId: 'kick', origin: { kind: 'delegation', sourceChatId: 'controller' } } },
+    { seq: 2, rec: { kind: 'sdk', event: { type: 'user', message: { content: [{ type: 'text', text }] }, contextMessageId: 'kick' } } },
+    ...events,
+  ] });
+  return { w, prompt: () => prompt };
+}
+
+test('a delegation kickoff is not a human request, so the accepted report is the evidence', async () => {
+  const { w, prompt } = delegatedWorld();
+  await w.service.sweep();
+  assert.match(prompt(), /All five findings were verified/);
+  assert.match(prompt(), /"requiredCitations":\[\{"chatId":"root","seq":9\}\]/);
+  assert.equal(w.updates.length, 1);
+});
+
+test('a typed message, later activity or a newer unfinished round disables the delegation report', async () => {
+  const job = { childChatId: 'root', status: 'completed', taskOutcome: 'success', assignment: 'review', report: REPORT, finalReportAcceptedAt: OLD, createdAt: OLD };
+  const later = new Date(Date.parse(OLD) + 3600000).toISOString();
+  for (const options of [
+    { events: [{ seq: 3, rec: { kind: 'localUser', text: 'Also check the docs.' } }] },
+    { events: [{ seq: 3, rec: { kind: 'sdk', event: { type: 'user', message: { content: 'Also check the docs.' } } } }] },
+    { events: [{ seq: 3, rec: { kind: 'sdk', createdAt: later, event: { type: 'tool_call' } } }] },
+    { jobs: [{ ...job, status: 'interrupted', createdAt: later }, job] },
+  ]) {
+    const { w, prompt } = delegatedWorld(options);
+    await w.service.sweep();
+    assert.doesNotMatch(prompt(), /All five findings/);
+    assert.equal(w.updates.length, 0);
+  }
+});
+
+test('human chats get no citation hint and the last reply keeps its ending', async () => {
+  const w = localWorld();
+  const page = w.page();
+  page.events[1].rec.event.message.content[0].text = `${'x'.repeat(5000)} Everything requested is done.`;
+  w.pages.set('root', page);
+  const generate = w.deps.generate;
+  let prompt = '';
+  w.deps.generate = input => { prompt = input.prompt; return generate(input); };
+  await w.service.sweep();
+  assert.doesNotMatch(prompt, /requiredCitations/);
+  assert.match(prompt, /Everything requested is done/);
+  assert.equal(w.updates.length, 1);
+});
+
+test('pending results from older evidence rules are assessed once more, human decisions are not', async () => {
+  let verdict = { verdict: 'completed', reason: 'Done', evidence: [{ chatId: 'root', seq: 1 }] };
+  let calls = 0;
+  const w = localWorld({ generate: async () => { calls += 1; return { text: JSON.stringify(verdict) }; } });
+  await w.service.sweep();
+  assert.equal(w.service.pending()[0].reason, 'missing_evidence');
+  await createChatArchivist(w.deps).sweep();
+  assert.equal(calls, 1);
+  const file = `${w.deps.storePath}.reviews.json`;
+  const rows = JSON.parse(fs.readFileSync(file));
+  delete rows[0][1].rules;
+  rows[0][1].reason = 'The model explained its doubt in words.';
+  fs.writeFileSync(file, JSON.stringify(rows));
+  verdict = { ...verdict, evidence: [{ chatId: 'root', seq: 2 }] };
+  await createChatArchivist(w.deps).sweep();
+  assert.equal(calls, 2);
+  assert.equal(w.updates.length, 1);
+  w.chats[0].archivedAt = '';
+  w.chats[0].updatedAt = OLD;
+  fs.writeFileSync(file, JSON.stringify([['root', { status: 'kept', updatedAt: OLD }]]));
+  await createChatArchivist(w.deps).sweep();
+  assert.equal(calls, 2);
+});
+
+test('a sweep over blocked families gives other work a turn between them', async () => {
+  let turns = 0;
+  let running = true;
+  const count = () => { turns += 1; if (running) setImmediate(count); };
+  const w = world({
+    config: () => ({ enabled: true, localAI: true, idleMs: 7 * 86400000 }),
+    isChatRunConfirmedIdle: () => false,
+  });
+  for (let i = 0; i < 7; i += 1) w.chats.push({ id: `chat-${i}`, title: 'Busy', updatedAt: OLD, workspaceFolder: '/workspace' });
+  setImmediate(count);
+  await w.service.sweep();
+  running = false;
+  assert.ok(turns >= 7, `expected a turn per family, got ${turns}`);
+  assert.deepEqual(w.updates, []);
+});
+
+test('collectForkSubtreeIdsFromIndex matches the list walk, also for cycles and unknown roots', () => {
+  const chats = [{ id: 'loop-a', forkParentChatId: 'loop-b' }, { id: 'loop-b', forkParentChatId: 'loop-a' }, { id: 'self', forkParentChatId: 'self' }];
+  for (let i = 0; i < 200; i += 1) chats.push({ id: `c${i}`, forkParentChatId: i % 6 === 0 ? '' : ` c${(i * 7) % 90} ` });
+  chats.push({ id: 'orphan', forkParentChatId: 'missing' });
+  const index = buildChatFamilyIndex(chats);
+  for (const root of [...chats.map((chat) => chat.id), 'missing', '', null]) {
+    assert.deepEqual([...collectForkSubtreeIdsFromIndex(index, root)].sort(), [...collectForkSubtreeIds(chats, root)].sort(), String(root));
+  }
 });

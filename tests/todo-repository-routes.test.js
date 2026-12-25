@@ -11,7 +11,6 @@ import { saveSettings } from '../lib/persist/settings.js';
 import { registerTodosRoutes } from '../lib/routes/todos-routes.js';
 import { buildItems, fixtureId, writeFixtureDocument } from './helpers/todo-repository-fixture.js';
 
-/** Fixed workspace path so the serialized legacy list is reproducible. */
 const cwd = path.join(os.tmpdir(), 'cretli-todo-repo-routes-ws');
 mkdirSync(cwd, { recursive: true });
 const dataDir = path.join(cwd, 'data');
@@ -19,7 +18,7 @@ const workspaceFile = path.join(cwd, 'proj.code-workspace');
 const HEAVY = ['body', 'plan', 'changelog', 'review', 'integration', 'activity', 'leafMaterial'];
 
 
-const GOLDEN_LEAN_SHA1 = '115e4fa6a50eaa2ce43fe48e540b3bfea2ddd79e';
+const GOLDEN_LEAN_SHA1 = '96e9d75ca958a7ac013164fb2e39f796dc0caa6d';
 
 describe('todo repository routes', () => {
   let server;
@@ -116,6 +115,9 @@ describe('todo repository routes', () => {
     const lean = JSON.parse((await get('/api/todos?slim=1')).text);
     // The loader stamps plan.updatedAt with the load time and `rev` hashes it; everything else is stable.
     delete lean.rev;
+    // The temp root differs per run of the suite.
+    assert.equal(lean.cwd, cwd);
+    delete lean.cwd;
     for (const item of lean.items) if (item.plan) delete item.plan.updatedAt;
     const hash = createHash('sha1').update(JSON.stringify(lean)).digest('hex');
     assert.equal(hash, GOLDEN_LEAN_SHA1, 'legacy lean list serialization changed');

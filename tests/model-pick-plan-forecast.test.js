@@ -1,5 +1,8 @@
 import { removeIsolatedDataDir } from './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import {
   PLAN_LIMIT_GROWTH_MAX_PERCENT_PER_HOUR,
   PLAN_LIMIT_GROWTH_WARN_PERCENT_PER_HOUR,
@@ -10,6 +13,7 @@ import {
   PLAN_LIMIT_WARN_UTILIZATION,
   selectModelPick,
 } from '../lib/model-role-profiles.js';
+import { noteHarnessPlanLimit, readHarnessPlanLimits } from '../lib/usage/harness-health.ts';
 
 // Focused contract for the proportional plan-limit penalty consumed by
 // `selectModelPick`: it must read the forecast before utilization reaches 90%
@@ -302,6 +306,54 @@ assert.equal(
   PLAN_LIMIT_PENALTY_MAX * 0.75,
   'margin-only: remainingMs at one quarter of typical task → marginRisk 0.75',
 );
+
+// (i) Full path from stored readings to the pick: one rounded weekly step must
+// not penalise the harness, real fast use must.
+/**
+ * @param {[string, number][]} pairs `[observedAt, utilization]`
+ * @param {string} nowIso
+ * @returns {Record<string, any>}
+ */
+function weeklyCandidate(pairs, nowIso) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-pick-weekly-'));
+  const now = Date.parse(nowIso);
+  try {
+    for (const [observedAt, utilization] of pairs) {
+      noteHarnessPlanLimit({
+        dataDir, harness: 'claude', authMode: 'subscription', rateLimitType: 'seven_day',
+        observedAt, utilization, resetsAt: '2026-12-27T15:00:00Z',
+      });
+    }
+    return selectModelPick({
+      role: 'implement',
+      harnesses: [{ ...harness, id: 'claude' }],
+      modelsByHarness: { claude: { ...models.a, items: [{ ...models.a.items[0], id: 'claude-sonnet-5-6' }] } },
+      rotation: 'balanced',
+      explore: false,
+      now,
+      history: { planLimits: readHarnessPlanLimits('claude', { dataDir, now, authMode: 'subscription' }) },
+    }).candidates[0];
+  } finally {
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+}
+/** @type {[string, number][]} */
+const slowWeek = [
+  ['2026-12-24T12:54:03Z', 24], ['2026-12-24T23:43:36Z', 30],
+  ['2026-12-25T11:13:10Z', 38], ['2026-12-25T11:35:19Z', 39],
+];
+assert.equal(weeklyCandidate(slowWeek, '2026-12-25T11:36:00Z').plan_limit_penalty, 0,
+  'a single 1 pp weekly step is not penalised');
+// Past 70% of the window the unused reserve counts again.
+const spare = weeklyCandidate([
+  ['2026-12-24T12:54:03Z', 24], ['2026-12-24T23:43:36Z', 30],
+  ['2026-12-25T12:33:00Z', 38], ['2026-12-25T12:55:00Z', 39],
+], '2026-12-25T13:00:00Z');
+assert.equal(spare.plan_limit_penalty, 0);
+assert.equal(spare.plan_pace_level, 1, 'the wasted-reserve bonus is no longer voided');
+assert.ok(weeklyCandidate([
+  ['2026-12-25T00:00:00Z', 40], ['2026-12-25T06:00:00Z', 52], ['2026-12-25T12:00:00Z', 64],
+], '2026-12-25T12:01:00Z').plan_limit_penalty > 0, 'real fast weekly use is still penalised');
 
 removeIsolatedDataDir();
 console.log('model-pick-plan-forecast.test.js OK');

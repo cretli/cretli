@@ -19,6 +19,14 @@ Adapters: [Claude](claude/credential-profiles.md), [Codex](codex/credential-prof
   queued prompts or running turns: each chat is pinned to its account at creation.
 * Choose an account in the **new chat** dialog. The chat header shows the pinned
   account (and a warning when it is signed out or archived).
+* Pick the account together with the model: with two or more usable accounts of a harness,
+  every harness/model list shows one group per account (*Show accounts separately in model
+  lists* in Settings → Accounts, on by default, synced across devices). Picking another
+  account in the toolbar of an open chat starts a new chat, like a harness change.
+  Group headings show the weekly plan usage of that login when the provider reports a
+  percentage; opening a list refreshes each login at most once every 5 minutes.
+  The mark on the bar is the elapsed part of the week and the signed number is the distance
+  from an even pace: `+` over it, `−` budget to spare. Outdated readings show no pace.
 * **Change the account of an existing chat** = *Fork with another account*: a new chat
   with the Cretli history, pinned to the chosen account. The native session/thread of
   the old account is never resumed and the old chat keeps its account.

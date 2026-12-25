@@ -247,3 +247,34 @@ test('the root cannot be prepared while a Watcher cycle still runs one of its le
   assert.equal(result.closed, true, result.reason);
   assert.equal(getTodoById(ctx.dataDir, ctx.cwd, ctx.leaf1.id).status, 'done');
 });
+
+test('only the cycle owner can report: a foreign chat changes nothing', async () => {
+  const ctx = setupTree();
+  startLeafCycle(ctx, 'passed');
+  const foreign = await reportWorkspaceWatcherCycle({
+    workspaceFolder: ctx.cwd,
+    dataDir: ctx.dataDir,
+    now: T0,
+    sourceChatId: 'someone-else',
+    outcome: 'success',
+    todoIds: [ctx.leaf1.id],
+    cycleId: 'c-tree',
+    reportId: 'foreign',
+  });
+  assert.equal(foreign.ok, false);
+  assert.equal(foreign.reason, 'not_orchestrator');
+  assert.equal(getTodoById(ctx.dataDir, ctx.cwd, ctx.leaf1.id).status, 'doing');
+  const owner = await report(ctx);
+  assert.equal(owner.closed, true, owner.reason);
+});
+
+test('a checking none tree leaf: success is recorded as cycle_incomplete and the leaf is not done', async () => {
+  const ctx = setupTree();
+  for (const id of [ctx.root.id, ctx.leaf1.id]) updateTodo(ctx.dataDir, ctx.cwd, id, { checking: 'none' });
+  startLeafCycle(ctx, null);
+  const result = await report(ctx);
+  assert.equal(result.closed, true, result.reason);
+  assert.notEqual(getTodoById(ctx.dataDir, ctx.cwd, ctx.leaf1.id).status, 'done');
+  const watcher = getWorkspaceWatcher(ctx.cwd, { dataDir: ctx.dataDir });
+  assert.ok(watcher.decisions.some((d) => d.reason === 'cycle_incomplete'));
+});

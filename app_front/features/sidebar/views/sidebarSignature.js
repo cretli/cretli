@@ -182,6 +182,8 @@ export function createSidebarSignature(ctx) {
         String(archived.length),
         String(archived[0]?.id || ''),
         String(archived.length > 0 ? archived[archived.length - 1]?.id || '' : ''),
+        // Loading, error and end of the paged archive change the section itself.
+        String(ctx.archivePaging?.getRevision(sidebarKey) || 0),
       ].join(':')
       : '';
     // Flat view rows show each chat's workspace marker and name, so those belong here.
@@ -274,6 +276,7 @@ export function createSidebarSignature(ctx) {
               )
               .join(','),
             String(archivedCountForWorkspace(workspace)),
+            String(ctx.archivePaging?.getRevision(sidebarKey) || 0),
             workspace.isAllChats ? archiveDaysSignature(workspace) : '',
           ].join('#');
         })

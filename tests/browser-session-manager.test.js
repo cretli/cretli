@@ -811,7 +811,8 @@ function routeHarness(input) {
     method: () => input.method || 'GET',
     resourceType: () => 'script',
     isNavigationRequest: () => input.isNavigation === true,
-    postDataBuffer: () => undefined,
+    // Playwright reports a missing body as null, not undefined.
+    postDataBuffer: () => input.postData ?? null,
     headers: () => input.headers || {},
     frame: () => null,
   };
@@ -862,6 +863,149 @@ test('subresource redirect to an allowlisted target is followed and fulfilled', 
   assert.equal(calls.aborted, false);
   assert.equal(calls.fulfilled, true);
   assert.deepEqual(calls.fetchUrls, ['https://example.com/asset.js', 'https://example.com/final.js']);
+});
+
+test('replayed hops never send a null body or carry a POST body into GET', async () => {
+  const { manager } = createManager();
+  const session = await manager.createSession({ ownerSessionId: OWNER, ...SCOPE });
+  const routeHandler = manager.sessions.get(session.browserSessionId).context.routes[0];
+  const body = Buffer.from('a=1');
+  const cases = [
+    { method: 'GET', status: 302, expected: [['GET', ''], ['GET', '']] },
+    { method: 'HEAD', status: 302, expected: [['HEAD', ''], ['HEAD', '']] },
+    { method: 'POST', status: 307, expected: [['POST', ''], ['POST', '']] },
+    { method: 'POST', status: 302, postData: body, expected: [['POST', body], ['GET', '']] },
+    { method: 'POST', status: 303, postData: body, expected: [['POST', body], ['GET', '']] },
+    { method: 'POST', status: 307, postData: body, expected: [['POST', body], ['POST', body]] },
+  ];
+  for (const { method, status, postData, expected } of cases) {
+    const { route, request, calls } = routeHarness({
+      url: 'https://example.com/start',
+      method,
+      postData,
+      fetch: async (_options, callIndex) => (callIndex === 1
+        ? { status: () => status, headers: () => ({ location: '/final' }), ok: () => false }
+        : { status: () => 200, headers: () => ({}), ok: () => true }),
+    });
+    await routeHandler(route, request);
+    assert.equal(calls.fulfilled, true);
+    assert.deepEqual(
+      calls.fetchOptions.map((options) => [options.method, options.postData]),
+      expected,
+      `${method} ${status}`,
+    );
+  }
+});
+
+test('only guarded main-frame navigations to public HTTPS sites load natively', async () => {
+  const { manager } = createManager();
+  const page = { mainFrame: () => mainFrame };
+  const mainFrame = { page: () => page };
+  const evaluate = (ips, allowed = true) => async () => ({ allowed, resolvedIps: ips });
+  const run = async ({ url = 'https://example.com/', frame = mainFrame, nav = true, decision = evaluate(['93.184.216.34']) } = {}) => {
+    const { route, request, calls } = routeHarness({ url, isNavigation: nav });
+    route.continue = async () => { calls.continued = true; };
+    request.frame = () => frame;
+    const handled = await manager.handleNativeNavigation({ tabs: new Map() }, { page }, route, request, decision);
+    return { handled, continued: calls.continued === true, aborted: calls.aborted };
+  };
+  assert.deepEqual(await run(), { handled: true, continued: true, aborted: false });
+  const replayed = { handled: false, continued: false, aborted: false };
+  assert.deepEqual(await run({ frame: { page: () => page } }), replayed, 'iframe');
+  assert.deepEqual(await run({ nav: false }), replayed, 'subresource');
+  assert.deepEqual(await run({ url: 'http://example.com/' }), replayed, 'plain http');
+  assert.deepEqual(await run({ decision: evaluate(['192.168.1.5']) }), replayed, 'private address');
+  assert.deepEqual(await run({ decision: evaluate([]) }), replayed, 'unknown address');
+  assert.deepEqual(await run({ decision: evaluate([], false) }), { handled: true, continued: false, aborted: true });
+});
+
+test('navigation guard checks each redirect hop and fails closed', async () => {
+  const { manager } = createManager();
+  manager.selfOrigins = ['https://cretli.test'];
+  const blocked = [];
+  manager.recordBlockedRequest = (_session, _request, decision, url) => blocked.push([decision.code, url]);
+  manager.evaluateRequestPolicy = async (_session, url) => {
+    if (url.includes('boom')) throw new Error('dns');
+    return url.startsWith('https://example.com/') ? { allowed: true } : { allowed: false, code: 'origin-not-allowed' };
+  };
+  const handlers = {};
+  let sent = [];
+  const cdp = { on: (event, fn) => { handlers[event] = fn; }, send: async (method) => { sent.push(method); } };
+  const tab = { page: {}, manualBrowsing: false };
+  await manager.installNavigationGuard({ context: { newCDPSession: async () => cdp } }, tab);
+  assert.equal(tab.nativeNavigation, true);
+  const hop = async (url, extra = { redirectedRequestId: 'r0' }) => {
+    sent = [];
+    await manager.checkNavigationHop({}, tab, cdp, { requestId: 'r1', request: { url }, ...extra });
+    return sent;
+  };
+  assert.deepEqual(await hop('https://example.com/next'), ['Fetch.continueRequest']);
+  assert.deepEqual(await hop('http://169.254.169.254/'), ['Fetch.failRequest']);
+  assert.deepEqual(await hop('https://cretli.test/api'), ['Fetch.failRequest']);
+  assert.deepEqual(await hop('https://boom.test/'), ['Fetch.failRequest']);
+  assert.deepEqual(blocked.map(([code]) => code), ['origin-not-allowed', 'self-origin-redirect', 'policy-failed']);
+  assert.deepEqual(await hop('https://other.test/', {}), ['Fetch.continueRequest'], 'first hop belongs to the page route');
+  handlers.close();
+  assert.equal(tab.nativeNavigation, false);
+
+  const broken = { page: {} };
+  await manager.installNavigationGuard({ context: { newCDPSession: async () => { throw new Error('no cdp'); } } }, broken);
+  assert.equal(broken.nativeNavigation, false);
+});
+
+test('every fetched response is released once the route settles', async () => {
+  const run = async ({ statuses, allow = () => true, fulfillError = null, disposeError = null }) => {
+    const log = [];
+    let calls = 0;
+    const route = {
+      async fetch() {
+        const id = calls;
+        calls += 1;
+        return {
+          status: () => statuses[id],
+          headers: () => ({ location: `/hop-${id + 1}` }),
+          async dispose() {
+            log.push(`dispose-${id}`);
+            if (disposeError) throw disposeError;
+          },
+        };
+      },
+      async fulfill() {
+        await Promise.resolve();
+        log.push('fulfill');
+        if (fulfillError) throw fulfillError;
+      },
+      async abort() { log.push('abort'); },
+    };
+    const request = { url: () => 'https://example.com/start', method: () => 'GET', headers: () => ({}) };
+    const manager = { limits: { MAX_REDIRECTS: 2 }, targetsSelfOrigin: () => false, recordBlockedRequest() {} };
+    await BrowserSessionManager.prototype.handleRoute.call(
+      manager, {}, route, request, async (url) => ({ allowed: allow(url) }),
+    );
+    return log;
+  };
+
+  assert.deepEqual(await run({ statuses: [200] }), ['fulfill', 'dispose-0'], 'body stays available until fulfill is done');
+  assert.deepEqual(await run({ statuses: [302, 200] }), ['fulfill', 'dispose-0', 'dispose-1']);
+  assert.deepEqual(
+    await run({ statuses: [302], allow: (url) => !url.includes('hop') }),
+    ['abort', 'dispose-0'],
+    'blocked redirect',
+  );
+  assert.deepEqual(
+    await run({ statuses: [302, 302, 302] }),
+    ['abort', 'dispose-0', 'dispose-1', 'dispose-2'],
+    'too many redirects',
+  );
+  assert.deepEqual(
+    await run({ statuses: [200], fulfillError: new Error('page closed') }),
+    ['fulfill', 'abort', 'dispose-0'],
+  );
+  assert.deepEqual(
+    await run({ statuses: [200], disposeError: new Error('context closed') }),
+    ['fulfill', 'dispose-0'],
+    'a failed release does not reject the handler',
+  );
 });
 
 test('a redirect chain past MAX_REDIRECTS fails closed', async () => {
@@ -2278,4 +2422,105 @@ test('Calm pace fill clears once then sends sequential keystrokes with a bounded
   calls.length = 0;
   await manager.performInput(session, tab, { kind: 'fill', selector: '#name', value: 'Example' }, SCOPE);
   assert.deepEqual(calls, [['fill', 'Example']]);
+});
+
+test('handoff lets the human take a system-owned session of the same chat only', async () => {
+  const { withAgentAccess, handoffAction } = await import('../lib/browser/handoff.js');
+  const { BROWSER_SYSTEM_OWNER_ID: SYSTEM } = await import('../lib/browser/constants.js');
+  const { manager } = createManager();
+  const summary = await manager.createSession({ ownerSessionId: SYSTEM, chatId: 'chat', ...SCOPE });
+  const session = manager.requireSession(summary.browserSessionId, SYSTEM, SCOPE);
+  const tab = session.tabs.get(session.activeTabId);
+  const item = { id: 'system-login', type: 'browser_handoff', state: 'live', chatId: 'chat',
+    props: { browserSessionId: session.id, browserTabId: tab.id } };
+  const act = (body, target = item) => handoffAction({ manager, owner: OWNER, item: target, body, settle: () => {} });
+  try {
+    await manager.navigate(session.id, tab.id, 'https://example.com/login', SYSTEM, SCOPE);
+    await assert.rejects(act({ action: 'start' }, { ...item, chatId: 'other' }), { message: 'missing' });
+    await withAgentAccess(SYSTEM, () => assert.rejects(act({ action: 'start' }), { message: 'busy' }));
+    tab.debuggerCdpSession = {};
+    await assert.rejects(act({ action: 'start' }), { message: 'diagnostics' });
+    tab.debuggerCdpSession = null;
+    assert.equal(session.ownerSessionId, SYSTEM, 'a refused start keeps the owner');
+    assert.deepEqual(await act({ action: 'start' }), { origin: 'https://example.com' });
+    assert.equal(session.ownerSessionId, OWNER);
+    assert.equal((await act({ action: 'frame' })).origin, 'https://example.com');
+    await act({ action: 'finish' });
+    assert.throws(() => manager.requireSession(session.id, SYSTEM, SCOPE), { code: 'forbidden-owner' });
+  } finally { await act({ action: 'cancel' }).catch(() => {}); }
+});
+
+test('handoff holds agent calls across the owner and requires fresh navigation on return', async () => {
+  const { withAgentAccess, handoffAction } = await import('../lib/browser/handoff.js');
+  const { manager } = createManager();
+  const summary = await manager.createSession({ ownerSessionId: OWNER, chatId: 'chat', ...SCOPE });
+  const session = manager.requireSession(summary.browserSessionId, OWNER, SCOPE);
+  const tab = session.tabs.get(session.activeTabId);
+  const item = { id: 'login', type: 'browser_handoff', state: 'live', chatId: 'chat',
+    props: { browserSessionId: session.id, browserTabId: tab.id } };
+  const results = [];
+  const act = (body, owner = OWNER) => handoffAction({ manager, owner, item, body, settle: done => results.push(done) });
+  const start = { action: 'start' };
+  try {
+    await manager.navigate(session.id, tab.id, 'https://example.com/login?private=1', OWNER, SCOPE);
+    await assert.rejects(act(start, 'another'), { message: 'owner' });
+    item.props.browserTabId = 'closed';
+    await assert.rejects(act(start), { message: 'missing' });
+    item.props.browserTabId = tab.id;
+    tab.debuggerCdpSession = {};
+    await assert.rejects(act(start), { message: 'diagnostics' });
+    tab.debuggerCdpSession = null;
+    const har = session.har;
+    session.har = { enabled: true };
+    await assert.rejects(act(start), { message: 'recording' });
+    session.har = har;
+    await withAgentAccess(OWNER, () => assert.rejects(act(start), /busy/));
+    assert.deepEqual(await act(start), { origin: 'https://example.com' });
+    await assert.rejects(withAgentAccess(OWNER, () => assert.fail()), { code: 'human-control' });
+    await assert.rejects(act({ action: 'finish' }, 'another'));
+    const frame = await act({ action: 'frame' });
+    assert.equal(frame.origin, 'https://example.com');
+    assert.equal(Buffer.from(frame.image, 'base64').toString(), 'fake-jpeg-bytes');
+    const event = { kind: 'key', action: 'type', text: 'sample' };
+    await assert.rejects(act({ action: 'input', origin: 'https://other.example.com', event }));
+    await act({ action: 'input', origin: frame.origin, event });
+    await act({ action: 'finish' });
+    await assert.rejects(act({ action: 'finish' }));
+    assert.deepEqual(results, [true]);
+    await withAgentAccess(OWNER, () => assert.rejects(manager.prepareAgentTab(session, tab), { code: 'manual-page-requires-navigation' }));
+    await manager.navigate(session.id, tab.id, 'https://example.com/', OWNER, SCOPE);
+    await manager.prepareAgentTab(session, tab);
+  } finally { await manager.closeAll('test'); }
+});
+
+test('handoff shows a wide page whole, describes it and restores the size on return', async () => {
+  const { handoffAction } = await import('../lib/browser/handoff.js');
+  const { manager } = createManager();
+  const summary = await manager.createSession({ ownerSessionId: OWNER, chatId: 'chat', ...SCOPE });
+  const session = manager.requireSession(summary.browserSessionId, OWNER, SCOPE);
+  const tab = session.tabs.get(session.activeTabId);
+  const item = { id: 'wide', type: 'browser_handoff', state: 'live', chatId: 'chat',
+    props: { browserSessionId: session.id, browserTabId: tab.id } };
+  const act = action => handoffAction({ manager, owner: OWNER, item, body: { action }, settle: () => {} });
+  let size = { width: 390, height: 800 };
+  let content = 640;
+  const sizes = [];
+  const frame = () => { tab.lastScreenshotAt = 0; return act('frame'); };
+  try {
+    await manager.navigate(session.id, tab.id, 'https://example.com/login', OWNER, SCOPE);
+    tab.page.viewportSize = () => size;
+    tab.page.setViewportSize = async (next) => { size = next; sizes.push(next.width); };
+    tab.page.evaluate = async () => ({ login: false, securityKey: true, width: content });
+    await act('start');
+    const { login, securityKey } = await frame();
+    assert.deepEqual({ login, securityKey }, { login: false, securityKey: true });
+    await frame();
+    assert.deepEqual(sizes, [640], 'a page that fits is left alone');
+    for (let i = 0; i < 5; i++) { content = size.width + 50; await frame(); }
+    assert.deepEqual(sizes, [640, 690, 740], 'a page that grows with its viewport stops being widened');
+    tab.page.evaluate = async () => { throw new Error('navigating'); };
+    assert.equal('login' in await frame(), false, 'an unreadable page still gets a picture');
+    await act('finish');
+    assert.deepEqual(size, { width: 390, height: 800 });
+  } finally { await manager.closeAll('test'); }
 });

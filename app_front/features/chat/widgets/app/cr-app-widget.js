@@ -1,3 +1,5 @@
+import { cardBody, cardContentStyles } from '../../../../components/ui/cr-card.js';
+import '../../../../components/ui/cr-alert.js';
 import { LitElement, css } from 'lit';
 import { t } from '../../../../i18n/index.js';
 import { cretliApiFetch } from '../../../../lib/cretliApiRequest.js';
@@ -30,20 +32,13 @@ export class CrAppWidget extends LitElement {
   };
 
   static styles = css`
+    ${cardContentStyles}
     :host { display: block; min-width: 0; font-size: var(--cr-font-size-md, 0.85rem); }
-    .app-card { display: flex; flex-direction: column; gap: var(--cr-space-2); min-width: 0; }
-    .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--cr-space-2); min-width: 0; }
-    .title { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; color: var(--cr-text); }
-    .chip { display: inline-block; padding: 0 var(--cr-space-2); border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-lg); color: var(--cr-text-muted); white-space: nowrap; }
-    .chip[data-tone='success'], .chip[data-health='ok'] { color: var(--cr-success); border-color: var(--cr-success); }
-    .chip[data-tone='error'], .chip[data-health='failing'] { color: var(--cr-error); border-color: var(--cr-error); }
+    .app-card { ${cardBody} }
     .ports { display: flex; flex-direction: column; gap: var(--cr-space-1); margin: 0; padding: 0; list-style: none; }
     .ports li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-space-1) var(--cr-space-2); min-width: 0; }
     .port { font-family: var(--cr-font-mono); color: var(--cr-text); }
     a { color: var(--cr-accent); overflow-wrap: anywhere; }
-    .actions { display: flex; flex-wrap: wrap; gap: var(--cr-space-2); }
-    .muted { color: var(--cr-text-muted); }
-    .error { color: var(--cr-error); }
     .note { margin-bottom: var(--cr-space-2); }
   `;
 
@@ -60,6 +55,8 @@ export class CrAppWidget extends LitElement {
     this._busyAction = '';
     this._error = '';
     this._loadSeq = 0;
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    this._expiryTimer = null;
     /** @type {any} */
     this._changeTimer = null;
     this._onChanged = () => {
@@ -84,6 +81,8 @@ export class CrAppWidget extends LitElement {
     this.removeEventListener('cr-app-embed-stopped', this._onChanged);
     if (this._changeTimer) clearTimeout(this._changeTimer);
     this._changeTimer = null;
+    ++this._loadSeq;
+    if (this._expiryTimer) clearTimeout(this._expiryTimer);
     super.disconnectedCallback();
   }
 
@@ -107,6 +106,20 @@ export class CrAppWidget extends LitElement {
       if (!response.ok || body?.ok === false) throw new Error(String(body?.error || 'apps_status_unavailable'));
       this._report = body;
       this._loadError = false;
+      const ports = body.apps?.find(app => app.id === this.appId)?.ports || [];
+      if (!body.lanHost || !ports.some(p => p.listening && ['http', 'api'].includes(p.role))) return;
+      // The exposure ledger can be slow or unavailable. Keep local controls usable.
+      const shares = await cretliApiFetch(this._scoped('/api/port-exposures'), { cache: 'no-store' })
+        .then(res => res.ok ? res.json() : null).catch(() => null);
+      if (seq !== this._loadSeq || !Array.isArray(shares?.exposures)) return;
+      const now = Date.now();
+      const exposures = shares.exposures.filter(e => e.state === 'active' && Date.parse(e.expiresAt) > now
+        && ports.some(p => p.port === e.port));
+      if (!exposures.length) return;
+      this._report = { ...body, exposures };
+      if (this._expiryTimer) clearTimeout(this._expiryTimer);
+      const next = Math.min(...exposures.map(e => Date.parse(e.expiresAt)));
+      this._expiryTimer = setTimeout(this._onChanged, next - now + 50);
     } catch {
       if (seq === this._loadSeq) this._loadError = true;
     }

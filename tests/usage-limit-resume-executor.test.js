@@ -305,3 +305,32 @@ test('F2: unknown liveness defers (parent_busy); known idle resumes', async () =
   await idle.scheduler.tick({ now: DUE });
   assert.equal(idle.calls.startChatRun.length, 1);
 });
+
+test('a chat without a room after a restart resumes only when the run registry shows no live run', async () => {
+  const probeChatRunLiveness = () => ({ known: false, busy: false, reason: 'state_missing' });
+  const asked = [];
+  const cold = setup({ rows: [pause('a')], deps: { probeChatRunLiveness, isColdChatIdle: (input) => { asked.push(input); return true; } } });
+  await cold.scheduler.tick({ now: DUE });
+  await cold.scheduler.tick({ now: DUE + 60_000 });
+  assert.equal(cold.row().state, 'resumed');
+  assert.equal(cold.calls.startChatRun.length, 1);
+  assert.equal(asked[0].chat.id, asked[0].chatId);
+
+  for (const deps of [
+    { probeChatRunLiveness, isColdChatIdle: () => false },
+    // Any other unknown state never consults the registry.
+    { probeChatRunLiveness: () => ({ known: false, busy: false, reason: 'probe_failed' }), isColdChatIdle: () => true },
+  ]) {
+    const held = setup({ rows: [pause('a')], deps });
+    await held.scheduler.tick({ now: DUE });
+    assert.deepEqual([held.row().state, held.row().attempts], ['armed', 0]);
+    assert.equal(held.calls.startChatRun.length, 0);
+  }
+});
+
+test('the default cold-chat probe is wired and never trusts a busy or unknown room', async () => {
+  const { loadDefaultResumeDeps } = await import('../lib/usage-limit-resume-executor.js');
+  const deps = await loadDefaultResumeDeps();
+  assert.equal(typeof deps.isColdChatIdle, 'function');
+  assert.equal(deps.isColdChatIdle({ chatId: 'missing-chat' }), false);
+});

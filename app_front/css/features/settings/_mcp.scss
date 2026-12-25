@@ -101,6 +101,7 @@
 }
 
 .mcp-code-tab {
+  min-height: var(--cr-toolbar-control-height);
   margin-bottom: -1px;
   padding: 0.4rem var(--cr-space-3);
   border: 1px solid transparent;
@@ -150,6 +151,7 @@
 }
 
 .mcp-code-copy {
+  min-height: var(--cr-toolbar-control-height);
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
@@ -240,12 +242,6 @@
 /* The custom path field uses [hidden]; the component host display would otherwise win. */
 .external-mcp-folder-picker > [hidden] {
   display: none;
-}
-
-/* Match the neighbouring selects (the searchable select defaults to a larger size). */
-.external-mcp-folder-picker cr-searchable-select {
-  --cr-searchable-select-font-size: var(--cr-font-size-sm);
-  --cr-searchable-select-height: var(--cr-control-height);
 }
 
 /* Breathing room between consecutive client and install cards. */

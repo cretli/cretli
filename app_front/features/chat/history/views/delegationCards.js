@@ -195,13 +195,13 @@ export function installDelegationCards(rv) {
     if (!(content instanceof HTMLElement)) return;
     const model = buildDelegationCardModel(data);
     const acceptedBadge = model.isAccepted
-      ? `<span class="sdk-rich-badge sdk-rich-badge--ok">${escapeHtml(t('chat.delegationAcceptedManual'))}</span>`
+      ? `<cr-badge tone="success">${escapeHtml(t('chat.delegationAcceptedManual'))}</cr-badge>`
       : '';
     const unverified = model.showUnverified
-      ? `<span class="sdk-rich-badge sdk-rich-badge--warn">${escapeHtml(t('chat.delegationUnverified'))}</span>`
+      ? `<cr-badge tone="warn">${escapeHtml(t('chat.delegationUnverified'))}</cr-badge>`
       : '';
     const uncertain = model.showUncertain
-      ? `<span class="sdk-rich-badge sdk-rich-badge--warn">${escapeHtml(t('chat.delegationUncertain'))}</span>`
+      ? `<cr-badge tone="warn">${escapeHtml(t('chat.delegationUncertain'))}</cr-badge>`
       : '';
     const waiting = status === 'waiting_for_input'
       ? `<p class="sdk-rich-delegation-waiting">${escapeHtml(t('chat.delegationNeedsInput'))}</p>`
@@ -296,12 +296,14 @@ export function installDelegationCards(rv) {
     const stopHtml = model.canCancel
       ? `<button type="button" class="sdk-rich-delegation-btn sdk-rich-delegation-btn--icon sdk-rich-delegation-stop" title="${escapeHtml(t('chat.delegationCancel'))}" aria-label="${escapeHtml(t('chat.delegationCancel'))}"><span class="mdi mdi-stop" aria-hidden="true"></span></button>`
       : '';
+    const tone = active ? 'warn' : status === 'completed' ? 'success'
+      : ['failed', 'interrupted'].includes(status) ? 'error' : 'neutral';
     const headHtml = `<div class="sdk-rich-delegation-head">`
       + (executor.model || executor.transport
         ? `<img class="sdk-rich-delegation-logo" src="${escapeHtml(getModelIconSrc(executor.model, executor.transport))}" alt="" loading="lazy" decoding="async">`
         + `<span class="sdk-rich-delegation-model">${escapeHtml(modelName || executor.transport || '')}</span>${effortHtml}`
         : '')
-      + `<span class="sdk-rich-delegation-state" data-active="${active ? '1' : '0'}">${active ? '<span class="sdk-rich-delegation-pulse" aria-hidden="true"></span>' : ''}${escapeHtml(delegationStatusLabel(resolveDelegationStatusKey(data)))}</span>`
+      + `<cr-badge pill tone="${tone}" class="sdk-rich-delegation-state" data-active="${active ? '1' : '0'}">${active ? '<span class="sdk-rich-delegation-pulse" aria-hidden="true"></span>' : ''}${escapeHtml(delegationStatusLabel(resolveDelegationStatusKey(data)))}</cr-badge>`
       + elapsedHtml + `</div>`;
     content.innerHTML = [
       `<span class="sdk-rich-delegation-title">${escapeHtml(t('chat.delegationCardTitle'))}</span>`,

@@ -1,3 +1,4 @@
+import '../../components/ui/cr-form-field.js';
 import { LitElement, css, html } from 'lit';
 import { t } from '../../i18n/index.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
@@ -11,7 +12,7 @@ export class CrServerOperationsDialog extends LitElement {
     :host { color:var(--cr-text); font-size:var(--cr-font-size-sm); }
     .body { display:grid; gap:var(--cr-space-2); }
     pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:20rem; overflow:auto; font-size:var(--cr-font-size-xs); }
-    input { background:var(--cr-field-bg); color:var(--cr-text); border:1px solid var(--cr-field-border); border-radius:var(--cr-radius-sm); padding:var(--cr-space-2); }
+    input { font: var(--cr-dialog-field-size) var(--cr-font-ui); background:var(--cr-field-bg); color:var(--cr-text); border:1px solid var(--cr-field-border); border-radius:var(--cr-radius-sm); padding:var(--cr-space-2); }
     .error { color:var(--cr-error); }
   `;
   constructor() { super(); this.open = false; this.busy = false; this.preview = null; this.error = ''; this.result = null; this.keyMode = ''; }
@@ -58,7 +59,7 @@ export class CrServerOperationsDialog extends LitElement {
           <p>${t('servers.ops.listsAge')}: ${snapshot.snapshot.updates?.listsAgeSeconds ?? t('servers.ops.unknown')}</p>
           <pre data-source="server">${JSON.stringify(op.verb === 'restart' ? { unit: op.arg, allowed: snapshot.snapshot.ops.restartUnits.includes(op.arg), state: snapshot.snapshot.ops.unitStates?.[op.arg] ?? t('servers.ops.unknown') } : snapshot.snapshot.updates, null, 2)}</pre>` : ''}
         ${this.keyMode ? html`<p>${t(this.keyMode === 'rotate' ? 'servers.ops.rotateHint' : 'servers.ops.keyHint')}</p>` : ''}
-        ${op || this.keyMode ? html`<label>${t('servers.ops.passphrase')} <input type="password" autocomplete="off" minlength="12" aria-label=${t('servers.ops.passphrase')}></label>` : ''}
+        ${op || this.keyMode ? html`<cr-form-field><label slot="label" for="ops-passphrase">${t('servers.ops.passphrase')}</label><input id="ops-passphrase" type="password" autocomplete="off" minlength="12" aria-label=${t('servers.ops.passphrase')}></cr-form-field>` : ''}
         ${operation && !op ? html`<pre data-source="server">${JSON.stringify(operation, null, 2)}</pre>` : ''}
         ${this.result ? html`<pre data-source="server">${JSON.stringify(this.result.operation || this.result.key, null, 2)}</pre>` : ''}
       </div>

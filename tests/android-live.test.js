@@ -130,6 +130,15 @@ test('live routes enforce owner browser auth, CSRF, workspace and return JPEG/20
   }
   assert.equal((await post('control', { id, enabled: true })).status, 200);
   assert.equal((await post('input', { id, event: { type: 'text', text: "a';$(id)" } })).status, 200);
+  const events = await post('events', { id, after: 0 }); assert.equal(events.status, 200);
+  assert.equal(events.headers.get('cache-control'), 'no-store'); assert.equal(events.headers.get('x-content-type-options'), 'nosniff');
+  const listed = await events.text(); assert.equal(listed.includes('$(id)'), false);
+  assert.deepEqual(JSON.parse(listed).events.map((e) => [e.actor, e.kind, e.phase, e.length]), [['human', 'text', 'start', 8], ['human', 'text', 'result', 8]]);
+  assert.equal((await post('events', { id, after: -1 })).status, 400);
+  assert.equal((await post('events', { id, after: 0 }, { ...headers, [auth.AUTH_CSRF_HEADER]: '' })).status, 403);
+  for (const name of ['X-Test-Widget', 'X-Test-Mcp']) assert.equal((await post('events', { id, after: 0 }, { ...headers, [name]: '1' })).status, 403);
+  assert.equal((await post('events', { id, after: 0 }, headers, '?workspaceFolder=/elsewhere')).status, 403);
+  assert.equal((await post('events', { id, after: 0 }, { ...headers, cookie: `cr_session=${other}`, [auth.AUTH_CSRF_HEADER]: auth.getCsrfTokenForSessionToken(other) })).status, 410);
   assert.equal((await post('stop', { id })).status, 200);
 });
 

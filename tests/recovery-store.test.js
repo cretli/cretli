@@ -6,6 +6,7 @@
  * suite never touches the real `data/` store.
  */
 
+import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -41,6 +42,13 @@ import {
   newRecoveryId,
   parseRecoveryId,
 } from '../lib/recovery/recovery-ids.ts';
+import { listChatRecoveryViews } from '../lib/recovery/recovery-ui.ts';
+import { hasWorkspaceWatcherLeafRestartEvidence } from '../lib/workspace-watcher-restart-evidence.js';
+import {
+  dispatchFastRestartContinuations,
+  planFastRestartContinuations,
+} from '../lib/restart-fast-runtime.js';
+import { writeFastRestartParticipants } from '../lib/restart-fast.js';
 
 /**
  * @returns {string}
@@ -922,6 +930,312 @@ test('getRunByRequestId and resolveRunRefByRequest answer blank or unknown ids a
         attemptId: intent.attemptId,
       });
     });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Intercept `SELECT ... FROM recovery_runs` executions and collect their
+ * SQLite EXPLAIN QUERY PLAN lines without altering query results.
+ *
+ * @template T
+ * @param {object} store
+ * @param {() => T | Promise<T>} fn
+ * @returns {Promise<{ result: T, queries: Array<{ sql: string, params: unknown[], details: string[] }> }>}
+ */
+async function recordRecoveryRunQueryPlans(store, fn) {
+  const db = store.db;
+  const origPrepare = db.prepare.bind(db);
+  const queries = [];
+  db.prepare = (sql, ...rest) => {
+    const stmt = origPrepare(sql, ...rest);
+    const sqlText = String(sql);
+    if (!/\bSELECT\b[\s\S]*\bFROM\s+recovery_runs\b/i.test(sqlText)) return stmt;
+    const capture = (params) => {
+      const details = origPrepare(`EXPLAIN QUERY PLAN ${sqlText}`)
+        .all(...params)
+        .map((row) => String(row.detail));
+      queries.push({ sql: sqlText, params, details });
+    };
+    const origAll = stmt.all.bind(stmt);
+    const origGet = stmt.get.bind(stmt);
+    stmt.all = (...params) => {
+      capture(params);
+      return origAll(...params);
+    };
+    stmt.get = (...params) => {
+      capture(params);
+      return origGet(...params);
+    };
+    return stmt;
+  };
+  try {
+    const result = await fn();
+    return { result, queries };
+  } finally {
+    db.prepare = origPrepare;
+  }
+}
+
+/**
+ * @param {string} label
+ * @param {Array<{ sql: string, details: string[] }>} queries
+ * @param {{ allowTempBTree?: boolean }} [options]
+ */
+function assertIndexedFamilyChatPlan(label, queries, { allowTempBTree = false } = {}) {
+  assert.ok(queries.length >= 1, `${label}: expected at least one query against recovery_runs`);
+  for (const query of queries) {
+    const summary = query.details.join(' | ');
+    assert.ok(
+      query.details.some((d) => /SEARCH recovery_runs USING INDEX idx_recovery_runs_family_chat\b/.test(d)),
+      `${label}: expected idx_recovery_runs_family_chat in plan (${summary}) for SQL: ${query.sql}`
+    );
+    assert.ok(
+      !query.details.some((d) => /\bSCAN recovery_runs\b/.test(d)),
+      `${label}: unexpected full table scan (${summary}) for SQL: ${query.sql}`
+    );
+    if (!allowTempBTree) {
+      assert.ok(
+        !query.details.some((d) => /USE TEMP B-TREE FOR ORDER BY/.test(d)),
+        `${label}: unexpected temp B-tree sort (${summary}) for SQL: ${query.sql}`
+      );
+    }
+  }
+}
+
+test('openRecoveryStore adds idx_recovery_runs_family_chat at startup on an older v3 database created without it', async () => {
+  const dir = tempDir();
+  const filePath = resolveRecoveryStorePath({ dataDir: dir });
+  try {
+    let older;
+    let newest;
+    withStore(dir, (store) => {
+      older = baseIntent({ chatId: 'chat-upgrade', now: '2020-01-01T00:00:00.000Z' });
+      newest = baseIntent({ chatId: 'chat-upgrade', now: '2021-06-01T00:00:00.000Z' });
+      writeRunIntent(older, store);
+      writeRunIntent(newest, store);
+      for (let i = 0; i < 20; i += 1) {
+        writeRunIntent(
+          baseIntent({ chatId: `unrelated-${i}`, now: `2020-02-${String(i + 1).padStart(2, '0')}T00:00:00.000Z` }),
+          store
+        );
+      }
+    });
+
+    // Simulate a v3 database created before idx_recovery_runs_family_chat existed.
+    const raw = new DatabaseSync(filePath);
+    try {
+      raw.exec('DROP INDEX idx_recovery_runs_family_chat;');
+      const version = Number(raw.prepare('PRAGMA user_version').get().user_version);
+      assert.equal(version, RECOVERY_STORE_SCHEMA_VERSION);
+      const indexesBefore = raw
+        .prepare("PRAGMA index_list('recovery_runs')")
+        .all()
+        .map((row) => String(row.name));
+      assert.ok(!indexesBefore.includes('idx_recovery_runs_family_chat'));
+      const planBefore = raw
+        .prepare(
+          'EXPLAIN QUERY PLAN SELECT json FROM recovery_runs WHERE family = ? AND chat_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?'
+        )
+        .all('chat', 'chat-upgrade', 1, 0)
+        .map((row) => String(row.detail));
+      assert.ok(
+        !planBefore.some((d) => d.includes('idx_recovery_runs_family_chat')),
+        `expected pre-upgrade plan without index: ${planBefore.join(' | ')}`
+      );
+    } finally {
+      raw.close();
+    }
+
+    const store = openRecoveryStore({ dataDir: dir });
+    try {
+      const indexesAfter = store.db
+        .prepare("PRAGMA index_list('recovery_runs')")
+        .all()
+        .map((row) => String(row.name));
+      assert.ok(indexesAfter.includes('idx_recovery_runs_family_chat'));
+      const indexCols = store.db
+        .prepare("PRAGMA index_info('idx_recovery_runs_family_chat')")
+        .all()
+        .sort((a, b) => Number(a.seqno) - Number(b.seqno))
+        .map((row) => String(row.name));
+      assert.deepEqual(indexCols, ['family', 'chat_id', 'created_at']);
+
+      const { result, queries } = await recordRecoveryRunQueryPlans(store, () =>
+        listRuns({ family: 'chat', chatIds: ['chat-upgrade'], order: 'desc', limit: 1 }, store)
+      );
+      assert.equal(result.length, 1);
+      assert.equal(result[0].logicalRunId, newest.logicalRunId);
+      assert.ok(older.now < newest.now);
+      assertIndexedFamilyChatPlan('upgraded-store', queries);
+    } finally {
+      closeRecoveryStore(store);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('listRuns uses idx_recovery_runs_family_chat for single-chat, state-scoped single-chat, and multi-chat queries while preserving ordering', async () => {
+  const dir = tempDir();
+  try {
+    const store = openRecoveryStore({ dataDir: dir });
+    try {
+      const older = baseIntent({ chatId: 'chat-tie', now: '2020-03-01T00:00:00.000Z' });
+      const first = baseIntent({ chatId: 'chat-tie', now: '2021-03-01T00:00:00.000Z' });
+      const second = baseIntent({ chatId: 'chat-tie', now: '2021-03-01T00:00:00.000Z' });
+      const other = baseIntent({ chatId: 'chat-b', now: '2021-04-01T00:00:00.000Z' });
+      writeRunIntent(older, store);
+      writeRunIntent(first, store);
+      writeRunIntent(second, store);
+      writeRunIntent(other, store);
+
+      const singleDesc = await recordRecoveryRunQueryPlans(store, () =>
+        listRuns({ family: 'chat', chatIds: ['chat-tie'], order: 'desc', limit: 1 }, store)
+      );
+      assert.deepEqual(singleDesc.result.map((r) => r.logicalRunId), [second.logicalRunId]);
+      assertIndexedFamilyChatPlan('single-desc', singleDesc.queries);
+
+      const singleAsc = await recordRecoveryRunQueryPlans(store, () =>
+        listRuns({ family: 'chat', chatIds: ['chat-tie'], order: 'asc', limit: 1 }, store)
+      );
+      assert.deepEqual(singleAsc.result.map((r) => r.logicalRunId), [older.logicalRunId]);
+      assertIndexedFamilyChatPlan('single-asc', singleAsc.queries);
+
+      const stateScoped = await recordRecoveryRunQueryPlans(store, () =>
+        listRuns({ family: 'chat', state: 'starting', chatIds: ['chat-tie'], order: 'desc' }, store)
+      );
+      assert.deepEqual(
+        stateScoped.result.map((r) => r.logicalRunId),
+        [second.logicalRunId, first.logicalRunId, older.logicalRunId]
+      );
+      assertIndexedFamilyChatPlan('state-scoped-single', stateScoped.queries);
+
+      const multiChat = await recordRecoveryRunQueryPlans(store, () =>
+        listRuns({ family: 'chat', chatIds: ['chat-tie', 'chat-b'], order: 'desc' }, store)
+      );
+      assert.equal(multiChat.result.length, 4);
+      assert.equal(multiChat.result[0].logicalRunId, other.logicalRunId);
+      assertIndexedFamilyChatPlan('multi-chat', multiChat.queries, { allowTempBTree: true });
+    } finally {
+      closeRecoveryStore(store);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('all four newest-run-of-one-chat callers use idx_recovery_runs_family_chat without scanning the table', async () => {
+  const dir = tempDir();
+  try {
+    const store = openRecoveryStore({ dataDir: dir });
+    try {
+      for (let i = 0; i < 30; i += 1) {
+        writeRunIntent(
+          baseIntent({ chatId: `other-${i}`, now: `2020-01-${String((i % 28) + 1).padStart(2, '0')}T00:00:00.000Z` }),
+          store
+        );
+      }
+      const older = baseIntent({
+        chatId: 'chat-indexed',
+        instanceToken: 'old-inst',
+        now: '2020-01-01T00:00:00.000Z',
+      });
+      writeRunIntent(older, store);
+      transitionRun({ logicalRunId: older.logicalRunId, expectedRevision: 1, to: 'completed' }, store);
+
+      const newest = baseIntent({
+        chatId: 'chat-indexed',
+        instanceToken: 'foreign-inst',
+        sessionId: 'sess-indexed',
+        harness: 'claude',
+        now: '2021-01-01T00:00:00.000Z',
+      });
+      writeRunIntent(newest, store);
+      const running = transitionRun(
+        {
+          logicalRunId: newest.logicalRunId,
+          expectedRevision: 1,
+          to: 'running',
+          patch: { acceptance: { state: 'accepted', adapterRunId: 'run-new' } },
+        },
+        store
+      );
+      transitionRun(
+        {
+          logicalRunId: newest.logicalRunId,
+          expectedRevision: running.run.revision,
+          to: 'interrupted',
+          reason: 'server_restart',
+        },
+        store
+      );
+
+      // Caller 1: lib/workspace-watcher-restart-evidence.js:142
+      const evidence = await recordRecoveryRunQueryPlans(store, () =>
+        hasWorkspaceWatcherLeafRestartEvidence('chat-indexed', {
+          store,
+          currentInstanceId: 'current-inst',
+        })
+      );
+      assert.equal(evidence.result, true);
+      assertIndexedFamilyChatPlan('hasWorkspaceWatcherLeafRestartEvidence', evidence.queries);
+
+      // Caller 2: lib/recovery/recovery-ui.ts:113
+      const ui = await recordRecoveryRunQueryPlans(store, () =>
+        listChatRecoveryViews('chat-indexed', store)
+      );
+      assert.equal(ui.result.length, 1);
+      assert.equal(ui.result[0].logicalRunId, newest.logicalRunId);
+      assert.equal(ui.result[0].status, 'interrupted_restart');
+      assertIndexedFamilyChatPlan('listChatRecoveryViews', ui.queries);
+
+      writeFastRestartParticipants(store.db, {
+        previouslyPaused: false,
+        participants: [
+          {
+            chatId: 'chat-indexed',
+            harness: 'claude',
+            sessionId: 'sess-indexed',
+            runId: 'run-new',
+            unfinished: true,
+          },
+        ],
+      });
+
+      // Caller 3: lib/restart-fast-runtime.js:167 (uses default listRunsForChat)
+      const planned = await recordRecoveryRunQueryPlans(store, () =>
+        planFastRestartContinuations({
+          deps: {
+            getDb: () => store.db,
+            loadSettings: () => ({ chatRestartRecoveryMode: 'manual' }),
+            getChat: async (id) => ({ id, cursorSessionId: 'sess-indexed', workspaceFolder: '/ws' }),
+            getCapabilities: () => ({ canResumeSession: true }),
+          },
+        })
+      );
+      assert.deepEqual(planned.result.eligible.map((p) => p.chatId), ['chat-indexed']);
+      assertIndexedFamilyChatPlan('planFastRestartContinuations', planned.queries);
+
+      // Caller 4: lib/restart-fast-runtime.js:210 (uses default listRunsForChat)
+      const dispatched = await recordRecoveryRunQueryPlans(store, () =>
+        dispatchFastRestartContinuations({
+          eligible: planned.result.eligible,
+          dataDir: dir,
+          deps: {
+            getDb: () => store.db,
+            probeLiveness: async () => ({ busy: false }),
+            startChatRun: async () => ({ accepted: true, runId: 'resume-run-1' }),
+            patchWatcher: () => {},
+          },
+        })
+      );
+      assert.deepEqual(dispatched.result, { dispatched: 1, failed: 0 });
+      assertIndexedFamilyChatPlan('dispatchFastRestartContinuations', dispatched.queries);
+    } finally {
+      closeRecoveryStore(store);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

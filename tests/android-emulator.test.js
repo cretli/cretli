@@ -45,7 +45,11 @@ test('parallel starts reserve the two slots and distinct ports before awaiting',
   const started = await Promise.all([a, b]);
   assert.deepEqual(started.map(x => x.port).sort(), [5554, 5556]);
   assert.equal(children.length, 2);
-  assert.ok(children.every(({ args }) => args.includes('-no-window') && args.includes('swiftshader_indirect')));
+  for (const { args } of children) {
+    assert.ok(args.includes('-no-window'));
+    assert.equal(args.filter(arg => arg === '-gpu').length, 1);
+    assert.equal(args[args.indexOf('-gpu') + 1], 'swangle');
+  }
 });
 
 test('two simultaneous requests for the same AVD spawn at most one emulator', async () => {
@@ -389,4 +393,71 @@ test('live child stop enforces current identity before ADB kill and before fallb
     assert.ok(calls.some(args => args.includes('kill')), `expected adb emu kill attempt: ${name}`);
     assert.deepEqual(signals, [], `must not signal after ADB kill failure: ${name}`);
   }
+});
+
+test('an AVD without an assignment reports avd-unassigned and is never bound by a start attempt', async () => {
+  let spawned = 0;
+  const service = make({ spawn: () => { spawned++; return child(6100); } });
+  assert.deepEqual((await service.status({ workspace: '/a' })).unassignedAvds, ['one', 'two', 'ok']);
+  for (const opts of [{ project: '/a' }, { project: '/a', cleanProfile: true }, { cleanProfile: true, poolManaged: true }]) {
+    await assert.rejects(service.start('one', opts), { code: 'avd-unassigned', status: 403, message: /Ask the user to approve it in Settings/ });
+  }
+  await assert.rejects(service.start('missing', { project: '/a' }), { code: 'avd-not-found' });
+  assert.equal(spawned, 0);
+  assert.equal(service.getAvdBinding('one'), null);
+});
+
+test('owner approval unblocks a start, persists, and keeps project isolation', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-avd-approve-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const registryFile = path.join(dir, 'android-emulators.json');
+  const first = make({ registryFile });
+  await assert.rejects(first.approveAvd('one', { mode: 'project' }), { code: 'workspace-required' });
+  await assert.rejects(first.approveAvd('missing', { mode: 'clean' }), { code: 'avd-not-found' });
+  await first.approveAvd('one', { mode: 'project', project: '/a' });
+  await first.approveAvd('two', { mode: 'clean', project: '/a' });
+  await assert.rejects(first.approveAvd('one', { mode: 'clean' }), { code: 'avd-already-assigned', status: 409 });
+  await assert.rejects(first.approveAvd('two', { mode: 'project', project: '/b' }), { code: 'avd-already-assigned' });
+
+  const restarted = make({ registryFile, spawn: () => child(6200) });
+  assert.deepEqual((await restarted.status({ workspace: '/a' })).unassignedAvds, ['ok']);
+  await assert.rejects(restarted.start('one', { project: '/b' }), { code: 'device-not-in-pool' });
+  assert.equal((await restarted.start('one', { project: '/a' })).avd, 'one');
+  assert.equal((await restarted.start('two', { project: '/b' })).avd, 'two');
+  assert.equal(restarted.getAvdBinding('two').project, '/b');
+});
+
+test('owner approval is refused while the AVD runs outside Cretli or the registry is corrupt', async (t) => {
+  const manual = make({ findProcesses: () => [{ pid: 7, avd: 'one', port: 5554 }] });
+  await assert.rejects(manual.approveAvd('one', { mode: 'clean' }), { code: 'already-running' });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-avd-corrupt-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const registryFile = path.join(dir, 'android-emulators.json');
+  fs.writeFileSync(registryFile, '{');
+  const corrupt = make({ registryFile });
+  await assert.rejects(corrupt.approveAvd('one', { mode: 'clean' }), { code: 'emulator-assignment-uncertain' });
+  await assert.rejects(corrupt.start('one', { project: '/a' }), { code: 'emulator-assignment-uncertain' });
+  assert.deepEqual((await corrupt.status({ workspace: '/a' })).unassignedAvds, []);
+});
+
+test('each launch gets a private temp directory that is removed on exit or failed spawn', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-emu-tmp-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const made = [];
+  const tempFs = { ...readyFs, mkdirSync: () => {}, lstatSync: () => ({ isDirectory: () => true, uid: process.getuid?.(), mode: 0o700 }), statfsSync: () => ({ type: 1, bavail: 20 * 1024 ** 2, bsize: 1024 }), mkdtempSync: (prefix) => { const dir = fs.mkdtempSync(path.join(root, path.basename(prefix))); made.push(dir); return dir; }, rm: (dir, options, done) => { fs.rmSync(dir, options); done(null); } };
+  const c = child(4321);
+  let env;
+  const service = make({ env: { ANDROID_HOME: '/sdk', KEEP: 'yes' }, fsModule: tempFs, spawn: (_file, _args, options) => { env = options.env; return c; } });
+  await service.start('one');
+  assert.equal(env.TMPDIR, made[0]);
+  assert.equal(env.ANDROID_TMP, made[0]);
+  assert.equal(env.KEEP, 'yes', 'the rest of the environment is kept');
+  assert.ok(fs.existsSync(made[0]));
+  c.emit('exit', null, 'SIGSEGV');
+  assert.equal(fs.existsSync(made[0]), false);
+
+  const failing = make({ fsModule: tempFs, spawn: () => { throw new Error('spawn failed'); } });
+  await assert.rejects(failing.start('one'));
+  assert.equal(made.length, 2);
+  assert.equal(fs.existsSync(made[1]), false);
 });

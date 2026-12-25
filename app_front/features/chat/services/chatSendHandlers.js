@@ -13,10 +13,13 @@ import { consumeSelectedSkillIds } from '../../sendBar/sendBarContextPicker.js';
 import { sendSequenceToTerminalState } from '../../terminal/services/inputDispatch.js';
 import { parseDelegationCommand } from '../chatDelegations.js';
 import { AUTO_TITLE_TIMEOUT_MS } from '../chatTitleFork.js';
+import { withVoiceDictationMarker } from '../../../../lib/voice-dictation-marker.js';
 import { withDocReadHint } from '../../../../lib/docs/doc-ref.js';
 import { appendTodoRef } from '../todoMention.js';
 import { isWatcherPinnedChat } from '../watcherPinnedChat.js';
 import { handleOperatorOwnerSend, isOperatorChat } from '../operatorChat.js';
+import { canUseChatOutbox } from '../chatOutboxSend.js';
+import { sendThroughChatOutbox } from './chatOutboxCompose.js';
 import { handleWatcherPinnedCommandSend, readTodoContinueBlock, sendTextToAgent } from './chatComposer.js';
 import { debugAutoTitle } from './chatDebugLogs.js';
 import { hideChatResumeAdvice } from './chatResumeAdvice.js';
@@ -60,7 +63,8 @@ function traceSendWithoutSocket(chat, readyStateBefore, outcome) {
 /**
  * Build the composer send callback for one chat pane.
  * @param {any} chat
- * @returns {{ chatOnSend: (text: string, meta?: Record<string, any>) => boolean }}
+ * @returns {{ chatOnSend: (text: string, meta?: Record<string, any>) => boolean | Promise<boolean> }}
+ *   A promise means the outbox is storing the message; the composer waits for it.
  */
 export function createChatSendHandlers(chat) {
   function sendKeyToAgent(sequence) {
@@ -78,14 +82,30 @@ export function createChatSendHandlers(chat) {
     const rawText = typeof meta.rawText === 'string' ? meta.rawText : text || '';
     const trimmed = (text || '').trim();
     const hasPageSelection = !!meta.pageSelectionContext;
-    const hasAttachments = Array.isArray(meta.attachmentPaths) && meta.attachmentPaths.some(Boolean);
+    const unsentFiles = meta.unsentFiles?.length > 0;
+    const hasAttachments = unsentFiles
+      || (Array.isArray(meta.attachmentPaths) && meta.attachmentPaths.some(Boolean));
     const draftTodoId = String(chat._todoChip?.getDraft()?.id || '').trim();
     if (isChatArchived(chat)) {
       if (trimmed || hasPageSelection || hasAttachments || draftTodoId) void promptRestoreArchivedChat(chat);
       return false;
     }
-    chat._awaitingInput = false;
     const textareaMode = isTerminalTextareaMode(chat);
+    // Steering, slash commands, spoken replies and prompts carrying fork or seed
+    // context depend on the live connection and keep their existing path.
+    const outboxEligible = () => meta.steer !== true && meta.preserveDraft !== true && !textareaMode
+      && !trimmed.startsWith('/')
+      && !trimmed.includes('Reply with a single line of JSON') && trimmed !== AUTO_TITLE_PROMPT.trim()
+      && !chat._pendingInheritedPrompt && !chat._contextSeedSummary
+      && getReadMode() !== 'agent'
+      && canUseChatOutbox(chat);
+    // A file the server never received must not be left out of a message.
+    if (unsentFiles && !(outboxEligible() && !isOperatorChat(chat) && !isWatcherPinnedChat(chat)
+      && !parseDelegationCommand(rawText))) {
+      chat._sdkRichView?.appendMetaNotice?.(t('chatOutbox.attachmentsNeedOutbox'));
+      return false;
+    }
+    chat._awaitingInput = false;
     if (!trimmed && !hasPageSelection && !hasAttachments && !draftTodoId) {
       if (textareaMode) return false;
       sendKeyToAgent('\r');
@@ -109,6 +129,9 @@ export function createChatSendHandlers(chat) {
       void handleExecuteDelegationCommand(chat, executeCommand.extraInstructions);
       if (meta.preserveDraft !== true) chatHost.writeChatDraft(chat.id, '');
       return true;
+    }
+    if (outboxEligible()) {
+      return sendThroughChatOutbox(chat, rawText, meta, draftTodoId);
     }
     if (!chat.ws || chat.ws.readyState !== WebSocket.OPEN) {
       const readyStateBefore = chat.ws ? chat.ws.readyState : null;
@@ -174,6 +197,11 @@ export function createChatSendHandlers(chat) {
       displayText,
       issueTurn: (turn) => getChatSpeaker().issueVoiceTurn(chat.id, turn),
     }));
+    if (meta.dictated === true && !isTitlePrompt) {
+      // Last, so page, fork and voice-reply context cannot push the marker off the start.
+      payloadText = withVoiceDictationMarker(payloadText);
+      displayText = withVoiceDictationMarker(displayText);
+    }
     sendTextToAgent(chat, payloadText, { displayText, selectedSkillIds, skillMentions, steer: meta.steer === true, ...(voiceTurn ? { voiceTurn } : {}) });
     if (meta.preserveDraft !== true) chatHost.writeChatDraft(chat.id, '');
     return true;

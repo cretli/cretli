@@ -52,7 +52,6 @@ function makeTwoWorkspaceView() {
     escapeHtml: (v) => String(v ?? ''),
     selectChat: () => {},
     switchWorkspace: () => Promise.resolve(true),
-    requestLoadArchivedChats: () => Promise.resolve(),
   });
 }
 

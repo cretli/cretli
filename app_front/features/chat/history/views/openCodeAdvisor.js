@@ -305,8 +305,9 @@ export function installOpenCodeAdvisor(rv) {
     const label = String(decision || '').trim().slice(0, 24) || 'allow';
     let badge = block.querySelector('.sdk-rich-opencode-permission-advisor');
     if (!badge) {
-      badge = document.createElement('span');
-      badge.className = 'sdk-rich-badge sdk-rich-badge--ok sdk-rich-opencode-permission-advisor';
+      badge = document.createElement('cr-badge');
+      badge.setAttribute('tone', 'success');
+      badge.className = 'sdk-rich-opencode-permission-advisor';
       const body = block.querySelector('.sdk-rich-opencode-permission-body');
       if (!body) return;
       body.insertBefore(badge, body.firstChild);
@@ -338,11 +339,12 @@ export function installOpenCodeAdvisor(rv) {
     if (!body) return false;
     let chip = block.querySelector('.sdk-rich-opencode-permission-decided-by');
     if (!chip) {
-      chip = document.createElement('span');
-      chip.className = 'sdk-rich-badge sdk-rich-opencode-permission-decided-by';
+      chip = document.createElement('cr-badge');
+      chip.className = 'sdk-rich-opencode-permission-decided-by';
       body.insertBefore(chip, body.firstChild);
     }
     chip.dataset.decidedBy = decidedBy;
+    chip.setAttribute('tone', decidedBy === 'advisor' ? 'info' : decidedBy === 'user' ? 'success' : 'neutral');
     const percent = Number.isFinite(meta.confidence) ? Math.round(Number(meta.confidence) * 100) : null;
     const latency = Number.isFinite(meta.latencyMs) ? Math.round(Number(meta.latencyMs)) : null;
     const parts = [];

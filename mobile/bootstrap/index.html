@@ -25,6 +25,22 @@
       <button id="configure" data-i18n="configure" hidden></button>
       <button id="back" data-i18n="back" hidden></button>
     </div>
+    <section id="pair" aria-labelledby="pair-hint">
+      <p id="pair-hint" class="hint" data-i18n="pairHint"></p>
+      <div class="actions">
+        <button id="pair-scan" data-i18n="pairScan"></button>
+        <button id="pair-paste" data-i18n="pairPaste"></button>
+      </div>
+      <form id="pair-form" hidden>
+        <label for="pair-code" data-i18n="pairPasteLabel"></label>
+        <input id="pair-code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-placeholder="pairPastePlaceholder">
+        <button type="submit" class="primary" data-i18n="pairSubmit"></button>
+      </form>
+      <div class="actions">
+        <button id="pair-continue" class="primary" data-i18n="pairContinue" hidden></button>
+        <button id="pair-cancel" data-i18n="pairCancel" hidden></button>
+      </div>
+    </section>
     <p class="hint" data-i18n="switchHint"></p>
   </main>
 </body>

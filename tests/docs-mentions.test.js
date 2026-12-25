@@ -47,6 +47,7 @@ test('actual send handler sends a pointer and doc_read hint without loading note
     parseDelegationCommand: () => null, AUTO_TITLE_PROMPT: 'Auto title', WebSocket: { OPEN: 1 },
     consumePendingInheritedPrompt: () => null, maybeAutoNameNewChat() {}, hideChatResumeAdvice() {},
     consumeSelectedSkillIds: () => [], usesHarnessWebSocket: () => false,
+    getReadMode: () => 'off', canUseChatOutbox: () => false,
     prepareVoiceReplyPayload: (value) => value, sendTextToAgent: (_chat, text, options) => sent.push({ text, options }),
     chatHost: { writeChatDraft() {} },
   });

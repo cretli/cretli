@@ -1,4 +1,5 @@
 import { LitElement, css, html } from 'lit';
+import { t } from '../../i18n/index.js';
 
 class CrBarTextarea extends LitElement {
   static properties = {
@@ -23,13 +24,13 @@ class CrBarTextarea extends LitElement {
     .control {
       box-sizing: border-box;
       width: 100%;
-      min-height: var(--cr-toolbar-control-height);
+      min-height: var(--cr-dialog-control-height, var(--cr-toolbar-control-height));
       padding: 0.25rem 0.5rem;
       border: 1px solid var(--cr-field-border);
       border-radius: var(--cr-radius-sm, 4px);
       background: var(--cr-field-bg);
       color: var(--cr-text);
-      font-size: 0.8rem;
+      font-size: var(--cr-dialog-field-size, 0.8rem);
       font-family: inherit;
       line-height: 1.3;
       resize: vertical;
@@ -40,7 +41,7 @@ class CrBarTextarea extends LitElement {
 
     @media (max-width: 768px) {
       .control {
-        font-size: 16px;
+        font-size: var(--cr-dialog-field-size, 16px);
       }
     }
 
@@ -189,7 +190,7 @@ class CrBarTextarea extends LitElement {
         .rows=${Number.isFinite(this.rows) && this.rows > 0 ? this.rows : 2}
         ?disabled=${this.disabled}
         ?readonly=${this.readOnly}
-        aria-label=${this.ariaLabel || this.placeholder || 'Pole tekstowe'}
+        aria-label=${this.ariaLabel || this.placeholder || t('common.textField')}
         @input=${this._onInput}
         @change=${this._onChange}
         @blur=${this._onBlur}

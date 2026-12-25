@@ -8,12 +8,13 @@ const INLINE_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 
 const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv', 'mkv', '3gp']);
 const AUDIO_EXTS = new Set(['mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'wav', 'flac']);
 const MARKDOWN_EXTS = new Set(['md', 'markdown']);
+const HTML_EXTS = new Set(['html', 'htm']);
 const JSON_EXTS = new Set(['json', 'jsonc', 'geojson']);
 const JSONL_EXTS = new Set(['jsonl', 'ndjson']);
 const CODE_EXTS = new Set([
   'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'py', 'php', 'rb', 'go', 'rs', 'java',
   'kt', 'c', 'h', 'cpp', 'hpp', 'cs', 'swift', 'sh', 'bash', 'zsh', 'ps1',
-  'html', 'htm', 'xml', 'xsl', 'css', 'scss', 'less', 'sql', 'yaml', 'yml',
+  'xml', 'xsl', 'css', 'scss', 'less', 'sql', 'yaml', 'yml',
   'toml', 'ini', 'conf', 'cfg', 'env', 'dockerfile', 'makefile', 'gradle', 'diff', 'patch',
 ]);
 const TEXT_EXTS = new Set(['txt', 'log', 'rtf', 'rst', 'tex', 'nfo', 'readme', 'license']);
@@ -101,7 +102,7 @@ export function formatFileDisplayName(rawPath, preferredName = '') {
  * @param {string} filePath
  * @param {string} [mediaType]
  * @returns {{
- *   kind: 'csv'|'tsv'|'pdf'|'json'|'jsonl'|'markdown'|'image'|'video'|'audio'|'code'|'text'|'archive'|'binary',
+ *   kind: 'csv'|'tsv'|'pdf'|'json'|'jsonl'|'markdown'|'html'|'image'|'video'|'audio'|'code'|'text'|'archive'|'binary',
  *   ext: string,
  *   badge: string,
  *   icon: string,
@@ -147,6 +148,9 @@ export function classifyFile(filePath, mediaType = '') {
   if (MARKDOWN_EXTS.has(ext)) {
     return { kind: 'markdown', ext, badge: 'MD', icon: 'mdi-language-markdown-outline', inlineMedia: false, supportsParsedToggle: true };
   }
+  if (HTML_EXTS.has(ext)) {
+    return { kind: 'html', ext, badge: 'HTML', icon: 'mdi-language-html5', inlineMedia: false, supportsParsedToggle: true };
+  }
   if (CODE_EXTS.has(ext)) {
     return { kind: 'code', ext, badge: ext.toUpperCase(), icon: 'mdi-file-code-outline', inlineMedia: false, supportsParsedToggle: false };
   }
@@ -170,7 +174,7 @@ export function classifyFile(filePath, mediaType = '') {
 }
 
 /**
- * True when a file path supports a structured preview mode (Markdown, CSV/TSV, JSON/JSONL).
+ * True when a file path supports a structured preview mode (Markdown, HTML, CSV/TSV, JSON/JSONL).
  *
  * @param {string} filePath
  * @returns {boolean}

@@ -9,7 +9,7 @@ import { makeTempDir } from './helpers/temp-dir.js';
 import { setPassword, createSession, getCsrfTokenForSessionToken, AUTH_CSRF_HEADER, requireAuth } from '../lib/auth.js';
 import { addChatAsync } from '../lib/persist/chats-persist.js';
 import { createDecision, getDecision, closeDecisionStores } from '../lib/decisions/decision-store.js';
-import { syncGateDecisionCards } from '../lib/decisions/gate-adapters.js';
+import { syncGateDecisionCards, syncGatesWithSnapshot } from '../lib/decisions/gate-adapters.js';
 import { registerDecisionGateSource, questionGate } from '../lib/decisions/host-gates.js';
 import { registerDecisionGateChangeListener } from '../lib/decisions/gate-changes.js';
 import { registerDecisionsRoutes } from '../lib/routes/decisions-routes.js';
@@ -212,4 +212,16 @@ test('source changes publish gate cards without a decisions GET', async () => {
     if (!card) await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.ok(card);
+});
+
+test('unchanged gates reuse the pending snapshot and a retired gate invalidates it', async () => {
+  const folder = makeTempDir('cretli-gate-snapshot-');
+  const lesson = addLesson(folder, { audience: 'implementer', kind: 'do', category: 'missing-test', text: 'Exercise the new route.' }, { dataDir });
+  await syncGateDecisionCards(dataDir, folder);
+  const snapshot = await syncGatesWithSnapshot(dataDir, folder);
+  assert.equal(snapshot.items.filter(card => card.subject.findingId === lesson.id).length, 1);
+  updateLesson(folder, lesson.id, { status: 'retired', retiredReason: 'Test complete' }, lesson.revision, { dataDir });
+  await syncGateDecisionCards(dataDir, folder);
+  const after = await syncGatesWithSnapshot(dataDir, folder);
+  assert.ok(!after.items.some(card => card.subject.findingId === lesson.id));
 });

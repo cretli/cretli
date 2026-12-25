@@ -2,13 +2,26 @@ import { t } from '../../i18n/index.js';
 
 export const CLONE_KEY_SEPARATOR = '#clone-';
 
+/** Bound of the memo below; a window sees far fewer distinct project paths. */
+const NORMALIZED_PATHS_MAX = 5000;
+/** @type {Map<string, string>} */
+const normalizedPaths = new Map();
+
 /**
+ * Memoized: one sidebar pass compares every project with every other one, so the same
+ * few paths are normalized tens of thousands of times.
+ *
  * @param {string} pathValue
  * @returns {string}
  */
 export function normalizePath(pathValue) {
   if (!pathValue || typeof pathValue !== 'string') return '';
-  return pathValue.replace(/\\/g, '/').replace(/\/$/, '').trim();
+  const known = normalizedPaths.get(pathValue);
+  if (known !== undefined) return known;
+  const normalized = pathValue.replace(/\\/g, '/').replace(/\/$/, '').trim();
+  if (normalizedPaths.size >= NORMALIZED_PATHS_MAX) normalizedPaths.clear();
+  normalizedPaths.set(pathValue, normalized);
+  return normalized;
 }
 
 /**

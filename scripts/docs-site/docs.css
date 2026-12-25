@@ -135,3 +135,14 @@ blockquote { margin: 1rem 0; padding: 0 1rem; border-left: 3px solid var(--cr-bo
 .flow path { stroke: var(--cr-accent); fill: none; }
 .flow text { fill: currentColor; font: 18px system-ui; }
 @media (max-width: 768px) { .feature-grid, .screenshots { grid-template-columns: 1fr; } .site-header { flex-wrap: wrap; } }
+
+.journal { max-width: 42rem; margin: 4rem auto; padding: 0 1.25rem 4rem; font-size: 1.125rem; line-height: 1.75; overflow-wrap: anywhere; }
+.journal h1 { font-size: clamp(2.2rem, 6vw, 3.6rem); line-height: 1.09; letter-spacing: -.035em; margin: .4em 0; }
+.journal h2, .note h2 { line-height: 1.25; }
+.journal .lead { font-size: 1.3rem; color: var(--cr-muted); margin-bottom: 2rem; }
+/* Without "width: auto", so the place is kept before a lazy image loads. A tall one stays whole inside it. */
+.journal img { display: block; margin-inline: auto; max-height: 40rem; object-fit: contain; }
+.note { border-top: 1px solid var(--cr-border); padding: 1.5rem 0; margin-top: 1rem; }
+.note h2 { margin: .5rem 0; }
+.note p { max-width: 64ch; }
+.journal time, .note time { color: var(--cr-muted); font-size: .95rem; }

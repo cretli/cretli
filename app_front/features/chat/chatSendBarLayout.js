@@ -29,10 +29,12 @@ export function setChatSendBarReserve(px, contextPx = 0) {
 export function measureSendBarReserve(pane, bar, contextOnly = false) {
   if (!(pane instanceof HTMLElement) || !(bar instanceof HTMLElement)) return 0;
   const barRect = bar.getBoundingClientRect();
-  const top = barRect.top;
-  // The context stack (attachments, chips) floats over the chat content and the context
-  // meter, so it is deliberately not part of the reserve.
-  const reserve = (contextOnly ? barRect.top : pane.getBoundingClientRect().bottom) - top;
+  // The stack floats above the bar. Only inline notices need its clearance.
+  const stack = contextOnly ? bar.querySelector('.send-keys-context-stack') : null;
+  const stackRect = stack && !stack.hidden ? stack.getBoundingClientRect() : null;
+  const reserve = contextOnly
+    ? (stackRect && stackRect.bottom > stackRect.top ? barRect.top - stackRect.top : 0)
+    : pane.getBoundingClientRect().bottom - barRect.top;
   if (!Number.isFinite(reserve)) return 0;
   return Math.max(0, Math.ceil(reserve));
 }
@@ -52,7 +54,7 @@ export function getActiveChatSendBarReserve({ contextOnly = false } = {}) {
     const bar = activePane instanceof HTMLElement
       ? activePane.querySelector('.chat-pane-toolbar.chat-send-bar')
       : null;
-    return measureSendBarReserve(activePane, bar instanceof HTMLElement ? bar : null, contextOnly);
+    return measureSendBarReserve(/** @type {HTMLElement | null} */ (activePane), bar instanceof HTMLElement ? bar : null, contextOnly);
   }
   const terminalPanel = document.getElementById('terminal-panel');
   if (terminalPanel?.classList.contains('active')) {

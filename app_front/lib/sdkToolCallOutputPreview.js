@@ -222,7 +222,7 @@ export function buildToolOutputResultSectionHtml(fullText, deps) {
   if (!model.useReportHost) {
     const safe = deps.escapeHtml(model.previewText);
     return [
-      `<details class="sdk-rich-nested" open>`,
+      `<details class="sdk-rich-nested cr-disclosure" open>`,
       `<summary>${deps.escapeHtml(deps.t('sdkView.result'))}</summary>`,
       `<pre class="sdk-rich-json">${safe}</pre>`,
       '</details>',
@@ -230,7 +230,7 @@ export function buildToolOutputResultSectionHtml(fullText, deps) {
   }
   const host = deps.buildReportHostHtml(fullText);
   return [
-    `<details class="sdk-rich-nested sdk-rich-tool-result-details" open>`,
+    `<details class="sdk-rich-nested sdk-rich-tool-result-details cr-disclosure" open>`,
     `<summary>${deps.escapeHtml(deps.t('sdkView.result'))}</summary>`,
     host,
     '</details>',

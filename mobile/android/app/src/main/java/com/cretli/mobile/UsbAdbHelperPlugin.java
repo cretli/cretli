@@ -1,7 +1,6 @@
 package com.cretli.mobile;
 
 import com.getcapacitor.JSObject;
-import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
@@ -12,15 +11,16 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  * `cretliMobileTransport` WebMessage channel in MainActivity.
  */
 @CapacitorPlugin(name = "UsbAdbHelper")
-public class UsbAdbHelperPlugin extends Plugin {
-    private void dispatch(PluginCall call, String action) {
+public class UsbAdbHelperPlugin extends UsbInstallPlugin {
+    protected void dispatch(PluginCall call, String action) {
         getActivity().runOnUiThread(() -> {
             if (!"https://localhost/".equals(getBridge().getWebView().getUrl())) {
                 call.reject("Untrusted origin", "UNTRUSTED_ORIGIN");
                 return;
             }
             MainActivity activity = (MainActivity) getActivity();
-            JSObject result = activity.usbAdbAction(action);
+            JSObject result = "install".equals(action)
+                    ? UsbInstallPlugin.installHelper(activity, call.getString("workspaceFolder", "")) : activity.usbAdbAction(action);
             call.resolve(result);
         });
     }

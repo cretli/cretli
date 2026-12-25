@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import {
+  cretliCsrfHeaders,
   ensureAuthenticatedPage,
   ensureMockNewChatEnvironment,
   ensureSidebarOpen,
@@ -9,8 +10,17 @@ import {
 
 test.describe.configure({ mode: 'serial' });
 
+const ALL_HARNESSES = ['sdk', 'opencode', 'openrouter', 'codebuddy', 'deepseek', 'mistral', 'zai', 'codex', 'qwen', 'claude'];
+
 test('mock: opens new chat modal with all harness options', async ({ page }) => {
   await ensureMockNewChatEnvironment(page);
+  // A fresh install enables only the recommended harnesses; this test covers the full list.
+  const enabled = await page.request.patch('/api/settings', {
+    headers: await cretliCsrfHeaders(page.request), data: { enabledHarnesses: ALL_HARNESSES },
+  });
+  expect(enabled.ok(), await enabled.text()).toBeTruthy();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await ensureAuthenticatedPage(page);
   await ensureSidebarOpen(page);
   const sidebarNewChatButton = page.locator('.sidebar-workspace-new-btn').first();
   await expect(sidebarNewChatButton).toHaveCount(1);
@@ -30,16 +40,7 @@ test('mock: opens new chat modal with all harness options', async ({ page }) => 
   const harnessValues = await harnessSelect.locator('option').evaluateAll((options) =>
     options.map((entry) => (entry instanceof HTMLOptionElement ? entry.value : '')),
   );
-  expect(harnessValues).toContain('sdk');
-  expect(harnessValues).toContain('opencode');
-  expect(harnessValues).toContain('openrouter');
-  expect(harnessValues).toContain('codebuddy');
-  expect(harnessValues).toContain('deepseek');
-  expect(harnessValues).toContain('mistral');
-  expect(harnessValues).toContain('zai');
-  expect(harnessValues).toContain('codex');
-  expect(harnessValues).toContain('qwen');
-  expect(harnessValues).toContain('claude');
+  expect(harnessValues).toEqual(expect.arrayContaining(ALL_HARNESSES));
   await searchableSelectTrigger(combinedPicker).click();
   await expect(page.locator('.cr-searchable-select-modal:not([hidden]) input')).toBeVisible();
   await expect(page.locator('.cr-searchable-select-modal:not([hidden]) .cr-searchable-select-group').filter({ hasText: 'Z.AI SDK' })).toBeVisible();

@@ -6,9 +6,10 @@ import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 import { readCurrentWorkspaceScope } from '../tasks/state/workspaceScope.js';
 import { AndroidLabState } from './androidLabState.js';
 import { errorCodeLabel, findDuplicateEntries, findStaleEntries, fleetTile, groupDeviceRows, mergeCandidate, sortFleetRows } from './androidLabModel.js';
+import './androidDeviceProjects.js';
 import './androidPairingWizard.js';
 import './androidUsbHelper.js';
-import { getMobileBridge } from '../../core/mobileBridge.js';
+import { getMobileBridge, MOBILE_FEATURES_EVENT } from '../../core/mobileBridge.js';
 import './android-lab.scss';
 
 const FORM_FACTORS = Object.freeze(['auto', 'phone', 'tablet']);
@@ -23,7 +24,7 @@ function currentFolder() {
 }
 
 /**
- * Settings → Android → Devices: all Android device management (pairing,
+ * Settings → Devices → Android: all Android device management (pairing,
  * connecting known devices, registering, address update, pool/privacy/form
  * factor and deleting entries). Android Lab keeps the fleet view only.
  * Light DOM like `cr-android-lab`, so the global `.mdi` and recipe classes apply.
@@ -59,6 +60,8 @@ class CrAndroidDeviceSettings extends LitElement {
     this.poolSaving = false;
     this.poolStatus = '';
     this.poolTone = '';
+    /** Installed AVDs without a project assignment (they cannot start until approved). */
+    this.unassigned = { avds: [], busy: '', error: '', done: '' };
     this.onLanguage = () => this.requestUpdate();
     this.onWorkspace = () => this.syncWorkspace();
   }
@@ -66,6 +69,7 @@ class CrAndroidDeviceSettings extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     window.addEventListener('cr-lang-changed', this.onLanguage);
+    window.addEventListener(MOBILE_FEATURES_EVENT, this.onLanguage);
     window.addEventListener('cretli:workspace-changed', this.onWorkspace);
     // An explicit `.workspace` (tests, embedding) wins until the header workspace changes.
     if (!this.workspace) this.syncWorkspace();
@@ -76,6 +80,7 @@ class CrAndroidDeviceSettings extends LitElement {
   disconnectedCallback() {
     this.state.dispose();
     window.removeEventListener('cr-lang-changed', this.onLanguage);
+    window.removeEventListener(MOBILE_FEATURES_EVENT, this.onLanguage);
     window.removeEventListener('cretli:workspace-changed', this.onWorkspace);
     super.disconnectedCallback();
   }
@@ -84,14 +89,52 @@ class CrAndroidDeviceSettings extends LitElement {
     if (folder !== this.workspace) this.workspace = folder;
   }
   willUpdate(changed) {
-    if (changed.has('workspace')) { this.pendingDelete = null; this.bulk = { open: false, items: [], busy: false, failures: [] }; this.deleteError = ''; this.newlyPairedId = ''; this.drafts = new Map(); void this.state.setWorkspace(this.workspace); }
+    if (changed.has('workspace')) { this.pendingDelete = null; this.bulk = { open: false, items: [], busy: false, failures: [] }; this.deleteError = ''; this.newlyPairedId = ''; this.drafts = new Map(); this.unassigned = { avds: [], busy: '', error: '', done: '' }; void this.state.setWorkspace(this.workspace); void this.loadUnassignedAvds(); }
   }
   /** Called when the Settings tab is entered: picks up a workspace switch and reloads the fleet. */
   refresh() {
     this.syncWorkspace();
     void /** @type {any} */ (this.querySelector('cr-android-usb-helper'))?.state.refresh();
     void this.loadPoolSettings();
+    void this.loadUnassignedAvds();
     return this.state.loadFleet();
+  }
+  async loadUnassignedAvds() {
+    const workspace = this.workspace;
+    if (!workspace) return;
+    try {
+      const data = await createAndroidLabApi({ workspaceFolder: workspace }).emulatorStatus();
+      if (workspace !== this.workspace) return;
+      this.unassigned = { ...this.unassigned, avds: Array.isArray(data.unassignedAvds) ? data.unassignedAvds : [] };
+      this.requestUpdate();
+    } catch { /* The fleet list reports connection problems; keep the last known AVDs. */ }
+  }
+  /** @param {string} avd @param {'project'|'clean'} mode */
+  async approveAvd(avd, mode) {
+    if (this.unassigned.busy) return;
+    const workspace = this.workspace;
+    this.unassigned = { ...this.unassigned, busy: avd, error: '', done: '' }; this.requestUpdate();
+    let error = '';
+    try { await createAndroidLabApi({ workspaceFolder: workspace }).approveAvd(avd, mode); }
+    catch (err) { error = /** @type {any} */ (err)?.code || /** @type {any} */ (err)?.message || 'request-failed'; }
+    if (workspace !== this.workspace) return;
+    this.unassigned = { ...this.unassigned, busy: '', error, done: error ? '' : avd }; this.requestUpdate();
+    await this.loadUnassignedAvds();
+  }
+  renderUnassignedAvds() {
+    const { avds, busy, error, done } = this.unassigned;
+    if (!avds.length && !error && !done) return nothing;
+    return html`<section class="cr-card" data-android-unassigned aria-label=${t('androidLab.unassigned.title')}>
+      <h4 class="cr-section-title">${t('androidLab.unassigned.title')}</h4>
+      <p class="cr-hint">${t('androidLab.unassigned.intro')}</p>
+      ${avds.map((avd) => html`<div class="android-lab-row" data-android-unassigned-avd=${avd}>
+        <strong class="android-lab-name">${avd}</strong>
+        <cr-bar-button data-android-avd-assign variant="primary" ?disabled=${Boolean(busy)} @click=${() => this.approveAvd(avd, 'project')}>${t('androidLab.unassigned.assign')}</cr-bar-button>
+        <cr-bar-button data-android-avd-clean ?disabled=${Boolean(busy)} @click=${() => this.approveAvd(avd, 'clean')}>${t('androidLab.unassigned.markClean')}</cr-bar-button>
+      </div>`)}
+      ${done ? html`<p class="cr-status" data-tone="success" role="status">${t('androidLab.unassigned.done', { avd: done })}</p>` : nothing}
+      ${error ? html`<p class="cr-status" data-tone="error" role="alert">${t('androidLab.error', { code: describeCode(error) })}</p>` : nothing}
+    </section>`;
   }
   async loadPoolSettings() {
     this.poolLoaded = false;
@@ -269,7 +312,9 @@ class CrAndroidDeviceSettings extends LitElement {
         <cr-checkbox data-android-device-pool ?checked=${tile.testPool} ?disabled=${busy} @cr-change=${(e) => s.patchDevice(tile.id, { testPool: e.detail.checked })}>${t('androidLab.testPool')}</cr-checkbox>
         <cr-checkbox data-android-device-personal ?checked=${tile.personal} ?disabled=${busy} @cr-change=${(e) => s.patchDevice(tile.id, { personal: e.detail.checked })}>${t('androidLab.personalToggle')}</cr-checkbox>
         <cr-checkbox data-android-device-used-by-me ?checked=${tile.usedByMe} ?disabled=${busy} @cr-change=${(e) => s.patchDevice(tile.id, { usedByMe: e.detail.checked })}>${t('androidLab.usedByMeToggle')}</cr-checkbox>
-      </div>` : html`<p class="cr-hint" data-android-device-other-workspace=${tile.otherWorkspace || nothing}>${tile.otherWorkspace ? t('androidLab.otherWorkspaceHint', { name: tile.otherWorkspace }) : t(tile.registerable ? 'androidLab.registerHint' : 'androidLab.unregisteredHint')}</p>
+        <cr-switch data-android-device-keep-awake ?checked=${tile.keepAwake} ?disabled=${busy} title=${t('androidLab.keepAwakeHint')} @cr-change=${(e) => s.patchDevice(tile.id, { keepAwake: e.detail.checked })}>${t('androidLab.keepAwake')}</cr-switch>
+      </div>
+      ${tile.keepAwake ? html`<p class="cr-hint" data-android-device-keep-awake-hint>${t('androidLab.keepAwakeHint')}</p>` : nothing}` : html`<p class="cr-hint" data-android-device-other-workspace=${tile.otherWorkspace || nothing}>${tile.otherWorkspace ? t('androidLab.otherWorkspaceHint', { name: tile.otherWorkspace }) : t(tile.registerable ? 'androidLab.registerHint' : 'androidLab.unregisteredHint')}</p>
         ${tile.registerable ? html`<div class="android-lab-row">
           <cr-bar-button data-android-device-register variant="primary" ?disabled=${busy} @click=${() => s.adoptDevice(tile.serial)}>${t(tile.otherWorkspace ? 'androidLab.adoptShared' : 'androidLab.register')}</cr-bar-button>
         </div>` : nothing}`}
@@ -279,6 +324,8 @@ class CrAndroidDeviceSettings extends LitElement {
         </div>` : nothing}` : nothing}
       ${tile.state === 'unregistered' && tile.ambiguous ? html`<p class="cr-hint" data-android-device-ambiguous>${t('androidLab.ambiguousHint')}</p>
         ${MDNS_ALIAS.test(tile.serial) ? html`<div class="android-lab-row">${this.ambiguousCandidates(row).map((candidate) => html`<cr-bar-button data-android-device-rebind-candidate=${candidate.device.id} ?disabled=${busy} @click=${() => s.rebindDevice(candidate.device.id, tile.serial)}>${t('androidLab.settings.updateAddressFor', { name: candidate.device.name })}</cr-bar-button>`)}</div>` : nothing}` : nothing}
+      ${tile.registered ? html`<cr-android-device-projects .projects=${tile.projects} .workspace=${this.workspace} ?disabled=${busy}
+        @cr-android-projects-change=${(e) => s.patchDevice(tile.id, e.detail)}></cr-android-device-projects>` : nothing}
       ${tile.registered ? this.renderNetwork(row, tile) : nothing}
       ${working ? html`<p class="cr-hint" role="status" data-android-device-working>${t('androidLab.settings.working')}</p>` : nothing}
       ${tile.registered ? html`<div class="android-lab-row">
@@ -387,7 +434,7 @@ class CrAndroidDeviceSettings extends LitElement {
       <div class="android-lab-row"><h4 class="cr-section-title">${t('androidLab.settings.title')}</h4><span class="devices-spacer"></span>
         <cr-bar-button data-android-device-pair variant="primary" @click=${() => this.openPairing()}>${t('androidLab.pairDevice')}</cr-bar-button>
         <cr-bar-button data-android-device-reconnect ?disabled=${Boolean(s.busyDevice)} @click=${() => s.reconnect()}>${s.busyDevice === '*' ? t('androidLab.settings.working') : t('androidLab.reconnect')}</cr-bar-button>
-        <cr-bar-button data-android-device-refresh ?disabled=${s.fleetBusy} @click=${() => s.loadFleet()}>${t('androidLab.refresh')}</cr-bar-button></div>
+        <cr-bar-button data-android-device-refresh ?disabled=${s.fleetBusy} @click=${() => { void s.loadFleet(); void this.loadUnassignedAvds(); }}>${t('androidLab.refresh')}</cr-bar-button></div>
       <p class="cr-hint">${t('androidLab.settings.intro')}</p>
       ${getMobileBridge()?.usbAdbStatus ? html`<cr-android-usb-helper .workspace=${this.workspace}
         @cr-android-usb-registered=${() => s.loadFleet()}></cr-android-usb-helper>` : nothing}
@@ -396,6 +443,7 @@ class CrAndroidDeviceSettings extends LitElement {
       <div class="android-lab-row"><h4 class="cr-section-title">${t('androidLab.settings.listTitle')}</h4><span class="devices-spacer"></span>
         ${stale.length ? html`<cr-bar-button data-android-device-bulk-remove ?disabled=${Boolean(s.busyDevice) || this.bulk.busy} @click=${() => this.openBulkRemove()}>${t('androidLab.settings.bulkRemove', { count: stale.length })}</cr-bar-button>` : nothing}</div>
       ${s.fleetLoaded && !total && !s.fleetError ? html`<p class="cr-hint" data-android-device-empty>${t('androidLab.settings.empty')}</p>` : nothing}
+      ${this.renderUnassignedAvds()}
       ${this.renderGroup('connected', 'androidLab.settings.group.connected', groups.connected, duplicates)}
       ${this.renderGroup('offline', 'androidLab.settings.group.offline', groups.offline, duplicates)}
       ${this.renderGroup('to-register', 'androidLab.settings.group.toRegister', groups.toRegister, duplicates)}

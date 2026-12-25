@@ -85,6 +85,8 @@ fallback row (`openrouter`, `google`, `openai`), which is flagged
 | `limits.jsonl` | Append-only lockout rows (binary blocks). |
 | `unclassified-errors.jsonl` | Capped samples of unrecognized provider errors. |
 | `alert-state.json` | Per-period alert throttle fingerprints. |
+| `plan-unused.json` | Open weekly windows, the last 8 finished weeks per account and refresh attempts. |
+| `limit-offers.json` | Offers with a deadline, their status, sent reminders and the last feed read. |
 
 The journal is the source of truth. `ledger-index.json` is never authoritative:
 a crash between the journal append and the index write is recovered by tailing
@@ -118,7 +120,14 @@ All read endpoints accept the shared filter vocabulary (`from`, `to`, `tz`,
   day).
 - `GET /api/usage/resume-advice?chat_id=` — cheap-resume advice for one chat
   (see "Resume advice" in section 9).
-- `POST /api/usage/settings` — partial patch of `retentionDays`, `alerts.*` and
+- `GET /api/usage/limit-offers` — offers with a deadline, the last feed read and
+  `unusedWeeks` (finished weeks of unused quota).
+- `POST /api/usage/limit-offers` — add an offer (`name`, `provider`, `endsAt`,
+  optional `startsAt`, `account`, `url`; instants need an explicit zone).
+- `POST /api/usage/limit-offers/status` — `{ id, status }` with `used`,
+  `skipped` or `active`. All three are refused to widgets and MCP callers.
+- `POST /api/usage/settings` — partial patch of `retentionDays`, `alerts.*`,
+  `offers.feedUrl` (HTTP 400 `offers_feed_url_invalid` for a refused address) and
   `resumeAdvice.*`; `{ pruneNow: true }` also runs the retention sweep immediately.
 - `GET /api/delegations/stats` — model × role delegation outcomes shown in the
   Usage tab.
@@ -158,10 +167,13 @@ Settings live in `data/config.json` under `usage` (see
       "planLimit": false,
       "lockout": false,
       "budget": false,
+      "planUnused": false,
       "planLimitThresholdPercent": 80,
+      "planUnusedThresholdPercent": 20,
       "dailyBudgetUsd": null,
       "monthlyBudgetUsd": null
     },
+    "offers": { "feedUrl": "" },
     "resumeAdvice": {
       "enabled": true,
       "minContextTokens": 100000
@@ -179,6 +191,29 @@ Settings live in `data/config.json` under `usage` (see
   daily/monthly spend at/above the configured USD budget. Each crossing
   notifies at most once per period (window reset time, or the calendar
   day/month), tracked in `data/usage/alert-state.json`.
+- **Unused weekly limit** (`alerts.planUnused`, off by default; `plan-unused.ts`):
+  expected unused share = 100 − (used + rate × time to the reset). The rate is the
+  measured forecast, or the average since the window opened. At or above
+  `planUnusedThresholdPercent` it notifies once 48 h and once 12 h before the
+  reset, separately per account. Only account-wide weekly windows count (and the
+  Antigravity pools), not five-hour or per-model caps. A reading older than 6 h is
+  refreshed first, also for an idle account, at most once an hour per account; if
+  that fails, the text says when the data is from. The alert starts nothing.
+  After each reset the unused share is stored for 8 weeks, also with the alert off.
+- **Offers with a deadline** (`limit-offers.ts`) are entered on Usage → Limits, by
+  an agent (`usage_offer_add`) or by the optional feed. Reminders: on adding, 48 h
+  and 6 h before the end. Only a person marks an offer used or skipped, which
+  silences it. Cretli never guesses that an account has a free reset: the Claude
+  SDK does not report it.
+- **Offers feed** (`offers.feedUrl`, empty by default): read every five minutes,
+  only from `127.0.0.1` or `localhost`, without redirects, at most 256 KB, 100
+  items and 5 s. Shape: `{ "events": [{ "id", "name", "provider", "endsAt",
+  "startsAt"?, "account"?, "url"? }] }` or the bare array. `id` is stable: a
+  repeated `id` updates the offer but never its status. All values are plain text.
+- **Automatic account choice** (`credential_profile_id: "auto"`) prefers an account
+  whose weekly limit resets within 48 h with at least 20 pp expected to go unused,
+  the earliest reset first. Lockouts and the hard free-quota threshold (5%, any
+  window including the five-hour one) win over it. Pinned accounts do not change.
 - The maintenance loop (`usage-maintenance.js`) runs retention at server
   startup and every six hours, and polls alerts at startup and every five
   minutes. The per-period alert state keeps the shorter alert poll spam-free.
@@ -642,11 +677,11 @@ MCP, with the same builders and normalizers as REST:
 | Overview | `usage_summary` (same filters: range/from/to, tz, role, harness, origin, scope, subject, workspace, chat) |
 | Analysis | `usage_top`, `usage_explain`, `usage_limit_burn`, `usage_advice`, `cache_freshness`, `keepalive_status` |
 | Billing | `billing_list`, `billing_show`, `billing_forecast`, `billing_summary`, `billing_create`, `billing_update` |
-| Limits | `usage_plan_limits`; auto-resume settings via `usage_settings` / `usage_settings_set` (`limit_resume`), `usage_resume_stop` |
+| Limits | `usage_plan_limits`; auto-resume settings via `usage_settings` / `usage_settings_set` (`limit_resume`), `usage_resume_stop`; offers and unused weeks via `usage_offers`, `usage_offer_add` |
 | Delegations | `model_pick` observed blocks, `delegation_list` |
 | Settings | `usage_settings` (read), `usage_settings_set` (`usage` patch) |
 
-`usage_settings_set` and `usage_resume_stop` are mutating (Agent mode only)
+`usage_settings_set`, `usage_resume_stop` and `usage_offer_add` are mutating (Agent mode only)
 and, like the billing tools, refused to delegation children. A cold Codex plan
 read waits at most 3 s on `GET /api/usage/plan-limits` / `usage_plan_limits`
 (`codex.reason = "pending"`); the read keeps running and fills its cache.

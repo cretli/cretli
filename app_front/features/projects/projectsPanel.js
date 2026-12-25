@@ -1,3 +1,4 @@
+import '../../components/ui/cr-form-field.js';
 import { LitElement, css, html } from 'lit';
 import { t } from '../../i18n/index.js';
 import '../../components/ui/cr-dialog.js';
@@ -20,7 +21,7 @@ import { renderWebProjectCard } from './views/webProjectCard.js';
 import { SKIPPED_REASONS, hostStatusMap, sshConfigErrorKey } from './sshConfig.js';
 import { crConfirm } from '../../lib/crDialogs.js';
 import {
-  ACCESS_VIA, ENVIRONMENT_KINDS, bastionCandidates, emptyAccess, emptyEnvironment, emptyHost, fromDraft, toDraft,
+  ACCESS_VIA, ENVIRONMENT_KINDS, bastionCandidates, emptyAccess, emptyEnvironment, emptyHost, fromDraft, toDraft, linesToScreens,
 } from './projectDraft.js';
 import { allHosts } from './sshKeys.js';
 import { WORKSPACE_COLOR_KEYS, folderErrorKey, patchWorkspaceEntry, setFolderRole } from './projectWorkspace.js';
@@ -71,12 +72,10 @@ class CrProjectsPanel extends LitElement {
     .muted { color:var(--cr-text-muted); font-size:var(--cr-font-size-sm); overflow-wrap:anywhere; margin:0; }
     .section-label { margin:var(--cr-space-2) 0 0; color:var(--cr-text-muted); font-size:var(--cr-font-size-xs); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
     .chips { display:flex; flex-wrap:wrap; gap:var(--cr-space-1); }
-    .chip { border:1px solid var(--cr-border); border-radius:var(--cr-radius-sm); padding:0 var(--cr-space-1); font-size:var(--cr-font-size-xs); color:var(--cr-text-muted); }
     .actions { display:flex; gap:var(--cr-space-2); justify-content:flex-end; }
     .message { color:var(--cr-error); font-size:var(--cr-font-size-sm); }
     .form { display:grid; gap:var(--cr-space-2); }
     .row { display:grid; grid-template-columns:repeat(auto-fit,minmax(9rem,1fr)); gap:var(--cr-space-2); }
-    label { display:grid; gap:var(--cr-space-1); color:var(--cr-text-muted); font-size:var(--cr-font-size-sm); }
     .hint { font-size:var(--cr-font-size-xs); color:var(--cr-text-muted); }
     fieldset { border:1px solid var(--cr-border); border-radius:var(--cr-radius-md); padding:var(--cr-space-2); margin:0; display:grid; gap:var(--cr-space-2); min-width:0; }
     legend { padding:0 var(--cr-space-1); color:var(--cr-text); font-size:var(--cr-font-size-sm); }
@@ -88,14 +87,12 @@ class CrProjectsPanel extends LitElement {
     .host-actions { display:flex; gap:var(--cr-space-1); flex-wrap:wrap; justify-content:flex-end; }
     .manual { display:flex; align-items:center; gap:var(--cr-space-1); flex-wrap:wrap; font-size:var(--cr-font-size-xs); color:var(--cr-text-muted); }
     .manual code { font-family:var(--cr-font-mono); font-size:var(--cr-font-size-xs); color:var(--cr-text); overflow-wrap:anywhere; }
-    .chip[data-tone="warning"] { color:var(--cr-warn); border-color:var(--cr-warn); }
     .host-error { color:var(--cr-error); font-size:var(--cr-font-size-xs); margin:0; }
     .folder-list { display:grid; gap:var(--cr-space-1); }
     .folder-row { display:flex; align-items:center; justify-content:space-between; gap:var(--cr-space-2); flex-wrap:wrap; border:1px solid var(--cr-border); border-radius:var(--cr-radius-md); padding:var(--cr-space-1) var(--cr-space-2); }
     .folder-path { display:grid; min-width:0; font-size:var(--cr-font-size-sm); }
     .folder-path code { font-family:var(--cr-font-mono); font-size:var(--cr-font-size-xs); color:var(--cr-text-muted); overflow-wrap:anywhere; }
     .folder-actions { display:flex; align-items:center; gap:var(--cr-space-1); flex-wrap:wrap; }
-    .chip[data-role="repo"] { color:var(--cr-accent); border-color:var(--cr-accent); }
     .add-folder { display:flex; gap:var(--cr-space-2); align-items:flex-end; }
     .add-folder cr-bar-input { flex:1; }
     .check { display:flex; align-items:center; gap:var(--cr-space-2); color:var(--cr-text); }
@@ -107,7 +104,6 @@ class CrProjectsPanel extends LitElement {
     .module-id { font-family:var(--cr-font-mono); font-size:var(--cr-font-size-xs); color:var(--cr-text-muted); }
     .module-evidence { margin:0; padding-left:1.1rem; color:var(--cr-text-muted); font-size:var(--cr-font-size-xs); display:grid; gap:0.15rem; }
     .module-caps { display:flex; flex-wrap:wrap; gap:var(--cr-space-2); }
-    .chip[data-tone="accent"] { color:var(--cr-accent); border-color:var(--cr-accent); }
   `;
 
   constructor() {
@@ -320,9 +316,9 @@ class CrProjectsPanel extends LitElement {
    */
   field(target, key, label, opts = {}) {
     const control = opts.textarea
-      ? html`<cr-bar-textarea rows="3" .value=${target[key] || ''} placeholder=${opts.placeholder || ''} @input=${this.bind(target, key)}></cr-bar-textarea>`
-      : html`<cr-bar-input .value=${target[key] || ''} placeholder=${opts.placeholder || ''} @input=${this.bind(target, key)}></cr-bar-input>`;
-    return html`<label>${label}${control}${opts.hint ? html`<span class="hint">${opts.hint}</span>` : ''}</label>`;
+      ? html`<cr-bar-textarea rows="3" aria-label=${label} .value=${target[key] || ''} placeholder=${opts.placeholder || ''} @input=${this.bind(target, key)}></cr-bar-textarea>`
+      : html`<cr-bar-input aria-label=${label} .value=${target[key] || ''} placeholder=${opts.placeholder || ''} @input=${this.bind(target, key)}></cr-bar-input>`;
+    return html`<cr-form-field><label slot="label">${label}</label>${control}${opts.hint ? html`<span slot="hint">${opts.hint}</span>` : ''}</cr-form-field>`;
   }
 
   /**
@@ -332,8 +328,8 @@ class CrProjectsPanel extends LitElement {
    * @param {Array<{ value: string, label: string }>} options
    */
   select(target, key, label, options) {
-    return html`<label>${label}<cr-bar-select .options=${options} .value=${target[key] || ''}
-      @change=${(/** @type {any} */ e) => { target[key] = e.target.value; this.touch(); }}></cr-bar-select></label>`;
+    return html`<cr-form-field><label slot="label">${label}</label><cr-bar-select aria-label=${label} .options=${options} .value=${target[key] || ''}
+      @change=${(/** @type {any} */ e) => { target[key] = e.target.value; this.touch(); }}></cr-bar-select></cr-form-field>`;
   }
 
   /**
@@ -436,8 +432,8 @@ class CrProjectsPanel extends LitElement {
     const roleLabel = t('projects.unified.roleLabel', { folder: folder.name });
     return html`<div class="folder-row" data-folder=${folder.path}>
       <span class="folder-path"><span>${folder.name}
-        ${isDefault ? html`<span class="chip">${t('projects.unified.defaultChip')}</span>` : ''}
-        ${folder.enabled ? '' : html`<span class="chip">${t('projects.unified.disabledChip')}</span>`}</span>
+        ${isDefault ? html`<cr-badge outlined>${t('projects.unified.defaultChip')}</cr-badge>` : ''}
+        ${folder.enabled ? '' : html`<cr-badge outlined>${t('projects.unified.disabledChip')}</cr-badge>`}</span>
         <code>${folder.path}</code></span>
       <span class="folder-actions">
         <cr-segmented-control class="role-toggle" aria-label=${roleLabel} .value=${folder.role}
@@ -684,20 +680,20 @@ class CrProjectsPanel extends LitElement {
     return html`<fieldset>
       <legend>${ed.mode === 'edit' ? t('projects.modules.editModule') : t('projects.modules.addModule')}</legend>
       <div class="row">
-        <label>${t('projects.modules.id')}<cr-bar-input .value=${ed.id} placeholder="android-app"
-          @input=${(/** @type {any} */ e) => { ed.id = e.target.value ?? ''; touchEd(); }}></cr-bar-input></label>
-        <label>${t('projects.modules.name')}<cr-bar-input .value=${ed.name} placeholder="Mobile App"
-          @input=${(/** @type {any} */ e) => { ed.name = e.target.value ?? ''; touchEd(); }}></cr-bar-input></label>
+        <cr-form-field><label slot="label">${t('projects.modules.id')}</label><cr-bar-input aria-label=${t('projects.modules.id')} .value=${ed.id} placeholder="android-app"
+          @input=${(/** @type {any} */ e) => { ed.id = e.target.value ?? ''; touchEd(); }}></cr-bar-input></cr-form-field>
+        <cr-form-field><label slot="label">${t('projects.modules.name')}</label><cr-bar-input aria-label=${t('projects.modules.name')} .value=${ed.name} placeholder="Mobile App"
+          @input=${(/** @type {any} */ e) => { ed.name = e.target.value ?? ''; touchEd(); }}></cr-bar-input></cr-form-field>
       </div>
       <div class="row">
         ${repoOptions.length
-          ? html`<label>${t('projects.modules.repoFolder')}<cr-bar-select .options=${repoOptions} .value=${ed.repoFolder}
-            @change=${(/** @type {any} */ e) => { ed.repoFolder = e.target.value ?? ''; touchEd(); }}></cr-bar-select></label>`
-          : html`<label>${t('projects.modules.repoFolder')}<cr-bar-input .value=${ed.repoFolder}
-            @input=${(/** @type {any} */ e) => { ed.repoFolder = e.target.value ?? ''; touchEd(); }}></cr-bar-input></label>`}
-        <label>${t('projects.modules.relativePath')}<cr-bar-input .value=${ed.relativePath} placeholder="."
+          ? html`<cr-form-field><label slot="label">${t('projects.modules.repoFolder')}</label><cr-bar-select aria-label=${t('projects.modules.repoFolder')} .options=${repoOptions} .value=${ed.repoFolder}
+            @change=${(/** @type {any} */ e) => { ed.repoFolder = e.target.value ?? ''; touchEd(); }}></cr-bar-select></cr-form-field>`
+          : html`<cr-form-field><label slot="label">${t('projects.modules.repoFolder')}</label><cr-bar-input aria-label=${t('projects.modules.repoFolder')} .value=${ed.repoFolder}
+            @input=${(/** @type {any} */ e) => { ed.repoFolder = e.target.value ?? ''; touchEd(); }}></cr-bar-input></cr-form-field>`}
+        <cr-form-field><label slot="label">${t('projects.modules.relativePath')}</label><cr-bar-input aria-label=${t('projects.modules.relativePath')} .value=${ed.relativePath} placeholder="."
           @input=${(/** @type {any} */ e) => { ed.relativePath = e.target.value ?? ''; touchEd(); }}></cr-bar-input>
-          <span class="hint">${t('projects.modules.relativePathHint')}</span></label>
+          <span slot="hint">${t('projects.modules.relativePathHint')}</span></cr-form-field>
       </div>
       <p class="section-title">${t('projects.modules.capabilities')}</p>
       <div class="module-caps">
@@ -706,22 +702,22 @@ class CrProjectsPanel extends LitElement {
       </div>
       <p class="section-title">${t('projects.modules.runProfiles')}</p>
       ${(ed.runProfiles || []).map((profile, idx) => html`<div class="row">
-        <label>${t('projects.modules.profileId')}<cr-bar-input .value=${profile.id}
-          @input=${(/** @type {any} */ e) => { profile.id = e.target.value ?? ''; touchEd(); }}></cr-bar-input></label>
-        <label>${t('projects.modules.profileLabel')}<cr-bar-input .value=${profile.label}
-          @input=${(/** @type {any} */ e) => { profile.label = e.target.value ?? ''; touchEd(); }}></cr-bar-input></label>
-        <label>${t('projects.modules.profileKindLabel')}<cr-bar-select .options=${kinds} .value=${profile.kind || 'run'}
-          @change=${(/** @type {any} */ e) => { profile.kind = e.target.value ?? 'run'; touchEd(); }}></cr-bar-select></label>
-        <label>${t('projects.modules.profileCommand')}<cr-bar-input .value=${profile.command || ''}
-          @input=${(/** @type {any} */ e) => { profile.command = e.target.value ?? ''; touchEd(); }}></cr-bar-input></label>
+        <cr-form-field><label slot="label">${t('projects.modules.profileId')}</label><cr-bar-input aria-label=${t('projects.modules.profileId')} .value=${profile.id}
+          @input=${(/** @type {any} */ e) => { profile.id = e.target.value ?? ''; touchEd(); }}></cr-bar-input></cr-form-field>
+        <cr-form-field><label slot="label">${t('projects.modules.profileLabel')}</label><cr-bar-input aria-label=${t('projects.modules.profileLabel')} .value=${profile.label}
+          @input=${(/** @type {any} */ e) => { profile.label = e.target.value ?? ''; touchEd(); }}></cr-bar-input></cr-form-field>
+        <cr-form-field><label slot="label">${t('projects.modules.profileKindLabel')}</label><cr-bar-select aria-label=${t('projects.modules.profileKindLabel')} .options=${kinds} .value=${profile.kind || 'run'}
+          @change=${(/** @type {any} */ e) => { profile.kind = e.target.value ?? 'run'; touchEd(); }}></cr-bar-select></cr-form-field>
+        <cr-form-field><label slot="label">${t('projects.modules.profileCommand')}</label><cr-bar-input aria-label=${t('projects.modules.profileCommand')} .value=${profile.command || ''}
+          @input=${(/** @type {any} */ e) => { profile.command = e.target.value ?? ''; touchEd(); }}></cr-bar-input></cr-form-field>
         <div class="actions"><cr-bar-button variant="danger" @click=${() => { ed.runProfiles.splice(idx, 1); touchEd(); }}>${t('projects.modules.removeProfile')}</cr-bar-button></div>
       </div>`)}
       <div class="actions">
         <cr-bar-button @click=${() => { ed.runProfiles.push(emptyRunProfileDraft()); touchEd(); }}>${t('projects.modules.addProfile')}</cr-bar-button>
       </div>
       ${renderWebProjectFields(ed, touchEd)}
-      <label>${t('projects.notes')}<cr-bar-textarea rows="2" .value=${ed.notes || ''}
-        @input=${(/** @type {any} */ e) => { ed.notes = e.target.value ?? ''; touchEd(); }}></cr-bar-textarea></label>
+      <cr-form-field><label slot="label">${t('projects.notes')}</label><cr-bar-textarea aria-label=${t('projects.notes')} rows="2" .value=${ed.notes || ''}
+        @input=${(/** @type {any} */ e) => { ed.notes = e.target.value ?? ''; touchEd(); }}></cr-bar-textarea></cr-form-field>
       <div class="actions">
         <cr-bar-button @click=${() => { this.moduleEditor = null; }}>${t('projects.cancel')}</cr-bar-button>
         <cr-bar-button variant="primary" ?disabled=${this.moduleBusy} @click=${() => this.saveModuleEditor()}>${t('projects.modules.saveModule')}</cr-bar-button>
@@ -753,7 +749,7 @@ class CrProjectsPanel extends LitElement {
           return html`<div class="module-card" data-module-id=${mod.id}>
             <div class="module-card-head">
               <span class="module-title">${mod.name} <code class="module-id">${mod.id}</code>
-                ${isDefault ? html`<span class="chip" data-tone="accent">${t('projects.modules.defaultChip')}</span>` : ''}</span>
+                ${isDefault ? html`<cr-badge tone="info">${t('projects.modules.defaultChip')}</cr-badge>` : ''}</span>
               <span class="folder-actions">
                 ${isDefault
                   ? html`<cr-bar-button ?disabled=${this.moduleBusy} @click=${() => this.setDefaultModule('')}>${t('projects.modules.clearDefault')}</cr-bar-button>`
@@ -764,8 +760,8 @@ class CrProjectsPanel extends LitElement {
             </div>
             <p class="muted"><code>${mod.repoFolder}</code> · <code>${mod.relativePath}</code></p>
             <div class="chips">
-              ${(mod.capabilities || []).map((cap) => html`<span class="chip">${t(`projects.modules.cap.${cap}`)}</span>`)}
-              ${(mod.runProfiles || []).map((p) => html`<span class="chip">${p.label}</span>`)}
+              ${(mod.capabilities || []).map((cap) => html`<cr-badge outlined>${t(`projects.modules.cap.${cap}`)}</cr-badge>`)}
+              ${(mod.runProfiles || []).map((p) => html`<cr-badge outlined>${p.label}</cr-badge>`)}
             </div>
             ${renderWebProjectCard(this, mod)}
           </div>`;
@@ -788,7 +784,7 @@ class CrProjectsPanel extends LitElement {
               </span>
             </div>
             <p class="muted"><code>${cand.repoFolder}</code> · <code>${cand.relativePath}</code></p>
-            <div class="chips">${(cand.capabilities || []).map((cap) => html`<span class="chip">${t(`projects.modules.cap.${cap}`)}</span>`)}</div>
+            <div class="chips">${(cand.capabilities || []).map((cap) => html`<cr-badge outlined>${t(`projects.modules.cap.${cap}`)}</cr-badge>`)}</div>
             ${(cand.evidence || []).length ? html`<ul class="module-evidence">${cand.evidence.map((ev) => html`<li>${ev}</li>`)}</ul>` : ''}
           </div>`)}</div>`
           : html`<p class="muted">${t('projects.modules.noCandidates')}</p>`}` : ''}
@@ -805,10 +801,10 @@ class CrProjectsPanel extends LitElement {
     const set = (/** @type {string} */ key) => (/** @type {any} */ e) => { this.appearance = { ...this.appearance, [key]: e.target.value ?? '', dirty: true }; };
     const colors = WORKSPACE_COLOR_KEYS.map((key) => ({ value: key, label: key ? t(`workspace.color.${key}`) : t('workspace.colorNone') }));
     return html`<p class="hint">${t('projects.unified.appearanceHint')}</p>
-      <label>${t('projects.unified.sidebarLabel')}<cr-bar-input class="appearance-label" .value=${a.label} @input=${set('label')}></cr-bar-input></label>
+      <cr-form-field><label slot="label">${t('projects.unified.sidebarLabel')}</label><cr-bar-input aria-label=${t('projects.unified.sidebarLabel')} class="appearance-label" .value=${a.label} @input=${set('label')}></cr-bar-input></cr-form-field>
       <div class="row">
-        <label>${t('projects.unified.color')}<cr-bar-select .options=${colors} .value=${a.color} @change=${set('color')}></cr-bar-select></label>
-        <label>${t('projects.unified.icon')}<cr-bar-input .value=${a.icon} maxlength="8" @input=${set('icon')}></cr-bar-input></label>
+        <cr-form-field><label slot="label">${t('projects.unified.color')}</label><cr-bar-select aria-label=${t('projects.unified.color')} .options=${colors} .value=${a.color} @change=${set('color')}></cr-bar-select></cr-form-field>
+        <cr-form-field><label slot="label">${t('projects.unified.icon')}</label><cr-bar-input aria-label=${t('projects.unified.icon')} .value=${a.icon} maxlength="8" @input=${set('icon')}></cr-bar-input></cr-form-field>
       </div>`;
   }
 
@@ -823,7 +819,9 @@ class CrProjectsPanel extends LitElement {
     return html`<span class="hint">${t('projects.triggersHint')}</span>
       ${this.field(d, 'triggerPackages', t('projects.triggerPackages'), { textarea: true, placeholder: 'com.acme.app', hint: t('projects.triggerPackagesHint') })}
       ${this.field(d, 'triggerUrls', t('projects.triggerUrls'), { textarea: true, placeholder: 'example.com\n*.example.com/admin*', hint: t('projects.triggerUrlsHint') })}
-      ${this.field(d, 'triggerScreens', t('projects.triggerScreens'), { textarea: true, placeholder: '/cart* => src/cart/', hint: t('projects.triggerScreensHint') })}`;
+      ${this.field(d, 'triggerScreens', t('projects.triggerScreens'), { textarea: true, placeholder: '/cart* => src/cart/', hint: t('projects.triggerScreensHint') })}
+      ${linesToScreens(d.triggerScreens).some((entry) => !entry.pattern)
+        ? html`<p class="message" data-tone="error" role="alert">${t('projects.triggerScreensEmptyPattern')}</p>` : ''}`;
   }
 
   renderRelatedTab() {
@@ -881,8 +879,8 @@ class CrProjectsPanel extends LitElement {
     const error = this.hostErrors[host.id];
     return html`<div class="host-block">
       <div class="host-row">
-        <span>${host.alias} · ${host.hostname}${host.keyMatches?.length ? html` · <span class="chip">${t('projects.keys.matchedChip')}</span>` : ''}${st?.conflict
-          ? html` · <span class="chip" data-tone="warning" title=${t('projects.ssh.conflictHint', { keys: (st.conflictKeys || []).join(', ') })}>${t('projects.ssh.conflictChip')}</span>` : ''}</span>
+        <span>${host.alias} · ${host.hostname}${host.keyMatches?.length ? html` · <cr-badge outlined>${t('projects.keys.matchedChip')}</cr-badge>` : ''}${st?.conflict
+          ? html` · <cr-badge tone="warn" title=${t('projects.ssh.conflictHint', { keys: (st.conflictKeys || []).join(', ') })}>${t('projects.ssh.conflictChip')}</cr-badge>` : ''}</span>
         <span class="host-actions">
           <cr-bar-button @click=${() => this.checkKey(host)}>${t('projects.keys.checkKey')}</cr-bar-button>
           <cr-bar-button variant="primary" title=${t('projects.ssh.connectHint')} ?disabled=${!!this.connecting || (st && !st.inFile)}
@@ -905,12 +903,12 @@ class CrProjectsPanel extends LitElement {
       <h3>${row.name}</h3>
       <p class="muted">${row.slug} · ${t('projects.hostCount', { count: hosts })}</p>
       ${(row.environments || []).length ? html`<h4 class="section-label">${t('projects.sectionEnvironments')}</h4>` : ''}
-      <div class="chips">${(row.environments || []).map((env) => html`<span class="chip">${env.label} · ${t(`projects.kind.${env.kind}`)}</span>`)}</div>
+      <div class="chips">${(row.environments || []).map((env) => html`<cr-badge outlined>${env.label} · ${t(`projects.kind.${env.kind}`)}</cr-badge>`)}</div>
       ${(row.moduleManifest?.modules || []).length ? html`<h4 class="section-label">${t('projects.sectionModules')}</h4>
-        <div class="chips">${row.moduleManifest.modules.map((mod) => html`<span class="chip" data-tone=${row.moduleManifest.defaultModuleId === mod.id ? 'accent' : ''}>${mod.name} · ${(mod.capabilities || []).join('/')}</span>`)}</div>` : ''}
+        <div class="chips">${row.moduleManifest.modules.map((mod) => html`<cr-badge tone=${row.moduleManifest.defaultModuleId === mod.id ? 'info' : ''}>${mod.name} · ${(mod.capabilities || []).join('/')}</cr-badge>`)}</div>` : ''}
       ${(row.workspace?.folders || row.workspaceFolders || []).length ? html`<h4 class="section-label">${t('projects.sectionFolders')}</h4>` : ''}
       ${row.workspace
-        ? row.workspace.folders.map((folder) => html`<p class="muted">${folder.path} <span class="chip" data-role=${folder.role}>${folder.role === 'repo' ? t('projects.unified.roleRepo') : t('projects.unified.roleContext')}</span></p>`)
+        ? row.workspace.folders.map((folder) => html`<p class="muted">${folder.path} <cr-badge tone=${folder.role === 'repo' ? 'info' : 'neutral'} data-role=${folder.role}>${folder.role === 'repo' ? t('projects.unified.roleRepo') : t('projects.unified.roleContext')}</cr-badge></p>`)
         : (row.workspaceFolders || []).map((folder) => html`<p class="muted">${folder}</p>`)}
       ${hosts ? html`<h4 class="section-label">${t('projects.sectionHosts')}</h4>` : ''}
       ${(row.environments || []).flatMap((env) => (env.hosts || []).map((host) => this.renderHostRow(host, statusOf)))}

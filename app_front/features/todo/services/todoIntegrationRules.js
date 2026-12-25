@@ -1,4 +1,4 @@
-import { isTodoAwaitingIntegration } from '../../../../lib/todo-integration-state.js';
+import { isTodoAwaitingIntegration, isTodoNoCodeIntegrated } from '../../../../lib/todo-integration-state.js';
 import { collectTodoSubtreeIds, collectTodoSubtreeLeafIds } from '../../../../lib/todo-tree.js';
 import { isBatchSelectableItem, matchesTodoIntegrationFilter } from '../todoTreeView.js';
 import { t } from '../../../i18n/index.js';
@@ -52,6 +52,8 @@ export function canIntegrateWorktree(item) {
  */
 export function canConfirmIntegrationFromMenu(item, items = []) {
   if (String(item?.status || '') !== 'done') return false;
+  // A confirmed no-code result is a finished integration: there is nothing to verify or prove.
+  if (isTodoNoCodeIntegrated(item)) return false;
   if (isTodoAwaitingIntegration(item)) return false;
   if (hasAwaitingDescendantWorktree(items, item)) return false;
   return String(item?.integrationSummary?.state || 'unconfirmed') !== 'integrated';

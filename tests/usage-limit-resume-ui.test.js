@@ -84,9 +84,10 @@ test('index.html: the card lives inside the usage settings tab', () => {
   const end = html.indexOf('data-settings-tab="account"', start);
   assert.ok(start > 0 && end > start);
   const block = html.slice(start, end);
-  for (const id of [...Object.keys(LIMIT_RESUME_TOGGLE_FIELDS), ...Object.keys(LIMIT_RESUME_NUMBER_FIELDS), 'usage-resume-save', 'usage-resume-list']) {
+  for (const id of [...Object.keys(LIMIT_RESUME_TOGGLE_FIELDS), ...Object.keys(LIMIT_RESUME_NUMBER_FIELDS), 'usage-resume-list']) {
     assert.ok(block.includes(`id="${id}"`), `missing #${id}`);
   }
+  assert.match(html, /data-settings-footer-for="usage-limits"[^>]*data-dirty-form="usage-resume-save">\s*<cr-bar-button[^>]*id="usage-resume-save"/);
   assert.equal(/#[0-9a-fA-F]{3,8}\b|rgb\(/.test(block.slice(block.indexOf('usage-resume-title'))), false, 'no hardcoded colours');
 });
 

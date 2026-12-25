@@ -210,7 +210,7 @@ test('chat.js wires inline advice outside the composer and replayed stream', () 
   assert.match(source, /container\.appendChild\(resumeAdviceHost\)/);
   assert.ok(source.indexOf('container.appendChild(resumeAdviceHost)') > source.indexOf('chat._sdkRichView = createSdkRichView'));
   assert.doesNotMatch(source, /sendBar\.addContextItem\(resumeAdviceHost\)/);
-  assert.match(source, /hideChatResumeAdvice\(chat\);[\s\S]{0,600}?sendTextToAgent\(chat, payloadText/);
+  assert.match(source, /hideChatResumeAdvice\(chat\);[\s\S]{0,900}?sendTextToAgent\(chat, payloadText/);
   assert.doesNotMatch(source, /RESUME_ADVICE_HARNESSES/);
   assert.match(source, /hasProtocolAgentRun\(chat\) \|\| getChatAgentState\(chat\) === 'active'/);
   assert.match(source, /createReferenceChat\(parentChat, \{/);

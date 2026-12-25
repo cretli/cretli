@@ -579,6 +579,17 @@ async function seeded(hooks, backendOptions = {}) {
 }
 
 describe('sqlite adapter write durability', () => {
+  it('numbers a provider placeholder from the insert view and preserves explicit titles', async () => {
+    const { backend } = await seeded({}, { effects: { created() {} } });
+    const create = title => backend.addChat('session', title, undefined, undefined, undefined, {
+      defaultTitlePrefix: 'Claude chat',
+    });
+    const row = await create(undefined);
+    assert.equal(row.title, 'Claude chat 2');
+    assert.equal(row.defaultTitlePrefix, undefined);
+    assert.equal((await create('Custom')).title, 'Custom');
+  });
+
   it('replays the same commandId and digest to the stored result and refuses another digest', async () => {
     const { store } = await startStore();
     const chat = { id: 'r', title: 'T', createdAt: '2026-01-01' };
@@ -745,6 +756,8 @@ describe('static guarantees of the new modules', () => {
       'scripts/perf-bench.mjs',
       // Seeds a chat list (fixture or explicit --chats export) into its own temp data dir; never reads data/chats.json.
       'scripts/chat-find-e2e-bench.mjs',
+      // Writes synthetic rows into its own temp data dir; never reads data/chats.json.
+      'scripts/chats-list-latency-bench.mjs',
     ]);
     const walk = (dir) => fs.readdirSync(path.join(rootDir, dir), { withFileTypes: true }).flatMap((entry) => {
       const rel = path.join(dir, entry.name);

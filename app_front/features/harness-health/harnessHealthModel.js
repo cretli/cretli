@@ -155,6 +155,7 @@ function normalizeActiveLimit(raw, ctx) {
   const resetConfirmed = resetSource === 'provider' || resetSource === 'provider-message';
   return {
     model: String(raw.model || ''),
+    quotaPool: String(raw.quotaPool || ''),
     code: String(raw.code || ''),
     resetAt,
     resetConfirmed,
@@ -333,7 +334,7 @@ export function renderDailyTableHtml(daily, labels = {}) {
     .map((row) => `<tr><th scope="row">${escapeHtml(row?.day || '')}</th><td>${nonNegative(row?.runs)}</td><td>${nonNegative(row?.errors)}</td></tr>`)
     .join('');
   return (
-    '<details class="harness-health-daily">'
+    '<details class="harness-health-daily cr-disclosure">'
     + `<summary>${escapeHtml(runsLabel)} / ${escapeHtml(errorsLabel)}</summary>`
     + '<table class="harness-health-daily-table">'
     + `<caption>${escapeHtml(caption)}</caption>`
@@ -441,8 +442,9 @@ export function renderHealthCardHtml(model, ctx = {}) {
     parts.push(`<div class="harness-health-lockout" role="group" aria-label="${escapeHtml(t('harnessHealth.activeLimitTitle'))}">`);
     parts.push('<div class="harness-health-lockout-text">');
     parts.push(`<span class="harness-health-lockout-title">${escapeHtml(t('harnessHealth.activeLimitTitle'))}</span>`);
-    if (lock.model) parts.push(`<span>${escapeHtml(t('harnessHealth.activeLimitModel', { model: lock.model }))}</span>`);
-    if (lock.code) parts.push(`<details class="harness-health-diagnostic"><summary>${escapeHtml(t('harnessHealth.technicalDetails'))}</summary><code>${escapeHtml(lock.code)}</code></details>`);
+    const scopeLabel = lock.model || lock.quotaPool;
+    if (scopeLabel) parts.push(`<span>${escapeHtml(t('harnessHealth.activeLimitModel', { model: scopeLabel }))}</span>`);
+    if (lock.code) parts.push(`<details class="harness-health-diagnostic cr-disclosure"><summary>${escapeHtml(t('harnessHealth.technicalDetails'))}</summary><code>${escapeHtml(lock.code)}</code></details>`);
     if (lock.resetTime) parts.push(`<span>${escapeHtml(t('harnessHealth.activeLimitReset', { time: lock.resetTime }))}</span>`);
     parts.push('</div>');
     parts.push(

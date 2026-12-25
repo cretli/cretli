@@ -10,7 +10,7 @@ import { t } from '../../../../i18n/index.js';
 import { navigateSpa } from '../../../../app/appShell/spaNavigationBridge.js';
 import '../../../../components/ui/cr-bar-button.js';
 import './cr-settings-widget-section.js';
-import { SETTINGS_WIDGET_SECTIONS, readSettingsWidgetProps } from '../../../../../lib/chat-widgets/types/settings.js';
+import { SETTINGS_WIDGET_SECTIONS, readPlayAutoProposal, readSettingsWidgetProps } from '../../../../../lib/chat-widgets/types/settings.js';
 
 /** @param {string} section */
 function sectionLabel(section) {
@@ -23,9 +23,9 @@ function sectionLabel(section) {
  */
 export function renderSettingsWidget(item) {
   const { section } = readSettingsWidgetProps(item?.props);
-  return html`<div class="widget-head" data-settings-section=${section}>
-      <strong>${t('chatWidgets.settingsWidget.title', { section: sectionLabel(section) })}</strong>
-      <cr-bar-button data-settings-open @click=${() => navigateSpa({ panel: 'settings', settingsTab: section }, { explicit: true })}>${t('chatWidgets.settingsWidget.open')}</cr-bar-button>
+  return html`<div class="head" data-settings-section=${section}>
+      <strong class="title">${t('chatWidgets.settingsWidget.title', { section: sectionLabel(section) })}</strong>
+      <cr-bar-button size="small" data-settings-open @click=${() => navigateSpa({ panel: 'settings', settingsTab: section }, { explicit: true })}>${t('chatWidgets.settingsWidget.open')}</cr-bar-button>
     </div>
     <slot name="light"></slot>`;
 }
@@ -37,5 +37,6 @@ export function renderSettingsWidget(item) {
  */
 export function renderSettingsWidgetLight(item) {
   const { section, tab, supported } = readSettingsWidgetProps(item?.props);
-  return html`<cr-settings-widget-section section=${supported ? section : ''} tab=${tab} chat-id=${String(item?.chatId || '')}></cr-settings-widget-section>`;
+  const proposal = readPlayAutoProposal(item?.props);
+  return html`<cr-settings-widget-section section=${supported ? section : ''} tab=${tab} chat-id=${String(item?.chatId || '')} package-name=${proposal?.packageName || ''} mode=${proposal?.mode || ''} build-folder=${proposal?.buildFolder || ''}></cr-settings-widget-section>`;
 }

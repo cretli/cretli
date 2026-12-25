@@ -24,7 +24,7 @@ for (const width of [390, 1440]) {
     await expect(page.locator('#settings-panel')).toBeVisible();
     prompts = [
       { id: 'chrome-1', chatId: 'background-chat', chatTitle: 'Checkout preview', kind: 'chrome' },
-      { id: 'nav-1', chatId: 'other-chat', chatTitle: 'Docs preview', kind: 'navigation', origin: 'https://example.com' },
+      { id: 'nav-1', chatId: 'other-chat', chatTitle: 'Docs preview', kind: 'navigation', canShare: true, origin: 'https://example.com' },
     ];
     // No consent event: the global fallback must work without that chat's socket.
     const panel = page.locator('cr-browser-access-dialog cr-dialog');
@@ -44,6 +44,19 @@ for (const width of [390, 1440]) {
     await panel.getByRole('button', { name: /Allow for this chat session|Zezwól na całą sesję czatu/ }).click();
     await expect(panel).toContainText('Docs preview');
     await expect(panel).toContainText('https://example.com');
+    const choices = panel.locator('.cr-choice-item');
+    await expect(choices).toHaveCount(3);
+    const rows = await choices.evaluateAll(items => items.map(item => {
+      const { x, width, top, bottom } = item.getBoundingClientRect();
+      return { x, width, top, bottom, overflow: item.scrollWidth > item.clientWidth };
+    }));
+    for (const [index, row] of rows.entries()) {
+      expect(row.overflow).toBe(false);
+      expect(row.x).toBe(rows[0].x);
+      expect(row.width).toBe(rows[0].width);
+      if (index) expect(row.top).toBeGreaterThan(rows[index - 1].bottom);
+    }
+    await page.screenshot({ path: `test-results/browser-site-${width}.png` });
     await panel.getByRole('button', { name: /^(Deny|Odmów)$/ }).click();
     await expect(panel).toHaveCount(0);
     expect(answers).toEqual([
@@ -70,6 +83,15 @@ for (const width of [390, 1440]) {
     const panel = page.locator('cr-browser-access-dialog cr-dialog');
     await expect(panel).toContainText('acme', { timeout: 12_000 });
     await expect(panel).toContainText(/cannot restrict which sites|nie ogranicza/);
+    const rootSize = await page.locator('html').evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+    for (const id of ['access-scope', 'access-duration']) {
+      const label = panel.locator('label[for="' + id + '"]');
+      const trigger = panel.locator('#' + id + ' .trigger');
+      await label.click();
+      await expect(trigger).toBeFocused();
+      await expect(trigger).toHaveAccessibleName(await label.innerText());
+      await expect(trigger).toHaveCSS('font-size', Number((rootSize * 0.875).toFixed(2)) + 'px');
+    }
     const box = await panel.getByRole('dialog').boundingBox();
     expect(box.x + box.width).toBeLessThanOrEqual(width);
     await panel.getByRole('button', { name: /Allow with these settings|Zezwól z tymi ustawieniami/ }).click();

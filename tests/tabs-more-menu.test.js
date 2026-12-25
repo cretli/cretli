@@ -76,7 +76,7 @@ test('More menu lists tasks and devices, tracks active state, and persists pinne
 
   more.init();
   const moreBtn = win.document.getElementById('tabs-more-btn');
-  assert.equal(TABS_MORE_ITEMS.map((item) => item.panel).join(','), 'tasks,devices');
+  assert.equal(TABS_MORE_ITEMS.map((item) => item.panel).join(','), 'tasks,scheduled,devices,desktop');
   assert.equal(win.document.querySelectorAll('.tabs .tab').length, 5);
   assert.equal(moreBtn.hidden, false);
 
@@ -91,7 +91,7 @@ test('More menu lists tasks and devices, tracks active state, and persists pinne
   assert.ok(createdMenu);
   assert.equal(moreBtn.getAttribute('aria-expanded'), 'true');
   const optionItems = createdMenu.items.filter((item) => item.kind === 'option');
-  assert.deepEqual(optionItems.map((item) => item.value), ['tasks', 'devices']);
+  assert.deepEqual(optionItems.map((item) => item.value), ['tasks', 'scheduled', 'devices', 'desktop']);
   assert.equal(optionItems[0].selected, true);
   assert.equal(optionItems[0].trailingCheckbox.checked, false);
 

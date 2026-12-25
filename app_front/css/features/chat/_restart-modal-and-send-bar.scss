@@ -1,8 +1,6 @@
 /* "Restarting server…" modal — loading state + polling */
 .restart-server-loading-modal .restart-server-loading-dialog {
-  max-width: 320px;
   text-align: center;
-  padding: 1.5rem;
 }
 
 .restart-server-loading-spinner {
@@ -39,10 +37,6 @@
   touch-action: manipulation;
 }
 
-.tasks-reconnect-modal .tasks-reconnect-dialog {
-  max-width: 340px;
-}
-
 .tasks-reconnect-text {
   margin: 0 0 0.5rem;
   color: var(--cr-color-d4d4d4);
@@ -50,7 +44,7 @@
 }
 
 .tasks-reconnect-hint {
-  margin: 0 0 1rem;
+  margin: 0;
   color: var(--cr-color-858585);
   font-size: var(--cr-font-size-legacy-084);
 }
@@ -80,6 +74,16 @@
 
   &:hover {
     background: var(--cr-primary-hover);
+  }
+
+  // Touch screens have no hover, so a tap needs its own immediate response.
+  &:active {
+    filter: brightness(0.82);
+  }
+
+  &:disabled:not(.is-loading),
+  &[aria-disabled='true']:not(.is-loading) {
+    opacity: 0.55;
   }
 }
 
@@ -261,6 +265,8 @@
   color: var(--cr-text-muted);
 
   &.chat-send-bar {
+    --cr-toolbar-control-height: var(--cr-standard-control-height);
+    --cr-control-height: var(--cr-standard-control-height);
     margin-bottom: 0;
     margin-top: auto;
     width: 100%;
@@ -522,6 +528,29 @@
     color: var(--cr-text-muted);
     cursor: pointer;
   }
+  .send-keys-message-refs {
+    flex-wrap: wrap;
+  }
+  .send-keys-ref-chip {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    gap: var(--cr-space-1);
+  }
+  .send-keys-ref-chip-label {
+    max-width: 16rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-height: var(--cr-control-height);
+    line-height: var(--cr-control-height);
+    padding: 0 var(--cr-space-2);
+    border: 1px solid var(--cr-border);
+    border-radius: var(--cr-radius-sm);
+    background: var(--cr-surface);
+    color: var(--cr-text);
+    font-size: var(--cr-font-size-legacy-08);
+  }
   .send-keys-attachments-bar {
     display: flex;
     align-items: center;
@@ -569,6 +598,11 @@
   .send-keys-attachment-thumb.is-previewable {
     cursor: zoom-in;
   }
+  // Not on the server yet: the outbox uploads it with the message.
+  .send-keys-attachment-item.is-unsent {
+    outline: 1px dashed var(--cr-border-strong);
+  }
+
   .send-keys-attachment-item.is-previewable {
     cursor: pointer;
     transition: border-color var(--cr-transition);
@@ -878,6 +912,7 @@
 
 /* Inline footer of the scrollable conversation, outside the replayed message stream. */
 .chat-resume-advice-host {
+  margin-bottom: var(--chat-send-context-reserve, 0px);
   margin-top: var(--cr-space-2);
 
   &[hidden] { display: none; }
@@ -912,6 +947,12 @@
   grid-row: 1;
 }
 
+.chat-archive-countdown {
+  flex: 0 0 auto;
+  // Extra bottom space keeps the card clear of the context meter above the composer.
+  padding: var(--cr-space-1) var(--chat-stream-inset-x, 0) var(--cr-space-2);
+}
+
 .chat-archive-notice-bar {
   grid-column: 1 / -1;
   height: 4px;
@@ -940,4 +981,19 @@
   flex-wrap: wrap;
   gap: var(--cr-space-2);
   margin-top: var(--cr-space-2);
+}
+
+// Chat that is still being created: queued messages where the transcript will be.
+.chat-local-pane .chat-local-transcript {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.chat-local-pane .chat-local-note {
+  margin: var(--cr-space-3) var(--chat-stream-inset-x, 0);
+  color: var(--cr-text-muted);
+  font-size: var(--cr-font-size-xs);
+  text-align: center;
+  text-wrap: balance;
 }

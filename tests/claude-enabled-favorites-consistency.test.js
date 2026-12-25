@@ -1,6 +1,6 @@
 // Regression: model_list(enabled_only), the start gate (todo_start /
 // delegation_start) and the CONFLICT "Enabled" list must share one favorites
-// list and one alias canonicalization (sonnet <-> claude-sonnet-5-5), even when
+// list and one alias canonicalization (sonnet <-> claude-sonnet-5-6), even when
 // the catalog snapshot only knows Haiku.
 import './helpers/isolated-data-dir.js';
 import { removeIsolatedDataDir } from './helpers/isolated-data-dir.js';
@@ -24,8 +24,8 @@ resetMockChatRuns();
 registerMockChatRunAdapter('claude');
 
 // Alias canonicalization is derived from the catalog, not hardcoded.
-assert.equal(canonicalizeClaudeModelId('sonnet'), 'claude-sonnet-5-5');
-assert.equal(canonicalizeClaudeModelId('claude-sonnet-5-5'), 'claude-sonnet-5-5');
+assert.equal(canonicalizeClaudeModelId('sonnet'), 'claude-sonnet-5-6');
+assert.equal(canonicalizeClaudeModelId('claude-sonnet-5-6'), 'claude-sonnet-5-6');
 
 // Snapshot with only Haiku variants (the reported symptom).
 writeHarnessModelsSnapshot({
@@ -64,11 +64,11 @@ function assertStartAccepts(requested) {
   );
 }
 assertStartAccepts('sonnet::effort=low');
-assertStartAccepts('claude-sonnet-5-5::effort=low');
-assertStartAccepts('claude-sonnet-5-5');
+assertStartAccepts('claude-sonnet-5-6::effort=low');
+assertStartAccepts('claude-sonnet-5-6');
 
 // A different model stays rejected and the message lists only valid ids.
-assert.equal(resolveDelegationModel({ transport: 'claude', model: 'claude-opus-5-5' }), '');
+assert.equal(resolveDelegationModel({ transport: 'claude', model: 'claude-opus-5-6' }), '');
 const message = describeUnavailableDelegationModel({ transport: 'claude' });
 const printed = listEnabledDelegationModels({ transport: 'claude' });
 assert.ok(printed.length >= 2);

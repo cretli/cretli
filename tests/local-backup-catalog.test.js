@@ -116,3 +116,27 @@ test('HTTP routes allow only human sessions and serialize backup requests', asyn
   assert.equal((await fetch(base + '/run', { method: 'POST', headers: human })).status, 409);
   assert.equal(runs, 1);
 });
+
+test('list summaries are isolated and revalidated after replacement or symlink changes', async () => {
+  const { dataDir, root, manifest } = await fixture();
+  const file = path.join(root, 'manifest.json');
+  const first = await listLocalBackups(dataDir);
+  first.snapshots[0].totalBytes = 99;
+  assert.equal((await listLocalBackups(dataDir)).snapshots[0].totalBytes, 2);
+  manifest.entries[0].size = 7;
+  await fs.writeFile(file + '.new', JSON.stringify(manifest));
+  await fs.rename(file + '.new', file);
+  assert.equal((await listLocalBackups(dataDir)).snapshots[0].totalBytes, 7);
+  await fs.rename(file, file + '.old');
+  await fs.symlink(file + '.old', file);
+  assert.equal((await listLocalBackups(dataDir)).invalidCount, 1);
+});
+
+test('listing checks SQLite retention even when the manifest is unchanged', async () => {
+  const { dataDir, root } = await fixture([row('recovery.sqlite')]);
+  assert.equal((await listLocalBackups(dataDir)).snapshots[0].sqliteCount, 1);
+  await fs.unlink(path.join(root, 'recovery.sqlite'));
+  const [snapshot] = (await listLocalBackups(dataDir)).snapshots;
+  assert.equal(snapshot.sqliteCount, 0);
+  assert.equal(snapshot.prunedSqliteCount, 1);
+});

@@ -122,7 +122,7 @@ test('report body lists the screen context', () => {
 
 const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
-async function startApp() {
+async function startApp(overrides = {}) {
   const home = fs.mkdtempSync(path.join(tempDir, 'ws-'));
   const app = express();
   app.use(express.json({ limit: '8mb' }));
@@ -142,6 +142,7 @@ async function startApp() {
     dataDir: tempDir,
     readSettings: () => ({ workspaces: [] }),
     resolveTodoHome: ({ workspaceId }) => (workspaceId === 'ws-1' ? { ok: true, workspaceId, homeFolder: home } : { ok: false }),
+    ...overrides,
   });
   const server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -388,4 +389,67 @@ test('pairing limiter drops expired keys and stays bounded', () => {
   // The limit itself still applies.
   for (let i = 0; i < 10; i += 1) assert.equal(routes.__companionOverLimitForTest('pair:burst', 10, t0 + 300_000), false);
   assert.equal(routes.__companionOverLimitForTest('pair:burst', 10, t0 + 300_000), true);
+});
+
+
+test('revocation removes reports and context, keeps a bounded newest history', () => {
+  const active = pairNew('Active');
+  devices.recordCompanionReport({ todoId: 'active-report', deviceId: active.device.id });
+  const ids = [];
+  for (let i = 0; i < devices.COMPANION_MAX_REVOKED_DEVICES + 3; i += 1) {
+    const { device } = pairNew();
+    ids.push(device.id);
+    contexts.setCompanionContext(device.id, { screen: 'Cart' });
+    devices.recordCompanionReport({ todoId: `report-${i}`, deviceId: device.id });
+    devices.revokeCompanionDevice(device.id, { now: Date.now() + i });
+    assert.equal(contexts.getCompanionContext(device.id), null);
+    assert.equal(devices.findCompanionReport(`report-${i}`, device.id), null);
+    devices.revokeCompanionDevice(device.id);
+  }
+  const rows = devices.listCompanionDevices();
+  assert.equal(rows.filter((row) => row.revoked).length, devices.COMPANION_MAX_REVOKED_DEVICES);
+  assert.ok(!rows.some((row) => row.id === ids[0]));
+  assert.ok(rows.some((row) => row.id === ids.at(-1)));
+  assert.ok(devices.findCompanionReport('active-report', active.device.id));
+});
+
+test('routes return fixed errors without exception details', async () => {
+  const { server, base } = await startApp({ resolveTodoHome: () => {
+    throw Object.assign(new Error('private/path/secret'), { status: 400, code: 'VALIDATION' });
+  } });
+  try {
+    const { token } = pairNew();
+    const result = await call(base, 'POST', '/api/companion/reports', {
+      token, body: { workspaceId: 'ws-1', text: 'Example' },
+    });
+    assert.equal(result.status, 400);
+    assert.equal(result.json.error, 'Invalid request');
+    assert.ok(!JSON.stringify(result.json).includes('secret'));
+  } finally { server.close(); }
+});
+
+test('only the owner decides which Claude accounts an assistant phone may use', async () => {
+  const { auth, server, base } = await startRealChainApp(tempDir);
+  try {
+    const owner = auth.createSession();
+    const headers = { cookie: `${auth.AUTH_COOKIE_NAME}=${owner}`, [auth.AUTH_CSRF_HEADER]: auth.getCsrfTokenForSessionToken(owner) };
+    const send = async (method, url, body, extra = headers) => {
+      const res = await fetch(base + url, { method, headers: { 'content-type': 'application/json', ...extra }, body: JSON.stringify(body) });
+      return { status: res.status, body: await res.json().catch(() => ({})) };
+    };
+    for (const profileIds of [undefined, [], 'x', [1], ['profile:unknown']]) {
+      assert.notEqual((await send('POST', '/api/companion/pairing-codes', { purpose: 'assistant', profileIds })).status, 200);
+    }
+    const { body: { code } } = await send('POST', '/api/companion/pairing-codes', { purpose: 'assistant', profileIds: [''] });
+    const { body: { token, device } } = await send('POST', '/api/companion/pair', { code, name: 'Crejt AI' }, {});
+    assert.deepEqual(device.accounts, ['']);
+    const url = `/api/companion/devices/${device.id}/accounts`;
+    assert.equal((await send('PUT', url, { profileIds: [''] }, { authorization: `Bearer ${token}` })).status, 403);
+    assert.notEqual((await send('PUT', url, { profileIds: [] })).status, 200);
+    assert.notEqual((await send('PUT', url, { profileIds: ['', 'profile:unknown'] })).status, 200);
+    assert.deepEqual((await send('PUT', url, { profileIds: ['', ''] })).body.device.accounts, ['']);
+  } finally {
+    server.closeAllConnections?.();
+    server.close();
+  }
 });

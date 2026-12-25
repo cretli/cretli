@@ -1,3 +1,5 @@
+import '../../components/ui/cr-form-field.js';
+import { disclosureStyles } from '../../components/ui/cr-disclosure.js';
 import './operationsDialog.js';
 import { LitElement, css, html } from 'lit';
 import { t } from '../../i18n/index.js';
@@ -25,6 +27,7 @@ class CrServerSecurity extends LitElement {
   };
 
   static styles = css`
+    ${disclosureStyles}
     :host { display:block; font-size:var(--cr-font-size-sm); color:var(--cr-text); }
     details { border-top:1px dashed var(--cr-border); padding-top:var(--cr-space-1); }
     summary { cursor:pointer; color:var(--cr-text-muted); font-size:var(--cr-font-size-xs); text-transform:uppercase; }
@@ -156,7 +159,7 @@ class CrServerSecurity extends LitElement {
   }
 
   render() {
-    return html`<details @toggle=${(/** @type {any} */ e) => this.onToggle(e)}>
+    return html`<details class="cr-disclosure" @toggle=${(/** @type {any} */ e) => this.onToggle(e)}>
       <summary>${t('servers.security.title')}</summary>
       ${this.open ? html`<div class="body">
         ${this.error ? html`<p class="message" data-tone="error" role="alert">${this.error}</p>` : ''}

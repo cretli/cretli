@@ -1,13 +1,16 @@
+import './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { deriveCommittedTodoIntegrationProof, deriveSimpleTodoIntegrationProof, findUnintegratedWorktreeChanges, todoRepositoryMatches, verifyTodoIntegrationProof } from '../lib/todo-integration-proof.js';
+import { createProofRepositoryLookup, deriveCommittedTodoIntegrationProof, deriveSimpleTodoIntegrationProof, findUnintegratedWorktreeChanges, todoRepositoryMatches, verifyTodoIntegrationProof } from '../lib/todo-integration-proof.js';
 import { isGitOwnershipRefusal } from '../lib/worktree/git-worktree.ts';
 import { addTodo } from '../lib/persist/todos-legacy-adapter.js';
 import { confirmWorkspaceTodoIntegration } from '../lib/workspace-watcher-integration.js';
+import { readDelegationMaterialRevision, readDelegationMaterialRevisionAsync } from '../lib/delegation-material-revision.js';
+import { acquireIntegrationLock, releaseSingleIntegrationLock } from '../lib/integration-lock.js';
 import { ensureWorktree, updateWorktreeState } from '../lib/worktree-manager.js';
 import { commitFile, createTempRepo, tempDir, worktreeConfig } from './helpers/temp-git-repo.js';
 
@@ -22,7 +25,8 @@ try {
   git(repo, 'commit', '-q', '-m', 'init');
   const head = git(repo, 'rev-parse', 'HEAD');
 
-  const derived = deriveSimpleTodoIntegrationProof({ workspaceFolder: repo, todoId: 'todo-1' });
+  const repository = createProofRepositoryLookup();
+  const derived = await deriveSimpleTodoIntegrationProof({ workspaceFolder: repo, executionFolder: repo, todoId: 'todo-1' }, repository);
   assert.equal(derived.ok, true);
   assert.equal(derived.proof.targetBranch, 'work');
   assert.equal(derived.proof.targetCommit, head);
@@ -30,7 +34,7 @@ try {
   assert.equal(derived.proof.scope, 'task');
 
   // The derived proof must pass the unchanged strict verifier.
-  const verified = verifyTodoIntegrationProof({ workspaceFolder: repo, ...derived.proof, todoId: 'todo-1', todoItems: [] });
+  const verified = await verifyTodoIntegrationProof({ workspaceFolder: repo, ...derived.proof, todoId: 'todo-1', todoItems: [] });
   assert.equal(verified.ok, true);
   assert.equal(verified.evidence.targetCommit, head);
 
@@ -40,6 +44,10 @@ try {
   fs.writeFileSync(path.join(repo, 'later.txt'), 'later');
   git(repo, 'add', '-A');
   git(repo, 'commit', '-q', '-m', 'move HEAD');
+  const moved = await verifyTodoIntegrationProof({
+    ...derived.proof, workspaceFolder: repo, executionFolder: repo, requireHeadMatch: true,
+  }, repository);
+  assert.equal(moved.reason, 'target_head_mismatch');
   const simpleMismatch = await confirmWorkspaceTodoIntegration({
     workspaceFolder: repo,
     dataDir: confirmDataDir,
@@ -60,7 +68,7 @@ try {
     git(foreignRepo, 'add', '-A');
     git(foreignRepo, 'commit', '-q', '-m', 'foreign');
     const foreignHead = git(foreignRepo, 'rev-parse', 'HEAD');
-    const mismatch = verifyTodoIntegrationProof({
+    const mismatch = await verifyTodoIntegrationProof({
       workspaceFolder: repo,
       targetBranch: 'other',
       targetCommit: foreignHead,
@@ -71,7 +79,7 @@ try {
     });
     assert.equal(mismatch.ok, false);
     assert.equal(mismatch.reason, 'target_ref_missing');
-    assert.equal(todoRepositoryMatches(repo, foreignRepo), false);
+    assert.equal(await todoRepositoryMatches(repo, foreignRepo), false);
   } finally {
     fs.rmSync(foreignRepo, { recursive: true, force: true });
   }
@@ -143,7 +151,11 @@ try {
       expectedUpdatedAt: dirtyTodo.updatedAt,
       proof: { simple: true },
     };
+    assert.equal(await readDelegationMaterialRevisionAsync(wt), readDelegationMaterialRevision(wt));
+    let yielded = false;
+    setImmediate(() => { yielded = true; });
     const refused = await confirmWorkspaceTodoIntegration(confirmInput);
+    assert.equal(yielded, true, 'the HTTP loop can run while Git checks the worktree');
     assert.equal(refused.ok, false);
     assert.equal(refused.reason, 'worktree_changes_not_integrated');
     assert.match(refused.detail, /lib\/added\.js/);
@@ -156,6 +168,12 @@ try {
     fs.writeFileSync(path.join(dirtyRepo.dir, 'lib', 'added.js'), 'export const added = 1;\n');
     git(dirtyRepo.dir, 'add', '-A');
     git(dirtyRepo.dir, 'commit', '-q', '-m', 'integrate task');
+    const competing = { workspaceFolder: dirtyRepo.dir, dataDir: dirtyDataDir, owner: 'single', todoId: 'other' };
+    const inFlight = confirmWorkspaceTodoIntegration(confirmInput);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(acquireIntegrationLock(competing).ok, true);
+    assert.equal((await inFlight).reason, 'integration_locked');
+    releaseSingleIntegrationLock({ ...competing, todoIds: ['other'] });
     const accepted = await confirmWorkspaceTodoIntegration(confirmInput);
     assert.equal(accepted.ok, true, accepted.reason);
   } finally {
@@ -177,18 +195,18 @@ try {
     const wt = created.record.worktreePath;
     const task = { 2: 'task change' };
     fs.writeFileSync(path.join(wt, 'shared.txt'), lines(task));
-    const pending = () => findUnintegratedWorktreeChanges({
+    const pending = async () => (await findUnintegratedWorktreeChanges({
       workspaceFolder: movedRepo.dir, worktreeFolder: wt, targetCommit: git(movedRepo.dir, 'rev-parse', 'HEAD'),
-    }).paths;
+    })).paths;
     commitFile(movedRepo.dir, 'shared.txt', lines({ 15: 'newer change' }));
-    assert.deepEqual(pending(), ['shared.txt'], 'a newer commit without the task change');
+    assert.deepEqual(await pending(), ['shared.txt'], 'a newer commit without the task change');
     commitFile(movedRepo.dir, 'shared.txt', lines({ ...task, 15: 'newer change' }));
-    assert.deepEqual(pending(), [], 'the task change plus a newer change elsewhere');
+    assert.deepEqual(await pending(), [], 'the task change plus a newer change elsewhere');
     fs.writeFileSync(path.join(wt, 'shared.txt'), lines(task).replace(/\n/g, '\r\n'));
-    assert.deepEqual(pending(), [], 'CRLF working file');
+    assert.deepEqual(await pending(), [], 'CRLF working file');
     fs.writeFileSync(path.join(wt, 'shared.txt'), lines(task));
     commitFile(movedRepo.dir, 'shared.txt', lines({ 2: 'rewritten later', 15: 'newer change' }));
-    assert.deepEqual(pending(), ['shared.txt'], 'a conflicting rewrite stays pending');
+    assert.deepEqual(await pending(), ['shared.txt'], 'a conflicting rewrite stays pending');
   } finally {
     for (const dir of [movedData, movedBase, movedRepo.dir]) fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -198,8 +216,8 @@ try {
   try {
     git(repo, 'branch', linkedBranch, 'work');
     git(repo, 'worktree', 'add', '-q', linked, linkedBranch);
-    assert.equal(todoRepositoryMatches(repo, linked), true);
-    const badHead = verifyTodoIntegrationProof({
+    assert.equal(await todoRepositoryMatches(repo, linked), true);
+    const badHead = await verifyTodoIntegrationProof({
       workspaceFolder: repo,
       executionFolder: linked,
       requireHeadMatch: true,
@@ -222,9 +240,9 @@ try {
   const savedOwnerKnob = process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER;
   process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = '1';
   try {
-    const foreign = deriveSimpleTodoIntegrationProof({ workspaceFolder: repo, todoId: 'todo-1' });
+    const foreign = await deriveSimpleTodoIntegrationProof({ workspaceFolder: repo, todoId: 'todo-1' });
     assert.equal(foreign.ok, true, `foreign-owned repo: ${foreign.reason}`);
-    const foreignVerified = verifyTodoIntegrationProof({ workspaceFolder: repo, ...foreign.proof, todoId: 'todo-1', todoItems: [] });
+    const foreignVerified = await verifyTodoIntegrationProof({ workspaceFolder: repo, ...foreign.proof, todoId: 'todo-1', todoItems: [] });
     assert.equal(foreignVerified.ok, true, `foreign-owned repo: ${foreignVerified.reason}`);
     // Without the scoped trust Git refuses; the detector must recognise the real
     // stderr so a refusal is reported as git_ownership, not target_ref_missing.
@@ -237,17 +255,17 @@ try {
     else process.env.GIT_TEST_ASSUME_DIFFERENT_OWNER = savedOwnerKnob;
   }
 
-  const committed = deriveCommittedTodoIntegrationProof({ workspaceFolder: repo, todoId: 'todo-1', commit: head.slice(0, 10) });
+  const committed = await deriveCommittedTodoIntegrationProof({ workspaceFolder: repo, todoId: 'todo-1', commit: head.slice(0, 10) });
   assert.equal(committed.ok, true);
   assert.equal(committed.proof.targetCommit, head, 'an older reachable commit need not be HEAD');
-  assert.equal(deriveCommittedTodoIntegrationProof({ workspaceFolder: repo, todoId: 'todo-1', commit: '--all' }).reason, 'invalid_commit');
-  assert.equal(deriveCommittedTodoIntegrationProof({ workspaceFolder: repo, todoId: 'todo-1', commit: 'f'.repeat(40) }).reason, 'target_ref_missing');
+  assert.equal((await deriveCommittedTodoIntegrationProof({ workspaceFolder: repo, todoId: 'todo-1', commit: '--all' })).reason, 'invalid_commit');
+  assert.equal((await deriveCommittedTodoIntegrationProof({ workspaceFolder: repo, todoId: 'todo-1', commit: 'f'.repeat(40) })).reason, 'target_ref_missing');
 
   git(repo, 'checkout', '-q', '--detach');
-  const detached = deriveSimpleTodoIntegrationProof({ workspaceFolder: repo, todoId: 'todo-1' });
+  const detached = await deriveSimpleTodoIntegrationProof({ workspaceFolder: repo, todoId: 'todo-1' });
   assert.equal(detached.ok, false);
   assert.equal(detached.reason, 'target_ref_missing');
-  assert.equal(deriveCommittedTodoIntegrationProof({ workspaceFolder: repo, todoId: 'todo-1', commit: head }).reason, 'target_ref_missing');
+  assert.equal((await deriveCommittedTodoIntegrationProof({ workspaceFolder: repo, todoId: 'todo-1', commit: head })).reason, 'target_ref_missing');
 } finally {
   fs.rmSync(repo, { recursive: true, force: true });
 }

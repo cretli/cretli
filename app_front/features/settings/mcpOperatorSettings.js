@@ -174,11 +174,11 @@ function render() {
     el('h3', { class: 'cr-section-title' }, [title]),
     ...children,
   ]);
-  const history = state.data.history.map((row) => el('details', { class: 'cr-card mcp-operator-history' }, [
+  const history = state.data.history.map((row) => el('details', { class: 'cr-card mcp-operator-history cr-disclosure' }, [
     el('summary', {}, [`${blockLabel(row.promptKey)} · ${row.action} · ${new Date(row.createdAt).toLocaleString(getCurrentLang())}`]),
     row.text ? el('pre', { class: 'mcp-operator-preview' }, [row.text]) : el('p', { class: 'cr-hint' }, [t('settings.mcpOperator.defaultRestored')]),
   ]));
-  const previews = state.data.previews.map((preview) => el('details', { class: 'cr-card mcp-operator-history' }, [
+  const previews = state.data.previews.map((preview) => el('details', { class: 'cr-card mcp-operator-history cr-disclosure' }, [
     el('summary', {}, [`${preview.mode} — ${preview.chars}/${preview.budget}`]),
     preview.overBudget ? el('p', { class: 'cr-status', 'data-tone': 'error' }, [t('settings.mcpOperator.overLimit')]) : null,
     el('pre', { class: 'mcp-operator-preview' }, [preview.text]),

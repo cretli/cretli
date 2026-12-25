@@ -12,8 +12,9 @@ const { buildSuggestions, parseComposePort } = await import('../lib/apps/suggest
 const monitor = await import('../lib/apps/monitor.js');
 const { createAppsStateStore } = await import('../lib/apps/state-store.js');
 const { createAppsService, processRunsInWorkspace, resolveConfinedCwd } = await import('../lib/apps/service.js');
-const { createAppsMonitorJob, createAppsAutoStartJob } = await import('../lib/apps/runtime.js');
+const { configureAppsRuntime, createAppsMonitorJob, createAppsAutoStartJob, onAppStopped } = await import('../lib/apps/runtime.js');
 const { createTaskLauncher } = await import('../lib/apps/task-launcher.js');
+const { listEnabledWorkspaceFolders } = await import('../lib/workspace-registry-service.js');
 const { createPeriodicJobRunner } = await import('../lib/periodic-job-runner.js');
 
 function workspace(files = {}) {
@@ -409,7 +410,7 @@ test('autoStart boot job is detached, sequential, one-shot, and continues after 
     status: async () => ({ apps: [] }),
     start: async (id) => { calls.push(id); if (id === 'a') await blocked; return id === 'b' ? { ok: false, error: 'port-in-use' } : { ok: true }; },
   };
-  const job = createAppsAutoStartJob({ getService: () => service, canAcceptNewRun: () => true });
+  const job = createAppsAutoStartJob({ getService: () => service, canAcceptNewRun: () => true, listProjects: () => [{ dir: temp }] });
   assert.equal(job.run(), null);
   assert.equal(job.run(), null);
   await new Promise((resolve) => setImmediate(resolve));
@@ -425,8 +426,9 @@ test('autoStart waits for update gate and gives up at its bound', async () => {
   let open = false;
   let starts = 0;
   const service = { list: () => ({ apps: [{ id: 'app', autoStart: true, start: {} }] }), status: async () => ({ apps: [] }), start: async () => { starts += 1; return { ok: true }; } };
+  const listProjects = () => [{ dir: temp }];
   const job = createAppsAutoStartJob({
-    getService: () => service, canAcceptNewRun: () => open, now: () => now, pollMs: 5, maxWaitMs: 20,
+    listProjects, getService: () => service, canAcceptNewRun: () => open, now: () => now, pollMs: 5, maxWaitMs: 20,
     sleep: async (ms) => { now += ms; if (now >= 10) open = true; },
   });
   job.run();
@@ -436,13 +438,144 @@ test('autoStart waits for update gate and gives up at its bound', async () => {
   let timeoutNow = 0;
   const logs = [];
   const closedJob = createAppsAutoStartJob({
-    getService: () => service, canAcceptNewRun: () => false, now: () => timeoutNow, pollMs: 5, maxWaitMs: 10,
+    listProjects, getService: () => service, canAcceptNewRun: () => false, now: () => timeoutNow, pollMs: 5, maxWaitMs: 10,
     sleep: async (ms) => { timeoutNow += ms; }, log: (event) => logs.push(event),
   });
   closedJob.run();
   for (let i = 0; i < 10 && !logs.length; i += 1) await new Promise((resolve) => setImmediate(resolve));
   assert.equal(starts, 1);
   assert.deepEqual(logs, ['apps-auto-start-gate-timeout']);
+});
+
+/** Registry settings with one folder project per entry: `{ id, folders: { [dir]: overlay }, enabled? }`. */
+function registrySettings(projects, current = {}) {
+  return {
+    workspaces: projects.map((p) => ({ id: `cretli:ws:${p.id}`, kind: 'folders' })),
+    workspaceSidebarConfig: Object.fromEntries(projects.map((p) => [`cretli:ws:${p.id}`, {
+      folders: p.folders, ...(p.enabled === false ? { enabled: false } : {}),
+    }])),
+    ...current,
+  };
+}
+
+test('enabled project folders: current first, disabled left out, a shared folder once', () => {
+  const [a, b, c, shared, off] = [workspace(), workspace(), workspace(), workspace(), workspace()];
+  const link = path.join(temp, 'shared-link');
+  fs.symlinkSync(shared, link);
+  const missing = path.join(temp, 'no-such-folder');
+  const settings = registrySettings([
+    { id: 'one', folders: { [a]: {}, [shared]: {}, [off]: { enabled: false } } },
+    { id: 'disabled', enabled: false, folders: { [off]: {} } },
+    { id: 'two', folders: { [b]: {}, [c]: {}, [link]: {}, [missing]: {} } },
+  ], { workspaceFile: 'cretli:ws:two', workspaceFolder: c });
+  assert.deepEqual(listEnabledWorkspaceFolders(settings), [
+    { dir: c, workspaceFile: 'cretli:ws:two' }, { dir: b, workspaceFile: 'cretli:ws:two' },
+    { dir: link, workspaceFile: 'cretli:ws:two' }, { dir: missing, workspaceFile: 'cretli:ws:two' },
+    { dir: a, workspaceFile: 'cretli:ws:one' },
+  ]);
+  assert.deepEqual(listEnabledWorkspaceFolders({}), []);
+});
+
+test('boot pass starts autoStart apps of every enabled project in their own folder and scope', async (t) => {
+  const command = (id, extra = {}) => ({ id, name: id, start: { command: `run ${id}` }, ports: [], autoStart: true, ...extra });
+  const project = (...apps) => workspace({ '.cretli/apps.json': { apps } });
+  const current = project(command('web'), command('manual', { autoStart: false }));
+  const broken = workspace({ '.cretli/apps.json': '{ not json' });
+  const empty = workspace();
+  const missing = path.join(temp, 'gone');
+  const other = workspace({
+    '.cretli/apps.json': { apps: [
+      command('web', { start: { taskLabel: 'Serve' } }),
+      command('ext', { start: { external: true }, ports: [{ port: 7001 }] }),
+      command('busy', { ports: [{ port: 7002 }] }), command('last'),
+    ] },
+  });
+  const disabledProject = project(command('never-project'));
+  const disabledFolder = project(command('never-folder'));
+  const settings = registrySettings([
+    { id: 'a', folders: { [current]: {}, [disabledFolder]: { enabled: false } } },
+    { id: 'off', enabled: false, folders: { [disabledProject]: {} } },
+    { id: 'bad', folders: { [missing]: {}, [broken]: {}, [empty]: {} } },
+    { id: 'b', folders: { [other]: {} } },
+    { id: 'dup', folders: { [other]: {} } },
+  ], { workspaceFile: 'cretli:ws:a', workspaceFolder: current });
+
+  const taskRuns = new Map();
+  const spawned = [];
+  let runs = 0;
+  const service = configureAppsRuntime({
+    getWorkspaceDir: () => current,
+    taskRuns,
+    buildInteractivePtyEnv: () => ({}),
+    randomSessionId: () => `run-${runs += 1}`,
+    buildTaskRunScopeSnapshot: () => ({ workspaceFile: 'cretli:ws:a', cwd: current }),
+    loadTasksForWorkspace: ({ workspaceFolder }) => ({ tasks: workspaceFolder === other ? [
+      { label: 'Build', type: 'shell', command: 'build' },
+      { label: 'Serve', type: 'shell', command: 'serve', dependsOn: 'Build' },
+    ] : [] }),
+    spawnPty: (_file, args, opts) => {
+      spawned.push([args[1], opts.cwd]);
+      return { pid: 2 ** 30, onData() {}, kill() {}, onExit(fn) { if (args[1] === 'build') setImmediate(() => fn({ exitCode: 0 })); } };
+    },
+    listAutoStartProjects: () => listEnabledWorkspaceFolders(settings),
+  }, {
+    snapshot: async () => ({ ok: true, listeners: [{ address: '127.0.0.1', port: 7002, pid: 1, command: 'x' }] }),
+    state: createAppsStateStore({ file: path.join(temp, 'boot-state.json') }),
+    broadcast: () => {}, notify: () => {},
+  });
+  t.after(() => configureAppsRuntime({ getWorkspaceDir: () => current, taskRuns: new Map(), buildInteractivePtyEnv: () => ({}), randomSessionId: () => 'x' }));
+
+  const logs = [];
+  const pass = async () => {
+    // `last` is the final app of the final project: its status is read last, then it is started or skipped.
+    let finish;
+    const finished = new Promise((resolve) => { finish = resolve; });
+    const observed = {
+      ...service,
+      status: async (opts) => { const s = await service.status(opts); if (opts.dir === other && s.apps.find((a) => a.id === 'last').status === 'running') setImmediate(finish); return s; },
+      start: async (id, opts) => { const r = await service.start(id, opts); if (id === 'last') setImmediate(finish); return r; },
+    };
+    createAppsAutoStartJob({ getService: () => observed, canAcceptNewRun: () => true, log: (event, data) => logs.push([event, data.dir, data.appId || '', data.error]) }).run();
+    await finished;
+  };
+  await pass();
+  const expected = [['run web', current], ['build', other], ['serve', other], ['run last', other]];
+  assert.deepEqual(spawned, expected);
+  const scopes = [...taskRuns.values()].map((run) => [run.taskLabel, run.workspaceFile, run.cwd]);
+  assert.deepEqual(scopes, [['web', 'cretli:ws:a', current], ['Serve', 'cretli:ws:b', other], ['last', 'cretli:ws:b', other]]);
+  assert.deepEqual(logs, [
+    ['apps-auto-start-project-skipped', missing, '', 'folder-missing'],
+    ['apps-auto-start-project-skipped', broken, '', 'apps-file-invalid'],
+    ['apps-auto-start-project-skipped', empty, '', 'apps-file-missing'],
+    ['apps-auto-start-skipped', other, 'busy', 'port-in-use'],
+  ]);
+
+  await pass(); // A second pass finds everything running.
+  assert.deepEqual(spawned, expected);
+
+  // The same app id in two projects keeps separate state.
+  await service.stop('web', { dir: other });
+  assert.equal((await service.status({ dir: current })).apps.find((a) => a.id === 'web').status, 'running');
+  assert.equal((await service.status({ dir: other })).apps.find((a) => a.id === 'web').status, 'stopped');
+});
+
+test('app stop and exit events name the project folder', async (t) => {
+  const dir = workspace({ '.cretli/apps.json': { apps: [{ id: 'web', name: 'web', start: { command: 'x' }, ports: [] }] } });
+  const taskRuns = new Map();
+  let runs = 0;
+  const service = configureAppsRuntime({ getWorkspaceDir: () => temp, taskRuns, buildInteractivePtyEnv: () => ({}), randomSessionId: () => 'x' }, {
+    snapshot: async () => ({ ok: true, listeners: [] }),
+    state: createAppsStateStore({ file: path.join(temp, 'events-state.json') }),
+    launchTask: () => { const runId = `r${runs += 1}`; taskRuns.set(runId, { clients: new Set() }); return { runId, pid: 1 }; },
+  });
+  const seen = [];
+  t.after(onAppStopped((appId, workspaceDir) => { seen.push([appId, workspaceDir]); }));
+  await service.start('web', { dir });
+  await service.stop('web', { dir });
+  await service.start('web', { dir });
+  taskRuns.clear();
+  await service.status({ dir, refresh: true });
+  assert.deepEqual(seen, [['web', dir], ['web', dir]]);
 });
 
 test('task launcher forwards the PTY exit code to its onExit hook', () => {

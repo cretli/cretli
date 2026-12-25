@@ -48,8 +48,7 @@ final class UsbAdbHelper {
     private final AtomicBoolean running = new AtomicBoolean(false);
     /** Set while a USB permission dialog is outstanding, so broadcast + onNewIntent cannot request twice. */
     private final AtomicBoolean permissionPending = new AtomicBoolean(false);
-    /** Suppresses auto-start for the device that just finished (it re-enumerates after `tcpip:`). */
-    private static final long READY_SUPPRESS_MS = 30_000L;
+    private static final long REENUMERATION_MS = 10_000L;
     private volatile String lastReadyDeviceName = "";
     private volatile long lastReadyAt = 0;
     private final boolean usbHostSupported;
@@ -65,6 +64,17 @@ final class UsbAdbHelper {
     private volatile String serialno = "";
     private volatile String usbDeviceName = "";
     private volatile long updatedAt = 0;
+    abstract static class Download {
+        final String workspace;
+        Download(String workspace) { this.workspace = workspace; }
+        abstract UsbAdbSession.Installer download() throws Exception;
+    }
+
+    private Download pendingInstall;
+    private String pendingDevice;
+    private volatile boolean installingHelper;
+    private volatile boolean portMayHaveOpened;
+    private volatile String installedWorkspace = "";
     private boolean registeredReceiver = false;
 
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
@@ -74,21 +84,28 @@ final class UsbAdbHelper {
             String action = intent.getAction();
             UsbDevice device = extractUsbDevice(intent);
             if (ACTION_USB_PERMISSION.equals(action)) {
+                Download install = pendingInstall;
+                pendingInstall = null;
                 permissionPending.set(false);
                 boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
+                if (install != null && (device == null || !device.getDeviceName().equals(pendingDevice)
+                        || findAdbInterface(device) == null)) {
+                    updateState("error", "usb-device-missing");
+                    return;
+                }
                 if (!granted) {
                     updateState("error", "usb-permission-denied");
                     return;
                 }
                 if (device != null && findAdbInterface(device) != null) {
-                    runSession(device);
+                    runSession(device, install);
                 } else {
                     start();
                 }
             } else if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
                 if (device != null && findAdbInterface(device) != null) {
                     usbDeviceName = describeUsbDevice(device);
-                    beginForDevice(device);
+                    onAttached(device);
                 } else {
                     emit();
                 }
@@ -172,7 +189,7 @@ final class UsbAdbHelper {
         UsbDevice device = extractUsbDevice(intent);
         if (device != null && findAdbInterface(device) != null) {
             usbDeviceName = describeUsbDevice(device);
-            beginForDevice(device);
+            onAttached(device);
         }
     }
 
@@ -186,6 +203,10 @@ final class UsbAdbHelper {
         if (UsbAdbNoDeviceWatchdog.isWaitingStatus(status)) {
             value.put("hasUsbDevice", usbManager != null && !usbManager.getDeviceList().isEmpty());
         }
+        value.put("canInstall", UsbInstallPlugin.ENABLED && !usbDeviceName.isEmpty());
+        value.put("installingHelper", installingHelper);
+        value.put("portMayHaveOpened", portMayHaveOpened);
+        value.put("installedWorkspace", installedWorkspace);
         value.put("error", error);
         value.put("ip", ip);
         value.put("port", port);
@@ -215,6 +236,20 @@ final class UsbAdbHelper {
         return result;
     }
 
+    // Only an explicit install action for a specific attached device may install.
+    JSObject install(Download request) {
+        if (running.get() || permissionPending.get()) return state();
+        installingHelper = true;
+        portMayHaveOpened = false;
+        UsbDevice device = findAttachedAdbDevice();
+        if (device == null) {
+            updateState("error", "usb-device-missing");
+        } else {
+            beginForDeviceForced(device, request);
+        }
+        return state();
+    }
+
     JSObject start() {
         if (!usbHostSupported || usbManager == null) {
             updateState("error", "usb-host-unsupported");
@@ -241,6 +276,8 @@ final class UsbAdbHelper {
 
     JSObject reset() {
         if (running.get()) return state();
+        installingHelper = false;
+        installedWorkspace = "";
         ip = "";
         port = UsbAdbSession.DEFAULT_TCPIP_PORT;
         model = "";
@@ -290,32 +327,43 @@ final class UsbAdbHelper {
         }
     }
 
-    private void beginForDevice(UsbDevice device) {
-        if (usbManager == null || running.get()) return;
-        if (recentlyReady(device)) {
-            emit();
-            return;
-        }
-        beginForDeviceForced(device);
+    // Attachment is discovery only. In particular, never open TCP before the user
+    // has chosen between a plain session and a firewall-protected installation.
+    private void onAttached(UsbDevice device) {
+        if (running.get() || permissionPending.get()) return;
+        long ageMs = android.os.SystemClock.elapsedRealtime() - lastReadyAt;
+        if (keepResult(status, installedWorkspace, lastReadyDeviceName, deviceKey(device), ageMs)) emit();
+        else updateState("device_attached", "");
     }
 
-    private boolean recentlyReady(UsbDevice device) {
-        return !lastReadyDeviceName.isEmpty()
-                && lastReadyDeviceName.equals(deviceKey(device))
-                && System.currentTimeMillis() - lastReadyAt < READY_SUPPRESS_MS;
+    static boolean keepResult(String status, String workspace, String previous, String current, long ageMs) {
+        // USB descriptors can match after reboot or on another tablet of the same model.
+        // Only a pending helper registration must survive a longer detach.
+        return "ready".equals(status) && (!workspace.isEmpty()
+                || (ageMs >= 0 && ageMs < REENUMERATION_MS && previous.equals(current)));
+    }
+
+    static String stableKey(int vendor, int product, String description) {
+        return vendor + ":" + product + ":" + description;
     }
 
     private static String deviceKey(UsbDevice device) {
-        return describeUsbDevice(device) + "|" + device.getDeviceName();
+        return stableKey(device.getVendorId(), device.getProductId(), describeUsbDevice(device));
     }
 
     private void beginForDeviceForced(UsbDevice device) {
-        if (usbManager == null || running.get()) return;
+        beginForDeviceForced(device, null);
+    }
+
+    private void beginForDeviceForced(UsbDevice device, Download request) {
+        if (usbManager == null || running.get() || permissionPending.get()) return;
         if (usbManager.hasPermission(device)) {
-            runSession(device);
+            runSession(device, request);
             return;
         }
         if (!permissionPending.compareAndSet(false, true)) return;
+        pendingInstall = request;
+        pendingDevice = device.getDeviceName();
         updateState("requesting_permission", "");
         Intent permissionIntent = new Intent(ACTION_USB_PERMISSION);
         permissionIntent.setPackage(context.getPackageName());
@@ -325,27 +373,35 @@ final class UsbAdbHelper {
         usbManager.requestPermission(device, pending);
     }
 
-    private void runSession(UsbDevice device) {
+    private void runSession(UsbDevice device, Download request) {
         if (!running.compareAndSet(false, true)) return;
         noDeviceWatchdog.cancel();
-        updateState("connecting", "");
+        installingHelper = request != null;
+        updateState(request == null ? "connecting" : "downloading", "");
         worker.execute(() -> {
             try {
+                UsbAdbSession.Installer installer = request == null ? null : request.download();
+                if (destroyed) return;
                 AdbKeyPair keyPair = keyStore.loadOrCreate();
                 AndroidUsbBulkTransport transport = openTransport(device);
                 UsbAdbSession.Result result = UsbAdbSession.enableTcpip(
                         transport,
                         keyPair,
                         UsbAdbSession.DEFAULT_TCPIP_PORT,
-                        stage -> updateState(stage, ""));
+                        stage -> {
+                            if ("launch".equals(stage) || "enabling_tcpip".equals(stage)) portMayHaveOpened = true;
+                            updateState(stage, "");
+                        }, installer);
+                installedWorkspace = request == null ? "" : request.workspace;
+                installingHelper = false;
                 saveLastResult(result);
                 lastReadyDeviceName = deviceKey(device);
-                lastReadyAt = System.currentTimeMillis();
+                lastReadyAt = android.os.SystemClock.elapsedRealtime();
                 updateState("ready", "");
             } catch (UsbAdbSession.SessionException sessionError) {
                 updateState("error", sessionError.code);
             } catch (Exception failure) {
-                updateState("error", "usb-adb-failed");
+                updateState("error", "downloading".equals(status) ? "downloading" : "usb-adb-failed");
             } finally {
                 running.set(false);
             }

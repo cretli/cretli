@@ -1,5 +1,5 @@
 /**
- * Settings → Chat and agents → General → automatic archiving of idle chats.
+ * Settings → Chat and agents → Archiving → automatic archiving of idle chats.
  *
  * The actual sweep runs on the server; this module only edits the
  * `chatAutoArchive` setting through `PATCH /api/settings`. The idle window is
@@ -8,6 +8,7 @@
 
 import { t } from '../../i18n/index.js';
 import { getSettings, patchSettings } from '../../core/api/index.js';
+import { watchArchiveReviews } from '../chat/views/cr-archive-reviews.js';
 import { setChatAutoArchiveConfig } from '../chat/chatAutoArchiveConfig.js';
 
 /** Keep these in sync with `CHAT_AUTO_ARCHIVE_UNIT_MS`/`_MAX_MS` in persist/settings.js. */
@@ -45,6 +46,9 @@ export function initChatAutoArchiveSettings() {
     { value: 'days', label: t('settings.autoArchiveChatsUnitDays') },
   ];
 
+  const local = /** @type {any} */ (document.getElementById('chat-auto-archive-local'));
+  let savedLocal = false;
+  let savedEnabled = false;
   let savedValue = DEFAULT_VALUE;
   let savedUnit = DEFAULT_UNIT;
   let savedSkipFavorites = true;
@@ -52,6 +56,7 @@ export function initChatAutoArchiveSettings() {
 
   /** @returns {boolean} */
   function readSkipFavorites() {
+    if (local?.checked || savedLocal) return savedSkipFavorites;
     return skipFavoritesInput ? skipFavoritesInput.checked : savedSkipFavorites;
   }
 
@@ -76,14 +81,19 @@ export function initChatAutoArchiveSettings() {
     valueInput.max = String(UNIT_MAX[unit]);
     valueInput.disabled = !checkbox.checked;
     unitSelect.disabled = !checkbox.checked;
-    if (skipFavoritesInput) skipFavoritesInput.disabled = !checkbox.checked;
+    if (skipFavoritesInput) {
+      skipFavoritesInput.disabled = !checkbox.checked || local?.checked;
+      if (local?.checked) skipFavoritesInput.checked = true;
+    }
     if (skipUnreadInput) skipUnreadInput.disabled = !checkbox.checked;
   }
 
-  /** @param {{ enabled?: unknown, idleValue?: unknown, idleUnit?: unknown, skipFavorites?: unknown, skipUnread?: unknown } | null | undefined} cfg */
+  /** @param {{ enabled?: unknown, localAI?: unknown, idleValue?: unknown, idleUnit?: unknown, skipFavorites?: unknown, skipUnread?: unknown } | null | undefined} cfg */
   function applyConfig(cfg) {
     const config = cfg && typeof cfg === 'object' ? cfg : {};
-    checkbox.checked = config.enabled === true;
+    savedEnabled = checkbox.checked = config.enabled === true;
+    savedLocal = config.localAI === true;
+    if (local) local.checked = savedLocal;
     savedUnit = UNITS.includes(config.idleUnit) ? config.idleUnit : DEFAULT_UNIT;
     savedValue = normalizeValue(config.idleValue, savedUnit) ?? DEFAULT_VALUE;
     savedSkipFavorites = config.skipFavorites !== false;
@@ -101,8 +111,10 @@ export function initChatAutoArchiveSettings() {
    * rolled-back UI edit.
    */
   function publishConfig() {
+    watchArchiveReviews(savedLocal);
     setChatAutoArchiveConfig({
-      enabled: checkbox.checked,
+      // The countdown promises a deadline, while AI only schedules an assessment.
+      enabled: savedEnabled && !savedLocal,
       idleValue: savedValue,
       idleUnit: savedUnit,
       skipFavorites: savedSkipFavorites,
@@ -120,28 +132,31 @@ export function initChatAutoArchiveSettings() {
       setStatus(t('settings.autoArchiveChatsInvalid'), true);
       return;
     }
+    const localAI = local?.checked === true;
+    const enabled = checkbox.checked;
     const skipFavorites = readSkipFavorites();
     const skipUnread = readSkipUnread();
     setStatus(t('settings.autoArchiveChatsSaving'));
     try {
       const json = await patchSettings({
         chatAutoArchive: {
-          enabled: checkbox.checked,
+          enabled, localAI,
           idleValue: value,
           idleUnit: unit,
           skipFavorites: skipFavorites,
           skipUnread: skipUnread,
         },
       });
+      if (localAI && json?.chatAutoArchive?.localAI !== true) throw new Error(t('settings.autoArchiveChatsSaveFailed'));
       if (json && json.ok === false) throw new Error(json.error || 'save_failed');
       savedValue = value;
       savedUnit = unit;
-      applyConfig({ enabled: checkbox.checked, idleValue: value, idleUnit: unit, skipFavorites, skipUnread });
+      applyConfig(json?.chatAutoArchive || { enabled, localAI, idleValue: value, idleUnit: unit, skipFavorites, skipUnread });
       publishConfig();
       setStatus(t('settings.autoArchiveChatsSaved'));
     } catch (err) {
       applyConfig({
-        enabled: checkbox.checked,
+        enabled: savedEnabled, localAI: savedLocal,
         idleValue: savedValue,
         idleUnit: savedUnit,
         skipFavorites: savedSkipFavorites,
@@ -151,6 +166,10 @@ export function initChatAutoArchiveSettings() {
     }
   }
 
+  local?.addEventListener('change', () => {
+    syncInputBounds();
+    void save();
+  });
   checkbox.addEventListener('change', () => {
     syncInputBounds();
     void save();
@@ -178,6 +197,7 @@ export function initChatAutoArchiveSettings() {
 
   getSettings()
     .then((json) => {
+      if (local) local.disabled = json?.chatArchiveLocalSupported !== true;
       applyConfig(json?.chatAutoArchive);
       publishConfig();
     })

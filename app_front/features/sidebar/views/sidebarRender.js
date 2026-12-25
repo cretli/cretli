@@ -16,6 +16,7 @@ import { createSidebarWorkspaceHostElement, hydrateSidebarWorkspaceHosts, reques
 import { captureSidebarFlipSnapshot, playSidebarFlipAnimation } from '../sidebarRowFlipAnimation.js';
 import { ensureChatListRovingTabindex } from './sidebarBodyKeyboard.js';
 import { planWorkspaceRebuild } from './sidebarRebuildPlan.js';
+import { rememberSidebarOrder } from '../sidebarArchiveNeighbor.js';
 import { flattenChatsTree } from '../../../../lib/chat-tree.js';
 
 /**
@@ -277,6 +278,9 @@ export function createSidebarRender(ctx) {
         ? flattenChatsTree(model.archived) : [];
       return [...model.tree, ...archive].map((item) => item.chat?.id).filter(Boolean);
     }))];
+
+    rememberSidebarOrder(visibleWorkspaces.map((workspace) => workspaceModel(workspace).tree
+      .map((item) => item.chat?.id).filter(Boolean)), activeChatId);
 
     if (!visibleWorkspaces.length) {
       renderedWorkspaceNodes.clear();

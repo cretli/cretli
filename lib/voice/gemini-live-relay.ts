@@ -1,3 +1,4 @@
+import { apiKeyTag } from '../usage/api-key-tag.js';
 /**
  * Same-origin WebSocket relay for Gemini Live. AQ auth keys from AI Studio
  * are rejected by Google's ephemeral-token API, so the browser talks to
@@ -82,6 +83,7 @@ export function handleGeminiLiveRelayConnection(
   const record = typeof hooks.recordUsage === 'function' ? hooks.recordUsage : safeRecordUsage;
   let lastTokens: Record<string, unknown> = emptyUsageTokens();
   const pending: Array<{ data: RawData; isBinary: boolean }> = [];
+  const keyTag = apiKeyTag(apiKey);
   const upstream = new WebSocket(buildGeminiLiveUpstreamWsUrl(apiKey));
   client.on('message', (data, isBinary) => {
     if (upstream.readyState !== WebSocket.OPEN) {
@@ -101,7 +103,7 @@ export function handleGeminiLiveRelayConnection(
   });
   upstream.on('message', (data, isBinary) => {
     const payload = !isBinary ? tryParseJson(data) : null;
-    if (payload?.usageMetadata) lastTokens = noteGeminiLiveUsage(payload, lastTokens, record);
+    if (payload?.usageMetadata) lastTokens = noteGeminiLiveUsage(payload, lastTokens, partial => record({ ...partial, keyTag }));
     if (client.readyState === WebSocket.OPEN) client.send(data, { binary: isBinary });
   });
   upstream.on('close', (code, reason) => {

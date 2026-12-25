@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AndroidLiveState } from '../app_front/features/devices/androidLive.js';
+import { AndroidLiveActions } from '../app_front/features/devices/androidLiveActions.js';
 
 const json = value => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
 
@@ -294,4 +295,68 @@ test('R1A1-F4: failed control enable releases the control session and returns to
   await state.requestControl();
   assert.equal(state.connected, false); assert.equal(state.session, ''); assert.equal(state.mode, 'observe');
   assert.equal(state.error, 'control-failed'); assert.ok(calls.some(c => c.url.includes('/live/stop')));
+});
+
+const action = (seq, phase, extra = {}) => ({ seq, action: 1, phase, actor: 'agent', kind: 'tap', tool: 'android_tap', point: { x: 0.25, y: 0.75 }, ...extra });
+
+test('live actions map to the frame colour and fade when nothing happens', () => {
+  const a = new AndroidLiveActions({ demo: false });
+  assert.equal(a.view(0).frame, '');
+  a.apply([action(1, 'start')], 0);
+  assert.equal(a.view(0).frame, 'agent'); assert.equal(a.view(0).pointer.y, 0.75);
+  a.apply([action(2, 'result')], 100);
+  assert.equal(a.view(3000).frame, 'agent'); assert.equal(a.view(3101).frame, ''); assert.equal(a.view(3101).pointer, null); assert.equal(a.view(3101).next, Infinity);
+  a.apply([action(3, 'start', { action: 3, actor: 'human' })], 4000); assert.equal(a.view(4000).frame, 'human');
+  a.apply([action(4, 'error', { action: 3, actor: 'human', error: 'adb-failed' })], 4100);
+  assert.equal(a.view(9000).frame, 'error'); assert.equal(a.view(9000).event.error, 'adb-failed'); assert.equal(a.view(9101).frame, '');
+  a.apply([action(5, 'start', { action: 5, kind: 'wait', point: undefined })], 10_000);
+  assert.equal(a.view(60_000).frame, 'waiting'); assert.equal(a.view(400_000).frame, '');
+});
+
+test('rotation hides positions of the other orientation and an old pointer does not come back', () => {
+  const a = new AndroidLiveActions({ demo: false });
+  a.apply([action(1, 'start', { orientation: 'portrait' }), action(2, 'result', { orientation: 'portrait' })], 0);
+  assert.equal(a.view(10, 'portrait').mark, true); assert.ok(a.view(10, 'portrait').pointer);
+  const turned = a.view(10, 'landscape');
+  assert.equal(turned.mark, false); assert.equal(turned.pointer, null); assert.equal(turned.frame, 'agent');
+  a.apply([action(3, 'start', { action: 3, kind: 'key', code: 4, point: undefined, orientation: 'portrait' })], 9000);
+  assert.equal(a.view(9000, 'portrait').pointer, null);
+  a.apply([action(4, 'start', { action: 4, actor: 'human', kind: 'key' }), action(5, 'result', { action: 4, actor: 'human', kind: 'key' })], 20_000);
+  a.demo = true; assert.equal(a.view(23_500).label, true); assert.equal(a.view(23_500).tone, 'human');
+});
+
+test('demo mode only keeps labels longer and never delays input', async () => {
+  const normal = new AndroidLiveActions({ demo: false }), demo = new AndroidLiveActions({ demo: true });
+  for (const a of [normal, demo]) a.apply([action(1, 'start'), action(2, 'result')], 0);
+  assert.equal(normal.view(1900).label, false); assert.equal(demo.view(4700).label, true); assert.equal(demo.view(4900).label, false);
+  for (const on of [false, true]) {
+    const calls = [];
+    const state = new AndroidLiveState({ request: async (url) => { calls.push(url); return json({ ok: true }); } });
+    state.control = true; state.session = 's'; state.actions.demo = on;
+    void state.sendInput({ type: 'tap', x: 0, y: 0 });
+    assert.equal(calls.length, 1, 'sent in the same tick');
+  }
+});
+
+test('events are followed by seq, stop with the session and tolerate a server without the route', async () => {
+  const asked = []; let release;
+  const state = new AndroidLiveState({ request: async (url, options) => {
+    if (url.includes('/live/start')) return json({ id: 'lease' });
+    if (url.includes('/live/frame')) return new Response(null, { status: 204 });
+    if (url.includes('/live/events')) {
+      asked.push(JSON.parse(options.body).after);
+      if (asked.length === 1) return json({ events: [action(7, 'start')] });
+      return new Promise((resolve) => { release = () => resolve(json({ events: [action(8, 'result')] })); });
+    }
+    return json({ ok: true });
+  } });
+  state.workspace = '/project'; state.serial = 'emulator-5554';
+  await state.connect(); await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(asked, [0, 7]); assert.equal(state.actions.view(state.now()).frame, 'agent');
+  await state.stopLive(); release(); await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(asked, [0, 7]); assert.equal(state.actions.view(state.now()).frame, '');
+  let tries = 0;
+  const old = new AndroidLiveState({ request: async (url) => { if (url.includes('/live/events')) { tries++; return new Response('', { status: 404 }); } return url.includes('/start') ? json({ id: 'x' }) : new Response(null, { status: 204 }); } });
+  old.workspace = '/project'; old.serial = 'emulator-5554'; await old.connect(); await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(tries, 1); assert.equal(old.connected, true); await old.stopLive();
 });

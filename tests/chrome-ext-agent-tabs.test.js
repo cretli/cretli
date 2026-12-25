@@ -191,6 +191,7 @@ function createFakeBrowser({
       runtime: {
         id: 'a'.repeat(32),
         getManifest: () => ({ version: '0.2.11' }),
+        getURL: path => 'chrome-extension://test/' + path,
         sendMessage: async () => {},
         onMessage: { addListener(fn) { listeners.runtimeMessage = fn; } },
         onStartup: { addListener() {} },
@@ -248,7 +249,7 @@ function createFakeBrowser({
     async function kill() {
       return new Promise((resolve) => runtimeMessage({ type: messaging.COMMAND_TYPE, command: 'kill' }, {}, resolve));
     }
-    return { cmd, stop, kill, sent, clickAction: (tabId) => [...listeners.action].forEach((fn) => fn({ id: tabId })), fireCommand: (name) => [...listeners.command].forEach((fn) => fn(name)), emitUrl: async (tabId, url) => { tabs.get(tabId).url = url; await Promise.all([...listeners.updated].map((fn) => fn(tabId, { url }, tabs.get(tabId)))); } };
+    return { cmd, stop, kill, sent, clickAction: (tabId) => [...listeners.action].forEach((fn) => fn({ id: tabId })), fireCommand: (name, tab) => [...listeners.command].forEach((fn) => fn(name, tab)), emitUrl: async (tabId, url) => { tabs.get(tabId).url = url; await Promise.all([...listeners.updated].map((fn) => fn(tabId, { url }, tabs.get(tabId)))); } };
   }
 
   browser = {
@@ -280,7 +281,7 @@ function createFakeBrowser({
       for (const fn of listeners.activated) fn({ tabId, windowId: selected.windowId });
     },
     async grantGesture(tabId) {
-      await new Promise((resolve) => listeners.runtimeMessage?.({ type: messaging.COMMAND_TYPE, command: 'capture-gesture', tabId }, {}, resolve));
+      await new Promise((resolve) => listeners.runtimeMessage?.({ type: messaging.COMMAND_TYPE, command: 'capture-gesture', tabId }, { id: 'a'.repeat(32), url: 'chrome-extension://test/popup.html' }, resolve));
     },
     emitReplaced(addedTabId, removedTabId) {
       const old = tabs.get(removedTabId);
@@ -1062,4 +1063,74 @@ test('open_url refuses to claim success when Chrome hides the destination after 
   } finally {
     worker.stop();
   }
+});
+
+test('capture shortcut stays bound to its originating tab when focus moves', async () => {
+  const browser = createFakeBrowser({ initialTabs: [] });
+  const w = await browser.spawnWorker();
+  try {
+    const open = async path => (await w.cmd('open_url', { url: 'https://shop.example.com/' + path })).data.tabId;
+    const source = await open('settings');
+    const other = await open('other');
+    browser.tabs.get(source).active = false;
+    browser.tabs.get(other).active = true;
+    w.fireCommand('capture-allow', { id: source });
+    await tick();
+    assert.equal((await w.cmd('capture_tab', { tabId: other })).error?.code, 'E_CAPTURE_NEEDS_GESTURE');
+    browser.tabs.get(other).active = false;
+    browser.tabs.get(source).active = true;
+    assert.equal((await w.cmd('capture_tab', { tabId: source })).ok, true);
+  } finally { w.stop(); }
+});
+
+test('agent tabs and deferred children share one named group per window without adopting user tabs', async () => {
+  const tabs = Array.from({ length: 9 }, (_, i) => ({
+    id: i + 1, windowId: i === 4 ? 2 : 1, groupId: i === 0 || i === 6 ? 10 : -1, pinned: i === 5,
+  }));
+  const groups = [{ id: 10, title: 'Cretli', windowId: 1 }];
+  const chromeApi = {
+    tabs: {
+      get: async id => tabs[id - 1],
+      query: async ({ groupId }) => tabs.filter(tab => tab.groupId === groupId),
+      group: async ({ tabIds, groupId, createProperties }) => {
+        if (groupId == null) {
+          groupId = 10 + groups.length;
+          groups.push({ id: groupId, ...createProperties });
+        }
+        for (const id of tabIds) tabs[id - 1].groupId = groupId;
+        return groupId;
+      },
+    },
+    tabGroups: {
+      query: async ({ title, windowId }) => groups.filter(g => g.title === title && g.windowId === windowId),
+      update: async (id, patch) => Object.assign(groups.find(g => g.id === id), patch),
+    },
+  };
+  const registry = createAgentTabRegistry({ chromeApi });
+  await registry.handleCreated({ id: 3, openerTabId: 2 });
+  await Promise.all([2, 4, 5, 6, 7].map(id => registry.registerOpened(id)));
+  await registry.handleCreated({ id: 8, openerTabId: 4 });
+  await new Promise(setImmediate);
+  assert.deepEqual(tabs.map(tab => tab.groupId), [10, 11, 11, 11, 12, -1, 10, 11, -1]);
+  assert.deepEqual(groups.slice(1), [1, 2].map(windowId => ({
+    id: 10 + windowId, windowId, title: 'Cretli', color: 'blue',
+  })));
+  tabs[8].groupId = 11;
+  assert.equal(await registry.has(9), false);
+});
+
+test('grouping failures never block an agent tab or the next grouping attempt', async () => {
+  const attempts = [];
+  const registry = createAgentTabRegistry({ chromeApi: {
+    tabs: {
+      get: async () => ({ windowId: 1, groupId: -1 }),
+      group: async ({ tabIds }) => { attempts.push(...tabIds); throw new Error('Window closed'); },
+    },
+    tabGroups: { query: async () => [] },
+  } });
+  await registry.registerOpened(1);
+  await registry.registerOpened(2);
+  await new Promise(setImmediate);
+  assert.deepEqual(attempts, [1, 2]);
+  assert.equal(await registry.has(1), true);
 });

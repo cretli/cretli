@@ -35,6 +35,11 @@ export const QUALITY_STORAGE_KEY = 'cretli-desktop-quality';
 /** Minutes the server holds the session while this page is hidden; 0 disconnects at once. */
 export const BACKGROUND_OPTIONS = Object.freeze([0, 2, 5, 15]);
 export const BACKGROUND_STORAGE_KEY = 'cretli-desktop-background';
+/** The computer's own pointer in the picture (Linux); the panel draws its own one while controlling. */
+export const AWAKE_STORAGE_KEY = 'cretli-desktop-keep-awake';
+export const POINTER_STORAGE_KEY = 'cretli-desktop-pointer';
+export const MONITOR_STORAGE_KEY = 'cretli-desktop-monitor';
+export const MODE_STORAGE_KEY = 'cretli-desktop-mode';
 export const TYPING_STORAGE_KEY = 'cretli-desktop-typing';
 export const MAX_TEXT_CHUNK = 4096;
 export const MAX_CLIPBOARD = 65536;
@@ -47,6 +52,14 @@ export const FORMATS = Object.freeze(['jpeg', 'h264']);
 export const STREAM_FIRST_FRAME_MS = 8000;
 export const STREAM_PING_MS = 2000;
 export const LOCKED_RETRY_MS = 2000;
+/**
+ * Low latency (`desynchronized`) bypasses the page compositor. On Android, notably in an app WebView,
+ * such a canvas can stay black although every frame is drawn, so Android uses the regular path.
+ * @param {string} [userAgent]
+ */
+export function canvasOptions(userAgent = globalThis.navigator?.userAgent || '') {
+  return { alpha: false, desynchronized: !/Android/i.test(userAgent) };
+}
 /** Errors after which a fresh helper usually works again: reconnect instead of giving up. */
 export const RECONNECTABLE = new Set(['session-expired', 'helper-unavailable', 'helper-exited', 'helper-timeout', 'helper-response', 'capture-failed', 'network']);
 /** Virtual-key codes the server accepts (mirror of lib/desktop/service.js). */

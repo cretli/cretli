@@ -68,6 +68,7 @@ loads it automatically (Node's native `--env-file`). Highlights:
 | `WORKSPACES_SCAN_DIR` | parent of the current workspace | Seed/sync scan root for `*.code-workspace` files |
 | `CRETLI_DATA_DIR` | `data` | Where chats, settings, auth and certs are stored |
 | `CRETLI_LAN_HOST` | auto | Host used in the in-app link/QR |
+| `CRETLI_ADMIN_PARENT_ORIGIN` | unset | Cretli origin (for example `https://your-pc:3011`) allowed to embed the Cretli Admin confirmation frame; same value as `--cretli-origin` of `admin/install.sh`. Unset: confirmation opens in a separate tab |
 | `CRETLI_OPTIONAL_HARNESSES` | unset | Comma-separated harness plugins to load; unset loads every plugin with `defaultEnabled` |
 | `ANTHROPIC_API_KEY` | — | Claude Code in API-key mode (or plan sign-in in Settings) |
 | `CODEX_API_KEY` | — | Codex SDK chat (or ChatGPT sign-in in Settings) |

@@ -9,9 +9,10 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = (
-    'manifest.json', 'service-worker.js', 'agent-tabs.js', 'content-script.js', 'page-read.js', 'domains.js',
+    'manifest.json', 'human-login.js', 'service-worker.js', 'agent-tabs.js', 'content-script.js', 'page-read.js', 'domains.js',
     'fetch-document.js', 'lifecycle.js', 'updates.js', 'messaging.js', 'glow.js', 'agent-cursor.js', 'blob-hook.js', 'click-download.js', 'diagnostics.js',
     'advanced.js', 'recorder.html', 'recorder.js', 'theme.css', 'popup.html', 'popup.js', 'options.html', 'options.js',
+    'phone-pair.js', 'qrcode.min.js', 'pair-qr.js', 'jsQR.min.js', 'jsQR.LICENSE.txt',
 )
 README = '''Cretli Chrome extension
 
@@ -20,8 +21,10 @@ INSTALL
 2. Open chrome://extensions and enable Developer mode.
 3. Click Load unpacked and select the folder containing manifest.json.
 4. In extension Options, open the Cretli server link in the same Chrome profile
-   and check its HTTPS certificate. Generate a new code in Cretli Settings >
-   Interface > Browser, then click Pair in the extension and allow server access.
+   and check its HTTPS certificate. Click Show QR code for phone.
+   In Cretli on your phone, open Settings > Interface > Browser > Scan QR
+   from computer. Compare the six characters before confirming.
+   Alternatively, generate a code in Cretli and enter it in Options.
 5. Open the extension popup and click Check for updates; allow access to your
    Cretli server so the extension can check for releases every six hours.
 

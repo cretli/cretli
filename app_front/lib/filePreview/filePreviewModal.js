@@ -50,17 +50,7 @@ export async function openUploadedFilePreview(ref) {
   /** @type {any} */
   let previewEl = null;
 
-  // Capture phase: Escape closes only the preview modal, not an underlying dialog (e.g. New Chat).
-  const onCaptureKeydown = (event) => {
-    if (event.key !== 'Escape' || !dialog.isConnected) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    /** @type {any} */ (dialog).hide?.();
-  };
-  document.addEventListener('keydown', onCaptureKeydown, true);
-
   dialog.addEventListener('cr-dialog-close', () => {
-    document.removeEventListener('keydown', onCaptureKeydown, true);
     if (previewEl && typeof previewEl.stopMedia === 'function') previewEl.stopMedia();
     for (const url of objectUrls) {
       try { URL.revokeObjectURL(url); } catch { /* ignore */ }

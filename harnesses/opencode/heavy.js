@@ -24,6 +24,9 @@ export default {
       if (!hasOpenCodeCredentials()) {
         return 'OpenCode chat requires an API key: set OPENCODE_API_KEY, ZAI_API_KEY / ZAI_CODING_API_KEY, or save a Zen or Z.AI key in Settings → Harness → OpenCode.';
       }
+      // Starting a workspace instance may take seconds. The interactive client
+      // checks health after creation and the run still opens its own session.
+      if (ctx.deferRuntimeHealth) return null;
       const health = await getOpenCodeHealth(ctx.resolveWorkspaceFolder());
       if (!health.opencodeReady) {
         return health.error

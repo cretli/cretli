@@ -303,9 +303,8 @@ cr-car-view {
     color: var(--cr-text-muted);
   }
 
-  &__brief-rec {
-    padding-left: var(--cr-space-2);
-    border-left: 3px solid var(--cr-accent);
+  &__brief-rec .cr-car__brief-heading {
+    color: var(--cr-info);
   }
 
   &__card-actions {
@@ -389,62 +388,10 @@ cr-car-view {
     font-size: var(--cr-font-size-xs);
     color: inherit;
   }
-
-  // Prompt waiting in the voice undo window.
-  &__undo {
-    display: flex;
-    flex-direction: column;
-    gap: var(--cr-space-2);
-    padding: var(--cr-space-3);
-    border: 2px solid var(--cr-accent);
-    border-radius: var(--cr-radius-lg);
-    background: var(--cr-surface);
-  }
-
-  &__undo-text {
-    margin: 0;
-    font-size: var(--cr-font-size-lg);
-    overflow-wrap: anywhere;
-  }
-
-  &__undo-count {
-    margin: 0;
-    color: var(--cr-text-muted);
-    font-size: var(--cr-font-size-md);
-  }
-
-  &__undo-track {
-    height: 0.5rem;
-    border-radius: var(--cr-radius-sm);
-    background: var(--cr-border-strong);
-    overflow: hidden;
-  }
-
-  &__undo-fill {
-    height: 100%;
-    background: var(--cr-accent);
-    transform-origin: left;
-    animation: cr-car-undo-drain linear forwards;
-
-    &.is-held {
-      animation-play-state: paused;
-    }
-  }
 }
 
 @keyframes cr-car-stop-fill {
   to { transform: scaleX(1); }
-}
-
-@keyframes cr-car-undo-drain {
-  from { transform: scaleX(1); }
-  to { transform: scaleX(0); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .cr-car__undo-fill {
-    animation: none;
-  }
 }
 
 .cr-car-agents {

@@ -28,6 +28,7 @@ import {
   buildTodoTreeRows,
   getVisibleTodoItems,
   scheduleTodoViewMemoryCapture,
+  todoScrollContainer,
   tryApplyPendingTodoViewMemory,
 } from '../services/todoPanelContext.js';
 import {
@@ -73,6 +74,92 @@ export function repaintTodoRowBadges() {
   }));
 }
 
+/** Initial DOM mount cap for huge lists; scrolling near the end expands it seamlessly. */
+const TODO_INITIAL_RENDER_LIMIT = 100;
+const TODO_LOAD_MORE_STEP = 100;
+const TODO_LOAD_MORE_THRESHOLD_PX = 900;
+
+/** @type {Element | null} */
+let boundScrollMoreEl = null;
+let pendingHasMoreRows = false;
+let scrollMoreRaf = 0;
+
+function resolveRenderRowLimit() {
+  const key = [
+    S.latestScope,
+    S.latestScope === 'all' ? '' : S.latestWorkspaceFolder,
+    S.todoTab,
+    S.todoSort,
+    S.todoSearchQuery.trim(),
+    isTodoGroupedByWorkspace() ? 'g' : 'f',
+  ].join('|');
+  if (S.renderedRowLimitKey !== key) {
+    S.renderedRowLimitKey = key;
+    S.renderedRowLimit = TODO_INITIAL_RENDER_LIMIT;
+  }
+  return Math.max(TODO_INITIAL_RENDER_LIMIT, Number(S.renderedRowLimit) || TODO_INITIAL_RENDER_LIMIT);
+}
+
+function currentServerPageQueryKey() {
+  const statusSet = todoList.rootStatus.get();
+  const integrationSet = todoList.integration.get();
+  const hiddenSet = readHiddenWorkspacesSet();
+  return JSON.stringify([
+    S.todoSort || 'manual',
+    S.todoTab || 'list',
+    statusSet && statusSet.size ? [...statusSet].sort().join(',') : '',
+    integrationSet && integrationSet.size ? [...integrationSet].sort().join(',') : '',
+    todoList.review.get() || '',
+    S.todoSearchQuery.trim(),
+    S.todoSearchUseFilters ? '1' : '',
+    S.deferredSectionOpen ? '1' : '',
+    hiddenSet && hiddenSet.size ? [...hiddenSet].sort().join(',') : '',
+  ]);
+}
+
+function maybeLoadMoreOnScroll() {
+  if (S.todoPaintContinuation || !S.latestItems.length || isTodoListOffscreen()) return;
+  const wantsServerMore = Boolean(S.serverPage?.enabled && S.serverPage.hasMore && !S.serverPage.loading);
+  if (!pendingHasMoreRows && !wantsServerMore) return;
+  const scrollEl = todoScrollContainer();
+  if (!scrollEl) return;
+  const remainingPx = scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
+  if (remainingPx > TODO_LOAD_MORE_THRESHOLD_PX) return;
+  if (pendingHasMoreRows) {
+    pendingHasMoreRows = false;
+    S.renderedRowLimit = resolveRenderRowLimit() + TODO_LOAD_MORE_STEP;
+    renderList({
+      items: S.latestItems,
+      rev: S.latestListRev,
+      scope: S.latestScope,
+      ...(S.latestScope !== 'all' ? { cwd: S.latestWorkspaceFolder, requestedFolder: S.latestWorkspaceFolder } : {}),
+    });
+    return;
+  }
+  if (wantsServerMore) {
+    void S.loadNextServerPage?.();
+  }
+}
+
+function onTodoScrollForMore() {
+  const wantsMore = pendingHasMoreRows || Boolean(S.serverPage?.enabled && S.serverPage.hasMore);
+  if (!wantsMore || scrollMoreRaf) return;
+  scrollMoreRaf = requestAnimationFrame(() => {
+    scrollMoreRaf = 0;
+    maybeLoadMoreOnScroll();
+  });
+}
+
+function syncScrollMoreListener(hasMore) {
+  pendingHasMoreRows = Boolean(hasMore);
+  const scrollEl = todoScrollContainer();
+  if (scrollEl && boundScrollMoreEl !== scrollEl) {
+    boundScrollMoreEl?.removeEventListener('scroll', onTodoScrollForMore);
+    boundScrollMoreEl = scrollEl;
+    scrollEl.addEventListener('scroll', onTodoScrollForMore, { passive: true });
+  }
+}
+
 /** True when a `[hidden]` ancestor keeps the list off screen (read without a style recalc). */
 function isTodoListOffscreen() {
   return Boolean(S.listEl?.isConnected && S.listEl.closest('[hidden]'));
@@ -115,9 +202,28 @@ export function computePaintSkipKey(rev, rows) {
   if (!rev) return '';
   const allScope = isTodoAllWorkspacesScope();
   const grouped = isTodoGroupedByWorkspace();
-  const chatStates = getChatsList()
-    .map((chat) => `${chat.id}:${getTerminalStateMetaPublic(chat)?.tone || ''}`)
-    .join(',');
+  // Only chats referenced by visible rows can change a row's status icon;
+  // scanning every chat in the workspace scales poorly on large histories.
+  const referencedChatIds = new Set();
+  for (const row of rows) {
+    const it = row.item;
+    if (!it) continue;
+    if (it.claimedByChatId) referencedChatIds.add(String(it.claimedByChatId));
+    if (it.chatId) referencedChatIds.add(String(it.chatId));
+    if (it.activeStart?.chatId) referencedChatIds.add(String(it.activeStart.chatId));
+    if (Array.isArray(it.agentChatIds)) {
+      for (const cid of it.agentChatIds) if (cid) referencedChatIds.add(String(cid));
+    }
+    if (Array.isArray(it.chats)) {
+      for (const c of it.chats) if (c?.id && !c.deleted) referencedChatIds.add(String(c.id));
+    }
+  }
+  const chatStates = referencedChatIds.size
+    ? getChatsList()
+        .filter((chat) => referencedChatIds.has(String(chat.id)))
+        .map((chat) => `${chat.id}:${getTerminalStateMetaPublic(chat)?.tone || ''}`)
+        .join(',')
+    : '';
   return JSON.stringify([
     rev,
     allScope ? 'all' : 'ws',
@@ -150,6 +256,17 @@ export function renderListImpl(data) {
   S.latestWorkspaceFolder = folder;
   S.latestScope = allScope ? 'all' : 'workspace';
   if (!S.listEl) return;
+  // When showing a server-paginated slice, any filter/sort/search/tab change
+  // must re-query the server so rows outside the loaded page are not missed.
+  if (S.serverPage?.enabled && data?.paged !== true) {
+    const nextQueryKey = currentServerPageQueryKey();
+    if (grouped || !allScope || nextQueryKey !== S.serverPage.queryKey) {
+      const prevParts = (() => { try { return JSON.parse(S.serverPage.queryKey); } catch { return []; } })();
+      const searchChanged = prevParts[5] !== S.todoSearchQuery.trim();
+      S.serverPage.queryKey = nextQueryKey;
+      S.refreshForServerPageQuery?.(searchChanged);
+    }
+  }
   if (S.todoPaintContinuation) {
     cancelAnimationFrame(S.todoPaintContinuation);
     S.todoPaintContinuation = 0;
@@ -167,10 +284,16 @@ export function renderListImpl(data) {
   if (data?.item) rememberDetail(data.item);
   incoming.forEach(rememberDetail);
   S.latestItems = incoming.map(applyCachedDetail);
+  const serverCounts = data?.counts || (S.serverPage?.enabled ? S.serverPage.counts : null);
+  const deferredCount = typeof serverCounts?.deferred === 'number'
+    ? serverCounts.deferred
+    : countDeferredRoots(S.latestItems);
   window.dispatchEvent(new CustomEvent('cretli:todo-deferred-count-changed', {
-    detail: { count: countDeferredRoots(S.latestItems) },
+    detail: { count: deferredCount },
   }));
-  const feedbackCount = countOpenFeedback(S.latestItems);
+  const feedbackCount = typeof serverCounts?.feedback === 'number'
+    ? serverCounts.feedback
+    : countOpenFeedback(S.latestItems);
   window.dispatchEvent(new CustomEvent('cretli:todo-feedback-count-changed', {
     detail: { count: feedbackCount },
   }));
@@ -199,6 +322,8 @@ export function renderListImpl(data) {
   // workspace tree is thousands of nodes; painting it on every chat switch or
   // workspace change was a long task for a list nobody saw. It paints on show.
   if (isTodoListOffscreen()) {
+    // The editor can be open without the list, for example from a chat.
+    syncEditorItem();
     deferTodoListPaintUntilShown();
     return;
   }
@@ -219,6 +344,9 @@ export function renderListImpl(data) {
   const rows = S.todoTab === 'feedback'
     ? feedbackSplit.feedback
     : (S.todoTab === 'deferred' ? split.deferred : listRows);
+  const rowLimit = resolveRenderRowLimit();
+  const visibleRows = rows.length > rowLimit ? rows.slice(0, rowLimit) : rows;
+  const hasMoreRows = rows.length > visibleRows.length;
   let wrapEl = S.listEl.querySelector(':scope > .todo-rows');
   if (!wrapEl) {
     disposeAllRowMenus();
@@ -232,10 +360,11 @@ export function renderListImpl(data) {
   wrapEl.setAttribute('aria-label', t('todo.treeAria'));
   // Same revision, structure and chat states as the last complete paint (e.g. a
   // chat switch re-resolving the list): nothing on screen can differ.
-  const paintKey = computePaintSkipKey(S.latestListRev, rows);
+  const paintKey = computePaintSkipKey(S.latestListRev, visibleRows);
   if (paintKey && paintKey === S.lastPaintSkipKey && !S.todoPaintContinuation
-    && wrapEl.querySelectorAll('.todo-row').length === rows.length) {
+    && wrapEl.querySelectorAll('.todo-row').length === visibleRows.length) {
     probeSync('todo.renderList.skipped', () => {});
+    syncScrollMoreListener(hasMoreRows);
     syncEditorItem();
     afterTodoRowsPainted();
     return;
@@ -244,7 +373,7 @@ export function renderListImpl(data) {
   const existing = new Map(
     [...wrapEl.querySelectorAll('.todo-row')].map((row) => [String(row.dataset.id || ''), row])
   );
-  const nextIds = new Set(rows.map((row) => String(row.item.id)));
+  const nextIds = new Set(visibleRows.map((row) => String(row.item.id)));
   for (const [id, row] of existing) {
     if (nextIds.has(id)) continue;
     disposeRowMenu(row);
@@ -252,9 +381,11 @@ export function renderListImpl(data) {
     existing.delete(id);
   }
   // The section header sits between the main rows and the deferred rows, so it
-  // takes a slot in the child order.
-  const headIndex = S.todoTab !== 'feedback' && split.deferredRoots > 0 ? split.main.length : -1;
-  paintRowGroups([{ wrapEl, rows, headIndex, count: split.deferredRoots }], existing, sectionOpen, paintKey);
+  // takes a slot in the child order once the painted window reaches it.
+  const headIndex = S.todoTab !== 'feedback' && split.deferredRoots > 0 && split.main.length <= visibleRows.length
+    ? split.main.length
+    : -1;
+  paintRowGroups([{ wrapEl, rows: visibleRows, headIndex, count: split.deferredRoots }], existing, sectionOpen, paintKey, hasMoreRows);
 }
 
 /**
@@ -264,8 +395,9 @@ export function renderListImpl(data) {
  * @param {Map<string, HTMLElement>} existing
  * @param {boolean} sectionOpen
  * @param {string} paintKey
+ * @param {boolean} [hasMoreRows]
  */
-function paintRowGroups(groups, existing, sectionOpen, paintKey) {
+function paintRowGroups(groups, existing, sectionOpen, paintKey, hasMoreRows = false) {
   const items = S.latestItems;
   const cache = currentTodoPaintCache();
   let groupIndex = 0;
@@ -316,6 +448,7 @@ function paintRowGroups(groups, existing, sectionOpen, paintKey) {
       rowIndex = 0;
     }
     S.lastPaintSkipKey = paintKey;
+    syncScrollMoreListener(hasMoreRows);
     // Do not save a clamped scroll position while the list is incomplete.
     tryApplyPendingTodoViewMemory();
     scheduleTodoViewMemoryCapture();
@@ -368,12 +501,32 @@ function renderGroupedByWorkspace(visibleItems, feedbackCount, searching) {
     return;
   }
 
-  const flatRows = prepared.flatMap((entry) => (entry.collapsed ? [] : entry.rows));
+  const rowLimit = resolveRenderRowLimit();
+  let remaining = rowLimit;
+  let hasMoreRows = false;
+  const limitedPrepared = prepared.map((entry) => {
+    if (entry.collapsed) return { ...entry, visibleRows: [] };
+    if (remaining <= 0) {
+      if (entry.rows.length > 0) hasMoreRows = true;
+      return { ...entry, visibleRows: [] };
+    }
+    if (entry.rows.length > remaining) {
+      hasMoreRows = true;
+      const slice = entry.rows.slice(0, remaining);
+      remaining = 0;
+      return { ...entry, visibleRows: slice };
+    }
+    remaining -= entry.rows.length;
+    return { ...entry, visibleRows: entry.rows };
+  });
+
+  const flatRows = limitedPrepared.flatMap((entry) => entry.visibleRows);
   const paintKey = computePaintSkipKey(S.latestListRev, flatRows);
   const existingRoot = S.listEl.querySelector(':scope > .todo-ws-groups');
   if (paintKey && paintKey === S.lastPaintSkipKey && existingRoot
     && existingRoot.querySelectorAll('.todo-row').length === flatRows.length) {
     probeSync('todo.renderList.skipped', () => {});
+    syncScrollMoreListener(hasMoreRows);
     syncEditorItem();
     afterTodoRowsPainted();
     return;
@@ -402,7 +555,7 @@ function renderGroupedByWorkspace(visibleItems, feedbackCount, searching) {
   const sections = new Map([...groupsEl.children].map((el) => [el.dataset.workspaceKey, el]));
   const paints = [];
   let sectionIndex = 0;
-  for (const { group, rows, split, collapsed, count } of prepared) {
+  for (const { group, visibleRows, split, collapsed, count } of limitedPrepared) {
     const section = sections.get(group.key) || document.createElement('section');
     sections.delete(group.key);
     if (groupsEl.children[sectionIndex] !== section) {
@@ -485,11 +638,13 @@ function renderGroupedByWorkspace(visibleItems, feedbackCount, searching) {
     wrapEl.setAttribute('role', 'tree');
     wrapEl.setAttribute('aria-label', `${group.name} — ${t('todo.treeAria')}`);
     if (!previous) section.appendChild(wrapEl);
-    const headIndex = S.todoTab !== 'feedback' && split.deferredRoots > 0 ? split.main.length : -1;
-    paints.push({ wrapEl, rows, headIndex, count: split.deferredRoots });
+    const headIndex = S.todoTab !== 'feedback' && split.deferredRoots > 0 && split.main.length <= visibleRows.length
+      ? split.main.length
+      : -1;
+    paints.push({ wrapEl, rows: visibleRows, headIndex, count: split.deferredRoots });
   }
   for (const section of sections.values()) section.remove();
-  paintRowGroups(paints, existingRows, sectionOpen, paintKey);
+  paintRowGroups(paints, existingRows, sectionOpen, paintKey, hasMoreRows);
 }
 
 /**

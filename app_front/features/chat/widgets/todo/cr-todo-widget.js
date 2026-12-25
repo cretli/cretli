@@ -1,10 +1,12 @@
+import { cardBody, cardContentStyles, cardSurface } from '../../../../components/ui/cr-card.js';
+import '../../../../components/ui/cr-alert.js';
 import { LitElement, css } from 'lit';
 import { getCurrentLang, t } from '../../../../i18n/index.js';
 import { acceptTodoScopeRequest, rejectTodoScopeRequest, deferTodo, getTodo, invalidateTodoListCache, patchTodo } from '../../../../core/api/index.js';
 import { cretliApiFetch, onCretliApiWrite } from '../../../../lib/cretliApiRequest.js';
 import { adoptGlobalMdiStyles } from '../../../../lib/adoptGlobalMdiStyles.js';
-import { initDropdown } from '../../../../lib/dropdown.js';
 import '../../../../components/ui/cr-bar-button.js';
+import '../../../../components/ui/cr-bar-select.js';
 import '../../../../components/ui/cr-todo-review-badge.js';
 import { buildTodoWidgetCard, isTodoPlanEntryStale, mergeTodoWidgetItems, needsUnapprovedStartConfirm, todoWidgetStartSnapshot } from './todoWidgetModel.js';
 import { crConfirm } from '../../../../lib/crDialogs.js';
@@ -64,27 +66,16 @@ export class CrTodoWidget extends LitElement {
   };
 
   static styles = [aiSummaryStyles, css`
+    ${cardContentStyles}
     :host { display: block; min-width: 0; font-size: var(--cr-font-size-md, 0.85rem); }
     .todo-list, .tree-children { display: flex; flex-direction: column; gap: var(--cr-space-2); }
     .tree-children { margin-top: var(--cr-space-2); padding-left: var(--cr-space-3); border-left: 1px solid var(--cr-border-strong); }
     .tree-node + .tree-node { margin-top: var(--cr-space-2); }
-    .todo-card { display: flex; flex-direction: column; gap: var(--cr-space-2); min-width: 0; }
-    .todo-list .todo-card, .tree-children .todo-card { padding: var(--cr-space-2); border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-md); }
-    .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--cr-space-2); min-width: 0; }
-    .title { min-width: 0; overflow-wrap: anywhere; color: var(--cr-text); }
-    .head .title { flex: 1 1 12rem; }
-    .meta, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-space-1) var(--cr-space-2); min-width: 0; }
-    .chip { display: inline-block; padding: 0 var(--cr-space-2); border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-lg); color: var(--cr-text-muted); white-space: nowrap; }
-    .chip.status[data-status='done'] { color: var(--cr-success); border-color: var(--cr-success); }
-    .chip.status[data-status='deferred'] { font-style: italic; }
-    .chip.plan-state[data-plan='approved'] { color: var(--cr-success); }
-    .chip.plan-state[data-plan='draft'] { color: var(--cr-accent); }
-    .chip.workspace { color: var(--cr-accent); border-color: var(--cr-accent); }
-    .muted { color: var(--cr-text-muted); }
-    .error { color: var(--cr-error); }
-    .notice { color: var(--cr-accent); }
-    .feedback-box { display: flex; align-items: flex-start; gap: var(--cr-space-2); padding: var(--cr-space-2); border: 1px solid var(--cr-border-strong); border-left: 3px solid var(--cr-text-muted); border-radius: var(--cr-radius-sm); background: var(--cr-bg); min-width: 0; }
-    .feedback-box[data-locked] { border-left-color: var(--cr-accent); }
+    .todo-card { ${cardBody} }
+    .todo-list .todo-card, .tree-children .todo-card { ${cardSurface} padding: var(--cr-space-2); }
+    .meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-space-1) var(--cr-space-2); min-width: 0; }
+    cr-badge[data-status='deferred'] { font-style: italic; }
+    .feedback-box { display: flex; align-items: flex-start; gap: var(--cr-space-2); padding: var(--cr-space-2); border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-sm); background: var(--cr-bg); min-width: 0; }
     .feedback-dot { flex: 0 0 auto; width: 0.5rem; height: 0.5rem; margin-top: 0.4em; border-radius: 50%; background: var(--cr-text-muted); }
     .feedback-box[data-locked] .feedback-dot { background: var(--cr-accent); animation: cr-todo-pulse 1.6s ease-in-out infinite; }
     .feedback-body { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
@@ -118,17 +109,7 @@ export class CrTodoWidget extends LitElement {
     .plan-toolbar .toggle { margin-top: 0; font-size: var(--cr-font-size-sm, 0.8rem); }
     .toggle { margin-top: var(--cr-space-1); padding: 0; border: 0; background: none; color: var(--cr-accent); font: inherit; cursor: pointer; }
     .toggle:focus-visible { outline: 1px solid var(--cr-accent); }
-    .actions[data-actions-row] { align-items: center; }
     .actions[data-actions-row] > * { flex: 0 0 auto; }
-    .more { position: relative; }
-    .more-toggle { display: inline-flex; align-items: center; height: var(--cr-control-height, 1.75rem); padding: 0 var(--cr-space-2); border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-sm); background: var(--cr-surface); color: var(--cr-text); font: inherit; cursor: pointer; user-select: none; white-space: nowrap; }
-    .more-toggle::after { content: '▾'; margin-left: var(--cr-space-1); color: var(--cr-text-muted); }
-    .more-toggle:focus-visible { outline: 1px solid var(--cr-accent); }
-    .menu { position: fixed; inset: auto; z-index: 1000; display: flex; flex-direction: column; box-sizing: border-box; margin: 0; padding: var(--cr-space-1); min-width: 12rem; max-width: calc(100vw - 1rem); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-sm); background: var(--cr-surface); color: var(--cr-text); box-shadow: var(--cr-shadow-elevated); }
-    .menu[hidden] { display: none; }
-    .menu-item { padding: var(--cr-space-1) var(--cr-space-2); border: 0; border-radius: var(--cr-radius-sm); background: none; color: var(--cr-text); font: inherit; text-align: left; cursor: pointer; }
-    .menu-item:hover:not([disabled]), .menu-item:focus-visible { background: var(--cr-bg); outline: none; }
-    .menu-item[disabled] { color: var(--cr-text-muted); cursor: default; }
     .stages { display: flex; flex-wrap: wrap; gap: var(--cr-space-1); margin: 0; padding: 0; list-style: none; font-size: var(--cr-font-size-sm, 0.8rem); }
     .stage { padding: 0 var(--cr-space-2); border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-lg); color: var(--cr-text-muted); white-space: nowrap; }
     .stage[data-stage-status='done'] { color: var(--cr-success); border-color: var(--cr-success); }
@@ -136,13 +117,8 @@ export class CrTodoWidget extends LitElement {
     .stage[data-stage-status='skipped'] { border-style: dashed; text-decoration: line-through; opacity: 0.75; }
     .track { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-space-1) var(--cr-space-2); font-size: var(--cr-font-size-sm, 0.8rem); }
     .track-label { display: inline-flex; align-items: center; gap: var(--cr-space-1); }
-    .track-select { height: var(--cr-control-height, 1.75rem); padding: 0 var(--cr-space-1); border: 1px solid var(--cr-field-border, var(--cr-border-strong)); border-radius: var(--cr-radius-sm); background: var(--cr-field-bg, var(--cr-bg)); color: var(--cr-text); font: inherit; }
-    .track-select:hover:not([disabled]) { border-color: var(--cr-field-border-hover, var(--cr-border-strong)); }
-    .track-select:focus-visible { outline: none; border-color: var(--cr-field-focus-border, var(--cr-accent)); }
-    .child .head { align-items: center; }
     .open-link { margin: 0 0 0 auto; }
     @media (max-width: 600px) {
-      .track-select { font-size: var(--cr-font-size-legacy-16px); }
       .tree-children { padding-left: var(--cr-space-2); }
     }
     .btn-spinner { display: inline-block; width: 0.78em; height: 0.78em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: cr-todo-spin 0.65s linear infinite; flex-shrink: 0; }
@@ -196,8 +172,12 @@ export class CrTodoWidget extends LitElement {
     this._revealed = new Set();
     this._resolverUrl = '';
     this._loadSeq = 0;
-    /** @type {Map<HTMLElement, ReturnType<typeof initDropdown>>} */
-    this._menus = new Map();
+    /** The one "More" menu of this widget, mounted in the body on first use. */
+    /** @type {import('../../../../components/ui/cr-dropdown-menu.js').CrDropdownMenu | null} */
+    this._menu = null;
+    /** @type {(HTMLElement & { menuItems?: any[] }) | null} */
+    this._menuTrigger = null;
+    this._menuTodoId = '';
     /** Per-todo token of the newest plan read, so an older response never replaces a newer one. */
     /** @type {Record<string, number>} */
     this._planSeq = {};
@@ -249,8 +229,9 @@ export class CrTodoWidget extends LitElement {
   }
 
   disconnectedCallback() {
-    for (const menu of this._menus.values()) menu.destroy();
-    this._menus.clear();
+    this._menu?.remove();
+    this._menu = null;
+    this._menuTrigger = null;
     this._unsubscribeRefresh?.();
     this._unsubscribeRefresh = null;
     window.removeEventListener(CHAT_WIDGET_PREFS_EVENT, this._onPrefs);
@@ -259,52 +240,48 @@ export class CrTodoWidget extends LitElement {
   }
 
   updated() {
-    for (const [trigger, menu] of this._menus) {
-      if (!trigger.isConnected) {
-        menu.destroy();
-        this._menus.delete(trigger);
-      }
-    }
+    if (!this._menu?.isOpen()) return;
+    if (this._menuTrigger?.isConnected) this._menu.items = this._menuTrigger.menuItems || [];
+    else this._menu.close();
   }
 
-  /** Shared dropdown navigation and viewport positioning, with a top-layer panel to avoid clipping. */
-  _toggleMenu(event) {
-    const trigger = event.currentTarget;
-    const panel = trigger?.parentElement?.querySelector('.menu');
-    if (!(trigger instanceof HTMLElement) || !(panel instanceof HTMLElement)) return;
-    const focusFirst = () => {
-      const option = panel.querySelector('button:not([disabled])');
-      if (option instanceof HTMLElement) option.focus({ preventScroll: true });
-    };
-    let menu = this._menus.get(trigger);
-    if (!menu) {
-      menu = initDropdown({
-        triggerEl: trigger,
-        floatingEl: panel,
-        placement: 'bottom-end',
-        minWidthPx: 220,
-        maxHeightPx: 320,
-        triggerKeyboardNavigation: false,
-        onOpen: () => { panel.showPopover?.(); focusFirst(); },
-        onClose: (reason) => {
-          panel.hidePopover?.();
-          if (reason === 'escape' || reason === 'select' || reason === 'tab') trigger.focus({ preventScroll: true });
-        },
+  /**
+   * "More" uses the shared menu. It lives in the body because its look is a global stylesheet and a
+   * scrolling chat would clip it.
+   * @param {Event} event
+   * @param {string} id
+   */
+  async _toggleMenu(event, id) {
+    const trigger = /** @type {HTMLElement & { menuItems?: any[] }} */ (event.currentTarget);
+    // Loaded on use: the component imports its stylesheet, which node tests cannot load.
+    await import('../../../../components/ui/cr-dropdown-menu.js');
+    if (!this.isConnected || !trigger.isConnected) return;
+    if (!this._menu) {
+      const menu = /** @type {import('../../../../components/ui/cr-dropdown-menu.js').CrDropdownMenu} */ (document.createElement('cr-dropdown-menu'));
+      menu.placement = 'bottom-end';
+      menu.showCheck = false;
+      menu.focusSelectedOnOpen = true;
+      menu.addEventListener('cr-menu-select', (selected) => {
+        const action = /** @type {CustomEvent} */ (selected).detail?.item?.action;
+        if (action) void this._onAction(action, this._menuTodoId);
       });
-      panel.onkeydown = (keyEvent) => {
-        if (keyEvent.key === 'Tab') menu.close('tab');
-        if (keyEvent.key === 'Escape') {
-          keyEvent.stopPropagation();
-          keyEvent.preventDefault();
-          menu.close('escape');
-        }
-      };
-      this._menus.set(trigger, menu);
+      menu.addEventListener('cr-menu-close', (closed) => {
+        // The menu sits at the end of the body: Tab continues from the button instead.
+        if (/** @type {CustomEvent} */ (closed).detail?.reason === 'tab') this._menuTrigger?.focus();
+      });
+      document.body.append(menu);
+      this._menu = menu;
     }
-    if (event.type === 'keydown') {
-      menu.open();
-      focusFirst();
-    } else menu.toggle();
+    const menu = this._menu;
+    if (menu.isOpen() && this._menuTrigger === trigger && event.type !== 'keydown') {
+      menu.close();
+      return;
+    }
+    this._menuTrigger = trigger;
+    this._menuTodoId = id;
+    menu.ariaLabel = t('chatWidgets.todo.more');
+    menu.items = trigger.menuItems || [];
+    void menu.show(trigger);
   }
 
   /**
@@ -344,6 +321,14 @@ export class CrTodoWidget extends LitElement {
       void this._syncIntegration();
     }
     if (!force && widgetDataCache.isFresh(key)) return;
+    // Rows that came with the widget itself paint before the re-read, even when already expired.
+    if (this._entries === null) {
+      const seeded = widgetDataCache.peek(url);
+      if (seeded) {
+        this._entries = seeded;
+        this._loadError = false;
+      }
+    }
     try {
       const rows = await readTodoRows(url, force);
       if (seq !== this._loadSeq) return;
@@ -418,7 +403,7 @@ export class CrTodoWidget extends LitElement {
    * @param {string} id
    */
   async _onAction(action, id) {
-    for (const menu of this._menus.values()) menu.close('select');
+    this._menu?.close('select');
     if (action === 'reveal') {
       const ref = String(id || '').trim();
       if (ref) {
@@ -940,7 +925,7 @@ export class CrTodoWidget extends LitElement {
         onTrack: (/** @type {string} */ id, /** @type {string} */ track) => { void this._onTrack(id, track); },
         activeWorkspaceFolder: getTodoWorkspaceFolder(),
         onAction: (/** @type {any} */ action, /** @type {string} */ id) => { void this._onAction(action, id); },
-        onMore: (event) => this._toggleMenu(event),
+        onMore: (/** @type {Event} */ event, /** @type {string} */ id) => { void this._toggleMenu(event, id); },
         expanded: this._expanded,
         onToggle: (/** @type {string} */ key) => this._toggleNode(key),
       },

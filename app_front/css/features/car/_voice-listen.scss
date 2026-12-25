@@ -3,6 +3,18 @@ cr-voice-listen-bar {
   display: contents;
 }
 
+// The sidebar footer holds the voice and car mode buttons: keep it reachable while listening.
+// An open drawer gets the strip above its footer (button height, padding and border).
+body.sidebar-open > cr-voice-listen-bar > .cr-voice-listen {
+  bottom: calc(2.7rem + 1px + var(--cr-space-2) + env(safe-area-inset-bottom, 0px));
+}
+
+// A docked sidebar gets the strip beside it.
+body.sidebar-docked > cr-voice-listen-bar > .cr-voice-listen {
+  left: calc(var(--sidebar-dock-width, 0px) + var(--cr-space-2));
+  bottom: calc(var(--cr-space-2) + env(safe-area-inset-bottom, 0px));
+}
+
 .cr-voice-listen {
   position: fixed;
   left: var(--cr-space-2);

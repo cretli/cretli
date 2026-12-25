@@ -59,6 +59,11 @@ public static class CretliDesktop {
     [DllImport("user32.dll")] static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
     [DllImport("user32.dll")] static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
     [DllImport("user32.dll", SetLastError=true)] static extern uint SendInput(uint count, INPUT[] inputs, int size);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("kernel32.dll", SetLastError=true)] static extern IntPtr OpenProcess(uint access, bool inherit, uint processId);
+    [DllImport("kernel32.dll", SetLastError=true)] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)] static extern bool QueryFullProcessImageName(IntPtr process, uint flags, StringBuilder name, ref uint size);
     [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public UNION data; }
     [StructLayout(LayoutKind.Explicit)] struct UNION {
         [FieldOffset(0)] public MOUSE mouse;
@@ -105,6 +110,7 @@ public static class CretliDesktop {
                         case "frame": result = Frame(quality, maxSize, force); break;
                         case "cursor": ReadCursor(); break;
                         case "desktop": break;
+                        case "foreground": result = Foreground(); break;
                         case "display-list": result = CretliDisplay.Catalog(); break;
                         case "display-set": Release(); result = CretliDisplay.Configure(text); break;
                         case "display-restore": Release(); CretliDisplay.Restore(); result = CretliDisplay.Catalog(); break;
@@ -183,7 +189,7 @@ public static class CretliDesktop {
     /// Screen readback, scaling (GDI HALFTONE) and cursor in plain GDI on the worker thread. GDI+ is
     /// avoided on purpose: its process-wide lock would serialize capture with encoding.
     static Raw Grab(int maxSize) {
-        maxSize = maxSize <= 0 ? 1280 : Math.Max(480, Math.Min(2560, maxSize));
+        maxSize = maxSize <= 0 ? 1280 : Math.Max(480, Math.Min(3840, maxSize));
         Rectangle r = CretliDisplay.Bounds();
         double scale = Math.Min(1.0, Math.Min((double)maxSize / r.Width, (double)maxSize / r.Height));
         int width = Math.Max(1, (int)(r.Width * scale)), height = Math.Max(1, (int)(r.Height * scale));
@@ -307,6 +313,24 @@ public static class CretliDesktop {
         OnSta(() => { if (Clipboard.ContainsText()) text = Clipboard.GetText(); });
         return text.Length > 65536 ? text.Substring(0, 65536) : text;
     }
+    /// Executable name (no path, no window title) of the process that owns the foreground window. An empty
+    /// answer (lock screen, secure desktop, protected process) is reported as desktop-unavailable so the
+    /// agent's app allow-list fails closed.
+    public static string Foreground() {
+        IntPtr window = GetForegroundWindow();
+        uint pid;
+        if (window == IntPtr.Zero || GetWindowThreadProcessId(window, out pid) == 0 || pid == 0) throw new Exception("desktop-unavailable");
+        IntPtr process = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        if (process == IntPtr.Zero) throw new Exception("desktop-unavailable");
+        try {
+            StringBuilder name = new StringBuilder(1024);
+            uint size = (uint)name.Capacity;
+            if (!QueryFullProcessImageName(process, 0, name, ref size) || size == 0) throw new Exception("desktop-unavailable");
+            string path = name.ToString();
+            int cut = Math.Max(path.LastIndexOf('\\'), path.LastIndexOf('/'));
+            return (cut >= 0 ? path.Substring(cut + 1) : path).ToLowerInvariant();
+        } finally { CloseHandle(process); }
+    }
     public static void Release() {
         foreach (byte key in keys) keybd_event(key, 0, Extended(key) | 2, UIntPtr.Zero);
         keys.Clear();
@@ -373,6 +397,7 @@ public static class CretliDesktop {
         switch (type) {
             case "ping": return "{\"ok\":true,\"pid\":" + System.Diagnostics.Process.GetCurrentProcess().Id + ",\"system\":" + (RunningAsSystem ? "true" : "false") + ",\"desktop\":" + json.Serialize(DesktopName) + "}";
             case "desktop": return "{\"ok\":true,\"desktop\":" + json.Serialize(DesktopName) + "}";
+            case "foreground": return "{\"ok\":true,\"process\":" + json.Serialize(result ?? "") + "}";
             case "frame":
                 return Unchanged
                     ? "{\"ok\":true,\"same\":true,\"cursorX\":" + Number(CursorX) + ",\"cursorY\":" + Number(CursorY) + "}"

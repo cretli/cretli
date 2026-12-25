@@ -57,7 +57,7 @@ A widget-only chat without a Cretli login session is still denied.
    - `browser_dom` — bounded, redacted HTML (`maxBytes` to get more).
    - `browser_console` / `browser_network` — pull with `since` / `nextSince`.
 4. Act (agent mode only): `browser_navigate`, `browser_input` (needs `confirm: true`),
-   `browser_close` (free a session slot when at the per-user cap).
+   `browser_close` (closes the whole session; frees a slot when at the per-user cap).
    `browser_navigate` takes an optional `waitUntil`
    (`domcontentloaded` default | `load` | `networkidle` | `commit`).
    `browser_input` kinds: `pointer`, `scroll`, `key`, `click`, `fill`, `resize`,
@@ -78,6 +78,22 @@ A widget-only chat without a Cretli login session is still denied.
 
 Plan, ask and review runs get the read tools only.
 
+## Tabs
+
+One session holds several tabs. `browser_tabs { browserSessionId }` lists them.
+`browser_open { url, browserSessionId, newTab: true }` opens another one
+(`activate: false` keeps the current tab active); without `newTab` the URL loads
+in the active tab. Every page tool needs both `browserSessionId` and
+`browserTabId`. No tool closes or switches a single tab: `browser_close` ends the
+session with all its tabs, so do not use it to tidy up one tab of the user's
+session.
+
+## JavaScript debugger
+
+For breakpoints, a paused page, call stack, scopes, watch expressions or script
+sources use the `browser_dbg_*` tools, and always clean up (breakpoints removed,
+page resumed). Read [references/debugger.md](references/debugger.md) first.
+
 ## When the page needs a sign-in
 
 The Browser is a clean profile, so a third-party app with a login opens on its
@@ -92,8 +108,11 @@ sign-in page. Then:
   they get an allow card in the chat (allow in this chat / always in this
   workspace / deny). Handle `consent-pending` like any other consent prompt; do
   not tell the user to dig through Settings first.
-- **Any other app:** ask the user to sign in **in the Browser panel of this chat**,
-  and continue with the same `browserSessionId` once they confirm.
+- **Any other app:** for a built-in HTTPS tab in the current interactive chat,
+  call `widget_show {type:"browser_handoff", props:{browserSessionId, browserTabId}}`
+  for login, 2FA or CAPTCHA. End the turn. On human return, navigate the same
+  tab to the original task URL under normal policy before reading. Never reuse
+  an authentication callback URL. For unsupported sessions use the Browser panel.
 - Do not search `.env`, `data/` or any cookie store for credentials or session
   tokens, and do not start a second browser to get around the sign-in.
 

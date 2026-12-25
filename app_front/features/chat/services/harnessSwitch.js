@@ -18,6 +18,7 @@ import {
   resolvePendingHarnessSwitch,
 } from './harnessModelCatalog.js';
 import { isEmbedWidgetMode, normalizeNewChatHarness } from './newChatHarnessState.js';
+import { accountFieldsById, autoAccountFields } from '../../accounts/newChatAccount.js';
 import { chatRuntime, chats, removedChatIds } from '../state/chatRuntimeState.js';
 import { chatHost } from './chatHost.js';
 import { crAlert } from '../../../lib/crDialogs.js';
@@ -44,12 +45,12 @@ function getOldChatDispositionOptions() {
   ];
 }
 
-async function promptOldChatDispositionChoice() {
+async function promptOldChatDispositionChoice(heading) {
   await new Promise((resolve) => {
     window.setTimeout(resolve, 250);
   });
   const answer = await showChoiceDialog({
-    heading: t('chat.harnessSwitchOldChatTitle'),
+    heading,
     body: t('chat.harnessSwitchOldChatBody'),
     cancelLabel: t('chat.cancel'),
     checkboxLabel: t('chat.harnessSwitchIncludeContext'),
@@ -178,9 +179,10 @@ export function refreshRelatedChatHistoryLinks(chat) {
  * @param {object} chat
  * @param {string} nextHarness
  * @param {string} nextModel
+ * @param {object|null} [account]
  * @returns {Promise<{ ok: boolean, chat?: object, error?: string }>}
  */
-async function createAppChatForHarnessSwitch(chat, nextHarness, nextModel) {
+async function createAppChatForHarnessSwitch(chat, nextHarness, nextModel, account = null) {
   const ctx = chatHost.getWorkspaceContextForChat();
   const workspaceFile = String(chat?.workspaceFile || ctx?.workspaceFile || '').trim();
   const workspaceFolder = String(chat?.workspaceFolder || ctx?.workspaceFolder || '').trim();
@@ -190,9 +192,11 @@ async function createAppChatForHarnessSwitch(chat, nextHarness, nextModel) {
   if (!workspaceFolder) {
     return { ok: false, error: t('chat.selectFolderInNewChatForm') };
   }
+  /** @type {Record<string, any>} */
   const payload = {
     workspaceFile,
     workspaceFolder,
+    ...account,
     agentTransport: nextHarness,
     model: nextModel,
     sdkMode: String(chat?.sdkMode || 'agent').trim() || 'agent',
@@ -204,6 +208,7 @@ async function createAppChatForHarnessSwitch(chat, nextHarness, nextModel) {
   if (worktreeTodoId) payload.worktreeTodoId = worktreeTodoId;
   let data = null;
   try {
+    if (!account && !isEmbedWidgetMode()) Object.assign(payload, await autoAccountFields(nextHarness));
     data = await api.postChat(payload);
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
@@ -242,9 +247,10 @@ export async function readChatTranscriptForHandoff(chat) {
  * @param {object} chat
  * @param {string} initialPrompt
  * @param {string} [displayText]
+ * @param {(sent: boolean) => void} [onDispatch]
  */
-export function sendPromptWhenChatReady(chat, initialPrompt, displayText) {
-  if (!chat?.id) return;
+export function sendPromptWhenChatReady(chat, initialPrompt, displayText, onDispatch) {
+  if (!chat?.id) return onDispatch?.(false);
   const prompt = typeof initialPrompt === 'string' ? initialPrompt.trim() : '';
   if (!prompt) return;
   let attempts = 0;
@@ -253,17 +259,26 @@ export function sendPromptWhenChatReady(chat, initialPrompt, displayText) {
     attempts += 1;
     if (live.ws?.readyState === WebSocket.OPEN) {
       setTimeout(() => {
-        chatHost.sendTextToAgent(live, prompt, {
-          displayText,
-          sdkMode: live.sdkMode,
-        });
+        const current = chats.find((entry) => entry.id === chat.id) || live;
+        if (current.ws?.readyState !== WebSocket.OPEN) {
+          if (attempts >= 80) return onDispatch?.(false);
+          return trySend();
+        }
+        let sent;
+        try {
+          sent = chatHost.sendTextToAgent(current, prompt, { displayText, sdkMode: current.sdkMode });
+        } catch {
+          return onDispatch?.(false);
+        }
+        if (!sent) return onDispatch?.(false);
+        onDispatch?.(true);
         const inherited = parseInheritedPrompt(prompt);
         const titleSeed = inherited.kind === 'source-ref' ? (displayText || inherited.followUp || prompt) : prompt;
         chatHost.maybeAutoNameNewChat(live, titleSeed);
       }, 400);
       return;
     }
-    if (attempts >= 80) return;
+    if (attempts >= 80) return onDispatch?.(false);
     setTimeout(trySend, 250);
   };
   chatHost.ensureChatConnection(chat);
@@ -276,7 +291,7 @@ export function sendPromptWhenChatReady(chat, initialPrompt, displayText) {
  * @param {object} chat
  * @param {string} nextHarness
  * @param {string} nextModel
- * @param {{ action: string, includeContext: boolean }} choice
+ * @param {{ action: string, includeContext: boolean, account?: object|null, beforeHandoff?: () => Promise<boolean> }} choice
  * @returns {Promise<{ ok: boolean, chatId?: string, title?: string, harness?: string, oldChat?: string, handoff?: boolean, error?: string }>}
  */
 export async function executeHarnessSwitch(chat, nextHarness, nextModel, choice) {
@@ -325,10 +340,15 @@ export async function executeHarnessSwitch(chat, nextHarness, nextModel, choice)
       sdkUiMode: chat.sdkUiMode,
     });
   } else {
-    result = await createAppChatForHarnessSwitch(chat, nextHarness, nextModel);
+    result = await createAppChatForHarnessSwitch(chat, nextHarness, nextModel, choice.account);
   }
   if (!result?.ok || !result.chat?.id) {
     return { ok: false, error: result?.error || t('chat.harnessSwitchFailed') };
+  }
+  // The source timer must survive a rejected chat creation. A competing
+  // resume leaves the new chat idle instead of dispatching a second prompt.
+  if (choice.beforeHandoff && !await choice.beforeHandoff()) {
+    return { ok: false, error: t('chat.recoveryStopped') };
   }
   chatRuntime.selectedHarness = nextHarness;
   saveLastSelectedHarness(chatRuntime.selectedHarness);
@@ -359,7 +379,8 @@ export async function executeHarnessSwitch(chat, nextHarness, nextModel, choice)
   };
 }
 
-export async function switchChatHarnessInWidget(chat, harness, model) {
+/** @param {string} [accountId] picked account when the picker lists accounts separately */
+export async function switchChatHarnessInWidget(chat, harness, model, accountId = '') {
   if (!chat?.id || chatRuntime.switchHarnessInFlight) return;
   const bar = chat.sdkModeBarEl || chatRuntime.sharedSdkModeBar;
   const requestedHarness = String(harness || '').trim();
@@ -367,21 +388,30 @@ export async function switchChatHarnessInWidget(chat, harness, model) {
     ? normalizeNewChatHarness(requestedHarness)
     : resolvePendingHarnessSwitch(bar, chat);
   const currentHarness = normalizeNewChatHarness(chat.agentTransport || 'sdk');
-  if (!nextHarness || nextHarness === currentHarness) {
+  // A chat stays pinned to its account, so another account needs a new chat like another harness does.
+  const accountChange = nextHarness === currentHarness && Boolean(accountId)
+    && accountId !== String(chat.credentialProfileId || `legacy:${currentHarness}`);
+  if (!nextHarness || (nextHarness === currentHarness && !accountChange)) {
     if (model) void chatHost.setChatModel(chat, model);
     clearPendingHarnessSwitch(chat);
     return;
   }
-  rememberPendingHarnessSwitch(chat, nextHarness);
+  const account = accountId ? accountFieldsById(nextHarness, accountId) : null;
+  // Never continue on the default account when the picked one is gone.
+  if (account && !account.credentialProfileId) {
+    void crAlert(t('accounts.error.unavailable'));
+    return;
+  }
+  if (!accountChange) rememberPendingHarnessSwitch(chat, nextHarness);
   const nextModel = normalizeModelValue(model || chatRuntime.selectedModel || 'auto');
   chatRuntime.switchHarnessInFlight = true;
   try {
-    const choice = await promptOldChatDispositionChoice();
+    const choice = await promptOldChatDispositionChoice(t(accountChange ? 'chat.accountSwitchTitle' : 'chat.harnessSwitchOldChatTitle'));
     if (choice == null) {
       clearPendingHarnessSwitch(chat);
       return;
     }
-    const result = await executeHarnessSwitch(chat, nextHarness, nextModel, choice);
+    const result = await executeHarnessSwitch(chat, nextHarness, nextModel, { ...choice, account });
     if (!result.ok) {
       void crAlert(result.error || t('chat.harnessSwitchFailed'));
       clearPendingHarnessSwitch(chat);

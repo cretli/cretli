@@ -68,3 +68,31 @@ ANDROID_SDK_ROOT=/path/to/sdk node scripts/android-host-benchmark.mjs
 The full script emits three trials per admitted variant or a RAM skip reason, with raw CPU samples and cleanup records. It creates fresh temporary AVD config/userdata. It does not reconstruct the original benchmark script. Queue wait is reported separately from reused instance acquisition. Production `coldStartMs` now begins before `emu.start`; `reusedStartMs` begins at resource selection after queue waiting.
 
 Supplement recorded at 2026-12-15T22:28Z: USER_HZ=100, three intervals of 1004.77 / 1004.48 / 1004.63 ms yield emulator CPU 522.51 / 467.90 / 430.01% (one core=100%), RSS 3564.7 / 3571.0 / 3571.1 MB. Cold readiness 24891.51 ms; reused acquisition 381.04 ms; these are a single supplemental run, not three-trial medians. `remaining: []` after cleanup. The earlier preliminary CPU probe returned only null values and is excluded from this artifact.
+
+## Renderer comparison: `swiftshader_indirect` and `swangle` (2026-12-19)
+
+Measured on a different host than the sections above (native Linux 7.0, 28 logical cores, 64 GB RAM, emulator 37.3.10), so do not compare these numbers with the WSL2 results.
+
+Each trial cold-booted a fresh temporary AVD (Android 35, 2 GB RAM, 4 cores) through the Cretli pool, idled for 60 s, scrolled a Compose screen for 5 minutes while a Cretli Live observer read frames, then ran the app's 58 instrumentation tests. Trials ran one at a time; only the `-gpu` value differed. CPU is the QEMU process sampled every second (100% = one core). Values are medians with the range in brackets.
+
+| | `swiftshader_indirect` | `swangle` |
+|---|---:|---:|
+| Valid trials | 5 | 5 |
+| QEMU SIGSEGV | **5** (4-34 s into the Compose tests) | **0** |
+| Boot (ms) | 21,194 (15,938-22,271) | 21,126 (14,835-42,303) |
+| Idle CPU, average / peak | 227% / 903% | 268% / 1,238% |
+| Live CPU, average | 707% (651-742) | 1,203% (1,088-1,220) |
+| Live CPU, peak | 1,064% (974-1,185) | 1,325% (1,319-1,387) |
+| Live frames in 5 minutes | 450 (395-463) | 389 (368-408) |
+| Longest gap between frames (ms) | 1,428 | 1,401 |
+
+One `android-host-benchmark.mjs --cpu-only` run per mode: cold start 16,437 / 15,421 ms, screenshot 245 / 908 ms, RSS about 3,570 / 3,050 MB (`swiftshader_indirect` / `swangle`).
+
+Decision: Cretli starts emulators with `-gpu swangle`. It costs about 70% more CPU and 14% fewer Live frames while scrolling, but the old mode never completed the Compose tests.
+
+Limits of this measurement:
+
+- One extra `swangle` trial was discarded and repeated because ADB reported `device offline`; QEMU kept running and the cause is unknown.
+- The test suite does not pass fully on any renderer: 23-34 failures with `swangle`, 24 with a single `-gpu host` control run. No test failed in every `swangle` trial while passing on the host GPU. In one `swangle` trial the app process crashed at test 57 of 58; QEMU kept running.
+- Other builds, and in five trials other emulators, ran on the host, so CPU values are approximate.
+- The crash address lies in generated code, which points to the SwiftShader GLES renderer. This is an inference; the emulator source was not debugged.

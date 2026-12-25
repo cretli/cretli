@@ -131,7 +131,7 @@ function appAction(id, action) {
 async function expose(app, p) {
   const ttlMs = state.ttl[p.port] || TTL_OPTIONS[1].ms;
   await runAction(`expose:${p.port}`, async () => {
-    const result = await post('/api/port-exposures', { port: p.port, ttlMs, owner: `app:${app.id}`, reason: app.name });
+    const result = await post('/api/port-exposures', { port: p.port, ttlMs, owner: `app:${app.id}`, reason: app.name, ...(state.folder ? { workspaceFolder: state.folder } : {}) });
     if (result.entry?.state === 'pending_manual' || result.commands?.length) {
       state.dialog = { kind: 'manual', port: p.port, commands: result.commands || [] };
     }
@@ -283,6 +283,7 @@ function portRow(app, p) {
     ${p.ownedBy === 'foreign' ? html`<div class="apps-meta" data-tone="error">${t('apps.portConflictHint', { command: p.listener?.command || '?' })}</div>` : nothing}
     ${(p.warnings || []).includes('unexpected-listener') ? html`<div class="apps-meta" data-tone="error">${t('apps.unexpectedListenerHint', { command: p.listener?.command || '?', expected: p.expectCommand || '?' })}</div>` : nothing}
     ${e ? html`<div class="apps-meta">${owner} · ${t('apps.expires')} ${new Date(e.expiresAt).toLocaleString()}</div>` : nothing}
+    ${lan && e?.state === 'active' && state.status?.outsideLanSources ? html`<div class="apps-meta" data-tone="warning">${t('chatWidgets.app.vpnWarning')}</div>` : nothing}
     ${lan ? html`<div class="apps-port-line"><code>${lan}</code>
       <cr-bar-button @click=${() => copy(lan)}>${t('apps.copyLan')}</cr-bar-button>
       <cr-bar-button @click=${() => { state.qr[p.port] = !state.qr[p.port]; paint(); }}>${t('apps.qr')}</cr-bar-button></div>
@@ -386,15 +387,15 @@ function openAdd(preset = {}) {
 function closeDialog() { state.dialog = null; paint(); }
 
 function addDialog(d) {
-  return html`<cr-dialog open .heading=${t('apps.addTitle')} @cr-dialog-close=${closeDialog}>
+  return html`<cr-dialog size="form" open .heading=${t('apps.addTitle')} @cr-dialog-close=${closeDialog}>
     <p class="cr-hint">${t('apps.addHint', { workspace: folderName(state.folder) })}</p>
-    <div class="cr-field"><label class="cr-field-label">${t('apps.addName')}</label>
-      <cr-bar-input .value=${d.name} placeholder="my-app" @input=${(e) => { d.name = e.target.value; }}></cr-bar-input></div>
-    <div class="cr-field"><label class="cr-field-label">${t('apps.addCommand')}</label>
-      <cr-bar-input .value=${d.command} placeholder="npm run dev" @input=${(e) => { d.command = e.target.value; }}></cr-bar-input>
-      <p class="cr-hint">${t('apps.addCommandHint')}</p></div>
-    <div class="cr-field"><label class="cr-field-label">${t('apps.addPort')}</label>
-      <cr-bar-input type="number" .value=${d.port} placeholder="5173" @input=${(e) => { d.port = e.target.value; }}></cr-bar-input></div>
+    <cr-form-field><label slot="label" for="apps-add-name">${t('apps.addName')}</label>
+      <cr-bar-input id="apps-add-name" aria-label=${t('apps.addName')} .value=${d.name} placeholder="my-app" @input=${(e) => { d.name = e.target.value; }}></cr-bar-input></cr-form-field>
+    <cr-form-field><label slot="label" for="apps-add-command">${t('apps.addCommand')}</label>
+      <cr-bar-input id="apps-add-command" aria-label=${t('apps.addCommand')} .value=${d.command} placeholder="npm run dev" @input=${(e) => { d.command = e.target.value; }}></cr-bar-input>
+      <p slot="hint">${t('apps.addCommandHint')}</p></cr-form-field>
+    <cr-form-field><label slot="label" for="apps-add-port">${t('apps.addPort')}</label>
+      <cr-bar-input id="apps-add-port" aria-label=${t('apps.addPort')} type="number" .value=${d.port} placeholder="5173" @input=${(e) => { d.port = e.target.value; }}></cr-bar-input></cr-form-field>
     ${d.error ? html`<p class="cr-status" data-tone="error">${d.error}</p>` : nothing}
     <div slot="actions">
       <cr-bar-button @click=${closeDialog}>${t('apps.cancel')}</cr-bar-button>

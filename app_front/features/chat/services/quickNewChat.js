@@ -17,7 +17,8 @@ import { adoptCreatedChat, attachWidgetHostPinToCreatePayload } from './chatCrea
 import { notifyWidgetParentPagePinChanged, syncWidgetPinUrlUi } from './chatWidgetPin.js';
 import { resolveChatCreationWorkspaceContext } from './chatWorkspaceContext.js';
 import { LAST_NEW_CHAT_EXECUTOR_KEY } from './newChatLastSelection.js';
-import { normalizeNewChatHarness } from './newChatHarnessState.js';
+import { isEmbedWidgetMode, normalizeNewChatHarness } from './newChatHarnessState.js';
+import { accountFieldsById, autoAccountFields } from '../../accounts/newChatAccount.js';
 
 let quickCreateInFlight = false;
 
@@ -27,7 +28,8 @@ export function isQuickNewChatInFlight() {
 }
 
 /**
- * @param {{ harness: string, model: string }} preset
+ * @param {{ harness: string, model: string, account?: string }} preset `account` pins the chat to
+ *   that account; without it the least used account or the harness default is used
  * @param {{ onMissingLocation?: () => void }} [options] called when there is no workspace or
  *   folder to create in; the caller usually opens the full modal then.
  * @returns {Promise<object | null>} the adopted chat, or null when nothing was created
@@ -39,6 +41,12 @@ export async function createQuickNewChat(preset, options = {}) {
   const ctx = resolveChatCreationWorkspaceContext();
   if (!ctx.workspaceFile || !ctx.workspaceFolder) {
     options.onMissingLocation?.();
+    return null;
+  }
+  const account = preset?.account ? accountFieldsById(harness, preset.account) : {};
+  // Never create the chat on the default account when the picked one is gone.
+  if (preset?.account && !account.credentialProfileId) {
+    void crAlert(t('accounts.error.unavailable'));
     return null;
   }
   quickCreateInFlight = true;
@@ -54,10 +62,12 @@ export async function createQuickNewChat(preset, options = {}) {
     workspaceFolder: ctx.workspaceFolder,
     model,
     agentTransport: harness,
+    ...account,
     sdkMode: 'agent',
     sdkUiMode: 'compact',
   };
   try {
+    if (!preset?.account && !isEmbedWidgetMode()) Object.assign(payload, await autoAccountFields(harness));
     await attachWidgetHostPinToCreatePayload(payload);
     const data = await api.postChat(payload);
     if (!data?.ok || !data.chat) {

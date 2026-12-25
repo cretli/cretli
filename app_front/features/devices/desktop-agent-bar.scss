@@ -1,0 +1,65 @@
+/* One more toolbar under the chat toolbar while an agent uses this computer */
+cr-desktop-agent-banner:not([hidden]) {
+  display: block;
+  flex: none;
+  min-width: 0;
+}
+
+/* Edge to edge like the toolbar above it: undo the padding of the chat pane */
+.chat-tab-pane > cr-desktop-agent-banner:not([hidden]) {
+  margin: 0 -0.5rem;
+
+  @media (max-width: 768px) { margin: 0 -0.35rem; }
+}
+
+.desktop-agent-bar {
+  .desktop-agent-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--cr-success);
+  }
+
+  &[data-paused='true'] .desktop-agent-dot { background: var(--cr-warn); }
+
+  .desktop-agent-title {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--cr-font-size-sm);
+    font-weight: 600;
+  }
+
+  .desktop-agent-meta {
+    color: var(--cr-text-muted);
+    font-size: var(--cr-font-size-sm);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .desktop-agent-spacer { flex: 1 1 0; }
+
+  @media (max-width: 768px) {
+    .desktop-agent-wide { display: none; }
+  }
+}
+
+.desktop-agent-watch {
+  max-height: 70dvh;
+  padding: var(--cr-space-2) var(--cr-toolbar-padding-x);
+  overflow-y: auto;
+  background: var(--cr-surface);
+  border-bottom: 1px solid var(--cr-border);
+}
+
+cr-desktop-agent-indicator {
+  flex: none;
+  color: var(--cr-success);
+
+  &[hidden] { display: none; }
+
+  .mdi { color: var(--cr-success); }
+
+  [data-paused='true'] .mdi { color: var(--cr-warn); }
+}

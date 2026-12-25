@@ -15,13 +15,13 @@
 <meta property="og:description" content="Samodzielnie hostowany terminal i obszar pracy agentów, dostępny na Twoich urządzeniach.">
 <meta property="og:image" content="https://cretli.com/docs/img/chat-desktop.png">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Cretli","description":"Samodzielnie hostowany terminal i obszar pracy agentów, dostępny na Twoich urządzeniach.","url":"https://cretli.com/pl/","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, macOS, Windows (WSL)","softwareVersion":"0.7.0","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Cretli","description":"Samodzielnie hostowany terminal i obszar pracy agentów, dostępny na Twoich urządzeniach.","url":"https://cretli.com/pl/","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, macOS, Windows (WSL)","softwareVersion":"0.8.0","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}</script>
 <script>try{var t=localStorage.getItem('cretli-docs-theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
 <link rel="stylesheet" href="/docs/assets/docs.css">
 </head>
 <body>
 <a class="skip-link" href="#content">Przejdź do treści</a>
-<header class="site-header"><a class="brand" href="https://cretli.com/pl/">Cretli</a><a href="/docs/pl/index.html">Dokumentacja</a><a href="https://github.com/cretli/cretli">GitHub</a><a href="/" hreflang="en">English</a><button class="theme-toggle" type="button">Motyw</button></header>
+<header class="site-header"><a class="brand" href="https://cretli.com/pl/">Cretli</a><a href="/docs/pl/index.html">Dokumentacja</a><a href="https://github.com/cretli/cretli">GitHub</a><a href="/blog/pl/">Blog</a><a href="/" hreflang="en">English</a><button class="theme-toggle" type="button">Motyw</button></header>
 <main id="content" class="landing">
 <div class="hero"><span class="eyebrow">Otwarty kod · własny serwer</span><h1>Twój warsztat programisty. Na każdym ekranie.</h1><p>Samodzielnie hostowany terminal i obszar pracy agentów, dostępny na Twoich urządzeniach.</p><div class="actions"><a class="button" href="/docs/pl/getting-started.html">Zacznij pracę</a><a class="button" href="/docs/pl/index.html">Dokumentacja</a></div></div>
 <section aria-labelledby="features"><h2 id="features">Praca, która nie stoi w miejscu</h2><div class="feature-grid"><article class="feature"><h3>Terminal pod ręką</h3><p>Wykonuj polecenia na swoim komputerze z przeglądarki lub telefonu.</p></article>
@@ -29,12 +29,14 @@
 <article class="feature"><h3>Planuj i sprawdzaj</h3><p>Trzymaj zadania, plany, implementację i niezależne przeglądy w jednym miejscu.</p></article>
 <article class="feature"><h3>Jedna sesja na żywo</h3><p>Zmieniaj urządzenia, zachowując ten sam terminal i rozmowę.</p></article>
 <article class="feature"><h3>Pliki i przeglądarka</h3><p>Przeglądaj pliki projektu i sprawdzaj aplikację we wbudowanej przeglądarce.</p></article>
+<article class="feature"><h3>Watcher projektu</h3><p>Zatwierdź plan i pozwól Watcherowi podejmować gotowe zadania albo włącz samą obserwację.</p></article>
 <article class="feature"><h3>Zachowaj kontrolę</h3><p>Własny serwer i domyślny dostęp lokalny. Ty decydujesz o dostępie zdalnym.</p></article></div></section>
+<aside><a class="eyebrow" href="/blog/pl/">Blog →</a><article class="note"><time datetime="2026-12-20">20 grudnia 2026</time><h2><a href="/blog/pl/2026-12-20-three-versions.html">Jedna strona, trzy wersje Cretli</a></h2><p>Chciałem dopisać kilka zdań o tym, co ostatnio zrobiliśmy. Utknąłem na pierwszym pytaniu. Którą wersję widzi ktoś, kto dziś wchodzi na stronę?</p></article></aside>
 <section aria-labelledby="how"><h2 id="how">Jak to działa</h2><svg class="flow" viewBox="0 0 900 130" role="img" aria-label="Przeglądarka → Serwer Cretli → Projekt i agenci"><title>Przeglądarka → Serwer Cretli → Projekt i agenci</title><rect x="5" y="20" width="265" height="80" rx="12"/><text x="137" y="67" text-anchor="middle">Przeglądarka</text><rect x="315" y="20" width="265" height="80" rx="12"/><text x="447" y="67" text-anchor="middle">Serwer Cretli</text><rect x="625" y="20" width="265" height="80" rx="12"/><text x="757" y="67" text-anchor="middle">Projekt i agenci</text><path d="M275 60h35m-10-7 10 7-10 7M585 60h35m-10-7 10 7-10 7"/></svg></section>
 <section aria-labelledby="screens"><h2 id="screens">Znajomy widok, gdziekolwiek jesteś</h2><div class="screenshots"><figure><img src="/docs/img/chat-desktop.png" width="1280" height="720" loading="lazy" alt="Czat agenta"></figure><figure><img src="/docs/img/todo-tree.png" width="1280" height="720" loading="lazy" alt="Drzewo zadań"></figure><figure><img src="/docs/img/watcher-panel.png" width="1280" height="720" loading="lazy" alt="Watcher"></figure></div></section>
 <section aria-labelledby="start"><h2 id="start">Uruchom na swoim komputerze</h2><p>Uruchom w terminalu z Git i Node.js 22.18 lub nowszym. Otwórz https://localhost:3011 i dokończ konfigurację.</p><pre><code>git clone https://github.com/cretli/cretli.git &amp;&amp; cd cretli &amp;&amp; npm ci &amp;&amp; npm run build:front:prod &amp;&amp; npm start</code></pre><p>Cretli udostępnia pełny terminal. Zachowaj domyślny dostęp lokalny; przed udostępnieniem w zaufanej sieci LAN skonfiguruj HTTPS i uwierzytelnianie. <a href="/docs/pl/security-basics.html">Dokumentacja</a></p></section>
 </main>
-<footer class="site-footer">Cretli · Wersja 0.7.0 · MIT · <a href="https://github.com/cretli/cretli">GitHub</a></footer>
+<footer class="site-footer">Cretli · Wersja 0.8.0 · MIT · <a href="https://github.com/cretli/cretli">GitHub</a></footer>
 <script src="/docs/assets/docs.js" defer></script>
 </body>
 </html>

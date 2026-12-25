@@ -407,6 +407,7 @@ function createRunner(options) {
       streamingEnabled: () => options.streamingEnabled !== false,
       sessionIdleMs: () => options.idleMs ?? 60_000,
       enforceOneShotMcpGate: options.enforceOneShotMcpGate,
+      memoryRetryWaits: options.memoryRetryWaits,
     },
   });
   return { runner, events, persisted, roomStates, broadcastOptions, notices, writeOrder };
@@ -471,16 +472,18 @@ try {
       for (let i = 0; i < 100 && !fake.calls[0]?.pendingResult; i++) await tick();
       assert.equal(fake.calls.length, 1);
       const p2 = second.runner.startPrompt('second');
-      await tick(); await tick();
-      assert.equal(fake.calls.length, 1, 'second room cannot spawn while the first process owns its store');
+      for (let i = 0; i < 100 && !fake.calls[1]?.pendingResult; i++) await tick();
+      assert.equal(fake.calls.length, 2, 'runs of one profile do not wait for each other');
+      let firstSettled = false;
+      void p1.then(() => { firstSettled = true; });
       fake.calls[0].completeTurn();
       for (let i = 0; i < 100 && !finishFirstClose; i++) await tick();
       assert.equal(typeof finishFirstClose, 'function');
-      assert.equal(fake.calls.length, 1, 'lease remains held until the closing consumer actually ends');
+      await tick(); await tick();
+      assert.equal(firstSettled, false, 'a run ends only after its closing consumer ends');
       finishFirstClose();
       await p1;
-      for (let i = 0; i < 100 && !fake.calls[1]?.pendingResult; i++) await tick();
-      assert.ok(fake.calls[0].closes > 0, 'old process is closed before the next room starts');
+      assert.ok(fake.calls[0].closes > 0, 'the finished process is closed');
       assert.equal(firstRoom._claudeSession, null, 'nonlegacy room keeps no idle process');
       assert.equal(fake.calls.length, 2);
       assert.equal((await httpLogin('logout')).ok, true);
@@ -1237,7 +1240,7 @@ try {
       const listed = await listClaudeModels();
       assert.equal(listed.modelsSource, 'session');
       assert.deepEqual(listed.models.map((row) => row.id), [
-        'opus', 'sonnet', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5',
+        'opus', 'sonnet', 'claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-sonnet-5-5', 'claude-opus-5-5',
       ]);
     } finally {
       if (typeof previousKey === 'string') process.env.ANTHROPIC_API_KEY = previousKey;
@@ -1292,6 +1295,44 @@ try {
     assert.equal(events.some((event) => event.type === 'promptSuggestion' && event.text === ''), true);
   }
 
+  // --- A short memory shortage delays the start; a lasting one ends the turn with a clear message ---
+  for (const streamingEnabled of [true, false]) {
+    const { resetExecutorLaunchGateForTest } = await import('../lib/executor-launch-gate.js');
+    let refusals = 1;
+    let checks = 0;
+    resetExecutorLaunchGateForTest({ enabled: true, readHostMemory: () => {
+      checks += 1;
+      return { totalBytes: 64 * 2 ** 30, availableBytes: (checks > refusals ? 32 : 2) * 2 ** 30 };
+    } });
+    try {
+      const fake = createFakeClaudeSdk();
+      const first = createRunner({ room: createRoom(), sdk: fake.sdk, streamingEnabled, memoryRetryWaits: [1, 1] });
+      await first.runner.startPrompt('one');
+      assert.equal(checks, 2);
+      assert.equal(fake.calls.length, 1);
+      assert.equal(finishedEvents(first.events)[0].status, 'completed');
+      refusals = Infinity;
+      const denied = createFakeClaudeSdk();
+      const second = createRunner({ room: createRoom(), sdk: denied.sdk, streamingEnabled, memoryRetryWaits: [1, 1] });
+      await second.runner.startPrompt('two');
+      assert.equal(denied.calls.length, 0, 'no process starts without memory');
+      const error = second.events.find((event) => event.type === 'sdkError');
+      assert.match(String(error?.message), /Claude.*GiB/);
+      assert.doesNotMatch(String(error?.message), /Executor launch refused/);
+      const cancelledRoom = createRoom();
+      const third = createRunner({ room: cancelledRoom, sdk: denied.sdk, streamingEnabled, memoryRetryWaits: [60_000] });
+      const waiting = third.runner.startPrompt('three');
+      const before = checks;
+      await waitFor(() => checks > before);
+      cancelledRoom.cancelled = true;
+      cancelledRoom._profileLockAbort.abort();
+      await waiting;
+      assert.equal(finishedEvents(third.events)[0].status, 'cancelled');
+    } finally {
+      resetExecutorLaunchGateForTest();
+    }
+  }
+
   // --- Task R: rejected setModel restarts the session with resume ---
   {
     const fake = createFakeClaudeSdk({ rejectSetModelOnce: true });
@@ -1304,6 +1345,39 @@ try {
     assert.equal(fake.calls[0].closes, 1);
     assert.deepEqual(fake.calls[0].setModel, ['claude-model-b']);
     assert.equal(fake.calls[1].options.resume, SDK_SESSION_ID);
+  }
+
+  // --- A session-scoped refusal fallback changes the chat model; picking the original one again switches back ---
+  {
+    const refusal = (scope) => ({ type: 'system', subtype: 'model_refusal_fallback', direction: 'retry', scope, original_model: 'claude-model-a', fallback_model: 'claude-model-b', session_id: SDK_SESSION_ID });
+    const fake = createFakeClaudeSdk();
+    const room = createRoom({ modelId: 'claude-model-a' });
+    const { runner, events, broadcastOptions } = createRunner({ room, sdk: fake.sdk });
+    const switches = () => events.filter((event) => event.type === 'sdkModelFallback');
+    await runner.startPrompt('one');
+    fake.calls[0].emit(refusal('local'));
+    await waitFor(() => noticeEvents(events).some((event) => event.scope === 'local'));
+    assert.equal(room.modelId, 'claude-model-a', 'a side answer does not change the chat model');
+    fake.calls[0].emit(refusal('session'));
+    await waitFor(() => switches().length === 1);
+    assert.equal(room.modelId, 'claude-model-b');
+    assert.deepEqual(switches()[0], { type: 'sdkModelFallback', previousModelId: 'claude-model-a', modelId: 'claude-model-b', reason: 'refusal' });
+    assert.equal(broadcastOptions[events.indexOf(switches()[0])]?.log, false);
+    await waitFor(() => noticeEvents(events).some((event) => event.scope === 'session'));
+    const saved = events.findIndex((event) => event.noticeType === 'model_fallback' && event.scope === 'session');
+    assert.equal(broadcastOptions[saved]?.log, true, 'the notice reaches the history without an open client');
+    await runner.startPrompt('two');
+    assert.deepEqual(fake.calls[0].setModel, [], 'the session already runs on the fallback');
+    room.modelId = 'claude-model-a';
+    await runner.startPrompt('three');
+    assert.deepEqual(fake.calls[0].setModel, ['claude-model-a']);
+    // A model picked while the refused run was still going wins over the fallback.
+    room.modelId = 'claude-model-c';
+    fake.calls[0].emit(refusal('session'));
+    await waitFor(() => noticeEvents(events).filter((event) => event.scope === 'session').length === 2);
+    assert.equal(room.modelId, 'claude-model-c');
+    assert.equal(switches().length, 1);
+    assert.equal(fake.calls.length, 1);
   }
 
   // --- Task R: rejected setPermissionMode restarts the session with resume ---
@@ -1396,6 +1470,9 @@ try {
     await waitFor(() => fake.calls.length === 1 && fake.calls[0].pendingResult);
     fake.calls[0].completeTurn();
     await first;
+    const profile = { id: 'prof-a' };
+    room._pendingRunProfile = null;
+    room._activeRunProfile = profile;
     const startedBefore = events.filter((event) => event.type === 'sdkPromptStarted').length;
     const eventsBefore = events.length;
     fake.calls[0].emit({
@@ -1412,6 +1489,7 @@ try {
     const started = events.filter((event) => event.type === 'sdkPromptStarted');
     assert.equal(started.length, startedBefore + 1);
     assert.equal(started.at(-1).followUp, true);
+    assert.equal(room._pendingRunProfile, profile, 'a self-started run keeps the account of the chat');
     assert.equal(room.busy, true);
     assert.deepEqual(events.slice(eventsBefore).filter((event) => event.event?.type === 'user'), []);
     room._activeTurn.finish({ reason: 'result' });

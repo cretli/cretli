@@ -2104,7 +2104,8 @@ export async function handleOpenCodeAgentWebSocket(ws, sessionKey, deps) {
   }
   bindHarnessPlanSync(room, deps);
   await bindRoomToDelegation(room, deps);
-  if (isNewRoom) void ensureOpenCodeEventSubscription(room);
+  // Warm-up failures are logged and reset inside the subscription. The first prompt retries.
+  if (isNewRoom) void ensureOpenCodeEventSubscription(room).catch(() => {});
   attachClient(room, ws);
 
   if (!Array.isArray(room.pendingPrompts)) {
@@ -2343,7 +2344,8 @@ export async function ensureOpenCodeRoom(sessionKey, deps) {
   bindHarnessPlanSync(room, deps);
   await bindRoomToDelegation(room, deps);
   stampWatcherOrchestratorRoom(room, chat, deps);
-  if (isNewRoom) void ensureOpenCodeEventSubscription(room);
+  // Warm-up failures are logged and reset inside the subscription. The first prompt retries.
+  if (isNewRoom) void ensureOpenCodeEventSubscription(room).catch(() => {});
   bindOpenCodePromptRunner(room, chat);
   return { room, chat };
 }

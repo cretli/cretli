@@ -43,6 +43,15 @@ try {
     model: 'qwen3.8-max',
   });
   assert.equal(chatPresetKey({ harness: 'sdk', model: 'auto' }), 'sdk\u0000auto');
+  const variants = ['opus', 'sonnet'].map(family => ({
+    harness: 'claude', model: 'claude-' + family + '-5-6::effort=medium',
+  }));
+  for (const variant of variants) assert.equal(store.toggleFavorite(variant), true);
+  const reopened = createChatPresetsStore();
+  for (const variant of variants) {
+    assert.equal(reopened.isFavorite(variant), true);
+    assert.equal(reopened.isFavorite({ ...variant, model: variant.model.replace('medium', 'high') }), false);
+  }
   console.log('chat-presets.test.js OK');
 } finally {
   globalThis.localStorage = previousStorage;

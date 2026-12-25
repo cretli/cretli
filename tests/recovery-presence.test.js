@@ -9,6 +9,7 @@ import { addChatAsync } from '../lib/persist/chats-persist.js';
 import {
   closeRecoveryStore,
   getRun,
+  listRuns,
   openRecoveryStore,
   transitionRun,
   writeRunIntent,
@@ -219,6 +220,32 @@ test('presence scan is cached until the recovery runs change', async () => {
     const second = scanPresenceRuns(store);
     assert.notEqual(second, first);
     assert.equal(buildRecoveryPresenceMap([chat.id], store)[chat.id].state, 'recovering');
+  } finally {
+    closeRecoveryStore(store);
+  }
+});
+
+test('presence scan returns the newest run per chat and state without reading the run history', async () => {
+  const store = openRecoveryStore({ dataDir: makeTempDir('recovery-presence-') });
+  try {
+    // Many old runs per chat, equal timestamps included, plus rows without a chat.
+    seedInterruptedRuns(store, { count: 1200, chatId: (index) => (index % 7 === 0 ? '' : `chat-${index % 37}`) });
+    store.db.exec("UPDATE recovery_runs SET created_at = '2026-01-01T00:00:00.000Z' WHERE rowid % 3 = 0");
+    store.db.exec("UPDATE recovery_runs SET state = 'unknown' WHERE rowid % 5 = 0");
+    const expected = [];
+    for (const state of ['interrupted', 'unknown']) {
+      const seen = new Set();
+      const rows = [0, 1000].flatMap((offset) => listRuns({ state, order: 'desc', limit: 1000, offset }, store));
+      for (const run of rows) {
+        if (!run.chatId || seen.has(run.chatId)) continue;
+        seen.add(run.chatId);
+        expected.push(run.logicalRunId);
+      }
+    }
+    const scanned = scanPresenceRuns(store);
+    assert.ok(scanned.length > 40);
+    assert.deepEqual(scanned.map((run) => run.logicalRunId).sort(), expected.sort());
+    assert.ok(scanned.every((run) => run.reason === 'server_restart' && !('json' in run)));
   } finally {
     closeRecoveryStore(store);
   }

@@ -253,6 +253,44 @@ Transitions preserve current behavior unless explicitly extended here:
 - Two user-started chats retain their explicit integration flow: git-level
   worktree merge and **Integrate with workspace (agent)**. Neither pushes.
 
+### Agent integration procedures (`cretli-integrate`)
+
+The prompts of the user-started flows (`buildSmartMergeRequest`,
+`buildGitBranchMergePrompt`, `buildVerifyIntegrationRequest`) and of the bulk
+batch name a mode of the skill `cretli-integrate`. Its `SKILL.md` is a short
+entry; each mode has its own reference under `references/`:
+
+| Mode | Reference | Who records the proof |
+| --- | --- | --- |
+| `smart-merge` | `smart-merge.md` | the agent: commit of the scoped task paths, `smart_merge_report`, then `todo_integration` `confirm` with `proof.simple` |
+| `git-branch` | `git-branch.md` | the server: after a `merged` report it checks in Git that the branch moved past its base, the worktree has nothing uncommitted and the branch tip is an ancestor of the target tip, then confirms itself |
+| `verify` | `verify.md` | the agent: `confirm` when the change is in HEAD, `no_code` with a reason otherwise |
+| batch | `batch.md` | per entry, as above; the agent reports each entry with `integrate_next` |
+
+Shared rules live in `common-rules.md`: the authorization scope is the scope
+file (`files[].path` and `files[].oldPath`), trusted only while its
+`patchSha256` equals the SHA-256 of the prepared patch; the agent commits only
+task paths that are clean in the main folder (`git commit -- <paths>`), and it
+stops and reports when a task path has staged, unstaged or untracked foreign
+content, or a merge or rebase is in progress (it never merges a mixed file
+itself; other people's staged files and changes in other files are not
+touched). A patch that does not apply to `HEAD` on clean task paths is merged
+three-way (`git apply --3way`, base / worktree result / `HEAD`) and resolved by
+intent; markers or unmerged entries are never committed, and a stop mid-way
+leaves them in place with no destructive cleanup. Without a trusted patch
+`smart-merge` derives the scope from the live worktree, under the same rules;
+the
+outcome is reported while the todo still awaits integration, before any
+confirm; the proof is the change in `HEAD` of the checked-out branch, or a
+justified `no_code`; ambiguity ends in a report, not a guess. `limits.md`
+describes what the automatic integrator, leaf checkpoints and tree
+integration do and do not cover. These flows commit only under the user's
+explicit start; none of them pushes.
+
+`tests/worktree-merge.test.js` and `tests/auto-integrator.test.js` run these
+rules against temporary Git repositories; `tests/skills-contract.test.js`
+checks that the codes the skill names exist in the server.
+
 ## 4. Tree aggregation
 
 Each node reports its own proof independently. A parent/container is:

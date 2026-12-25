@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="pl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cretli Admin</title>
+<style>
+:root{color-scheme:dark;--bg:#1e1e1e;--surface:#252526;--text:#d4d4d4;--border:#444;--primary:#094771;--accent:#007acc;--warning:#e2c08d}
+:root[data-theme="light"]{color-scheme:light;--bg:#f3f3f3;--surface:#e8e8e8;--text:#333;--border:#bbb;--primary:#006ab1;--accent:#006ab1;--warning:#8a4b00}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:1rem/1.45 system-ui,sans-serif}
+main{display:grid;gap:.75rem;max-width:34rem;margin:6vh auto;padding:1rem}
+h1,p,pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+h1{font-size:1.35rem}
+[hidden]{display:none}
+#details{min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:.5rem;font: .9em/1.5 ui-monospace,monospace}
+#cwd,#digest{min-width:0;overflow-wrap:anywhere}
+#cwd{white-space:break-spaces;direction:ltr;unicode-bidi:isolate}
+.space{background:var(--warning);box-shadow:inset 0 0 0 1px var(--bg)}
+#details[hidden]{display:none}
+#command{padding:.5rem .65rem;background:var(--surface);border-left:2px solid var(--accent);border-radius:.25rem;direction:ltr;unicode-bidi:isolate;text-align:left;tab-size:4}
+#warning{color:var(--warning);border:1px solid var(--warning);border-radius:.25rem;padding:.5rem .65rem;font-weight:600;font-family:system-ui,sans-serif}
+#end{height:1px}
+#reference,details{overflow-wrap:anywhere;min-width:0}
+summary{cursor:pointer;font-family:system-ui,sans-serif}
+details[open] summary{margin-bottom:.25rem}
+button,input{font:inherit;width:100%;min-width:0;min-height:2.75rem;padding:.5rem .75rem;border-radius:.375rem;border:1px solid var(--border)}
+input{background:var(--surface);color:var(--text);font-size:1rem}
+button{color:white;background:var(--primary);border-color:var(--accent);cursor:pointer;font-weight:600}
+button.secondary{color:var(--text);background:var(--surface);border-color:var(--border)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button:disabled{opacity:.65}
+.embedded main{max-width:none;margin:0;padding:.75rem;gap:.5rem;font-size:.85rem;grid-template-columns:minmax(0,1fr)}
+.embedded h1,.embedded strong,.embedded main>p:last-child{display:none}
+</style>
+<main><strong>Cretli Admin · Kubuntu</strong><h1 id="heading">Potwierdzenie administratora</h1>
+<p id="info" role="status">Wczytuję dane operacji…</p>
+<div id="details" hidden><p id="warning" hidden>Uwaga: to działa jako root z pełnymi uprawnieniami. Źródłem może być dowolny proces Twojego konta, także agent. Przeczytaj całość przed zgodą.</p><pre id="cwd" dir="ltr" hidden></pre><pre id="command" dir="ltr"></pre><span id="digest" hidden></span><div id="end" aria-hidden="true"></div><span id="reference"></span><details><summary>Identyfikator czatu</summary><span id="chat"></span></details></div>
+<input id="code" hidden autocomplete="off" type="password" placeholder="Kod parowania z terminala" aria-label="Kod parowania">
+<button id="approve" hidden>Potwierdź kluczem dostępu</button>
+<button id="addKey" class="secondary" hidden>Dodaj kolejny klucz dostępu</button>
+<section id="phones" hidden></section>
+<p id="phoneNotice" role="status" hidden></p>
+<button id="confirmPhone" hidden>Kody są zgodne · Upoważnij telefon kluczem dostępu</button>
+<p id="footer">Sprawdź adres https://cretli-admin.local:9443 i treść operacji. Aby zrezygnować, zamknij kartę i wybierz „Odmów” w czacie. Nigdy nie wpisuj tu hasła sudo.</p></main>
+<script type="module">
+const el = id => document.getElementById(id);
+const setup = location.pathname === '/setup';
+const embedded = setup || location.pathname === '/embed';
+// Filled in by the gateway from site.json.
+const parentOrigin = '__CRETLI_PARENT_ORIGIN__';
+let token = location.hash.slice(1);
+const phone = !embedded && token.startsWith('phone=') ? token.slice(6) : null;
+let enrollment;
+const appearance = window.matchMedia('(prefers-color-scheme:light)');
+document.documentElement.dataset.theme = appearance.matches ? 'light' : 'dark';
+if (embedded) {
+  window.addEventListener('message', event => {
+    if (event.origin === parentOrigin && event.source === parent && event.data?.type === 'cretli-admin-theme' &&
+        ['light', 'dark'].includes(event.data.scheme)) document.documentElement.dataset.theme = event.data.scheme;
+  });
+  document.body.classList.add('embedded');
+  const main = document.querySelector('main');
+  new ResizeObserver(() => {
+    parent.postMessage({type:'cretli-admin-height',height:main.getBoundingClientRect().height},parentOrigin);
+  }).observe(main);
+}
+else history.replaceState(null, '', '/');
+
+function receiveTicket() {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      window.removeEventListener('message', receive);
+      reject(Error());
+    }, 10000);
+    function receive(event) {
+      if (event.origin !== parentOrigin || event.source !== parent ||
+          event.data?.type !== 'cretli-admin-ticket' || !/^[a-f0-9]{64}$/.test(event.data.token)) return;
+      clearTimeout(timeout);
+      window.removeEventListener('message', receive);
+      resolve(event.data);
+    }
+    window.addEventListener('message', receive);
+    parent.postMessage({type:'cretli-admin-embed-ready'}, parentOrigin);
+  });
+}
+const post = async data => {
+  const res = await fetch('/confirm', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  const value = await res.json();
+  if (!res.ok || value.error) throw Error();
+  return value;
+};
+const button = el('approve');
+const addKeyButton = el('addKey');
+const info = el('info');
+const key = window.PublicKeyCredential;
+let options;
+let paired = false;
+let pairing = false;
+let shell = false;
+// Consent unlocks once the end of the command was on screen.
+function showShell(job) {
+  shell = true;
+  el('warning').hidden = false;
+  // Keeps "/a" and "/a " apart.
+  const parts = job.cwd.split(/( )/).filter(Boolean).map(part => part === ' '
+    ? Object.assign(document.createElement('span'), {className: 'space', textContent: part}) : part);
+  const spaces = job.cwd.split(' ').length - 1;
+  el('cwd').replaceChildren('Katalog: «', ...parts, '»', spaces ? '\nSpacje w ścieżce (podświetlone): ' + spaces : '');
+  el('cwd').hidden = false;
+  el('digest').textContent = 'SHA-256 treści (bez katalogu) ' + job.sha256;
+  el('digest').hidden = false;
+  el('footer').textContent = 'Sprawdź adres https://cretli-admin.local:9443 i całą treść. Aby zrezygnować, zamknij kartę i naciśnij Ctrl+C w terminalu. Nigdy nie wpisuj tu hasła sudo.';
+  button.disabled = true;
+  button.textContent = 'Przewiń do końca treści i potwierdź';
+  const seen = new IntersectionObserver(entries => {
+    if (!entries.some(entry => entry.isIntersecting)) return;
+    seen.disconnect();
+    button.disabled = false;
+    button.textContent = 'Potwierdź kluczem dostępu';
+  });
+  seen.observe(el('end'));
+}
+function showDevices(ids) {
+  const box = el('phones');
+  if (!Array.isArray(ids) || !ids.length) return;
+  box.hidden = false;
+  box.textContent = 'Sparowane telefony · identyfikatory kluczy';
+  for (const keyId of ids) {
+    if (!/^[a-f0-9]{64}$/.test(keyId)) continue;
+    const row = document.createElement('p');
+    row.style.overflowWrap = 'anywhere';
+    row.textContent = keyId + ' ';
+    const revoke = document.createElement('button');
+    revoke.className = 'secondary';
+    revoke.textContent = 'Cofnij dostęp';
+    revoke.onclick = async () => {
+      revoke.disabled = true;
+      try {
+        const begin = await post({op:'revoke-begin',keyId,embedded});
+        if (begin.keyId !== keyId) throw Error();
+        const signed = await navigator.credentials.get({publicKey:key.parseRequestOptionsFromJSON(begin.options.publicKey)});
+        const result = await post({op:'revoke-finish',ref:begin.ref,response:signed.toJSON()});
+        if (result.status !== 'revoked') throw Error();
+        row.textContent = 'Cofnięto dostęp · ' + keyId;
+      } catch {
+        row.textContent = 'Sprawdź stan po odświeżeniu · ' + keyId;
+      }
+    };
+    row.append(revoke);
+    box.append(row);
+  }
+}
+function showPhone(fingerprint) {
+  const notice = el('phoneNotice');
+  const confirm = el('confirmPhone');
+  const code = fingerprint.slice(0,12).match(/.{4}/g).join(' ');
+  notice.textContent = 'Dodanie telefonu pozwoli mu zatwierdzać polecenia jako root. Porównaj kod z otwartym oknem parowania na własnym telefonie. Nie zatwierdzaj kodu z czatu.\n' + code;
+  notice.hidden = confirm.hidden = false;
+  confirm.onclick = async () => {
+    confirm.disabled = true;
+    try {
+      const begin = await post({op:'phone-confirm',fingerprint});
+      if (begin.fingerprint !== fingerprint) throw Error();
+      const signed = await navigator.credentials.get({publicKey:key.parseRequestOptionsFromJSON(begin.options.publicKey)});
+      const result = await post({op:'phone-register',ref:begin.ref,response:signed.toJSON()});
+      if (result.status !== 'paired') throw Error();
+      notice.textContent = 'Telefon dodany. Możesz zatwierdzać polecenia w aplikacji.';
+    } catch {
+      notice.textContent = 'Nie potwierdzono parowania. Sprawdź stan na telefonie i wybierz „Sprawdź ponownie”.';
+    }
+    confirm.hidden = true;
+  };
+}
+
+async function initialize() {
+  try {
+    if (!key?.parseRequestOptionsFromJSON || !key?.parseCreationOptionsFromJSON || !key.prototype.toJSON) throw Error();
+    if (embedded !== (window !== top) || (embedded && parent !== top)) throw Error();
+    if (phone !== null) {
+      enrollment = await post({op:'phone-pair',key:phone});
+      el('heading').textContent = 'Dodaj telefon do Cretli Admin';
+      info.textContent = 'Ten klucz pozwoli zatwierdzać polecenia jako root. Wpisz 12 znaków pokazanych w aplikacji Cretli na własnym telefonie. Nie używaj kodu z czatu ani od innej osoby.';
+      Object.assign(el('code'), {hidden:false, type:'text', placeholder:'Kod z aplikacji', maxLength:12});
+      button.textContent = 'Upoważnij telefon kluczem dostępu';
+      button.hidden = false;
+      button.disabled = true;
+      el('code').oninput = () => { button.disabled = el('code').value.toLowerCase() !== enrollment.fingerprint.slice(0,12); };
+      return;
+    }
+    if (setup || (!embedded && !token)) {
+      if (token) throw Error();
+      const state = await post({op:'setup'});
+      paired = !!state.paired;
+      pairing = !!state.pairing;
+      const count = Number(state.count) || (paired ? 1 : 0);
+      const max = Number(state.max) || 8;
+      if (setup) parent.postMessage({type:'cretli-admin-ready'},parentOrigin);
+      el('code').hidden = true;
+      button.hidden = true;
+      addKeyButton.hidden = true;
+      if (pairing) {
+        if (!setup) el('heading').textContent = paired ? 'Dodanie kolejnego klucza dostępu' : 'Rejestracja klucza dostępu';
+        info.textContent = paired
+          ? `Zarejestrowane klucze: ${count}. Wpisz jednorazowy kod z lokalnej Konsoli, aby dodać kolejny.`
+          : 'Wpisz jednorazowy kod z lokalnej Konsoli. Nie podawaj hasła komputera.';
+        el('code').hidden = false;
+        button.textContent = 'Zarejestruj klucz';
+        button.hidden = false;
+      } else if (paired) {
+        if (!setup) el('heading').textContent = 'Klucze dostępu Cretli Admin';
+        info.textContent = setup
+          ? `Zarejestrowane klucze: ${count}. Test sprawdzi podpis bez wykonywania poleceń.`
+          : `Zarejestrowane klucze: ${count}. Możesz dodać kolejny klucz (np. w Bitwardenie), potwierdzając istniejącym.`;
+        if (setup) {
+          button.textContent = 'Przetestuj klucz';
+          button.hidden = false;
+        }
+        showDevices(state.phones);
+        if (count < max) addKeyButton.hidden = false;
+        if (setup && /^[a-f0-9]{64}$/.test(state.phone)) showPhone(state.phone);
+      } else {
+        info.textContent = 'Brak aktywnego kodu. Uruchom instalator w lokalnej Konsoli.';
+      }
+      return;
+    }
+    const ticket = embedded ? await receiveTicket() : null;
+    if (embedded) token = ticket.token;
+    if (token) {
+      const job = await post({op:'begin',token,embedded});
+      if (embedded && (ticket.ref !== job.id || ticket.chat !== job.chat)) throw Error();
+      options = key.parseRequestOptionsFromJSON(job.options.publicKey);
+      info.textContent = job.description;
+      el('command').textContent = job.script ?? job.command;
+      el('reference').textContent = 'ID ' + job.id;
+      el('chat').textContent = job.chat;
+      el('details').hidden = false;
+      if (job.action === 'shell') showShell(job);
+    }
+    button.hidden = false;
+  } catch {
+    info.textContent = embedded ? 'Nie udało się otworzyć potwierdzenia. Użyj osobnej karty.' : 'Brak aktywnego żądania lub obsługi kluczy dostępu. Sprawdź ważność zgody i wersję przeglądarki.';
+  }
+}
+void initialize();
+button.onclick = async () => {
+  button.disabled = true;
+  let failure = 'Brak potwierdzenia. Sprawdź stan w czacie przed ponowną próbą.';
+  try {
+    if (phone !== null) {
+      if (el('code').value.toLowerCase() !== enrollment.fingerprint.slice(0,12)) return;
+      const signed = await navigator.credentials.get({publicKey:key.parseRequestOptionsFromJSON(enrollment.options.publicKey)});
+      const result = await post({op:'phone-register',ref:enrollment.ref,response:signed.toJSON()});
+      if (result.status !== 'paired') throw Error();
+      el('code').hidden = button.hidden = true;
+      info.textContent = 'Telefon dodany. Zamknij kartę i wróć do Cretli.';
+      return;
+    }
+    if (setup && paired && !pairing) {
+      failure = 'Nie udało się potwierdzić klucza.';
+      const probe = await post({op:'probe'});
+      const signed = await navigator.credentials.get({publicKey:key.parseRequestOptionsFromJSON(probe.options.publicKey)});
+      const result = await post({op:'verify-probe',ref:probe.ref,response:signed.toJSON()});
+      if (result.status !== 'verified') throw Error();
+      parent.postMessage({type:'cretli-admin-probe-ok'}, parentOrigin);
+      info.textContent = 'Podpis poprawny. Klucz działa.';
+      button.disabled = false;
+      return;
+    }
+    if (!token) {
+      failure = 'Nie udało się rozpocząć parowania. Sprawdź połączenie i kod. Kod jest ważny 10 minut.';
+      const pair = await post({op:'pair',embedded,code:el('code').value.trim()});
+      el('code').value = '';
+      failure = 'Przeglądarka nie utworzyła klucza. Sprawdź, czy certyfikat jest zaufany i czy telefon ma blokadę ekranu.';
+      const created = await navigator.credentials.create({publicKey:key.parseCreationOptionsFromJSON(pair.publicKey)});
+      failure = 'Nie udało się potwierdzić zapisu klucza na serwerze. Sprawdź stan w czacie.';
+      await post({op:'register',response:created.toJSON()});
+      el('code').hidden = true;
+      button.disabled = false;
+      return initialize();
+    } else {
+      const signed = await navigator.credentials.get({publicKey:options});
+      info.textContent = 'Sprawdzam podpis i czekam na wynik…';
+      const result = await post({op:'approve',token,response:signed.toJSON()});
+      const where = shell && !embedded ? 'w terminalu' : 'w czacie';
+      const back = shell && !embedded ? '. Wróć do terminala.' : '. Wróć do czatu.';
+      info.textContent = result.status === 'running'
+        ? (shell ? `Zatwierdzono. Polecenie jest wykonywane, wynik pojawi się ${where}.` : 'Zatwierdzono aktualizację. Wynik sprawdzisz w czacie.')
+        : 'Operacja zakończona. Kod wyjścia ' + result.code + back;
+    }
+    button.hidden = true;
+  } catch (error) {
+    if (embedded && error.name === 'NotReadableError') {
+      parent.postMessage({type:'cretli-admin-frame-unsupported',reason:'NotReadableError'}, parentOrigin);
+      info.textContent = 'To urządzenie blokuje klucz dostępu w ramce (NotReadableError). Użyj „Otwórz w karcie”.';
+    } else {
+      const detail = error.name === 'NotAllowedError' ? ' Anulowano operację lub minął czas.'
+        : (error.name && error.name !== 'Error' ? ` (${error.name})` : '');
+      info.textContent = failure + detail;
+    }
+    if (!token) button.disabled = false;
+  }
+};
+addKeyButton.onclick = async () => {
+  addKeyButton.disabled = true;
+  button.disabled = true;
+  let failure = 'Nie udało się dodać kolejnego klucza.';
+  try {
+    failure = 'Nie udało się rozpocząć weryfikacji istniejącego klucza.';
+    const begin = await post({op:'add-begin',embedded});
+    info.textContent = 'Potwierdź istniejącym kluczem dostępu, aby dodać nowy…';
+    failure = 'Nie potwierdzono istniejącym kluczem dostępu.';
+    const signed = await navigator.credentials.get({publicKey:key.parseRequestOptionsFromJSON(begin.options.publicKey)});
+    failure = 'Weryfikacja istniejącego klucza nie powiodła się.';
+    const reg = await post({op:'add-verify',ref:begin.ref,response:signed.toJSON()});
+    info.textContent = 'Zapisz nowy klucz dostępu (np. w Bitwardenie lub Menedżerze haseł)…';
+    failure = 'Przeglądarka nie utworzyła nowego klucza (albo ten klucz jest już zapisany).';
+    const created = await navigator.credentials.create({publicKey:key.parseCreationOptionsFromJSON(reg.publicKey)});
+    failure = 'Nie udało się zapisać nowego klucza na serwerze.';
+    const saved = await post({op:'register',response:created.toJSON()});
+    addKeyButton.disabled = false;
+    button.disabled = false;
+    await initialize();
+    info.textContent = `Dodano nowy klucz dostępu (łącznie: ${saved.count}).`;
+  } catch (error) {
+    const detail = error.name === 'NotAllowedError' ? ' Anulowano operację lub minął czas.'
+      : (error.name && error.name !== 'Error' ? ` (${error.name})` : '');
+    info.textContent = failure + detail;
+    addKeyButton.disabled = false;
+    button.disabled = false;
+  }
+};
+</script></html>

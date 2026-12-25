@@ -15,9 +15,9 @@ import { resolveDataPath } from '../runtime-paths.js';
 import { writeJsonAtomic } from '../persist/atomic-write.js';
 import { readUsageEvents } from '../persist/usage-persist.js';
 import { resolveUsageHarness, summarizeUsage } from './usage-ledger.ts';
-import { getHarnessUsageLimit, readHarnessUsageLimitHistory } from '../harness-usage-limits.js';
+import { getHarnessUsageLimit, listHarnessUsageLimits, readHarnessUsageLimitHistory } from '../harness-usage-limits.js';
 import { appendHarnessPlanLimitHistory, readHarnessPlanLimitHistory } from './plan-limit-history.ts';
-import { forecastPlanWindows, PLAN_WINDOW_STALE_MS } from './plan-window-forecast.ts';
+import { forecastPlanWindows, isWeeklyPlanWindow, PLAN_WINDOW_STALE_MS } from './plan-window-forecast.ts';
 import { getCodexAuthMode } from '../codex/codex-auth-mode.ts';
 import { hasCodexChatGptAuth } from '../codex/codex-chatgpt-auth.ts';
 import { getClaudeAuthMode } from '../claude/claude-auth-mode.ts';
@@ -27,6 +27,8 @@ import { buildTelemetryCoverage, summarizeUnclassifiedForHealth } from './unclas
 export const PLAN_LIMIT_STALE_MS = PLAN_WINDOW_STALE_MS;
 
 const PLAN_LIMITS_FILE = 'harness-plan-limits.json';
+/** Samples kept per stored window. */
+const PLAN_LIMIT_MAX_SAMPLES = 32;
 const MAX_LAST_ERRORS = 5;
 
 /**
@@ -92,6 +94,20 @@ function normalizeResetsAt(value) {
 }
 
 /**
+ * Keeps the first sample of every clock hour plus the newest one. Frequent
+ * readings would otherwise fill the sample cap within a few hours, which is
+ * less history than a weekly forecast needs.
+ *
+ * @param {Record<string, any>[]} samples ascending by `observedAt`
+ * @returns {Record<string, any>[]}
+ */
+function thinToHourly(samples) {
+  const hourOf = (row) => Math.floor(Date.parse(row.observedAt) / 3_600_000);
+  return samples.filter((row, index) => index === 0 || index === samples.length - 1
+    || hourOf(row) !== hourOf(samples[index - 1]));
+}
+
+/**
  * Upserts the last known plan-limit snapshot, keyed by harness + window type.
  * Missing numbers stay missing: the caller must not invent a percentage.
  *
@@ -151,10 +167,16 @@ export function noteHarnessPlanLimit(input: Partial<{ harness?: string, status?:
   // Stale delivery: an older observation, or a reading for an earlier reset
   // window than the stored one, never replaces the newer snapshot.
   if (previous && Date.parse(previous.observedAt) > Date.parse(observedAt)) return previous;
-  if (previous && resetsAt && previous.resetsAt && Date.parse(resetsAt) < Date.parse(previous.resetsAt)) return previous;
+  // Claude reports whole seconds, but older snapshots can contain fractional
+  // seconds. Compare both sides at provider precision, including legacy rows.
+  const resetKey = (iso: string) => harness === 'claude' ? Math.floor(Date.parse(iso) / 1000) : Date.parse(iso);
+  const sameWindow = resetsAt && previous?.resetsAt && resetKey(resetsAt) === resetKey(previous.resetsAt);
+  // A direct usage read is the login's current state, so a later reset stored
+  // before it came from another login and must not block the reading.
+  const directRead = source === 'claude-sdk-usage';
+  if (!directRead && previous && resetsAt && previous.resetsAt && resetKey(resetsAt) < resetKey(previous.resetsAt)) return previous;
   // Samples belong to one reset window. Decreases/reset changes start a new
   // baseline; never turn token-ledger totals into a provider percentage.
-  const sameWindow = resetsAt && previous?.resetsAt === resetsAt;
   // A reading without a percentage keeps the last known value of the same
   // window with its own age; it never turns into 0% and never refreshes it.
   // An absent reset on either side is not window-boundary evidence, so an
@@ -170,9 +192,10 @@ export function noteHarnessPlanLimit(input: Partial<{ harness?: string, status?:
   } else {
     const samples = sameWindow && utilization !== undefined && utilization >= previous?.utilization
       ? (Array.isArray(previous.samples) ? previous.samples : [previous]) : [];
-    snapshot.samples = [...samples.filter((row) => Date.parse(row.observedAt) < Date.parse(observedAt)),
-      ...(utilization === undefined ? [] : [{ utilization, observedAt }])]
-      .slice(-32).map(({ utilization, observedAt }) => ({ utilization, observedAt }));
+    const series = [...samples.filter((row) => Date.parse(row.observedAt) < Date.parse(observedAt)),
+      ...(utilization === undefined ? [] : [{ utilization, observedAt }])];
+    snapshot.samples = (isWeeklyPlanWindow(rateLimitType) ? thinToHourly(series) : series)
+      .slice(-PLAN_LIMIT_MAX_SAMPLES).map(({ utilization, observedAt }) => ({ utilization, observedAt }));
   }
   const next = store.filter(
     (row) => keyFor(row) !== snapshotKey
@@ -408,7 +431,10 @@ export function buildHarnessHealth(input: HarnessHealthInput = {}) {
       ? input.contextSamples.filter((row) => row.harness === harness)
       : readHarnessContextSamples({ harness, from, to, dataDir: input.dataDir }))
       .filter((row) => telemetryBelongsToProfile(row, profile))),
-    activeLimit: getHarnessUsageLimit({ harness, dataDir: input.dataDir, credentialProfile: input.profiles?.[harness] }),
+    // A single locked quota pool does not block the harness, but stays visible and unlockable here.
+    activeLimit: getHarnessUsageLimit({ harness, dataDir: input.dataDir, credentialProfile: input.profiles?.[harness] })
+      || listHarnessUsageLimits(input.dataDir, Date.now(), input.profiles)
+        .find((row) => row.harness === harness && row.quotaPool) || null,
     planLimits: readHarnessPlanLimits(harness, { dataDir: input.dataDir, now, profiles: input.profiles }),
     planLimitHistory: { count: planLimitRows.length, lastAt: planLimitLastAt },
     limitHistory: { count: limitRows.length, lastAt, byDay },

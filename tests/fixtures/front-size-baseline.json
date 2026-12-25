@@ -120,6 +120,10 @@
       "lines": 45,
       "innerHTML": 0
     },
+    "app_front/app/appShell/tabsMoreMenu.js": {
+      "lines": 309,
+      "innerHTML": 0
+    },
     "app_front/app/appShell/viewContext.js": {
       "lines": 568,
       "innerHTML": 0
@@ -153,7 +157,7 @@
       "innerHTML": 1
     },
     "app_front/app/appShell/workspaceContext.js": {
-      "lines": 959,
+      "lines": 935,
       "innerHTML": 0
     },
     "app_front/app/appShell/workspaceHelpers.js": {
@@ -185,11 +189,19 @@
       "innerHTML": 0
     },
     "app_front/components/chat/cr-chat-diag.js": {
-      "lines": 242,
+      "lines": 219,
+      "innerHTML": 0
+    },
+    "app_front/components/chat/cr-chat-outbox-bar.js": {
+      "lines": 226,
+      "innerHTML": 0
+    },
+    "app_front/components/chat/cr-manual-queue-bar.js": {
+      "lines": 426,
       "innerHTML": 0
     },
     "app_front/components/chat/cr-sdk-block.js": {
-      "lines": 651,
+      "lines": 633,
       "innerHTML": 0
     },
     "app_front/components/chat/cr-sdk-mode-bar.js": {
@@ -205,11 +217,27 @@
       "innerHTML": 0
     },
     "app_front/components/chat/cr-voice-panel.js": {
-      "lines": 1004,
+      "lines": 996,
+      "innerHTML": 0
+    },
+    "app_front/components/chat/sdk-block-queue-footer.js": {
+      "lines": 169,
+      "innerHTML": 0
+    },
+    "app_front/components/chat/sdk-block-source-bar.js": {
+      "lines": 111,
       "innerHTML": 0
     },
     "app_front/components/todo/cr-todo-row.js": {
       "lines": 35,
+      "innerHTML": 0
+    },
+    "app_front/components/ui/cr-alert.js": {
+      "lines": 43,
+      "innerHTML": 0
+    },
+    "app_front/components/ui/cr-badge.js": {
+      "lines": 47,
       "innerHTML": 0
     },
     "app_front/components/ui/cr-bar-button.js": {
@@ -226,6 +254,10 @@
     },
     "app_front/components/ui/cr-bar-textarea.js": {
       "lines": 199,
+      "innerHTML": 0
+    },
+    "app_front/components/ui/cr-card.js": {
+      "lines": 37,
       "innerHTML": 0
     },
     "app_front/components/ui/cr-checkbox.js": {
@@ -246,6 +278,10 @@
     },
     "app_front/components/ui/cr-dialog.js": {
       "lines": 201,
+      "innerHTML": 0
+    },
+    "app_front/components/ui/cr-disclosure.js": {
+      "lines": 68,
       "innerHTML": 0
     },
     "app_front/components/ui/cr-dropdown-menu.js": {
@@ -273,7 +309,7 @@
       "innerHTML": 0
     },
     "app_front/components/ui/cr-scope-badge.js": {
-      "lines": 37,
+      "lines": 31,
       "innerHTML": 0
     },
     "app_front/components/ui/cr-searchable-select.js": {
@@ -288,6 +324,10 @@
       "lines": 343,
       "innerHTML": 0
     },
+    "app_front/components/ui/cr-skeleton.js": {
+      "lines": 57,
+      "innerHTML": 0
+    },
     "app_front/components/ui/cr-storage-donut.js": {
       "lines": 230,
       "innerHTML": 0
@@ -296,12 +336,16 @@
       "lines": 479,
       "innerHTML": 0
     },
+    "app_front/components/ui/cr-switch.js": {
+      "lines": 77,
+      "innerHTML": 0
+    },
     "app_front/components/ui/cr-tabs.js": {
       "lines": 116,
       "innerHTML": 0
     },
     "app_front/components/ui/cr-todo-card.js": {
-      "lines": 1201,
+      "lines": 1166,
       "innerHTML": 0
     },
     "app_front/components/ui/cr-todo-review-badge.js": {
@@ -314,6 +358,10 @@
     },
     "app_front/components/ui/cr-todo-scope-request.js": {
       "lines": 114,
+      "innerHTML": 0
+    },
+    "app_front/components/ui/emojiCatalog.js": {
+      "lines": 178,
       "innerHTML": 0
     },
     "app_front/components/ui/index.js": {
@@ -354,6 +402,10 @@
     },
     "app_front/core/api/index.js": {
       "lines": 13,
+      "innerHTML": 0
+    },
+    "app_front/core/api/integrationProfiles.js": {
+      "lines": 60,
       "innerHTML": 0
     },
     "app_front/core/api/periodicJobs.js": {
@@ -544,6 +596,30 @@
       "lines": 119,
       "innerHTML": 0
     },
+    "app_front/features/accounts/accountsModel.js": {
+      "lines": 162,
+      "innerHTML": 0
+    },
+    "app_front/features/accounts/accountsSettings.js": {
+      "lines": 296,
+      "innerHTML": 0
+    },
+    "app_front/features/accounts/healthProfileCoordinator.js": {
+      "lines": 16,
+      "innerHTML": 0
+    },
+    "app_front/features/accounts/healthProfileSync.js": {
+      "lines": 22,
+      "innerHTML": 0
+    },
+    "app_front/features/accounts/newChatAccount.js": {
+      "lines": 161,
+      "innerHTML": 0
+    },
+    "app_front/features/accounts/splitAccountsPreference.js": {
+      "lines": 27,
+      "innerHTML": 0
+    },
     "app_front/features/approval/approvalBrokerSettings.js": {
       "lines": 803,
       "innerHTML": 0
@@ -584,6 +660,18 @@
       "lines": 224,
       "innerHTML": 0
     },
+    "app_front/features/bookmarks/bookmarkStore.js": {
+      "lines": 214,
+      "innerHTML": 0
+    },
+    "app_front/features/bookmarks/savedMessagesActions.js": {
+      "lines": 56,
+      "innerHTML": 0
+    },
+    "app_front/features/bookmarks/savedMessagesPanel.js": {
+      "lines": 192,
+      "innerHTML": 0
+    },
     "app_front/features/browser/browserAccessDialog.js": {
       "lines": 111,
       "innerHTML": 0
@@ -597,7 +685,7 @@
       "innerHTML": 0
     },
     "app_front/features/browser/browserPanel.js": {
-      "lines": 1295,
+      "lines": 1282,
       "innerHTML": 7
     },
     "app_front/features/browser/browserPanelTuning.js": {
@@ -614,6 +702,22 @@
     },
     "app_front/features/browser/chromeAccessManager.js": {
       "lines": 111,
+      "innerHTML": 0
+    },
+    "app_front/features/browser/index.js": {
+      "lines": 2,
+      "innerHTML": 0
+    },
+    "app_front/features/browser/services/closeBrowserTab.js": {
+      "lines": 18,
+      "innerHTML": 0
+    },
+    "app_front/features/browser/services/createBrowserTab.js": {
+      "lines": 23,
+      "innerHTML": 0
+    },
+    "app_front/features/browser/services/webPreviewPanel.js": {
+      "lines": 61,
       "innerHTML": 0
     },
     "app_front/features/car/agentStatus.js": {
@@ -677,7 +781,7 @@
       "innerHTML": 0
     },
     "app_front/features/car/cr-car-view.js": {
-      "lines": 438,
+      "lines": 417,
       "innerHTML": 0
     },
     "app_front/features/car/orchestratorModel.js": {
@@ -702,6 +806,10 @@
     },
     "app_front/features/chat/chatArchiveConfirm.js": {
       "lines": 71,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/chatArchiveCountdown.js": {
+      "lines": 51,
       "innerHTML": 0
     },
     "app_front/features/chat/chatArchiveDataSource.js": {
@@ -761,7 +869,7 @@
       "innerHTML": 0
     },
     "app_front/features/chat/chatContextPlanLimitsView.js": {
-      "lines": 94,
+      "lines": 88,
       "innerHTML": 0
     },
     "app_front/features/chat/chatContextQuality.js": {
@@ -771,6 +879,18 @@
     "app_front/features/chat/chatController.js": {
       "lines": 956,
       "innerHTML": 4
+    },
+    "app_front/features/chat/chatDecisionBanners.js": {
+      "lines": 105,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/chatDecisionDialog.js": {
+      "lines": 49,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/chatDecisionsPanel.js": {
+      "lines": 110,
+      "innerHTML": 0
     },
     "app_front/features/chat/chatDelegations.js": {
       "lines": 362,
@@ -892,6 +1012,10 @@
       "lines": 85,
       "innerHTML": 0
     },
+    "app_front/features/chat/chatManualQueue.js": {
+      "lines": 202,
+      "innerHTML": 0
+    },
     "app_front/features/chat/chatMetadataCrossTab.js": {
       "lines": 537,
       "innerHTML": 0
@@ -910,6 +1034,38 @@
     },
     "app_front/features/chat/chatOfflineBootSeed.js": {
       "lines": 198,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/chatOutbox.js": {
+      "lines": 650,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/chatOutboxDb.js": {
+      "lines": 215,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/chatOutboxProof.js": {
+      "lines": 21,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/chatOutboxSchema.js": {
+      "lines": 164,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/chatOutboxSend.js": {
+      "lines": 119,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/chatOutboxStore.js": {
+      "lines": 371,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/chatOutboxTransport.js": {
+      "lines": 51,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/chatPaint.js": {
+      "lines": 27,
       "innerHTML": 0
     },
     "app_front/features/chat/chatPendingRemoteHistoryFlag.js": {
@@ -997,7 +1153,7 @@
       "innerHTML": 0
     },
     "app_front/features/chat/chatTransport.js": {
-      "lines": 1377,
+      "lines": 1368,
       "innerHTML": 0
     },
     "app_front/features/chat/chatTransportFormat.js": {
@@ -1030,6 +1186,10 @@
     },
     "app_front/features/chat/harnessOrderDrag.js": {
       "lines": 148,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/harnessRecovery.js": {
+      "lines": 53,
       "innerHTML": 0
     },
     "app_front/features/chat/harnessSettingsLoad.js": {
@@ -1088,6 +1248,10 @@
       "lines": 419,
       "innerHTML": 0
     },
+    "app_front/features/chat/history/services/toolTileLabel.js": {
+      "lines": 215,
+      "innerHTML": 0
+    },
     "app_front/features/chat/history/services/viewApiHead.js": {
       "lines": 436,
       "innerHTML": 1
@@ -1115,6 +1279,10 @@
     "app_front/features/chat/history/state/viewShell.js": {
       "lines": 171,
       "innerHTML": 2
+    },
+    "app_front/features/chat/history/views/decisionAnswerBody.js": {
+      "lines": 75,
+      "innerHTML": 0
     },
     "app_front/features/chat/history/views/delegationCardHead.js": {
       "lines": 30,
@@ -1172,6 +1340,10 @@
       "lines": 15,
       "innerHTML": 0
     },
+    "app_front/features/chat/newChatDraft.js": {
+      "lines": 112,
+      "innerHTML": 0
+    },
     "app_front/features/chat/newChatHarnessPersist.js": {
       "lines": 167,
       "innerHTML": 0
@@ -1200,6 +1372,14 @@
       "lines": 67,
       "innerHTML": 0
     },
+    "app_front/features/chat/newChatWorkspaceRows.js": {
+      "lines": 61,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/openChatById.js": {
+      "lines": 55,
+      "innerHTML": 0
+    },
     "app_front/features/chat/operatorChat.js": {
       "lines": 172,
       "innerHTML": 0
@@ -1218,6 +1398,10 @@
     },
     "app_front/features/chat/quickNewChatPresets.js": {
       "lines": 66,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/quickReplyFeedback.js": {
+      "lines": 129,
       "innerHTML": 0
     },
     "app_front/features/chat/recoveryActions.js": {
@@ -1296,12 +1480,20 @@
       "lines": 426,
       "innerHTML": 0
     },
+    "app_front/features/chat/services/chatLocalCreate.js": {
+      "lines": 298,
+      "innerHTML": 0
+    },
     "app_front/features/chat/services/chatMetadataPersistence.js": {
       "lines": 90,
       "innerHTML": 0
     },
     "app_front/features/chat/services/chatOpenHydration.js": {
       "lines": 249,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/services/chatOutboxCompose.js": {
+      "lines": 106,
       "innerHTML": 0
     },
     "app_front/features/chat/services/chatReadState.js": {
@@ -1378,6 +1570,10 @@
     },
     "app_front/features/chat/services/newChatLocation.js": {
       "lines": 111,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/services/pickerUsage.js": {
+      "lines": 81,
       "innerHTML": 0
     },
     "app_front/features/chat/services/quickNewChat.js": {
@@ -1472,6 +1668,10 @@
       "lines": 174,
       "innerHTML": 0
     },
+    "app_front/features/chat/views/chatLocalPane.js": {
+      "lines": 71,
+      "innerHTML": 0
+    },
     "app_front/features/chat/views/chatMobileActions.js": {
       "lines": 183,
       "innerHTML": 0
@@ -1508,8 +1708,20 @@
       "lines": 525,
       "innerHTML": 0
     },
+    "app_front/features/chat/views/cr-archive-reviews.js": {
+      "lines": 98,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/views/cr-harness-recovery-card.js": {
+      "lines": 112,
+      "innerHTML": 0
+    },
     "app_front/features/chat/views/embedNoChatState.js": {
       "lines": 108,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/views/harnessRecoveryBanner.js": {
+      "lines": 107,
       "innerHTML": 0
     },
     "app_front/features/chat/views/headerNewChatButton.js": {
@@ -1524,6 +1736,10 @@
       "lines": 504,
       "innerHTML": 0
     },
+    "app_front/features/chat/views/newChatTodoWorktreeRow.js": {
+      "lines": 71,
+      "innerHTML": 0
+    },
     "app_front/features/chat/views/newChatWorktreeRow.js": {
       "lines": 56,
       "innerHTML": 0
@@ -1532,8 +1748,24 @@
       "lines": 163,
       "innerHTML": 0
     },
+    "app_front/features/chat/widgets/actionHeaderStyles.js": {
+      "lines": 36,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/android/cr-android-widget.js": {
+      "lines": 85,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/android/index.js": {
+      "lines": 5,
+      "innerHTML": 0
+    },
     "app_front/features/chat/widgets/app/appWidgetView.js": {
       "lines": 69,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/app/cr-app-embed.js": {
+      "lines": 313,
       "innerHTML": 0
     },
     "app_front/features/chat/widgets/app/cr-app-widget.js": {
@@ -1545,11 +1777,15 @@
       "innerHTML": 0
     },
     "app_front/features/chat/widgets/archive/cr-archive-widget.js": {
-      "lines": 227,
+      "lines": 215,
       "innerHTML": 0
     },
     "app_front/features/chat/widgets/archive/index.js": {
       "lines": 19,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/chatLink.js": {
+      "lines": 27,
       "innerHTML": 0
     },
     "app_front/features/chat/widgets/consent/consentWidgetModel.js": {
@@ -1572,8 +1808,20 @@
       "lines": 105,
       "innerHTML": 0
     },
+    "app_front/features/chat/widgets/custom/cr-custom-widget.js": {
+      "lines": 328,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/custom/widgetToolCall.js": {
+      "lines": 59,
+      "innerHTML": 0
+    },
     "app_front/features/chat/widgets/decision/cr-decision-widget.js": {
       "lines": 125,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/decision/decisionContextView.js": {
+      "lines": 58,
       "innerHTML": 0
     },
     "app_front/features/chat/widgets/decision/decisionWidgetModel.js": {
@@ -1582,6 +1830,74 @@
     },
     "app_front/features/chat/widgets/decision/index.js": {
       "lines": 13,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/desktop/cr-desktop-widget.js": {
+      "lines": 122,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/desktop/desktopWidgetSession.js": {
+      "lines": 132,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/desktop/index.js": {
+      "lines": 5,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/ensureChatWidget.js": {
+      "lines": 9,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/externalAction/cr-external-action-widget.js": {
+      "lines": 140,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/externalAction/externalActionWidgetModel.js": {
+      "lines": 78,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/externalAction/index.js": {
+      "lines": 12,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/harnessUnlock/cr-harness-unlock-widget.js": {
+      "lines": 99,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/harnessUnlock/index.js": {
+      "lines": 14,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/sandbox/cr-mcp-app.js": {
+      "lines": 554,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/sandbox/index.js": {
+      "lines": 31,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/sandbox/mcpAppBridge.js": {
+      "lines": 369,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/sandbox/mcpAppModel.js": {
+      "lines": 167,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/sandbox/mcpAppSecurity.js": {
+      "lines": 195,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/secret/cr-secret-request-widget.js": {
+      "lines": 155,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/secret/index.js": {
+      "lines": 13,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/secret/secretRequestModel.js": {
+      "lines": 65,
       "innerHTML": 0
     },
     "app_front/features/chat/widgets/settings/cr-settings-widget-section.js": {
@@ -1602,6 +1918,10 @@
     },
     "app_front/features/chat/widgets/todo/todoWidgetActions.js": {
       "lines": 96,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/todo/todoWidgetIntegration.js": {
+      "lines": 64,
       "innerHTML": 0
     },
     "app_front/features/chat/widgets/todo/todoWidgetModel.js": {
@@ -1628,12 +1948,28 @@
       "lines": 72,
       "innerHTML": 0
     },
+    "app_front/features/chat/widgets/widgetDataCache.js": {
+      "lines": 154,
+      "innerHTML": 0
+    },
     "app_front/features/chat/widgets/widgetExplainView.js": {
       "lines": 70,
       "innerHTML": 0
     },
     "app_front/features/chat/widgets/widgetMarkers.js": {
       "lines": 108,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/widgetPreview.js": {
+      "lines": 54,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/widgetRead.js": {
+      "lines": 82,
+      "innerHTML": 0
+    },
+    "app_front/features/chat/widgets/widgetReplay.js": {
+      "lines": 38,
       "innerHTML": 0
     },
     "app_front/features/chat/widgets/widgetResync.js": {
@@ -1650,6 +1986,10 @@
     },
     "app_front/features/connection/connectionStatus.js": {
       "lines": 122,
+      "innerHTML": 0
+    },
+    "app_front/features/connection/serverHealthState.js": {
+      "lines": 178,
       "innerHTML": 0
     },
     "app_front/features/connection/views/connectionStatusPanel.js": {
@@ -1681,7 +2021,7 @@
       "innerHTML": 0
     },
     "app_front/features/decisions/decisionDeckStyles.js": {
-      "lines": 777,
+      "lines": 734,
       "innerHTML": 0
     },
     "app_front/features/decisions/decisionEvidence.js": {
@@ -1716,9 +2056,21 @@
       "lines": 60,
       "innerHTML": 0
     },
+    "app_front/features/decisions/pendingDecisionChats.js": {
+      "lines": 128,
+      "innerHTML": 0
+    },
+    "app_front/features/decisions/projectTodoPicker.js": {
+      "lines": 33,
+      "innerHTML": 0
+    },
     "app_front/features/delegations/delegationCenter.js": {
       "lines": 488,
       "innerHTML": 3
+    },
+    "app_front/features/devices/androidDeviceSettings.js": {
+      "lines": 456,
+      "innerHTML": 0
     },
     "app_front/features/devices/androidLabModel.js": {
       "lines": 229,
@@ -1740,6 +2092,10 @@
       "lines": 192,
       "innerHTML": 0
     },
+    "app_front/features/devices/androidLiveView.js": {
+      "lines": 150,
+      "innerHTML": 0
+    },
     "app_front/features/devices/androidPairingState.js": {
       "lines": 666,
       "innerHTML": 0
@@ -1752,8 +2108,24 @@
       "lines": 44,
       "innerHTML": 0
     },
+    "app_front/features/devices/androidPermanentConfirm.js": {
+      "lines": 16,
+      "innerHTML": 0
+    },
     "app_front/features/devices/androidState.js": {
       "lines": 62,
+      "innerHTML": 0
+    },
+    "app_front/features/devices/androidUsbHelper.js": {
+      "lines": 138,
+      "innerHTML": 0
+    },
+    "app_front/features/devices/androidUsbHelperState.js": {
+      "lines": 248,
+      "innerHTML": 0
+    },
+    "app_front/features/devices/desktopClient.js": {
+      "lines": 4,
       "innerHTML": 0
     },
     "app_front/features/devices/desktopDisplayModes.js": {
@@ -1765,7 +2137,7 @@
       "innerHTML": 0
     },
     "app_front/features/devices/desktopPanel.js": {
-      "lines": 728,
+      "lines": 592,
       "innerHTML": 0
     },
     "app_front/features/devices/desktopPanelConstants.js": {
@@ -1781,7 +2153,11 @@
       "innerHTML": 0
     },
     "app_front/features/devices/desktopPanelView.js": {
-      "lines": 450,
+      "lines": 411,
+      "innerHTML": 0
+    },
+    "app_front/features/devices/desktopViewHost.js": {
+      "lines": 320,
       "innerHTML": 0
     },
     "app_front/features/devices/deviceRunActions.js": {
@@ -1793,7 +2169,7 @@
       "innerHTML": 0
     },
     "app_front/features/devices/devicesPanel.js": {
-      "lines": 364,
+      "lines": 294,
       "innerHTML": 0
     },
     "app_front/features/devices/esp32Application.js": {
@@ -1828,12 +2204,32 @@
       "lines": 2,
       "innerHTML": 0
     },
+    "app_front/features/devices/playImportEmbed.js": {
+      "lines": 110,
+      "innerHTML": 0
+    },
     "app_front/features/devices/playPanel.js": {
       "lines": 70,
       "innerHTML": 0
     },
     "app_front/features/devices/playState.js": {
       "lines": 20,
+      "innerHTML": 0
+    },
+    "app_front/features/devices/playStats.js": {
+      "lines": 240,
+      "innerHTML": 0
+    },
+    "app_front/features/devices/playStatsModel.js": {
+      "lines": 50,
+      "innerHTML": 0
+    },
+    "app_front/features/devices/registeredDevicesSettings.js": {
+      "lines": 201,
+      "innerHTML": 0
+    },
+    "app_front/features/devices/remoteDock.js": {
+      "lines": 138,
       "innerHTML": 0
     },
     "app_front/features/devices/runConsentView.js": {
@@ -1980,6 +2376,10 @@
       "lines": 132,
       "innerHTML": 0
     },
+    "app_front/features/git/gitSubviewView.js": {
+      "lines": 42,
+      "innerHTML": 0
+    },
     "app_front/features/git/githubPanel.js": {
       "lines": 276,
       "innerHTML": 0
@@ -1989,7 +2389,7 @@
       "innerHTML": 0
     },
     "app_front/features/git/worktreeList.js": {
-      "lines": 668,
+      "lines": 656,
       "innerHTML": 0
     },
     "app_front/features/git/worktreeListView.js": {
@@ -2124,8 +2524,28 @@
       "lines": 147,
       "innerHTML": 0
     },
+    "app_front/features/projects/moduleShortcutPanels.js": {
+      "lines": 15,
+      "innerHTML": 0
+    },
+    "app_front/features/projects/moduleShortcuts.js": {
+      "lines": 131,
+      "innerHTML": 0
+    },
+    "app_front/features/projects/moduleToolCatalog.js": {
+      "lines": 32,
+      "innerHTML": 0
+    },
+    "app_front/features/projects/moduleViewPrefs.js": {
+      "lines": 36,
+      "innerHTML": 0
+    },
     "app_front/features/projects/projectDraft.js": {
       "lines": 124,
+      "innerHTML": 0
+    },
+    "app_front/features/projects/projectModules.js": {
+      "lines": 253,
       "innerHTML": 0
     },
     "app_front/features/projects/projectWorkspace.js": {
@@ -2134,6 +2554,10 @@
     },
     "app_front/features/projects/projectsPanel.js": {
       "lines": 267,
+      "innerHTML": 0
+    },
+    "app_front/features/projects/services/webProjectActions.js": {
+      "lines": 107,
       "innerHTML": 0
     },
     "app_front/features/projects/sshConfig.js": {
@@ -2150,6 +2574,14 @@
     },
     "app_front/features/projects/sshKeysTab.js": {
       "lines": 141,
+      "innerHTML": 0
+    },
+    "app_front/features/projects/views/webProjectCard.js": {
+      "lines": 15,
+      "innerHTML": 0
+    },
+    "app_front/features/projects/views/webProjectFields.js": {
+      "lines": 31,
       "innerHTML": 0
     },
     "app_front/features/projects/workspaceSettingsNotice.js": {
@@ -2228,6 +2660,10 @@
       "lines": 949,
       "innerHTML": 2
     },
+    "app_front/features/sendBar/sendBarMessageRefs.js": {
+      "lines": 108,
+      "innerHTML": 0
+    },
     "app_front/features/sendBar/sendBarPagePickMenu.js": {
       "lines": 24,
       "innerHTML": 0
@@ -2253,7 +2689,7 @@
       "innerHTML": 2
     },
     "app_front/features/servers/auditPackageDialog.js": {
-      "lines": 155,
+      "lines": 152,
       "innerHTML": 0
     },
     "app_front/features/servers/auditSettingsCard.js": {
@@ -2280,6 +2716,10 @@
       "lines": 90,
       "innerHTML": 0
     },
+    "app_front/features/settings/adminSetup.js": {
+      "lines": 62,
+      "innerHTML": 0
+    },
     "app_front/features/settings/agentPromptsSettings.js": {
       "lines": 172,
       "innerHTML": 0
@@ -2287,6 +2727,10 @@
     "app_front/features/settings/agentsSettingsPanel.js": {
       "lines": 69,
       "innerHTML": 4
+    },
+    "app_front/features/settings/aiQuality.js": {
+      "lines": 72,
+      "innerHTML": 0
     },
     "app_front/features/settings/appUpdateSettings.js": {
       "lines": 201,
@@ -2324,6 +2768,14 @@
       "lines": 120,
       "innerHTML": 0
     },
+    "app_front/features/settings/chatWidgetSecurityModel.js": {
+      "lines": 40,
+      "innerHTML": 0
+    },
+    "app_front/features/settings/chatWidgetSecuritySettings.js": {
+      "lines": 168,
+      "innerHTML": 0
+    },
     "app_front/features/settings/chatWidgetSettings.js": {
       "lines": 69,
       "innerHTML": 0
@@ -2340,13 +2792,29 @@
       "lines": 124,
       "innerHTML": 0
     },
+    "app_front/features/settings/customChatWidgetsModel.js": {
+      "lines": 34,
+      "innerHTML": 0
+    },
+    "app_front/features/settings/customChatWidgetsSettings.js": {
+      "lines": 156,
+      "innerHTML": 0
+    },
     "app_front/features/settings/dataBackupSettings.js": {
       "lines": 497,
+      "innerHTML": 0
+    },
+    "app_front/features/settings/delegationFields.js": {
+      "lines": 41,
       "innerHTML": 0
     },
     "app_front/features/settings/delegationSettings.js": {
       "lines": 876,
       "innerHTML": 1
+    },
+    "app_front/features/settings/developmentSettings.js": {
+      "lines": 38,
+      "innerHTML": 0
     },
     "app_front/features/settings/executionSettings.js": {
       "lines": 170,
@@ -2359,6 +2827,18 @@
     "app_front/features/settings/externalMcpSettings.js": {
       "lines": 523,
       "innerHTML": 2
+    },
+    "app_front/features/settings/firebaseDiagnostics.js": {
+      "lines": 13,
+      "innerHTML": 0
+    },
+    "app_front/features/settings/firebaseServices.js": {
+      "lines": 102,
+      "innerHTML": 0
+    },
+    "app_front/features/settings/firebaseSettings.js": {
+      "lines": 259,
+      "innerHTML": 0
     },
     "app_front/features/settings/harnessBillingLinks.js": {
       "lines": 85,
@@ -2476,8 +2956,20 @@
       "lines": 486,
       "innerHTML": 0
     },
+    "app_front/features/settings/models/modelUsageModel.js": {
+      "lines": 260,
+      "innerHTML": 0
+    },
+    "app_front/features/settings/models/modelUsageOverview.js": {
+      "lines": 178,
+      "innerHTML": 0
+    },
     "app_front/features/settings/models/optionalHarnessPanels.js": {
       "lines": 66,
+      "innerHTML": 0
+    },
+    "app_front/features/settings/models/providerCheck.js": {
+      "lines": 48,
       "innerHTML": 0
     },
     "app_front/features/settings/models/renderHtmlList.js": {
@@ -2516,12 +3008,24 @@
       "lines": 9,
       "innerHTML": 0
     },
+    "app_front/features/settings/settingsEmbeddedPanels.js": {
+      "lines": 186,
+      "innerHTML": 0
+    },
     "app_front/features/settings/settingsFooters.js": {
       "lines": 29,
       "innerHTML": 0
     },
     "app_front/features/settings/settingsHarnessPicker.js": {
       "lines": 81,
+      "innerHTML": 0
+    },
+    "app_front/features/settings/settingsHarnessState.js": {
+      "lines": 69,
+      "innerHTML": 0
+    },
+    "app_front/features/settings/settingsInCardForms.js": {
+      "lines": 150,
       "innerHTML": 0
     },
     "app_front/features/settings/settingsNavigationState.js": {
@@ -2534,6 +3038,10 @@
     },
     "app_front/features/settings/settingsSearch.js": {
       "lines": 24,
+      "innerHTML": 0
+    },
+    "app_front/features/settings/settingsSearchFields.js": {
+      "lines": 123,
       "innerHTML": 0
     },
     "app_front/features/settings/settingsSearchView.js": {
@@ -2556,8 +3064,16 @@
       "lines": 80,
       "innerHTML": 0
     },
+    "app_front/features/settings/settingsUnsavedChanges.js": {
+      "lines": 415,
+      "innerHTML": 0
+    },
     "app_front/features/settings/supervisorSettings.js": {
       "lines": 131,
+      "innerHTML": 0
+    },
+    "app_front/features/settings/tempFilesSettings.js": {
+      "lines": 100,
       "innerHTML": 0
     },
     "app_front/features/settings/themeGallery.js": {
@@ -2702,6 +3218,10 @@
     },
     "app_front/features/sidebar/sidebarArchiveCountdownClock.js": {
       "lines": 55,
+      "innerHTML": 0
+    },
+    "app_front/features/sidebar/sidebarArchiveDays.js": {
+      "lines": 140,
       "innerHTML": 0
     },
     "app_front/features/sidebar/sidebarArchiveGroupPass.js": {
@@ -2856,6 +3376,10 @@
       "lines": 14,
       "innerHTML": 0
     },
+    "app_front/features/sidebar/sidebarSelectableWorkspace.js": {
+      "lines": 13,
+      "innerHTML": 0
+    },
     "app_front/features/sidebar/sidebarSubchatGroupPass.js": {
       "lines": 57,
       "innerHTML": 0
@@ -2866,6 +3390,10 @@
     },
     "app_front/features/sidebar/sidebarSwipe.js": {
       "lines": 609,
+      "innerHTML": 0
+    },
+    "app_front/features/sidebar/sidebarTitleHistoryIndex.js": {
+      "lines": 156,
       "innerHTML": 0
     },
     "app_front/features/sidebar/sidebarView.js": {
@@ -3052,6 +3580,10 @@
       "lines": 10,
       "innerHTML": 0
     },
+    "app_front/features/terminal/services/adminShortcut.js": {
+      "lines": 64,
+      "innerHTML": 0
+    },
     "app_front/features/terminal/services/inputDispatch.js": {
       "lines": 140,
       "innerHTML": 0
@@ -3098,6 +3630,10 @@
     },
     "app_front/features/terminal/views/terminalSendBar.js": {
       "lines": 51,
+      "innerHTML": 0
+    },
+    "app_front/features/terminal/views/terminalTools.js": {
+      "lines": 116,
       "innerHTML": 0
     },
     "app_front/features/todo/cr-todo-preview-sheet.js": {
@@ -3208,8 +3744,16 @@
       "lines": 150,
       "innerHTML": 0
     },
+    "app_front/features/todo/todoMainChat.js": {
+      "lines": 24,
+      "innerHTML": 0
+    },
     "app_front/features/todo/todoOfflineState.js": {
       "lines": 61,
+      "innerHTML": 0
+    },
+    "app_front/features/todo/todoPassCache.js": {
+      "lines": 50,
       "innerHTML": 0
     },
     "app_front/features/todo/todoPreviewSheetModel.js": {
@@ -3360,6 +3904,10 @@
       "lines": 166,
       "innerHTML": 0
     },
+    "app_front/features/usage/planPace.js": {
+      "lines": 41,
+      "innerHTML": 0
+    },
     "app_front/features/usage/services/usageSettingsPanel.js": {
       "lines": 257,
       "innerHTML": 0
@@ -3402,6 +3950,10 @@
     },
     "app_front/features/usage/views/usageInsightsPanel.js": {
       "lines": 47,
+      "innerHTML": 0
+    },
+    "app_front/features/usage/weeklyUsage.js": {
+      "lines": 49,
       "innerHTML": 0
     },
     "app_front/features/voice/azureSpeechStatus.js": {
@@ -3752,6 +4304,10 @@
       "lines": 1,
       "innerHTML": 0
     },
+    "app_front/lib/adminOrigin.js": {
+      "lines": 1,
+      "innerHTML": 0
+    },
     "app_front/lib/adoptGlobalMdiStyles.js": {
       "lines": 60,
       "innerHTML": 0
@@ -3829,7 +4385,7 @@
       "innerHTML": 0
     },
     "app_front/lib/crDialogs.js": {
-      "lines": 219,
+      "lines": 217,
       "innerHTML": 0
     },
     "app_front/lib/cretliApiRequest.js": {
@@ -3982,6 +4538,10 @@
     },
     "app_front/lib/uiFreezeTrace.js": {
       "lines": 318,
+      "innerHTML": 0
+    },
+    "app_front/lib/usageMeters.js": {
+      "lines": 21,
       "innerHTML": 0
     },
     "app_front/login/LoginApp.js": {

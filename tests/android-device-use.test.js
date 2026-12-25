@@ -153,3 +153,16 @@ test('Android 16/17: KeyguardServiceDelegate without `secure=` uses `showing=` a
   const asleepNoKeyguard = await classify({ 'dumpsys power': asleep, 'dumpsys window policy': a17NoKeyguard, 'dumpsys trust': '' });
   assert.deepEqual([asleepNoKeyguard.state, asleepNoKeyguard.reason], ['free', 'asleep']);
 });
+
+test('Samsung SM-T510 Android 11 wakefulness still requires keyguard and foreground checks', async () => {
+  const samsung = {
+    'dumpsys power': '  getWakefulnessLocked()=Awake\r\n  mWakefulnessChanging=false\r\nDisplay Power: state=ON',
+    'dumpsys window windows': focus('Window{f5e8e6 u0 com.android.settings/com.android.settings.SubSettings}'),
+  };
+  assert.equal((await classify(samsung)).state, 'busy');
+  assert.equal((await classify({ ...samsung, 'dumpsys window policy': secureShown })).state, 'locked');
+  for (const power of ['getWakefulnessLocked()=Unknown', 'Display Power: state=ON', 'mWakefulnessChanging=false']) {
+    assert.equal((await classify({ ...samsung, 'dumpsys power': power })).state, 'unknown');
+  }
+  assert.equal((await classify({ ...samsung, 'dumpsys power': 'getWakefulnessLocked()=Asleep' })).state, 'locked');
+});

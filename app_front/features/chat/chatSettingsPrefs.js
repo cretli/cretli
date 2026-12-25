@@ -224,7 +224,7 @@ export function normalizeChatWidgetCrossWorkspaceMode(mode) {
 
 /** @returns {'allow' | 'ask' | 'block'} */
 export function getChatWidgetCrossWorkspaceMode() {
-  return normalizeChatWidgetCrossWorkspaceMode(readLocalStorageSafe(CHAT_WIDGET_CROSS_WORKSPACE_KEY, 'allow'));
+  return normalizeChatWidgetCrossWorkspaceMode(readLocalStorageSafe(CHAT_WIDGET_CROSS_WORKSPACE_KEY, 'ask'));
 }
 
 /** @param {unknown} mode allow | ask | block; anything else stores `allow` */

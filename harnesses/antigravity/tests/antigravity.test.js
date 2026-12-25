@@ -452,6 +452,20 @@ test('an exhausted quota answered as assistant text fails the run as a usage lim
   await runAntigravityPrompt({ ...base(), connectionFactory: worked.factory });
 });
 
+test('a split quota notice after tool use still triggers recovery', async () => {
+  const quota = fakeConnection({ 'session/prompt': (_params, handlers) => {
+    const send = (update) => handlers.onUpdate({ sessionId: 'saved', update });
+    const text = (value) => send({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: value } });
+    text('Checking the repository.');
+    send({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'read', kind: 'read', status: 'completed' });
+    text('⚠ Individual quota rea');
+    text('ched. Please upgrade your subscription to increase your limits. Resets in 3h25m36s.');
+    return { stopReason: 'end_turn' };
+  } });
+  await assert.rejects(runAntigravityPrompt({ ...base(), connectionFactory: quota.factory }),
+    /Antigravity usage limit: Individual quota reached.*Resets in 3h25m36s/);
+});
+
 test('a steer writes another session/prompt and the run waits for the last request', async () => {
   const resolvers = [];
   const fake = fakeConnection({ 'session/prompt': () => new Promise((resolve) => resolvers.push(resolve)) });

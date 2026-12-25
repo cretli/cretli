@@ -1,7 +1,7 @@
 /**
  * Event wiring of the new-chat, delete/archive confirm and context-details modals.
  */
-import { NEW_CHAT_ACCOUNT_CHANGE_EVENT, initNewChatAccountRow } from '../../accounts/newChatAccount.js';
+import { NEW_CHAT_ACCOUNT_CHANGE_EVENT, initNewChatAccountRow, loadAccountListing, pickNewChatAccount } from '../../accounts/newChatAccount.js';
 import { syncNewChatWorktreeRow } from './newChatWorktreeRow.js';
 import * as api from '../../../core/api/index.js';
 import { applyEnabledHarnesses, applyHarnessOrder, getEnabledHarnessIds } from '../../settings/models/harnessSettings.js';
@@ -10,7 +10,7 @@ import { initModal } from '../../../lib/modal.js';
 import { writeLocalStorageSafe } from '../chatLocalStorage.js';
 import { chatPresetsStore } from '../chatPresets.js';
 import { decodeNewChatLocation, toggleNewChatLocationFavorite } from '../newChatLocationOptions.js';
-import { decodeNewChatModelChoice } from '../newChatModelOptions.js';
+import { revealAvailableModels, decodeNewChatModelChoice } from '../newChatModelOptions.js';
 import { swipeNeighbour } from '../modelSwipeNav.js';
 import { attachModelSwipe, SWIPE_COMMIT_MS } from '../../../lib/modelSwipeGesture.js';
 import { createChatFromModal } from '../services/chatCreateFromModal.js';
@@ -26,7 +26,9 @@ import {
 import {
   applyNewChatPickerDisplay,
   getSelectedNewChatHarness,
+  isEmbedWidgetMode,
   loadNewChatModelCatalogs,
+  refreshPickerAccounts,
   localChatHarnessIds,
   newChatHarnessStatusTracker,
   refreshNewChatUsageLimits,
@@ -53,11 +55,13 @@ import {
 /** Wire modal elements and listeners. */
 export function bindChatPanelModals() {
   initNewChatAccountRow();
+  // Resolve the account generation before the first modal needs a scoped catalog.
+  if (!isEmbedWidgetMode()) void loadAccountListing();
   // A different account has its own limits: re-read them for the chosen account (never the host's).
   document.addEventListener(NEW_CHAT_ACCOUNT_CHANGE_EVENT, (event) => {
     void refreshNewChatUsageLimits();
     const harness = event instanceof CustomEvent ? event.detail?.harness : undefined;
-    if (harness === 'claude' || harness === 'codex') void runNewChatHarnessStatusCheck(harness, { profileChanged: true });
+    if (harness === 'claude' || harness === 'codex') void runNewChatHarnessStatusCheck(harness, { profileChanged: true, allowCached: true });
   });
   newChatModalState.chatNewModalApi = initModal(document.getElementById('chat-new-modal'), {
     backdropSelector: '.chat-settings-backdrop',
@@ -94,8 +98,7 @@ export function bindChatPanelModals() {
       // Enter inside the form submits; the button stays the single create path.
       e.preventDefault();
       if (isNewChatDropdownOpen()) return;
-      const createBtn = document.getElementById('chat-new-create');
-      if (createBtn?.disabled) return;
+      // A blocked Create is not ignored here: createChatFromModal shows the reason.
       createChatFromModal();
     });
   }
@@ -175,9 +178,15 @@ export function bindChatPanelModals() {
     chatPresetsStore.toggleFavorite(choice);
   });
   combinedModelPicker?.addEventListener('cr-open', () => {
+    revealAvailableModels(combinedModelPicker);
     document.getElementById('chat-new-location')?.closeDropdown?.();
-    if (!newChatModalState.newChatUsageCheckPending) void refreshNewChatUsageLimits();
-    void loadNewChatModelCatalogs();
+    // Paint the cached list before starting background checks.
+    requestAnimationFrame(() => setTimeout(() => {
+      if (!combinedModelPicker.isDropdownOpen()) return;
+      void refreshNewChatUsageLimits({ reuseRecent: true });
+      void loadNewChatModelCatalogs();
+      void refreshPickerAccounts();
+    }, 0));
   });
   combinedModelPicker?.addEventListener('cr-change', (event) => {
     const choice = decodeNewChatModelChoice(event.detail?.value);
@@ -186,15 +195,15 @@ export function bindChatPanelModals() {
     const harnessSelect = document.getElementById('chat-new-harness-select');
     const modelSelect = document.getElementById('chat-new-model-select');
     harnessSelect.value = choice.harness;
+    if (choice.account) pickNewChatAccount(choice.harness, choice.account);
     newChatModalState.newChatHarnessUserTouched = true;
     newChatModalState.newChatModelUserTouched = true;
     if (!localChatHarnessIds.has(choice.harness)) newChatHarnessStatusTracker.selectHarness(choice.harness);
     chatRuntime.chatModelSelectApi.setModelPickerHarness(choice.harness);
     chatRuntime.chatModelSelectApi.renderModelSelectOptions(modelSelect, choice.model);
     modelSelect.value = choice.model;
-    writeLocalStorageSafe(LAST_NEW_CHAT_EXECUTOR_KEY, JSON.stringify(choice), 'newChatLastExecutor');
+    writeLocalStorageSafe(LAST_NEW_CHAT_EXECUTOR_KEY, JSON.stringify({ harness: choice.harness, model: choice.model }), 'newChatLastExecutor');
     syncNewChatHarnessUi();
-    syncNewChatAgentModelPicker();
   });
   // Swipe on the closed picker: up/down walks models, left/right the thinking level.
   if (combinedModelPicker) {
@@ -204,7 +213,7 @@ export function bindChatPanelModals() {
         if (newChatModalState.chatCreateInFlight) return false;
         const current = decodeNewChatModelChoice(combinedModelPicker.value);
         if (!current) return false;
-        const next = swipeNeighbour(combinedModelPicker.filteredOptions(), current.harness, current.model, axis, dir);
+        const next = swipeNeighbour(combinedModelPicker.filteredOptions(), current.harness, current.model, axis, dir, current.account);
         if (!next) return false;
         const option = combinedModelPicker.options.find((row) => row.value === next.value);
         combinedModelPicker.value = next.value;

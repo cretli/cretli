@@ -1,9 +1,5 @@
-/**
- * Settings → Chat → Titles: the only UI owner of the `autoTitle` settings (mode, source, provider,
- * model, test). Archiving and Auxiliary AI share the same provider/model, so they only show it and
- * link to the editor.
- */
-
+import { keySettingsTabForProvider, providerLabel, wireProviderGuide } from './aiProviderAccess.js';
+// The global provider and chat title preferences use the same persisted autoTitle record.
 import { t } from '../../i18n/index.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
 import { navigateSpa } from '../../app/appShell/spaNavigationBridge.js';
@@ -40,24 +36,12 @@ function reasonLabel(reason, fallback) {
 
 /** Wires the section once; no-op when the markup is absent. */
 export function initAutoTitleSettings() {
+  wireProviderGuide('auto-title');
   wireTitleEditor();
   wireSharedModelSummary('archive-provider');
   wireSharedModelSummary('aux-ai');
   wireAuxAiExtras();
-}
-
-/**
- * Resolves the Settings sub-tab where API keys for a one-shot provider live.
- * Voice-shared providers (Gemini / OpenAI) live under Interface → Voice, and
- * `claude-api` shares the Claude harness key tab.
- *
- * @param {string} provider
- * @returns {string}
- */
-function keySettingsTabForProvider(provider) {
-  if (provider === 'gemini' || provider === 'openai') return 'interface-voice-engines';
-  if (provider === 'claude-api') return 'harness-claude-keys';
-  return provider ? `harness-${provider}-keys` : 'harness';
+  wireOllamaDiagnostics();
 }
 
 function wireAuxAiExtras() {
@@ -182,9 +166,11 @@ function wireSharedModelSummary(prefix) {
       return;
     }
     const providers = json.providers || [];
-    const labelOf = (id) => providers.find((p) => p.id === id)?.label || id;
+    const labelOf = (id) => providerLabel(providers.find((p) => p.id === id) || { id, label: id });
     const selected = json.selected?.provider || 'auto';
     const effective = json.effective?.provider || '';
+    const keys = document.getElementById(`${prefix}-keys`);
+    if (keys) keys.hidden = selected === 'ollama';
     keysProvider = selected === 'auto' ? effective : selected;
     if (selected !== 'auto') providerEl.textContent = labelOf(selected);
     else {
@@ -199,14 +185,103 @@ function wireSharedModelSummary(prefix) {
 
   wireKeysButton(prefix, () => keysProvider);
   document.getElementById(`${prefix}-edit`)?.addEventListener('click', () => {
-    void navigateSpa({ panel: 'settings', settingsTab: 'chat-titles' }, { explicit: true });
+    void navigateSpa({ panel: 'settings', settingsTab: 'chat-aux-ai' }, { explicit: true });
   });
   const reload = loadWhenShown(providerEl, () => load().catch(() => setStatus(t('settings.autoTitleLoadFailed'), true)));
   window.addEventListener('cr-title-provider-settings-changed', reload);
 }
 
+function wireAdminAi() {
+  const field = name => /** @type {any} */ (document.getElementById('admin-ai-' + name));
+  const enabled = field('enabled');
+  const models = field('models');
+  const save = field('save');
+  const consent = field('consent');
+  const external = field('external');
+  const report = statusSetter(field('status'));
+  let rows = [];
+  let dirty = false;
+  let saving = false;
+  const selected = () => rows.filter(row => row.check.checked).map(row => row.target);
+
+  function refresh() {
+    const targets = selected();
+    external.hidden = !targets.some(row => row.provider !== 'ollama');
+    save.disabled = saving || !dirty || !targets.length || targets.length > 6 || (!external.hidden && !consent.checked);
+    report(t('settings.adminAiCount', { count: targets.length }), !targets.length || targets.length > 6);
+  }
+  function change() {
+    dirty = true;
+    refresh();
+  }
+  enabled.addEventListener('cr-change', change);
+  consent.addEventListener('cr-change', change);
+  save.addEventListener('click', async () => {
+    if (save.disabled || saving) return;
+    const adminAi = { enabled: enabled.checked, targets: selected(), allowExternal: !external.hidden && consent.checked };
+    saving = true;
+    const controls = [enabled, consent, save, ...rows.map(row => row.check)].filter(control => !control.disabled);
+    controls.forEach(control => { control.disabled = true; });
+    try {
+      const result = await api('/api/settings', { method: 'PATCH', body: { adminAi } });
+      if (result.status !== 200 || result.json?.ok === false) throw new Error();
+      dirty = false;
+      report(t('settings.autoTitleSaved'));
+      document.getElementById('ollama-diag-refresh')?.click?.();
+    } catch {
+      report(t('settings.autoTitleSaveFailed'), true);
+    } finally {
+      saving = false;
+      controls.forEach(control => { control.disabled = false; });
+      save.disabled = !dirty;
+    }
+  });
+
+  return (settings, providers) => {
+    if (!settings?.targets || dirty || saving) return;
+    enabled.checked = settings.enabled;
+    enabled.disabled = false;
+    consent.checked = settings.allowExternal;
+    rows = [];
+    models.replaceChildren();
+    const groups = new Map(providers.map(p => [p.id, { ...p, models: [...p.models] }]));
+    for (const { provider, model } of settings.targets) {
+      if (!groups.has(provider)) groups.set(provider, { id: provider, label: provider, models: [] });
+      const group = groups.get(provider);
+      if (!group.models.some(m => m.id === model)) group.models.push({ id: model, missing: true });
+    }
+    for (const p of groups.values()) {
+      if (!p.models.length) continue;
+      const group = document.createElement('details');
+      group.className = 'cr-disclosure';
+      const summary = document.createElement('summary');
+      summary.textContent = providerLabel(p);
+      group.append(summary);
+      for (const m of p.models) {
+        const check = /** @type {HTMLElement & { checked: boolean, disabled: boolean }} */ (document.createElement('cr-checkbox'));
+        check.checked = settings.targets.some(row => row.provider === p.id && row.model === m.id);
+        const unavailable = !p.available || m.missing;
+        check.disabled = unavailable && !check.checked;
+        check.textContent = m.id + (unavailable ? ' — ' + t('settings.autoTitleUnavailable') : '');
+        if (check.checked) group.open = true;
+        check.addEventListener('cr-change', () => {
+          if (p.id !== 'ollama' && check.checked) consent.checked = false;
+          change();
+        });
+        const line = document.createElement('div');
+        line.append(check);
+        group.append(line);
+        rows.push({ check, target: { provider: p.id, model: m.id } });
+      }
+      models.append(group);
+    }
+    refresh();
+  };
+}
+
 /** The canonical editor: the only place that saves `autoTitle`. */
 function wireTitleEditor() {
+  const showAdmin = wireAdminAi();
   const modeEl = /** @type {any} */ (document.getElementById('auto-title-mode'));
   const sourceEl = /** @type {any} */ (document.getElementById('auto-title-source'));
   const providerEl = /** @type {any} */ (document.getElementById('auto-title-provider'));
@@ -228,7 +303,7 @@ function wireTitleEditor() {
     { value: 'quick_replies', label: t('settings.autoTitleSourceQuickReplies') },
   ];
 
-  /** @type {Array<{ id: string, label: string, available: boolean, reason: string, reasonText: string, defaultModel: string, models: Array<{ id: string, label: string }> }>} */
+  /** @type {Array<{ id: string, label: string, autoPick?: boolean, available: boolean, reason: string, reasonText: string, viaPlan?: boolean, defaultModel: string, models: Array<{ id: string, label: string }> }>} */
   let providers = [];
   let effectiveProvider = '';
   let saving = false;
@@ -237,12 +312,12 @@ function wireTitleEditor() {
 
   function fillModels(providerId, wanted) {
     const effective = providerId === 'auto'
-      ? providers.find((p) => p.available)
+      ? providers.find((p) => p.available && p.autoPick !== false)
       : providers.find((p) => p.id === providerId);
     const models = effective ? effective.models : [];
     const options = models.map((m) => ({ value: m.id, label: m.label || m.id }));
     // OpenRouter accepts any model id, so keep a saved id that is not in the list.
-    const keepWanted = !!wanted && !models.some((m) => m.id === wanted) && effective?.id === 'openrouter';
+    const keepWanted = !!wanted && !models.some((m) => m.id === wanted) && (effective?.id === 'openrouter' || effective?.id === 'ollama');
     if (keepWanted) options.push({ value: wanted, label: wanted });
     modelEl.options = options;
     modelEl.disabled = options.length === 0;
@@ -255,11 +330,11 @@ function wireTitleEditor() {
     const options = [{ value: 'auto', label: t('settings.autoTitleProviderAuto') }];
     for (const p of providers) {
       options.push(p.available
-        ? { value: p.id, label: p.label }
+        ? { value: p.id, label: providerLabel(p) }
         : {
             value: p.id,
             disabled: true,
-            label: p.label,
+            label: providerLabel(p),
             description: `${t('settings.autoTitleUnavailable')}: ${reasonLabel(p.reason, p.reasonText)}`,
           });
     }
@@ -274,9 +349,16 @@ function wireTitleEditor() {
       return;
     }
     providers = json.providers || [];
+    showAdmin(json.adminAi, providers);
     effectiveProvider = json.effective?.provider || '';
     if (modeEl) modeEl.value = json.selected?.mode || 'first';
     if (sourceEl) sourceEl.value = json.selected?.source || 'server';
+    const keys = document.getElementById('auto-title-keys');
+    if (keys) {
+      const current = providers.find(p => p.id === (effectiveProvider || json.selected?.provider));
+      keys.hidden = current?.id === 'ollama';
+      keys.textContent = t(current?.viaPlan ? 'settings.accessLogin' : 'settings.archivistProviderKeys');
+    }
     fillProviders(json.selected?.provider || 'auto');
     fillModels(providerEl.value, json.selected?.model);
     showProviderWarning(warningEl, providers, json.selected?.provider || 'auto', false);
@@ -334,6 +416,46 @@ function wireTitleEditor() {
   wireKeysButton('auto-title', () => (providerEl.value === 'auto' ? effectiveProvider : providerEl.value));
 
   // Loads whenever the section is shown, so a tab switch while it stays hidden costs nothing.
+  if (modeEl) loadWhenShown(modeEl, () => load().catch(() => setStatus(t('settings.autoTitleLoadFailed'), true)));
   const reload = loadWhenShown(providerEl, () => load().catch(() => setStatus(t('settings.autoTitleLoadFailed'), true)));
   window.addEventListener('cr-title-provider-settings-changed', reload);
+}
+
+function wireOllamaDiagnostics() {
+  const field = (name) => document.getElementById('ollama-diag-' + name);
+  const button = /** @type {import('../../components/ui/cr-bar-button.js').CrBarButton | null} */ (field('refresh'));
+  if (!button) return;
+  const label = (key) => t('settings.ollamaDiag' + key);
+  async function refresh() {
+    if (button.disabled) return;
+    button.disabled = true;
+    const status = field('status');
+    status.textContent = label('Loading');
+    status.classList.toggle('is-error', false);
+    try {
+      const { json } = await api('/api/settings/ollama/diagnostics');
+      if (!json?.ok) throw new Error();
+      const { model, online, loaded, stats, gpus } = json;
+      field('model').textContent = model || label('Unset');
+      field('last').textContent = stats
+        ? new Date(stats.lastAt).toLocaleString(getCurrentLang()) + ' · ' + stats.lastMs + ' ms'
+        : '—';
+      field('errors').textContent = stats
+        ? stats.failures + ' / ' + stats.calls + (stats.lastError
+          ? ' · ' + label('Previous') + ' — ' + label('Error_' + stats.lastError) : '')
+        : '—';
+      field('gpu').textContent = gpus.map((gpu, i) =>
+        `GPU ${i} · ${gpu.percent}% · ${gpu.usedMiB} / ${gpu.totalMiB} MiB`).join(' · ') || label('Unavailable');
+      status.textContent = label(!online ? 'Offline' : !model ? 'Online' : loaded ? 'Loaded' : 'Idle');
+      if (!online) status.classList.toggle('is-error', true);
+    } catch {
+      for (const key of ['model', 'last', 'errors', 'gpu']) field(key).textContent = '—';
+      status.textContent = label('Failed');
+      status.classList.toggle('is-error', true);
+    } finally {
+      button.disabled = false;
+    }
+  }
+  button.addEventListener('click', refresh);
+  loadWhenShown(button, refresh);
 }

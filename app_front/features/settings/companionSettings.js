@@ -2,8 +2,10 @@
 import { html, render, nothing } from 'lit';
 import { t } from '../../i18n/index.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
-import { getMobileBridge } from '../../core/mobileBridge.js';
+import { getMobileBridge, MOBILE_FEATURES_EVENT } from '../../core/mobileBridge.js';
+import { rememberCompanionForgotten } from '../../core/mobileCompanion.js';
 import '../../components/ui/index.js';
+import { openDevicePairDialog, renderDevicePairDialog } from './devicePairDialog.js';
 
 const BASE = '/api/companion';
 
@@ -51,11 +53,32 @@ async function run(action) {
   }
 }
 
+/** The native bridge, unless the app says it cannot pair a phone. */
+function companionBridge() {
+  const bridge = getMobileBridge();
+  return bridge && bridge.supports('companion') ? bridge : null;
+}
+
+/**
+ * Runs a native companion call. An app that turns out, on reactivation, not to implement the group
+ * behaves as if there were no bridge: no error, and `false`.
+ * @param {string} group @param {() => Promise<void>} call
+ */
+async function withNative(group, call) {
+  try {
+    await call();
+    return true;
+  } catch (err) {
+    if (getMobileBridge()?.supports(group) !== false) throw err;
+    return false;
+  }
+}
+
 export function refreshCompanionSettings() {
   return run(async () => {
     companionState.devices = (await request('/devices')).devices || [];
-    const bridge = getMobileBridge();
-    if (bridge) companionState.mobilePaired = (await bridge.companionStatus()).paired === true;
+    const bridge = companionBridge();
+    if (bridge) await withNative('companion', async () => { companionState.mobilePaired = (await bridge.companionStatus()).paired === true; });
   });
 }
 
@@ -63,9 +86,9 @@ function createPairingCode() {
   return run(async () => {
     const data = await request('/pairing-codes', { method: 'POST' });
     companionState.pairing = { code: data.code, expiresAt: data.expiresAt };
-    const bridge = getMobileBridge();
-    if (bridge) {
-      await bridge.pairCompanion(data.code);
+    const bridge = companionBridge();
+    if (bridge && await withNative('companion', () => bridge.pairCompanion(data.code))) {
+      rememberCompanionForgotten(false);
       companionState.mobilePaired = true;
       companionState.message = t('settings.companionPaired');
       companionState.messageTone = 'success';
@@ -75,11 +98,15 @@ function createPairingCode() {
 }
 
 function startBubble() {
-  return run(async () => { await getMobileBridge()?.companionBubble(); companionState.message = t('settings.companionBubbleStarted'); companionState.messageTone = 'success'; });
+  return run(async () => {
+    if (!await withNative('companionBubble', async () => { await getMobileBridge()?.companionBubble(); })) return;
+    companionState.message = t('settings.companionBubbleStarted');
+    companionState.messageTone = 'success';
+  });
 }
 
 function forgetPhone() {
-  return run(async () => { await getMobileBridge()?.forgetCompanion(); companionState.mobilePaired = false; companionState.message = t('settings.companionForgotten'); companionState.messageTone = 'success'; });
+  return run(async () => { await getMobileBridge()?.forgetCompanion(); rememberCompanionForgotten(true); companionState.mobilePaired = false; companionState.message = t('settings.companionForgotten'); companionState.messageTone = 'success'; });
 }
 
 /** @param {string} id */
@@ -91,7 +118,7 @@ function revokeDevice(id) {
 }
 
 function paint() {
-  document.querySelectorAll('.companion-settings-root').forEach((root) => {
+  document.querySelectorAll('.companion-settings-root').forEach((root, index) => {
     if (!(root instanceof HTMLElement)) return;
     const active = companionState.devices.filter((device) => !device.revoked);
     render(html`
@@ -103,9 +130,10 @@ function paint() {
       <p class="cr-hint">${t('settings.companionHint')}</p>
       <div class="cr-row">
         <cr-bar-button data-role="companion-pair" variant="primary" ?disabled=${companionState.busy} @click=${createPairingCode}>${t('settings.companionPair')}</cr-bar-button>
+        <cr-bar-button data-role="device-pair-open" ?disabled=${companionState.busy} @click=${() => openDevicePairDialog({ onChange: paint, fetchImpl: companionState.fetchImpl })}>${t('settings.devicePairButton')}</cr-bar-button>
       </div>
       ${companionState.mobilePaired ? html`<div class="cr-row">
-        <cr-bar-button data-role="companion-bubble" ?disabled=${companionState.busy} @click=${startBubble}>${t('settings.companionStartBubble')}</cr-bar-button>
+        ${getMobileBridge()?.supports('companionBubble') === false ? nothing : html`<cr-bar-button data-role="companion-bubble" ?disabled=${companionState.busy} @click=${startBubble}>${t('settings.companionStartBubble')}</cr-bar-button>`}
         <cr-bar-button data-role="companion-forget" variant="danger" ?disabled=${companionState.busy} @click=${forgetPhone}>${t('settings.companionForgetPhone')}</cr-bar-button>
       </div>` : nothing}
       ${companionState.pairing ? html`
@@ -123,6 +151,12 @@ function paint() {
         </li>`) : html`<li class="cr-hint">${t('settings.companionNoDevices')}</li>`}
       </ul>
       <p class="cr-status" role="status" data-tone=${companionState.messageTone || nothing}>${companionState.message}</p>
-    </div>`, root);
+    </div>
+    ${index === 0 ? renderDevicePairDialog() : nothing}`, root);
   });
 }
+
+// The app may report its command groups after this card was painted.
+globalThis.window?.addEventListener?.(MOBILE_FEATURES_EVENT, () => {
+  if (globalThis.document) paint();
+});

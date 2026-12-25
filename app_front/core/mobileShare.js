@@ -21,7 +21,7 @@ export function createMobileShareFlow({ bridge, origin, choose, deliver, onError
           if (stopped || !(await bridge.shareValidate(args)).confirmed) throw new Error('expired');
         };
         const files = [];
-        if (!Array.isArray(payload.files) || payload.files.length > 8 || (payload.text || '').length > 65536) throw new Error('size');
+        if (!Array.isArray(payload.files) || payload.files.length > 10 || (payload.text || '').length > 65536) throw new Error('size');
         let total = 0;
         for (const [index, file] of payload.files.entries()) {
           total += file.size;

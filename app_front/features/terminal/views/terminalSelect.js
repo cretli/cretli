@@ -1,3 +1,5 @@
+import { paintSessions, switchDraft } from './terminalTools.js';
+import { findTerminal } from '../state/terminalStore.js';
 /**
  * Terminal session picker (trigger label + dropdown list) and the LAN sync box.
  */
@@ -65,6 +67,7 @@ export function updateTerminalSelect() {
   if (triggerLabel) {
     triggerLabel.textContent = current ? current.title : '—';
   }
+  paintSessions(selectTerminal, updateTerminalSelect);
   if (!listEl) return;
 
   const orderedTerminals = terminals
@@ -123,7 +126,10 @@ export function updateTerminalSelect() {
 }
 
 export function selectTerminal(id) {
+  if (!findTerminal(id)) return;
+  switchDraft(terminalState.sendBar, findTerminal(terminalState.activeId), findTerminal(id));
   terminalState.activeId = id;
+  findTerminal(id).unread = false;
   const t = terminals.find((x) => x.id === id);
   document.querySelectorAll('.terminal-tab-pane').forEach((p) => {
     p.classList.toggle('active', /** @type {HTMLElement} */ (p).dataset.terminalId === id);

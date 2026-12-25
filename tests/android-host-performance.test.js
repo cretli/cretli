@@ -16,6 +16,7 @@ import { createAndroidEmulatorService } from '../lib/android/emulator.js';
 import { createAndroidEmulatorPool } from '../lib/android/pool.js';
 import { createAndroidTestRunner, runBuildCommand } from '../lib/android/test-runner.js';
 import { registerAndroidRoutes } from '../lib/android/routes.js';
+import { accessRevision } from '../lib/gui-use/access-revision.js';
 
 const MIN = 60 * 1000;
 const readyFs = { existsSync: () => true, accessSync: () => {} };
@@ -789,4 +790,20 @@ test('F4/F14: legacy snapshot flags never activate snapshot loading in productio
     assert.ok(rig.spawnedArgs[0].includes('-no-snapshot-save'));
     assert.ok(!rig.spawnedArgs[0].includes('-snapshot'));
   } finally {rig.cleanup();}
+});
+
+test('a new emulator assignment moves the GUI access revision, claiming it again does not', async () => {
+  const rig = createFakeEmulatorRig({ settingsRef: { current: { ...ANDROID_POOL_DEFAULTS } } });
+  try {
+    let before = accessRevision();
+    rig.emu.markAvdClean('Avd_1');
+    assert.equal(accessRevision(), before + 1);
+    const acquired = await rig.pool.acquire({ workspace: '/ws/a', chatId: 'c1', avd: 'Avd_1' });
+    rig.emu.claimInstance(acquired.serial, { project: '/ws/a' });
+    before = accessRevision();
+    assert.equal(rig.emu.claimInstance(acquired.serial, { project: '/ws/a' }), true);
+    assert.equal(accessRevision(), before);
+  } finally {
+    rig.cleanup();
+  }
 });

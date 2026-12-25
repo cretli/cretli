@@ -290,6 +290,13 @@ replay path. Trade-off: Chrome follows server redirects of those requests itself
 a redirect hop is not re-evaluated by the policy; Chrome's Private Network Access
 still applies. The headless Chromium never uses this mode.
 
+The built-in Chromium loads only the *main-frame document* of a public HTTPS site
+itself; everything else is still replayed. There a separate CDP session pauses every
+server redirect of that navigation, so each hop is checked against the URL policy
+before it is sent. A redirect from another site to Cretli's own origin is blocked
+(`self-origin-redirect`), because only the replay path adds the agent-page marker.
+Popups, and tabs where the CDP guard cannot start, keep the replay path.
+
 ### WSL2 with Chrome on Windows
 
 In the default NAT network mode WSL cannot reach Windows `localhost`, and Chrome's

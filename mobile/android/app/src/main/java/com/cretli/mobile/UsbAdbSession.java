@@ -56,6 +56,11 @@ final class UsbAdbSession {
             AdbKeyPair keyPair,
             int port,
             ProgressListener listener) throws IOException {
+        return enableTcpip(transport, keyPair, port, listener, null);
+    }
+
+    static Result enableTcpip(UsbAdbSocket.UsbBulkTransport transport, AdbKeyPair keyPair,
+            int port, ProgressListener listener, Installer installer) throws IOException {
         final boolean[] rsaPromptSent = {false};
         notifyStage(listener, "connecting");
         try (UsbAdbSocket socket = new UsbAdbSocket(transport, () -> {
@@ -79,6 +84,9 @@ final class UsbAdbSession {
                 if (ip.isEmpty()) {
                     throw new SessionException("no-wifi", "Target device has no private Wi-Fi IPv4 address");
                 }
+                if (installer != null) {
+                    installer.run(serialno, (destination, data) -> runService(active, destination, data), listener);
+                }
                 // adbd restarts after `tcpip:` and the target re-enumerates on USB; if TCP mode is already
                 // active, skip the restart so a re-attach cannot loop.
                 String currentPort = sanitizeLine(safeService(active, "shell:getprop service.adb.tcp.port"));
@@ -96,6 +104,14 @@ final class UsbAdbSession {
                 return new Result(ip, port, model, serialno, tcpipOutput);
             }
         }
+    }
+
+    interface Service {
+        String run(String destination, byte[] data) throws IOException;
+    }
+
+    interface Installer {
+        void run(String serial, Service adb, ProgressListener listener) throws IOException;
     }
 
     private static String resolveWifiIp(AdbConnection connection) {
@@ -120,8 +136,18 @@ final class UsbAdbSession {
     }
 
     private static String runService(AdbConnection connection, String destination) throws IOException {
+        return runService(connection, destination, null);
+    }
+
+    private static String runService(AdbConnection connection, String destination, byte[] input) throws IOException {
         AdbStream stream = connection.open(destination);
         try {
+            // Older Android USB hosts truncate a single bulk transfer above 16 KiB.
+            if (input != null) {
+                for (int offset = 0; offset < input.length; offset += 16384) {
+                    stream.getSink().write(input, offset, Math.min(16384, input.length - offset)).flush();
+                }
+            }
             BufferedSource source = stream.getSource();
             byte[] bytes = source.readByteArray();
             return new String(bytes, StandardCharsets.UTF_8);
@@ -135,7 +161,7 @@ final class UsbAdbSession {
         return value.replaceAll("[\\r\\n\\t]+", " ").trim();
     }
 
-    private static void notifyStage(ProgressListener listener, String stage) {
+    static void notifyStage(ProgressListener listener, String stage) {
         if (listener != null) listener.onStage(stage);
     }
 }

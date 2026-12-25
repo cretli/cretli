@@ -1,23 +1,16 @@
-/* "New chat" scoped controls — match the Chat Settings dialog's cretli palette.
-   The new-chat modal predates the #chat-settings-modal restyle and still used the
-   base .chat-settings-input/.chat-settings-select look (--cr-input-bg, --cr-border-control,
-   native select arrow). Scope these to #chat-new-modal so the other dialogs stay as-is.
-   The native name input and harness select sit next to the folder/model
-   cr-searchable-select[size='lg'] controls (2rem tall, 0.9rem) — match their metrics
-   so all four fields read as one uniform cretli-styled group. */
 #chat-new-modal .chat-settings-input,
 #chat-new-modal .chat-settings-select,
 #chat-new-modal .chat-settings-select-floating-trigger {
   box-sizing: border-box;
   width: 100%;
-  min-height: 2rem;
-  height: 2rem;
+  min-height: var(--cr-dialog-control-height);
+  height: var(--cr-dialog-control-height);
   padding: 0 0.55rem;
   background: var(--cr-control-idle-bg);
   color: var(--cr-text);
   border: 1px solid var(--cr-border-subtle);
   border-radius: var(--cr-radius-sm, 4px);
-  font-size: var(--cr-font-size-legacy-09);
+  font-size: var(--cr-dialog-field-size);
   line-height: 1.2;
 }
 
@@ -44,11 +37,6 @@
   background-position: right 0.55rem center;
   background-size: 0.9rem;
   cursor: pointer;
-}
-
-#chat-new-modal .chat-settings-form label {
-  font-size: var(--cr-font-size-legacy-08);
-  color: var(--cr-text-subtle);
 }
 
 #chat-new-modal .chat-settings-btn-secondary,
@@ -84,66 +72,11 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  max-width: 28rem;
 }
 
 /* Layout rules must never override fields hidden by the modal's mode. */
 #chat-new-modal [hidden] {
   display: none !important;
-}
-
-#chat-new-modal .chat-new-section-label {
-  color: var(--cr-text);
-  font-size: var(--cr-font-size-legacy-08);
-  font-weight: 600;
-}
-
-#chat-new-modal .chat-new-workspace-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--cr-space-2);
-
-  .chat-new-open-switch {
-    font-weight: 400;
-    color: var(--cr-text-muted);
-  }
-}
-
-#chat-new-modal .chat-new-header {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--cr-space-2);
-}
-
-#chat-new-modal .chat-settings-title {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-#chat-new-modal .chat-new-close {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  margin: -0.25rem -0.25rem 0 0;
-  border: 0;
-  border-radius: var(--cr-radius-sm);
-  background: transparent;
-  color: var(--cr-text-muted);
-  font: inherit;
-  font-size: var(--cr-font-size-legacy-125);
-  line-height: 1;
-  cursor: pointer;
-
-  &:hover {
-    background: var(--cr-surface-raised, transparent);
-    color: var(--cr-text);
-  }
 }
 
 #chat-new-modal .chat-settings-form {
@@ -157,15 +90,9 @@
   gap: var(--cr-space-3);
 }
 
-#chat-new-modal .chat-new-field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  min-width: 0;
-}
-
 #chat-new-modal .chat-new-message-input {
-  min-height: 4.5rem;
+  padding-block: var(--cr-space-2);
+  min-height: calc(3lh + 2 * var(--cr-space-2) + 2px);
   max-height: 12rem;
   resize: vertical;
   font-family: inherit;
@@ -178,13 +105,34 @@
   gap: var(--cr-space-2);
 }
 
+#chat-new-modal .chat-new-dictation-mark .send-keys-ref-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cr-space-1);
+  font-size: var(--cr-font-size-sm);
+  color: var(--cr-text-muted);
+}
+
+#chat-new-modal .chat-new-dictation-mark .send-keys-todo-chip-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--cr-dialog-control-height);
+  height: var(--cr-dialog-control-height);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
 #chat-new-modal .chat-new-attachment {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
   box-sizing: border-box;
   max-width: 100%;
-  height: var(--chat-new-button-height);
+  height: var(--cr-dialog-control-height);
   padding: 0 0.2rem 0 0.25rem;
   border: 1px solid var(--cr-border-subtle);
   border-radius: var(--cr-radius-sm);
@@ -260,6 +208,7 @@
   gap: var(--cr-space-2);
 }
 
+#chat-new-modal .chat-new-reveal-tools,
 #chat-new-modal .chat-new-message-tools-start {
   display: flex;
   flex-wrap: wrap;
@@ -272,15 +221,19 @@
   }
 }
 
+#chat-new-modal .chat-new-reveal-tools:not(:has(button:not([hidden]))) {
+  display: none;
+}
+
 // Shared look of the message tool buttons (attach, mic, reveal name / folder) and
 // the chips above them: the dialog's secondary-button skin (Cancel), so tools,
 // chips and actions read as one family. Height and radius come from the shared
-// --chat-new-button-height rule further down.
+// dialog control tokens.
 #chat-new-modal .chat-new-tool-btn {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  padding-inline: 0.55rem;
+  padding-inline: var(--cr-space-2);
   border: 1px solid var(--cr-border-subtle);
   background: var(--cr-control-idle-bg);
   color: var(--cr-text);
@@ -313,7 +266,7 @@
 #chat-new-modal .chat-new-mic-btn {
   position: relative;
   justify-content: center;
-  width: var(--chat-new-button-height);
+  width: var(--cr-dialog-control-height);
   padding-inline: 0;
 
   .mdi {
@@ -365,6 +318,11 @@
   }
 }
 
+#chat-new-modal cr-form-field [slot="action"] {
+  font-weight: 400;
+  color: var(--cr-text-muted);
+}
+
 #chat-new-modal .chat-new-switch {
   position: relative;
   flex-shrink: 0;
@@ -404,38 +362,22 @@
 
 
 
-#chat-new-modal .chat-settings-actions {
-  flex: 0 0 auto;
-  align-items: center;
-  margin-top: var(--cr-space-2);
-  padding-top: var(--cr-space-2);
-  border-top: 1px solid var(--cr-border-subtle);
-}
-
-// Tool buttons, Cancel and Create share one control height and radius, so the dialog
-// buttons line up instead of each keeping its own padding-driven size.
-#chat-new-modal {
-  --chat-new-button-height: 2.25rem;
-}
 #chat-new-modal .chat-new-tool-btn,
-#chat-new-modal .chat-settings-actions > .chat-settings-btn-primary,
-#chat-new-modal .chat-settings-actions > cr-bar-button,
-#chat-new-modal .chat-settings-actions > cr-bar-button::part(control) {
-  box-sizing: border-box;
-  height: var(--chat-new-button-height);
-  min-height: var(--chat-new-button-height);
-  padding-block: 0;
-  border-radius: var(--cr-radius-sm);
-}
 #chat-new-modal .chat-settings-actions > .chat-settings-btn-primary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  box-sizing: border-box;
+  min-height: var(--cr-dialog-control-height);
+  padding-block: var(--cr-space-1);
+  border-radius: var(--cr-radius-sm);
+  font-size: var(--cr-dialog-button-size);
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 540px) {
-  #chat-new-modal .chat-settings-input {
-    font-size: var(--cr-font-size-legacy-1);
+  #chat-new-modal .chat-new-message-tools-start,
+  #chat-new-modal .chat-new-reveal-tools {
+    gap: var(--cr-space-1);
   }
 
   #chat-new-modal .chat-settings-actions {

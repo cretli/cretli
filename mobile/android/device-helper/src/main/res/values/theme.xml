@@ -1,0 +1,20 @@
+<resources>
+    <style name="HelperTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/page</item>
+        <item name="android:colorAccent">@color/blue</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">@color/page</item>
+    </style>
+    <color name="launcher">#0D1117</color>
+    <color name="page">#F3F6FB</color>
+    <color name="card">#FFFFFF</color>
+    <color name="ink">#132238</color>
+    <color name="subtle">#506179</color>
+    <color name="blue">#195DC5</color>
+    <color name="tint">#E4EEFF</color>
+    <color name="good">#09684F</color>
+    <color name="mint">#D5F6EB</color>
+    <color name="amber">#934600</color>
+    <color name="sand">#FFEBD1</color>
+    <color name="danger">#A32B38</color>
+</resources>

@@ -10,11 +10,22 @@ import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { chromium } from 'playwright-core';
 import { detectBrowserRuntime, buildChromiumProcessEnv } from '../lib/browser/runtime-detect.js';
+import { formatManifest, withScreenshots } from './docs-site/image-manifest.mjs';
 import { assertScreenshotClean, collectScreenshotDomText } from './lib/doc-screenshot-privacy.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = path.join(root, 'website/docs/img');
+const manifestFile = path.join(output, 'manifest.json');
 const ctx = { username: os.userInfo().username, hostname: os.hostname(), privateTokens: process.env.CRETLI_PRIVATE_TOKENS || '' };
+
+async function readManifest() {
+  try {
+    return JSON.parse(await fs.readFile(manifestFile, 'utf8'));
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+}
 
 async function freePort() {
   const server = net.createServer();
@@ -56,6 +67,7 @@ async function generate() {
     const pending = [];
     async function pageFor(mobile = false) {
       const page = await context.newPage();
+      page.setDefaultTimeout(8000);
       await page.setViewportSize(mobile ? { width: 390, height: 844 } : { width: 1280, height: 720 });
       await page.goto(base);
       await page.locator('#header-menu-btn').waitFor();
@@ -103,18 +115,22 @@ async function generate() {
     await page.getByText('All 12 focused tests passed.', { exact: false }).first().waitFor();
     await page.locator('#sidebar-close-btn').click();
     await capture(page, 'chat-desktop');
-    await page.locator('[data-panel="todo"]').click();
+    await page.locator('#header-menu-btn').click();
+    await page.locator('button[data-sidebar-content="todo"]').click();
     await page.waitForTimeout(1500);
-    await page.getByText('Checkout redesign', { exact: true }).first().waitFor();
+    await page.getByText('Editor redesign', { exact: true }).first().waitFor();
     await capture(page, 'todo-tree');
     await page.locator('#header-settings-btn').click();
     for (const [tab, name] of [['usage', 'settings-usage'], ['watcher', 'watcher-panel'], ['workspace', 'settings-workspace']]) {
-      await page.locator(`#settings-tabs [data-settings-tab="${tab}"]`).click();
+      await page.locator(`#settings-tabs [data-settings-tab="${tab}"]`).evaluate(button => button.click());
       await capture(page, name);
     }
     await fs.mkdir(output, { recursive: true });
+    // Stops before the first file when a blog image already has one of these names.
+    withScreenshots(await readManifest(), manifest);
     for (const { name, png } of pending) await fs.writeFile(path.join(output, `${name}.png`), png);
-    await fs.writeFile(path.join(output, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+    // Read again: a post may have been added while the screenshots were being taken.
+    await fs.writeFile(manifestFile, formatManifest(withScreenshots(await readManifest(), manifest)));
   } finally {
     await browser?.close();
     if (child && child.exitCode === null) {

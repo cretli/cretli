@@ -73,6 +73,16 @@ try {
   assert.equal((await loadChatsAsync()).find((x) => x.id === a.id).titleSource, 'default');
   assert.equal(getChatTitleHistory(a.id).length, 0);
 
+  // The proposal must read the same history source as the eligibility check.
+  const preview = await runChatTitleBackfill({
+    propose: true,
+    loadAllChats: () => [a],
+    loadEvents: () => [{ seq: 1, rec: { kind: 'localUser', text: 'Preview-only goal' } }],
+    generate: async ({ prompt }) => prompt.includes('Preview-only goal') ? 'Preview: correct source' : null,
+  });
+  assert.equal(preview.results[0].title, 'Preview: correct source');
+  assert.equal(getChatTitleHistory(a.id).length, 0);
+
   // --- apply with a cost cap
   calls = 0;
   const limited = await runChatTitleBackfill({ apply: true, limit: 2 });

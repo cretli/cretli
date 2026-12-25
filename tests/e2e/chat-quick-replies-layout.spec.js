@@ -80,6 +80,7 @@ test('quick replies: static chips never move while AI suggestions load, arrive, 
     };
 
     // Run 1: loading -> ready.
+    const early = queue(200, { ok: true, source: 'partial', progress: 1, suggestions: ['Run the tests'] });
     const first = queue(200, { ok: true, suggestions: ['Run the tests', 'Open a PR'] });
     await toggleDrawer(true);
     await expect(aiRow).toHaveAttribute('data-state', 'loading');
@@ -87,7 +88,13 @@ test('quick replies: static chips never move while AI suggestions load, arrive, 
     await expect(aiRow.locator('.chat-mobile-ai-reply-skeleton')).toHaveCount(3);
     const loading = await measure();
     expect(loading.texts).toEqual(STATIC_REPLIES);
+    early.release();
+    await expect(aiRow.locator('[data-quick-reply]')).toHaveCount(1);
+    await expect(aiRow).toHaveAttribute('aria-busy', 'true');
+    const left = await aiRow.locator('[data-quick-reply]').first().evaluate(el => el.getBoundingClientRect().left);
+    expect(Math.abs(left - loading.first.left)).toBeLessThanOrEqual(1);
     first.release();
+    await expect(aiRow).toHaveAttribute('aria-busy', 'false');
     await expect(aiRow).toHaveAttribute('data-state', 'ready');
     await expect(aiRow.locator('[data-quick-reply]')).toHaveCount(2);
     expectSame(await measure(), loading, 'ready');
@@ -112,7 +119,9 @@ test('quick replies: static chips never move while AI suggestions load, arrive, 
     expectSame(await measure(), loading, 'loading again');
     failed.release();
     await expect(aiRow).toHaveAttribute('data-state', 'error');
-    await expect(aiRow.locator('[data-ai-quick-reply-refresh]')).toBeVisible();
+    // The error message carries its own Retry next to the permanent refresh icon.
+    await expect(aiRow.locator('cr-bar-button[data-ai-quick-reply-refresh]')).toBeVisible();
+    await expect(aiRow.locator('cr-icon-button[data-ai-quick-reply-refresh]')).toBeVisible();
     expectSame(await measure(), loading, 'error');
     await toggleDrawer(false);
   } finally {

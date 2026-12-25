@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import { withSavedClaudeVariants } from '../app_front/features/chat/savedClaudeVariants.js';
+import { revealAvailableModels, buildNewChatModelOptions } from '../app_front/features/chat/newChatModelOptions.js';
+
+const keys = ['claude-sonnet-5-6::effort=medium', 'claude-opus-5-6::effort=medium'];
+const original = [{ value: 'claude-opus-5-5::effort=medium', label: 'Opus 5.5', settingsDisabled: true }];
+const models = withSavedClaudeVariants(original, [...keys, keys[0], 'bad', 'other::effort=high']);
+assert.equal(original.length, 1);
+assert.deepEqual(models.slice(1).map(row => row.value), keys);
+assert.equal(withSavedClaudeVariants(models, keys), models);
+const options = buildNewChatModelOptions([{ id: 'claude', label: 'Claude', ready: true, models }], [], k => k);
+assert.deepEqual(options.filter(row => !row.disabled).map(row => row.name).sort(), ['Opus 5.6', 'Sonnet 5.6']);
+const picker = { options, favoritesOnly: true, availableOnly: true };
+options.find(row => row.disabled).favorite = true;
+revealAvailableModels(picker);
+assert.equal(picker.favoritesOnly, false);
+assert.equal(picker.availableOnly, true);
+picker.favoritesOnly = true;
+options.find(row => !row.disabled).favorite = true;
+revealAvailableModels(picker);
+assert.equal(picker.favoritesOnly, true);
+assert.equal(picker.availableOnly, true);

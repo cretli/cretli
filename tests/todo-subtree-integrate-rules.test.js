@@ -43,3 +43,10 @@ test('verify / confirm are hidden on a parent until child worktrees are integrat
   // Without the list the old single-item rule still applies.
   assert.equal(canConfirmIntegrationFromMenu(items[0]), true);
 });
+
+test('verify / confirm are hidden once the integration was closed as no code changes', () => {
+  const item = { id: 'done-1', status: 'done', integrationSummary: { state: 'unconfirmed', detail: 'no_code_changes' } };
+  assert.equal(canConfirmIntegrationFromMenu(item, [item]), false);
+  const stale = { ...item, integrationSummary: { state: 'unconfirmed', detail: 'stale_evidence' } };
+  assert.equal(canConfirmIntegrationFromMenu(stale, [stale]), true, 'a stale no-code result is offered again');
+});

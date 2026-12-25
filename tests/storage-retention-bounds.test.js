@@ -12,6 +12,7 @@ import {
   STORE_MAX_BYTES,
   MAX_MANIFESTS_PER_CHAT,
   listContextSendManifests,
+  unpackStore,
 } from '../lib/persist/context-send-manifests-persist.js';
 import {
   MODEL_PICK_MAX_RECORDS,
@@ -44,7 +45,7 @@ test('snapshot within the OLD window (100/chat, 30d) shrinks; newest manifests o
 
   const list = listContextSendManifests('chat0');
   assert.ok(list.length >= PROTECTED_MANIFESTS_PER_CHAT && list.length <= MAX_MANIFESTS_PER_CHAT);
-  const rewritten = JSON.parse(fs.readFileSync(snap, 'utf8'));
+  const rewritten = unpackStore(JSON.parse(fs.readFileSync(snap, 'utf8')));
   assert.ok(fs.statSync(snap).size < oldBytes / 5);
   assert.ok(fs.statSync(snap).size <= STORE_MAX_BYTES * 1.1);
   assert.ok(fs.existsSync(`${snap}.pre-prune.bak`));
@@ -53,7 +54,7 @@ test('snapshot within the OLD window (100/chat, 30d) shrinks; newest manifests o
     const rows = rewritten.chats[`chat${c}`];
     assert.ok(rows.length >= PROTECTED_MANIFESTS_PER_CHAT && rows.length <= MAX_MANIFESTS_PER_CHAT);
     assert.equal(rows.at(-1).sendId, `c${c}-99`);
-    assert.ok(rows.at(-1).entries, 'newest row keeps entries for the panel');
+    assert.deepEqual(rows.at(-1).entries, heavy, 'newest row keeps entries for the panel');
     const older = rows.slice(0, -FULL_MANIFESTS_PER_CHAT);
     assert.ok(older.every((r) => r.compacted && !r.entries && r.counts));
   }

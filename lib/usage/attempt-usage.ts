@@ -128,6 +128,8 @@ export function readAttemptUsageMetrics(input: Partial<{ delegation: Record<stri
       dataDir: input.dataDir,
       from: new Date(fromMs).toISOString(),
       to: new Date(now + DAY_MS).toISOString(),
+      // The mapping below only reads the events, so skip the per-event copy.
+      shared: true,
     });
     return buildAttemptUsageMetrics({ delegation, attemptId: input.attemptId, events });
   } catch {

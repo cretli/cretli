@@ -233,14 +233,6 @@ class CrVoicePanel extends LitElement {
       color: var(--cr-text);
       border-color: var(--cr-border-strong);
     }
-    /* cr-dialog exposes the actions slot bare, so the row is laid out here. */
-    .actions {
-      display: flex;
-      gap: var(--cr-space-2);
-      justify-content: flex-end;
-      flex-wrap: wrap;
-      margin-top: var(--cr-space-3);
-    }
     .actions cr-bar-button {
       flex: 1 1 auto;
     }

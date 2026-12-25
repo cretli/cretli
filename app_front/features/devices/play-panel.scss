@@ -5,6 +5,31 @@ cr-play-panel {
   color: var(--cr-text);
   font-size: var(--cr-font-size-sm);
 
+  > [hidden] { display: none; }
+
+  .play-views {
+    display: block;
+    margin-bottom: var(--cr-space-3);
+  }
+
+  [data-play-view='project'] { margin-bottom: var(--cr-space-3); }
+
+  .play-package-row {
+    display: flex;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: var(--cr-space-2);
+  }
+
+  .play-package-row > .cr-field,
+  .play-actions > .cr-field { flex: 1 1 16rem; min-width: 0; }
+
+  cr-bar-select, cr-searchable-select, cr-bar-input, cr-bar-textarea {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
   .play-oauth-box {
     display: flex;
     flex-direction: column;

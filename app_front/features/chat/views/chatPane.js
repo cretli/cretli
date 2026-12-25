@@ -1,10 +1,15 @@
 /**
  * Mount the chat pane for a chat (send bar, rich view, connection) and start its history hydration.
  */
+import { bindChatDraftInput } from '../chatStore.js';
+import { acceptReply, forgetReplies } from '../quickReplyFeedback.js';
+import { learnsQuickReplies } from '../chatQuickReplies.js';
+import { mountHarnessRecovery } from './harnessRecoveryBanner.js';
 import { chatHost } from '../services/chatHost.js';
 import { mountChatMobileOverscrollActions } from './chatMobileActions.js';
 import { createChatComposerStatus } from '../chatComposerStatus.js';
 import { closeExtraBar } from '../../sendBar/sendBarContextPicker.js';
+import { openLocalChatPane } from './chatLocalPane.js';
 import { createChatSendHandlers } from '../services/chatSendHandlers.js';
 import { buildChatRichViewOptions } from '../services/chatRichViewOptions.js';
 import { hydrateOpenedChat } from '../services/chatOpenHydration.js';
@@ -13,7 +18,10 @@ import * as api from '../../../core/api/index.js';
 import { getHostPagePickLabel } from '../../../embed/widgetHostPagePick.js';
 import { t } from '../../../i18n/index.js';
 import '../widgets/consent/cr-pending-actions-bar.js';
+import '../../devices/desktopAgentBanner.js';
 import '../../../components/chat/cr-manual-queue-bar.js';
+import '../../../components/chat/cr-chat-outbox-bar.js';
+import { canUseChatOutbox, isChatOutboxActive } from '../chatOutboxSend.js';
 import { addManualQueueItem, removeManualQueueItem } from '../chatManualQueue.js';
 import { composeRecalledQueueDraft } from '../services/sdkQueueEdit.js';
 import { mountNativeSubagentPreview } from '../../native-subagents/mountNativeSubagentPreview.js';
@@ -39,6 +47,7 @@ import {
   replaceMountedPersistedLocalChatBlockedPane,
   scheduleOpenTerminalWhenReady,
 } from '../services/chatLifecycle.js';
+import { toDictationDraft, withVoiceDictationMarker } from '../../../../lib/voice-dictation-marker.js';
 import { checkChatResumeAdvice, createChatFromSendAction } from '../services/chatResumeAdvice.js';
 import { bindChatToSharedSdkModeBar } from '../services/chatSdkMode.js';
 import { openChatById } from '../services/chatSelection.js';
@@ -49,10 +58,32 @@ import {
 } from '../services/widgetHostCapture.js';
 import { chatRuntime } from '../state/chatRuntimeState.js';
 import { createChatTodoBanner } from '../chatTodoBanner.js';
+import { probeStart, watchFirstChatContent } from '../chatPaint.js';
+import { createChatDecisionBanners } from '../chatDecisionBanners.js';
+import { pendingDecisionsForChat, subscribePendingDecisions } from '../../decisions/pendingDecisionChats.js';
+
+/** Unconfirmed messages of this chat, between the manual queue and the composer. */
+function mountChatOutboxBar(chat, pane, sendBar) {
+  const bar = /** @type {any} */ (document.createElement('cr-chat-outbox-bar'));
+  bar.setAttribute('chat-id', chat.id);
+  bar.isRecipientIdle = () => chat._agentState !== 'active' && chat._sdkServerBusy !== true;
+  bar.addEventListener('cr-chat-outbox-edit', (event) => {
+    const current = sendBar.input?.value || '';
+    sendBar.setValue?.([current, event.detail.text].filter(Boolean).join('\n'), { focus: true });
+  });
+  chat._outboxBar = bar;
+  pane.appendChild(bar);
+}
 
 export function openTerminal(chat) {
+  const paint = probeStart('chat.history.firstFrame');
   // Opening the chat supersedes any transient push-inbox preview.
   clearPushPreview(chat);
+  // No rich view, history or socket under a temporary ID.
+  if (chat._localCreate) {
+    openLocalChatPane(chat);
+    return;
+  }
   if (isChatPaneMounted(chat)) {
     if (isBlockingPersistedLocalChatHarnessState(chat)) {
       // The plugin state can turn blocking after the SDK pane was already mounted (list
@@ -69,6 +100,7 @@ export function openTerminal(chat) {
   }
   if (chat.pane && !chat.pane.isConnected) {
     try {
+      chat._decisionBanners?.destroy();
       chat._sdkRichView?.destroy?.();
     } catch {
       // Detached pane — rebuild a fresh one with a send bar.
@@ -124,19 +156,49 @@ export function openTerminal(chat) {
     onOpen: (id) => { void import('../../todo/index.js').then((mod) => mod.openTodo(id)); },
   });
   chat._todoBanner.sync();
+  chat._decisionBanners?.destroy();
+  const decisionBanners = createChatDecisionBanners(chat, {
+    t,
+    getDecisions: pendingDecisionsForChat,
+    subscribe: subscribePendingDecisions,
+    onVisible: (decisionId) => {
+      if (chat.id !== chatRuntime.activeChatId) return;
+      void import('../chatDecisionDialog.js').catch(() => {});
+      void import('../widgets/widgetRead.js').then((mod) => mod.warmDecision(chat.id, decisionId)).catch(() => {});
+    },
+    onOpen: (decisionId) => {
+      const paint = probeStart('chat.decision.dialogFrame');
+      void import('../chatDecisionDialog.js').then((mod) => mod.openChatDecisionDialog({ chatId: chat.id, decisionId, paint }));
+    },
+  });
+  const pinnedStack = document.createElement('div');
+  pinnedStack.className = 'chat-pinned-stack';
+  const pendingActions = document.createElement('cr-pending-actions-bar');
+  pendingActions.setAttribute('chat-id', chat.id);
+  pendingActions.hidden = true;
+  const notices = document.createElement('div');
+  notices.className = 'chat-pinned-notices';
+  // A toolbar with Stop / Pause / Resume of an agent that controls the computer from this chat (hidden otherwise).
+  const desktopAgentBanner = document.createElement('cr-desktop-agent-banner');
+  desktopAgentBanner.setAttribute('chat-id', chat.id);
+  notices.append(pendingActions, decisionBanners.root);
+  pinnedStack.append(chat._todoBanner.root, notices);
   const viewportWrap = document.createElement('div');
   viewportWrap.className = 'terminal-viewport-wrap';
   const container = document.createElement('div');
   viewportWrap.appendChild(container);
   pane._mobileActions = mountChatMobileOverscrollActions({ chat, pane, container, viewportWrap });
-  pane.appendChild(viewportWrap);
+  pane.append(desktopAgentBanner, viewportWrap);
   // Read-only native subagent group/viewer: a sibling of the transcript container, never inside the parent's answer stream.
   const nativeSubagents = document.createElement('cr-native-subagents-panel');
   nativeSubagents.setAttribute('chat-id', chat.id);
   pane.appendChild(nativeSubagents);
   const { chatOnSend } = createChatSendHandlers(chat);
 
+  // Single-line inputs strip line breaks, including those before attachment references.
+  const restoredDraft = chatHost.readChatDraft(chat.id);
   const sendBar = createSendBar({
+    multiline: /[\r\n]/.test(restoredDraft) ? true : undefined,
     placeholder: t('chat.commandPlaceholder'),
     showToggleExtra: false,
     getExtraBarWrap: () => document.getElementById('chat-extra-bar-wrap'),
@@ -145,14 +207,20 @@ export function openTerminal(chat) {
     showStop: false,
     showExtraBarStop: false,
     onSend: chatOnSend,
+    onAccepted: (draft) => {
+      if (learnsQuickReplies()) acceptReply(chat, draft);
+      else forgetReplies(chat);
+    },
     onContextLayoutChange: () => scheduleChatSendBarReserveSync(),
     onArrowUp: () => {},
     onArrowDown: () => {},
     showScreenshotButton: true,
     showVoiceReadButton: true,
+    trackDictation: true,
     getChatId: () => chat.id,
     uploadScreenshot: api.uploadScreenshot,
     uploadVideo: api.uploadVideo,
+    keepFailedUploads: () => canUseChatOutbox(chat),
     captureHostScreenshot: resolveSendBarHostScreenshotCapture(),
     getCaptureHostScreenshot: resolveSendBarHostScreenshotCapture,
     requestHostPagePick: resolveSendBarHostPagePick(),
@@ -171,8 +239,9 @@ export function openTerminal(chat) {
         label: t('sendBar.holdInManualQueue'),
         icon: 'mdi-playlist-plus',
         onSelect: (message, meta) => {
-          const text = String(message || '').trim();
-          const rawText = typeof meta?.rawText === 'string' ? meta.rawText : text;
+          const mark = meta?.dictated ? withVoiceDictationMarker : (value) => value;
+          const text = mark(String(message || '').trim());
+          const rawText = typeof meta?.rawText === 'string' ? mark(meta.rawText) : text;
           const attachmentPaths = Array.isArray(meta?.attachmentPaths) ? meta.attachmentPaths : [];
           const pageSelectionContext = meta?.pageSelectionContext || null;
           if (!text && attachmentPaths.length === 0 && !pageSelectionContext) return false;
@@ -190,13 +259,13 @@ export function openTerminal(chat) {
         id: 'fork-chat',
         label: t('sendBar.forkChatWithMessage'),
         icon: 'mdi-source-fork',
-        onSelect: (message) => createChatFromSendAction(chat, message, true),
+        onSelect: (message, meta) => createChatFromSendAction(chat, message, true, { dictated: meta?.dictated === true }),
       },
       {
         id: 'new-chat',
         label: t('sendBar.newChatWithMessage'),
         icon: 'mdi-message-plus-outline',
-        onSelect: (message) => createChatFromSendAction(chat, message, false),
+        onSelect: (message, meta) => createChatFromSendAction(chat, message, false, { dictated: meta?.dictated === true }),
       },
     ],
   });
@@ -221,12 +290,6 @@ export function openTerminal(chat) {
   archiveNoticeHost.className = 'chat-resume-advice-host chat-archive-notice-host';
   archiveNoticeHost.hidden = true;
   chat._archiveNoticeHost = archiveNoticeHost;
-  // Consent prompts are `consent` widgets inside the chat history; above the send bar there is
-  // only a shortcut to live ones that are scrolled out of view.
-  const pendingActions = document.createElement('cr-pending-actions-bar');
-  pendingActions.setAttribute('chat-id', chat.id);
-  pendingActions.hidden = true;
-  pane.appendChild(pendingActions);
   const manualQueueBar = document.createElement('cr-manual-queue-bar');
   manualQueueBar.setAttribute('chat-id', chat.id);
   manualQueueBar.hidden = true;
@@ -250,7 +313,7 @@ export function openTerminal(chat) {
     if (!item?.id) return;
     const input = sendBar.input;
     if (!input || input.disabled || input.readOnly) return;
-    const nextDraft = composeRecalledQueueDraft(input.value ?? '', item.rawText || item.text || '');
+    const nextDraft = composeRecalledQueueDraft(input.value ?? '', toDictationDraft(item.rawText || item.text || ''));
     const ok = typeof sendBar.setValue === 'function'
       ? sendBar.setValue(nextDraft, { focus: true })
       : false;
@@ -259,6 +322,7 @@ export function openTerminal(chat) {
     removeManualQueueItem(chat.id, item.id);
   });
   pane.appendChild(manualQueueBar);
+  if (isChatOutboxActive()) mountChatOutboxBar(chat, pane, sendBar);
   pane.appendChild(sendBar.root);
   // First idle focus of the composer; the throttle in checkChatResumeAdvice avoids repeats.
   pane.addEventListener('focusin', (event) => {
@@ -288,16 +352,14 @@ export function openTerminal(chat) {
     getChatSendBarResizeObserver().observe(sendBar.root);
   }
   scheduleChatSendBarReserveSync();
-  const restoredDraft = chatHost.readChatDraft(chat.id);
   if (restoredDraft) {
     const inputEl = sendBar.input;
     if (inputEl) inputEl.value = restoredDraft;
   }
-  pane.addEventListener('input', (e) => {
-    const target = e.target;
-    if (!(target instanceof Element)) return;
-    if (!target.classList.contains('send-keys-input')) return;
-    chatHost.writeChatDraft(chat.id, target.value || '');
+  sendBar.restoreDictationMark();
+  bindChatDraftInput(pane, chat.id, (id, value) => {
+    if (!value) forgetReplies(chat);
+    chatHost.writeChatDraft(id, value);
   });
   chat._stopDictationOnSend = sendBar.stopDictation;
   chat._startDictation = sendBar.startDictation;
@@ -323,13 +385,21 @@ export function openTerminal(chat) {
   chat._sdkRichView = createSdkRichView(chat, container, buildChatRichViewOptions(chat));
   // Keep task navigation and advice outside the replayed stream, inside the scrollable conversation
   // so they share the exact width of message cards across desktop, mobile and scrollbar states.
-  container.prepend(chat._todoBanner.root);
+  container.prepend(pinnedStack);
+  decisionBanners.watch(container);
+  chat._decisionBanners = decisionBanners;
   container.appendChild(resumeAdviceHost);
+  // Below the stream, next to the run error it answers, like an inline decision card.
+  mountHarnessRecovery(chat, container);
   container.appendChild(archiveNoticeHost);
+  const review = document.createElement('cr-archive-reviews');
+  review.setAttribute('chat-id', chat.id);
+  container.appendChild(review);
   chat.term = null;
   chat.fitAddon = null;
   chat._termContainer = container;
   chat._sdkOpenedAt = Date.now();
+  watchFirstChatContent(container, paint);
   beginSdkOpenTerminalHydration(chat);
   chatHost.ensureChatConnection(chat);
   updateAwaitingInput(chat);

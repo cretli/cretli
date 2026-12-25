@@ -239,7 +239,7 @@ test('daily table is a details fallback with escaped days', () => {
     runs: 'Runs',
     errors: 'Errors',
   });
-  assert.match(html, /<details class="harness-health-daily">/);
+  assert.match(html, /<details class="harness-health-daily cr-disclosure">/);
   assert.match(html, /&lt;b&gt;/);
   assert.match(html, /<td>2<\/td>/);
   assert.equal(renderDailyTableHtml([]), '');
@@ -317,4 +317,11 @@ test('card exposes the details link', () => {
 test('escapeHtml neutralizes the five HTML metacharacters', () => {
   assert.equal(escapeHtml(`<a href="x" title='y'>&</a>`), '&lt;a href=&quot;x&quot; title=&#39;y&#39;&gt;&amp;&lt;/a&gt;');
   assert.equal(escapeHtml(null), '');
+});
+
+test('a quota pool lockout shows the pool but unlocks with an empty model', () => {
+  const model = buildHealthCardModel({ activeLimit: { model: '', quotaPool: 'gemini', resetAt: FUTURE } }, { now: NOW });
+  const html = renderHealthCardHtml(model, { t: stubT });
+  assert.match(html, /data-model=""/);
+  assert.match(html, /gemini/);
 });

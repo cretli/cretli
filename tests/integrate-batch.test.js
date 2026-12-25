@@ -4,7 +4,7 @@
  *
  * Repositories and data dirs live under os.tmpdir(); nothing touches the real repo.
  */
-import './helpers/isolated-data-dir.js';
+import { ISOLATED_DATA_DIR } from './helpers/isolated-data-dir.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1138,4 +1138,19 @@ test('subtree: a parent with un-merged child worktrees is never verified; rootId
   const smartRoot = await createIntegrateBatch({ dataDir: world.dataDir, workspaceFolder: world.repo, rootId: world.todos[0].id, deps: world.deps });
   assert.deepEqual(smartRoot.view.entries.map((entry) => [entry.todoId, entry.mode]), [[world.todos[0].id, 'smart-merge']]);
   await abandonIntegrateBatch({ dataDir: world.dataDir, batchId: smartRoot.batch.id, forceLiveness: true, deps: world.deps });
+});
+
+test('missing parents in a batch snapshot do not trigger repeated index builds', () => {
+  let reads = 0;
+  const items = Array.from({ length: 250 }, (_, i) => ({
+    get id() { reads++; return String(i); },
+    parentId: 'absent',
+    status: 'done',
+    integrationSummary: { state: 'unconfirmed' },
+  }));
+  const rows = annotateBatchEligibility({
+    dataDir: ISOLATED_DATA_DIR, workspaceFolder: ISOLATED_DATA_DIR, items, registry: {},
+  });
+  assert.equal(rows.filter((row) => row.batchEligibility.mode === 'verify').length, items.length);
+  assert.ok(reads < items.length * 20);
 });

@@ -3,9 +3,10 @@
  *
  * Runs at server startup and then on fixed intervals:
  *   1. journal retention (`pruneUsageJournal` + ledger key pruning),
- *   2. optional usage alerts (plan window / lockout / budget),
+ *   2. optional usage alerts (plan window / unused weekly limit / lockout / budget),
  *   3. optional credit-balance forecast alerts,
- *   4. "API credit expires unused" alerts for grants with an expiry date.
+ *   4. reminders of offers with a deadline and their optional local feed,
+ *   5. "API credit expires unused" alerts for grants with an expiry date.
  *
  * Alerts are polled more often than retention so a plan window crossing or a
  * fresh lockout is surfaced promptly, while the alert state file still makes
@@ -16,6 +17,8 @@
 import { getUsageSettings, normalizeUsageSettings } from './usage-settings.ts';
 import { runUsageRetention } from './usage-retention.ts';
 import { dispatchUsageAlerts } from './usage-alerts.ts';
+import { refreshStalePlanAccounts, trackPlanUnusedWindows } from './plan-unused.ts';
+import { pollOffersFeed, dispatchOfferReminders } from './limit-offers.ts';
 import { dispatchBalanceForecastAlerts } from '../credit-ledger/balance-forecast.ts';
 import { dispatchGrantExpiryAlerts } from '../credit-ledger/grant-expiry-alerts.ts';
 import { dispatchIncludedCreditReminders } from '../credit-ledger/included-credit-reminders.ts';
@@ -42,16 +45,49 @@ export function runUsageRetentionMaintenance(input: Partial<{ dataDir?: unknown,
   }
 }
 
+/** Data directories whose alert run has not finished; a slow account refresh must not overlap the next tick. */
+const alertRuns = new Set<string>();
+
 /**
- * @param {{ dataDir?: unknown, settings?: unknown, now?: unknown }} [input]
- * @returns {Promise<Record<string, any>|null>}
+ * @param {{ dataDir?: unknown, settings?: unknown, now?: unknown, refreshAccounts?: typeof refreshStalePlanAccounts }} [input]
+ * @returns {Promise<Record<string, any>|null>} null also when the previous run is still going
  */
-export async function runUsageAlertsMaintenance(input: Partial<{ dataDir?: unknown, settings?: unknown, now?: unknown }> = {}) {
+export async function runUsageAlertsMaintenance(input: Partial<{ dataDir?: unknown, settings?: unknown, now?: unknown, refreshAccounts?: typeof refreshStalePlanAccounts }> = {}) {
+  const runKey = String(input.dataDir || '');
+  if (alertRuns.has(runKey)) return null;
   const settings = input.settings ? normalizeUsageSettings(input.settings) : getUsageSettings();
+  alertRuns.add(runKey);
   try {
+    const now = input.now !== undefined && Number.isFinite(Number(input.now)) ? Number(input.now) : undefined;
+    try {
+      if (settings.alerts.planUnused) await (input.refreshAccounts || refreshStalePlanAccounts)({ dataDir: input.dataDir, now });
+      // The weekly history is kept with the alert off as well; the alert signals track it otherwise.
+      else trackPlanUnusedWindows({ dataDir: input.dataDir, now });
+    } catch (error) {
+      console.warn('[usage-maintenance] unused plan limits failed:', error?.message || error);
+    }
     return await dispatchUsageAlerts({ dataDir: input.dataDir, now: input.now, settings });
   } catch (error) {
     console.warn('[usage-maintenance] alerts failed:', error?.message || error);
+    return null;
+  } finally {
+    alertRuns.delete(runKey);
+  }
+}
+
+/**
+ * Deadline offers: read the optional local feed, then send due reminders.
+ *
+ * @param {{ dataDir?: unknown, now?: unknown, settings?: unknown }} [input]
+ */
+export async function runLimitOffersMaintenance(input: Partial<{ dataDir?: unknown, now?: unknown, settings?: unknown }> = {}) {
+  const now = input.now !== undefined && Number.isFinite(Number(input.now)) ? Number(input.now) : undefined;
+  try {
+    const settings = input.settings ? normalizeUsageSettings(input.settings) : getUsageSettings();
+    await pollOffersFeed({ dataDir: input.dataDir, now, feedUrl: settings.offers.feedUrl });
+    return await dispatchOfferReminders({ dataDir: input.dataDir, now });
+  } catch (error) {
+    console.warn('[usage-maintenance] limit offers failed:', error?.message || error);
     return null;
   }
 }
@@ -193,6 +229,9 @@ export function startUsageMaintenance(input: Partial<{ dataDir?: unknown, retent
   }, retentionIntervalMs);
   startLoop(() => {
     void runUsageAlertsMaintenance({ dataDir: input.dataDir });
+  }, alertIntervalMs);
+  startLoop(() => {
+    void runLimitOffersMaintenance({ dataDir: input.dataDir });
   }, alertIntervalMs);
   startLoop(() => {
     void runBalanceForecastAlertsMaintenance({ dataDir: input.dataDir });

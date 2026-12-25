@@ -106,6 +106,8 @@ export interface HarnessRoom {
  * only some harnesses need it.
  */
 export interface HarnessCreateContext {
+  /** Interactive clients can check runtime health after opening an empty chat. */
+  deferRuntimeHealth?: boolean;
   resolveWorkspaceFolder: () => string;
   /** Account already validated by the create route, before readiness. */
   credentialProfile?: { credentialProfileId?: string; credentialProfileGeneration?: number } | null;

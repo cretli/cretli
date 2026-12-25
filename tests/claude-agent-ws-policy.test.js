@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   CLAUDE_READ_ONLY_DISALLOWED_TOOLS,
   buildClaudeNoticePayload,
+  localizeClaudeNotice,
   buildClaudeQueryOptions,
   createRoomClaudeCanUseTool,
   createRoomClaudePreToolUseHook,
@@ -316,6 +317,17 @@ const deniedNotice = buildClaudeNoticePayload({
 assert.equal(deniedNotice.phase, 'notice');
 assert.equal(deniedNotice.noticeType, 'permission_denied');
 assert.equal(deniedNotice.toolName, 'Bash');
+
+const fallbackNotice = buildClaudeNoticePayload(localizeClaudeNotice({
+  noticeType: 'model_fallback',
+  message: 'raw',
+  originalModel: 'claude-opus-5-6',
+  fallbackModel: 'claude-opus-5-5',
+  scope: 'session',
+}), 'run-1');
+assert.equal(fallbackNotice.phase, 'notice');
+assert.equal(fallbackNotice.fallbackModel, 'claude-opus-5-5');
+assert.match(String(fallbackNotice.message), /claude-opus-5-6.*claude-opus-5-5/);
 
 const resetNotice = buildClaudeNoticePayload({
   noticeType: 'session_reset',

@@ -1,4 +1,4 @@
-import { getMobileBridge } from '../../core/mobileBridge.js';
+import { getMobileBridge, MOBILE_FEATURES_EVENT } from '../../core/mobileBridge.js';
 import { readMobilePushState, setMobilePushEnabled } from '../../core/mobilePushSettings.js';
 /**
  * Push notifications subscription (Web Push + VAPID) and the Notifications
@@ -161,13 +161,25 @@ export async function getPushSubscription() {
   }
 }
 
+/** The native bridge when the app delivers notifications itself; null selects the web push path. */
+function nativeNotificationBridge() {
+  const bridge = getMobileBridge();
+  return bridge?.supports('notifications') ? bridge : null;
+}
+
 /**
  * Real device push state: permission + live subscription.
  *
  * @returns {Promise<{ state: string, permission: string, endpoint: string, supported: boolean }>}
  */
 export async function readPushState() {
-  if (getMobileBridge()) return readMobilePushState(getMobileBridge());
+  if (getMobileBridge()) await getMobileBridge().settled();
+  const native = nativeNotificationBridge();
+  if (native) {
+    const state = await readMobilePushState(native);
+    // The read may have reactivated the bridge and learned that the app has no notifications.
+    if (nativeNotificationBridge()) return state;
+  }
   const support = getPushSupport();
   const permission = typeof Notification !== 'undefined' && typeof Notification.permission === 'string'
     ? Notification.permission
@@ -377,7 +389,12 @@ async function disablePush() {
  * @param {boolean} enabled
  */
 export async function setPushEnabled(enabled) {
-  if (getMobileBridge()) return setMobilePushEnabled(getMobileBridge(), enabled);
+  if (getMobileBridge()) await getMobileBridge().settled();
+  const native = nativeNotificationBridge();
+  if (native) {
+    const result = await setMobilePushEnabled(native, enabled);
+    if (nativeNotificationBridge()) return result;
+  }
   const support = getPushSupport();
   if (!support.supported) {
     return { ok: false, state: PUSH_STATES.UNSUPPORTED, message: t('pwa.pushUnsupported') };
@@ -503,7 +520,7 @@ function setStatus(element, message, isError, { toastOnlySuccess = false } = {})
 
 function renderPushState(main, status, stateEl, info) {
   if (!main) return;
-  if (getMobileBridge() && status) status.textContent = t('mobile.notificationsHint');
+  if (nativeNotificationBridge() && status) status.textContent = t('mobile.notificationsHint');
   const unsupported = info.state === PUSH_STATES.UNSUPPORTED;
   main.disabled = unsupported;
   main.checked = info.state === PUSH_STATES.ACTIVE;
@@ -590,10 +607,10 @@ function applyPreferencePatch(patch, status) {
 async function savePreferencePatch(patch, status) {
   try {
     const subscription = await getPushSubscription();
-    const effective = subscription && !getMobileBridge() ? { ...patch, enabled: true } : patch;
+    const effective = subscription && !nativeNotificationBridge() ? { ...patch, enabled: true } : patch;
     const store = getPushPreferencesStore();
     const saved = await store.save(subscription?.endpoint || '', effective);
-    if (subscription && !getMobileBridge()) {
+    if (subscription && !nativeNotificationBridge()) {
       await postSubscription(subscription, saved);
       setStored(true);
     }
@@ -698,6 +715,12 @@ async function initPushSettingsToggleInner() {
   const store = getPushPreferencesStore();
   const stateInfo = await readPushState();
   renderPushState(main, status, stateEl, stateInfo);
+  // A late (re)activation can change which path the toggle uses.
+  if (getMobileBridge() && typeof window !== 'undefined') {
+    window.addEventListener(MOBILE_FEATURES_EVENT, () => {
+      void readPushState().then((next) => renderPushState(main, status, stateEl, next));
+    });
+  }
 
   const preferences = await store.load(stateInfo.endpoint || '');
   renderPreferences(preferenceEls, preferences);

@@ -5,14 +5,16 @@
  * Pointer capture is not used: moving the aside under the finger would lose
  * capture and snap the drawer. On pointerdown we pin the current translateX
  * before cutting the CSS transition so `translateX(-100%)` cannot flash.
- * Safari's back-swipe may still win at the screen edge.
+ * The system back gesture (Android, Safari) may still win at the very edge, so
+ * the open zone reaches past it into the page.
  */
 
 export const SWIPE_COMMIT_PX = 8;
 export const SWIPE_CLOSE_RATIO = 0.4;
 export const SWIPE_CLOSE_VELOCITY_PX_MS = 0.5;
 export const SWIPE_SETTLE_MS = 220;
-export const SWIPE_EDGE_OPEN_PX = 20;
+/** Android reserves up to 40dp at the edge for Back; the zone must be wider. */
+export const SWIPE_EDGE_OPEN_PX = 64;
 
 /**
  * How long a released gesture keeps swallowing clicks. The browser may fire a
@@ -88,6 +90,8 @@ export function shouldOpenSwipe(options = {}) {
  *   isWorkspaceDragging?: () => boolean,
  *   onClose?: () => void,
  *   onOpen?: () => void,
+ *   edgePx?: number,
+ *   onOpenCommit?: () => void,
  *   onPreviewReveal?: () => void,
  *   onPreviewHide?: () => void,
  *   onGestureEnd?: () => void,
@@ -126,6 +130,8 @@ export function initSidebarSwipe(options = {}) {
   let gesture = null;
   let suppressClickUntil = 0;
   let settleTimer = 0;
+  /** @type {(() => void) | null} */
+  let finishSettle = null;
   /** @type {((ev: TransitionEvent) => void) | null} */
   let settleListener = null;
 
@@ -168,16 +174,27 @@ export function initSidebarSwipe(options = {}) {
 
   function onOpenPointerDown(ev) {
     if (gesture) return;
-    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    if (ev.isPrimary === false || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
     if (!readCanStartOpen()) return;
+    if (ev.clientX > (options.edgePx ?? SWIPE_EDGE_OPEN_PX)) return;
+    if (!canOpenFromPath(ev, edgeOpen)) return;
+    // The zone covers live content, so nothing is revealed until the finger
+    // clearly moves sideways: a tap or a vertical scroll stays untouched.
+    gesture = createGesture('open', ev, 0);
+  }
+
+  /** @returns {boolean} false when the drawer cannot be measured */
+  function revealForOpen() {
     onPreviewReveal();
     const width = measureSidebarWidth(sidebar);
     if (!(width > 0)) {
+      gesture = null;
       onPreviewHide();
-      return;
+      return false;
     }
-    gesture = createGesture('open', ev, width);
+    gesture.width = width;
     lockDrawerAtClosed(sidebar, backdrop, width);
+    return true;
   }
 
   function onPointerMove(ev) {
@@ -196,7 +213,13 @@ export function initSidebarSwipe(options = {}) {
     const deltaX = ev.clientX - gesture.startX;
     const deltaY = ev.clientY - gesture.startY;
     if (gesture.kind === 'open') {
+      if (isChatDragging() || isWorkspaceDragging()) {
+        clearPending();
+        return;
+      }
       if (!isOpenCommit(deltaX, deltaY)) return;
+      if (!revealForOpen()) return;
+      options.onOpenCommit?.();
     } else {
       if (!readCanStartClose(ev.target)) {
         clearPending();
@@ -332,6 +355,7 @@ export function initSidebarSwipe(options = {}) {
       detachSettleWait();
       done();
     };
+    finishSettle = finish;
     settleListener = (ev) => {
       if (ev.target !== sidebar) return;
       if (ev.propertyName && ev.propertyName !== 'transform') return;
@@ -342,6 +366,7 @@ export function initSidebarSwipe(options = {}) {
   }
 
   function detachSettleWait() {
+    finishSettle = null;
     if (settleListener) {
       sidebar.removeEventListener('transitionend', settleListener);
       settleListener = null;
@@ -356,8 +381,8 @@ export function initSidebarSwipe(options = {}) {
     if (!gesture || gesture.phase !== 'pending') return;
     const kind = gesture.kind;
     gesture = null;
-    clearInlineStyles(sidebar, backdrop);
-    if (kind === 'open') onPreviewHide();
+    // A pending open has not touched the drawer yet.
+    if (kind === 'close') clearInlineStyles(sidebar, backdrop);
   }
 
   function teardownGesture() {
@@ -369,6 +394,10 @@ export function initSidebarSwipe(options = {}) {
 
   function abort() {
     if (!gesture) return;
+    if (gesture.phase === 'pending') {
+      clearPending();
+      return;
+    }
     const kind = gesture.kind;
     teardownGesture();
     clearInlineStyles(sidebar, backdrop);
@@ -378,6 +407,8 @@ export function initSidebarSwipe(options = {}) {
   // A pointer press always belongs to a new interaction: drop any leftover
   // synthetic-click suppression so a fast follow-up tap reaches its handler.
   function onPointerDownReset() {
+    // A second swipe can start before the first drawer finishes animating.
+    if (gesture?.phase === 'settling' && gesture.kind === 'open') finishSettle?.();
     suppressClickUntil = 0;
   }
 
@@ -414,7 +445,7 @@ export function initSidebarSwipe(options = {}) {
   }
 
   sidebar.addEventListener('pointerdown', onClosePointerDown);
-  edgeOpen?.addEventListener('pointerdown', onOpenPointerDown);
+  edgeOpen?.addEventListener('pointerdown', onOpenPointerDown, true);
   window.addEventListener('pointermove', onPointerMove, { capture: true });
   window.addEventListener('pointerup', onPointerUp, { capture: true });
   window.addEventListener('pointercancel', onPointerCancel, { capture: true });
@@ -424,6 +455,7 @@ export function initSidebarSwipe(options = {}) {
   window.addEventListener('lostpointercapture', onLostPointerCapture, true);
   document.addEventListener('visibilitychange', onVisibilityChange);
   sidebar.addEventListener('click', onSuppressedClick, true);
+  edgeOpen?.addEventListener('click', onSuppressedClick, true);
   backdrop?.addEventListener('click', onSuppressedClick, true);
 
   return {
@@ -473,6 +505,31 @@ function isOwnSwipeTarget(target) {
   if (!el || typeof el !== 'object' || typeof el.closest !== 'function') return false;
   return !!el.closest('cr-segmented-control') || !!el.closest('cr-swipe-picker')
     || !!el.closest('cr-tabs') || !!el.closest('.todo-row-grip');
+}
+
+const OPEN_BLOCKERS = 'dialog, cr-dialog, cr-sheet, [role="dialog"], [role="slider"], input[type="range"], iframe, canvas, .xterm';
+
+/**
+ * Whether the content under the finger leaves a rightward swipe to the drawer:
+ * no open dialog, no control with its own drag, nothing left to scroll back.
+ *
+ * @param {PointerEvent} ev
+ * @param {HTMLElement | null} root
+ * @returns {boolean}
+ */
+function canOpenFromPath(ev, root) {
+  if (isOwnSwipeTarget(ev.target)) return false;
+  const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [];
+  // The strip at the very edge exists only for this gesture; it is also the one place a mouse may start it.
+  if (/** @type {any} */ (path[0])?.id === 'sidebar-edge-open') return true;
+  if (ev.pointerType === 'mouse') return false;
+  for (const node of path) {
+    if (node === root) break;
+    if (!(node instanceof HTMLElement)) continue;
+    if (node.matches(OPEN_BLOCKERS) || node.scrollLeft > 0) return false;
+    if (getComputedStyle(node).touchAction === 'none') return false;
+  }
+  return true;
 }
 
 /**

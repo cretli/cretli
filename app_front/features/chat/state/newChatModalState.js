@@ -42,6 +42,12 @@ export const newChatModalState = {
   todoWorktreeLoadSeq: 0,
   /** The todo-agent start modal offers the open / create-in-background switch. */
   todoAgentModalBackground: false,
+  /** When true, the todo-agent start modal lets the user pick a target project/folder. */
+  todoAgentModalAllowWorkspacePick: false,
+  /** Optional heading override for a todo-agent start modal. */
+  todoAgentModalHeading: '',
+  /** Optional submit button label override for a todo-agent start modal. */
+  todoAgentModalSubmitLabel: '',
   /** When true, the new-chat modal shows plan-reviewer cooperation mode (refine loop). */
   todoAgentModalPlanReviewerMode: false,
   newChatUsageCheckPending: false,

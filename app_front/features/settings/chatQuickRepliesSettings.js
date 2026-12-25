@@ -1,6 +1,9 @@
+import { keySettingsTabForProvider, providerLabel, wireProviderGuide } from './aiProviderAccess.js';
 import { getCurrentLang, t } from '../../i18n/index.js';
 import { getSettings, patchSettings } from '../../core/api/index.js';
 import { cretliApiFetch } from '../../lib/cretliApiRequest.js';
+import { registerLearningScopes } from '../chat/quickReplySync.js';
+import { mountAiQuality } from './aiQuality.js';
 import { loadWhenShown } from './loadWhenShown.js';
 import { navigateSpa } from '../../app/appShell/spaNavigationBridge.js';
 import { getDefaultQuickReplies, setChatQuickRepliesSettings } from '../chat/chatQuickReplies.js';
@@ -142,9 +145,19 @@ function buildAiSuggestionSettingsCard(anchorCard) {
   actionsList.append(actionsCatalog);
   actionsField.append(actionsList, el('p', { class: 'cr-hint' }, t('quickReplies.aiActionsHint')));
 
-  card.append(grid, fixTyposGroup, context.field, wsGroup, modesField, instructionsField, actionsField);
+  const smartPair = /** @type {any} */ (el('cr-checkbox'));
+  smartPair.append(el('span', {}, t('quickReplies.smartPair')));
+  const strategy = selectField('chat-quick-replies-ai-strategy', t('quickReplies.strategy'),
+    ['automatic', 'economy', 'adaptive', 'parallel'].map(value => ({ value, label: t('quickReplies.strategyName.' + value) })),
+    t('quickReplies.strategyHint'));
+  const pairGroup = el('div');
+  pairGroup.append(smartPair, el('p', { class: 'cr-hint' }, t('quickReplies.smartPairHint')));
+  strategy.select.addEventListener('change', () => { pairGroup.hidden = ['automatic', 'adaptive'].includes(strategy.select.value); });
+  const comparison = el('div', { hidden: '' });
+  card.append(comparison, grid, fixTyposGroup, context.field, wsGroup, modesField, instructionsField, actionsField);
   anchorCard.after(card);
   return {
+    comparison, strategy, pairGroup, smartPair,
     layout: layout.select,
     count: count.select,
     form: form.select,
@@ -203,6 +216,7 @@ export function initChatQuickRepliesSettings() {
   const aiProvider = /** @type {any} */ (document.getElementById('chat-quick-replies-ai-provider'));
   const aiModel = /** @type {any} */ (document.getElementById('chat-quick-replies-ai-model'));
   const aiWarning = document.getElementById('chat-quick-replies-ai-warning');
+  wireProviderGuide('chat-quick-replies-ai');
   const aiKeysBtn = document.getElementById('chat-quick-replies-ai-keys');
   const save = /** @type {any} */ (document.getElementById('chat-quick-replies-save'));
   const reset = document.getElementById('chat-quick-replies-reset');
@@ -215,26 +229,29 @@ export function initChatQuickRepliesSettings() {
 
   let currentConfig = getChatQuickRepliesSettings();
   let selectedScope = GLOBAL_SCOPE;
+  /** @type {Array<{ id: string, label: string }>} */
+  let workspaces = [];
+  const quality = aiAnchorCard ? mountAiQuality(aiAnchorCard, () =>
+    selectedScope === GLOBAL_SCOPE ? '' : selectedScope, fetchJsonOptional, el,
+    () => currentConfig, id => workspaces.find(ws => ws.id === id)?.label) : null;
   /** True when the global editor still points to localized defaults (null). */
   let useGlobalDefaults = true;
   /** True when the selected workspace currently inherits global replies (no override). */
   let workspaceInheritsGlobal = true;
-  /** @type {Array<{ id: string, label: string }>} */
-  let workspaces = [];
-  /** @type {Array<{ id: string, label: string, available: boolean, reason: string, reasonText: string, defaultModel: string, models: Array<{ id: string, label: string }> }>} */
+  /** @type {Array<{ id: string, label: string, autoPick?: boolean, available: boolean, reason: string, reasonText: string, defaultModel: string, models: Array<{ id: string, label: string }> }>} */
   let providers = [];
   let effectiveAutoTitleProvider = '';
   let effectiveAutoTitleReason = '';
   let effectiveAutoTitleMessage = '';
 
   const aiSettingControls = () => (aiUi ? [
-    aiUi.layout, aiUi.count, aiUi.form, aiUi.tone, aiUi.context, aiUi.wsOverride, aiUi.modesAuto,
+    aiUi.smartPair, aiUi.strategy.select, aiUi.layout, aiUi.count, aiUi.form, aiUi.tone, aiUi.context, aiUi.wsOverride, aiUi.modesAuto,
     ...Object.values(aiUi.modeBoxes), aiUi.instructions,
     aiUi.actionsEnabled, ...Object.values(aiUi.actionBoxes), aiUi.actionsCatalog,
   ] : []);
   const interactiveControls = () => [
     enabled, sendImmediately, scopeSelect, input, aiEnabled, aiLearn, aiSummaryMode, aiProvider, aiModel, save,
-    ...aiSettingControls(),
+    ...aiSettingControls(), ...comparisonFields.flatMap(row => [row.check, row.select]),
   ].filter(Boolean);
 
   if (aiSummaryMode) {
@@ -257,6 +274,10 @@ export function initChatQuickRepliesSettings() {
   function syncAiControlsDisabled() {
     if (!aiEnabled) return;
     const off = !aiEnabled.checked;
+    for (const { check, select, available } of comparisonFields) {
+      check.disabled = off;
+      select.disabled = off || !check.checked || !available;
+    }
     if (aiLearn) aiLearn.disabled = off;
     if (aiSummaryMode) aiSummaryMode.disabled = off;
     if (aiProvider) aiProvider.disabled = off;
@@ -265,7 +286,7 @@ export function initChatQuickRepliesSettings() {
       aiModel.disabled = off || inherit || !(aiModel.options?.length > 0);
     }
     if (aiUi) {
-      for (const control of [aiUi.layout, aiUi.count, aiUi.form, aiUi.tone, aiUi.fixTypos, aiUi.context, aiUi.wsOverride]) control.disabled = off;
+      for (const control of [aiUi.smartPair, aiUi.strategy.select, aiUi.layout, aiUi.count, aiUi.form, aiUi.tone, aiUi.fixTypos, aiUi.context, aiUi.wsOverride]) control.disabled = off;
       // In a workspace scope, kinds and instructions are editable only with the override on.
       const locked = off || (selectedScope !== GLOBAL_SCOPE && !aiUi.wsOverride.checked);
       aiUi.modesAuto.disabled = locked;
@@ -330,6 +351,7 @@ export function initChatQuickRepliesSettings() {
     scopeSelect.options = options;
     if (!options.some((o) => o.value === selectedScope)) selectedScope = GLOBAL_SCOPE;
     scopeSelect.value = selectedScope;
+    quality?.();
   }
 
   function renderScopeEditor() {
@@ -351,7 +373,59 @@ export function initChatQuickRepliesSettings() {
     }
   }
 
+  let comparisonFields = [];
+  function fillComparison() {
+    if (!aiUi || !providers.length) return;
+    const ai = currentConfig.aiSuggestions;
+    const grid = el('div', { class: 'auto-title-grid' });
+    comparisonFields = [];
+    for (const p of providers) {
+      const saved = ai.comparison?.find(row => row.provider === p.id);
+      if (!saved && (!p.available || (p.id === 'claude' && providers.some(other => other.id === 'claude-api' && other.available)))) continue;
+      const check = /** @type {any} */ (el('cr-checkbox'));
+      check.append(el('span', {}, providerLabel(p)));
+      check.checked = ai.comparison ? !!saved : p.available;
+      const model = saved?.model || (p.id === ai.provider || (p.id === 'ollama' && ai.provider === 'compare') ? ai.model : '') || p.defaultModel;
+      const options = p.models.map(m => ({ value: m.id, label: m.label || m.id }));
+      if (model && !options.some(o => o.value === model)) options.unshift({ value: model, label: model });
+      const select = /** @type {any} */ (el('cr-bar-select', { 'aria-label': providerLabel(p) }));
+      select.options = options;
+      select.value = model;
+      select.disabled = !check.checked || !p.available;
+      check.addEventListener('change', () => { select.disabled = !check.checked || !p.available; });
+      const field = el('div', { class: 'cr-field' });
+      field.append(check, select);
+      if (!p.available) field.append(el('span', { class: 'cr-hint' }, t('settings.autoTitleUnavailable')));
+      grid.append(field);
+      comparisonFields.push({ id: p.id, available: p.available, check, select });
+    }
+    aiUi.smartPair.checked = !!ai.smartPair;
+    aiUi.strategy.select.value = ai.autoStrategy ? 'automatic' : ai.economy ? 'economy' : ai.adaptive ? 'adaptive' : 'parallel';
+    aiUi.pairGroup.hidden = !!ai.autoStrategy || !!ai.adaptive;
+    aiUi.comparison.replaceChildren(aiUi.strategy.field, aiUi.pairGroup, el('p', { class: 'cr-hint' }, t('quickReplies.compareHint')), grid);
+  }
+
+  function suggestionProvider(id) {
+    if (id === 'inherit') return effectiveAutoTitleProvider;
+    if (id === 'auto') return providers.find(p => p.available && p.autoPick !== false)?.id || '';
+    return id;
+  }
+
   function fillAiModels(providerId, wanted) {
+    const comparing = providerId === 'compare';
+    if (aiUi) aiUi.comparison.hidden = !comparing;
+    const modelField = aiModel?.closest('.cr-field');
+    if (modelField) modelField.hidden = comparing;
+    const resolvedId = comparing ? '' : suggestionProvider(providerId);
+    if (aiKeysBtn) aiKeysBtn.hidden = !resolvedId || resolvedId === 'ollama';
+    const effective = providers.find(p => p.id === resolvedId);
+    const current = document.getElementById('chat-quick-replies-ai-current');
+    if (current) {
+      current.hidden = !effective?.available || !['inherit', 'auto'].includes(providerId);
+      current.textContent = !current.hidden && effective
+        ? t(providerId === 'auto' ? 'settings.sharedModelAuto' : 'settings.accessInherited', { provider: providerLabel(effective) })
+        : '';
+    }
     if (!aiModel) return;
     if (providerId === 'inherit') {
       aiModel.options = [{ value: '', label: t('quickReplies.aiModelInherit') }];
@@ -359,12 +433,9 @@ export function initChatQuickRepliesSettings() {
       syncAiControlsDisabled();
       return;
     }
-    const effective = providerId === 'auto'
-      ? providers.find((p) => p.available)
-      : providers.find((p) => p.id === providerId);
     const models = effective ? effective.models : [];
     const options = models.map((m) => ({ value: m.id, label: m.label || m.id }));
-    const keepWanted = !!wanted && !models.some((m) => m.id === wanted) && effective?.id === 'openrouter';
+    const keepWanted = !!wanted && !models.some((m) => m.id === wanted) && (effective?.id === 'openrouter' || effective?.id === 'ollama');
     if (keepWanted) options.push({ value: wanted, label: wanted });
     aiModel.options = options;
     aiModel.value = models.some((m) => m.id === wanted) || keepWanted
@@ -376,19 +447,21 @@ export function initChatQuickRepliesSettings() {
   function fillAiProviders(selectedProvider, selectedModel) {
     if (!aiProvider) return;
     const options = [
+      { value: 'compare', label: t('quickReplies.compare') },
       { value: 'inherit', label: t('quickReplies.aiProviderInherit') },
       { value: 'auto', label: t('settings.autoTitleProviderAuto') },
     ];
     for (const p of providers) {
       options.push(p.available
-        ? { value: p.id, label: p.label }
+        ? { value: p.id, label: providerLabel(p) }
         : {
             value: p.id,
             disabled: true,
-            label: p.label,
+            label: providerLabel(p),
             description: `${t('settings.autoTitleUnavailable')}: ${reasonLabel(p.reason, p.reasonText)}`,
           });
     }
+    fillComparison();
     aiProvider.options = options;
     aiProvider.value = options.some((o) => o.value === selectedProvider) ? selectedProvider : 'inherit';
     fillAiModels(aiProvider.value, selectedModel);
@@ -406,7 +479,8 @@ export function initChatQuickRepliesSettings() {
     const selected = aiProvider?.value || 'inherit';
     const chosen = providers.find((p) => p.id === selected);
     let text = '';
-    if (!anyAvailable) text = t('quickReplies.aiNoProvider');
+    if (selected === 'inherit' && effectiveAutoTitleReason === 'http_only') text = t('quickReplies.aiSubscription');
+    else if (!anyAvailable) text = t('quickReplies.aiNoProvider');
     else if (selected === 'inherit' && !effectiveAutoTitleProvider && effectiveAutoTitleReason) {
       text = t('quickReplies.aiInheritUnavailable', { reason: reasonLabel(effectiveAutoTitleReason, effectiveAutoTitleMessage) });
     } else if (selected !== 'inherit' && selected !== 'auto' && chosen && !chosen.available) {
@@ -452,6 +526,7 @@ export function initChatQuickRepliesSettings() {
 
   const onScopeChange = () => {
     selectedScope = scopeSelect?.value || GLOBAL_SCOPE;
+    quality?.();
     renderScopeEditor();
     renderAiScope();
     status.textContent = '';
@@ -490,13 +565,7 @@ export function initChatQuickRepliesSettings() {
 
   aiKeysBtn?.addEventListener('click', () => {
     const selected = aiProvider?.value || 'inherit';
-    const provider = selected === 'inherit' || selected === 'auto' ? effectiveAutoTitleProvider : selected;
-    // Gemini/OpenAI keys live with the voice settings; with no usable provider yet, that is
-    // also the quickest place to add one key that works for every HTTP-only feature.
-    const anyAvailable = providers.some((p) => p.available);
-    const settingsTab = provider === 'gemini' || provider === 'openai' || !anyAvailable
-      ? 'interface-voice-engines'
-      : (provider ? `harness-${provider === 'claude-api' ? 'claude' : provider}-keys` : 'harness');
+    const settingsTab = keySettingsTabForProvider(suggestionProvider(selected));
     void navigateSpa({ panel: 'settings', settingsTab }, { explicit: true });
   });
 
@@ -535,6 +604,7 @@ export function initChatQuickRepliesSettings() {
       id: String(ws.id || '').trim(),
       label: String(ws.label || ws.name || ws.id || '').trim(),
     })).filter((ws) => ws.id);
+    registerLearningScopes(workspaces.map(ws => ws.id));
     renderScopeOptions();
   }
 
@@ -589,6 +659,22 @@ export function initChatQuickRepliesSettings() {
         provider: aiProvider?.value || 'inherit',
         model: aiProvider?.value === 'inherit' ? '' : (aiModel?.value || ''),
       };
+      if (aiProvider?.value === 'compare') {
+        const comparison = comparisonFields.filter(row => row.check.checked)
+          .map(row => ({ provider: row.id, model: row.select.value || '' }));
+        if (!comparison.length) {
+          status.textContent = t('quickReplies.compareEmpty');
+          return;
+        }
+        const economy = aiUi?.strategy.select.value === 'economy';
+        const autoStrategy = aiUi?.strategy.select.value === 'automatic';
+        const adaptive = aiUi?.strategy.select.value === 'adaptive';
+        if (economy && !comparison.some(row => row.provider === 'ollama')) {
+          status.textContent = t('quickReplies.economyMissing');
+          return;
+        }
+        Object.assign(patch.aiSuggestions, { comparison, economy, adaptive, autoStrategy, smartPair: autoStrategy || adaptive || !!aiUi?.smartPair.checked, model: '' });
+      }
       if (aiUi) {
         Object.assign(patch.aiSuggestions, {
           layout: aiUi.layout.value,

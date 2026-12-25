@@ -31,6 +31,7 @@ const rules = [
   [/^workspace-browser$/, 'workspace', 'Browser policy'],
   [/^workspace-browser$/, 'global', 'External Chrome endpoint'],
   [/^android-play$/, 'global', 'Google Play'],
+  [/^firebase$/, 'global', 'Firebase'],
   [/^esp32$/, 'folder', 'ESP32'],
   [/^device-registry$/, 'folder', 'Registered devices'],
   [/^connection-devices$/, 'workspace', 'Android devices'],

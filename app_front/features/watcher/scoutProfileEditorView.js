@@ -879,7 +879,7 @@ export function renderScoutPreviewHtml(view = {}) {
 
   const prompt = asText(preview.prompt);
   const promptBlock = prompt
-    ? '<details class="watcher-scout-preview-prompt"><summary>'
+    ? '<details class="watcher-scout-preview-prompt cr-disclosure"><summary>'
       + `${escapeWatcherHtml(t('settings.watcherScoutPreviewPrompt'))}</summary>`
       + `<pre><code>${escapeWatcherHtml(prompt)}</code></pre></details>`
     : '';

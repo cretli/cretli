@@ -28,13 +28,13 @@ export const SETTINGS_CATEGORIES = [
   { id: 'execution', labelKey: 'settings.category.execution', icon: 'mdi-console', scopes: ['folder'], group: 'workspace', advanced: true, keywords: 'commands shell execution sandbox polecenia powłoka wykonywanie' },
 
   // Group: Development
-  { id: 'android', tab: 'connection-devices', labelKey: 'settings.category.android', icon: 'mdi-cellphone-link', scopes: ['workspace', 'global', 'folder'], group: 'development', advanced: false, keywords: 'android adb usb otg pairing emulator parowanie urządzenia' },
-  { id: 'esp32', labelKey: 'settings.category.esp32', icon: 'mdi-chip', scopes: ['folder'], group: 'development', advanced: false, keywords: 'esp32 ota firmware board devices płytki urządzenia' },
+  { id: 'devices', tab: 'connection-devices', labelKey: 'settings.category.devices', icon: 'mdi-devices', scopes: ['workspace', 'global', 'folder'], group: 'development', advanced: false, keywords: 'devices android adb usb otg pairing emulator esp32 testing screen awake parowanie urządzenia testowanie ekran wygaszanie' },
+  { id: 'firebase', labelKey: 'settings.category.firebase', icon: 'mdi-fire', scopes: ['global'], group: 'development', advanced: false, keywords: 'firebase google login logowanie konto firestore cli' },
   { id: 'web', tab: 'workspace-browser', labelKey: 'settings.category.web', icon: 'mdi-web', scopes: ['workspace', 'global', 'per-item'], group: 'development', advanced: false, keywords: 'web browser chrome extension grants consents policy przeglądarka zgody polityka' },
-  { id: 'testing', tab: 'integrations-devices', labelKey: 'settings.category.testing', icon: 'mdi-devices', scopes: ['folder'], group: 'development', advanced: false, keywords: 'testing runs desktop device tests uruchomienia pulpit testy' },
 
   // Group: Models and AI
   { id: 'harness', labelKey: 'settings.category.harness', icon: 'mdi-robot-outline', scopes: ['global'], group: 'ai', advanced: false, keywords: 'integracje ai dostawcy logowanie api harnesses models keys permissions providers plugins harnessy modele klucze uprawnienia wtyczki' },
+  { id: 'chat-aux-ai', labelKey: 'settings.category.chat-aux-ai', icon: 'mdi-creation-outline', scopes: ['global'], group: 'ai', advanced: false, keywords: 'ollama admin ai model provider api risk ryzyko analiza dostawca decyzje' },
   { id: 'accounts', labelKey: 'settings.category.accounts', icon: 'mdi-account-multiple-outline', scopes: ['global'], group: 'ai', advanced: false, keywords: 'accounts profiles credentials claude codex default sign in login logout archive konta profile poświadczenia domyślne konto logowanie wylogowanie archiwizacja' },
 
   // Group: Agents & chat
@@ -48,6 +48,7 @@ export const SETTINGS_CATEGORIES = [
 
   // Group: Usage & limits
   { id: 'usage', labelKey: 'settings.category.usage', icon: 'mdi-chart-bar', scopes: ['global'], group: 'usage', advanced: false, keywords: 'usage overview cost tokens budget zużycie przegląd koszty tokeny budżet limits limity parser statusu' },
+  { id: 'usage-api-keys', labelKey: 'settings.category.usage-api-keys', icon: 'mdi-key-outline', scopes: ['global'], group: 'usage', advanced: false, keywords: 'usage api keys costs budget klucze koszty budżet' },
   { id: 'usage-analytics', labelKey: 'settings.category.usage-analytics', icon: 'mdi-chart-line', scopes: ['global'], group: 'usage', advanced: false, keywords: 'usage analytics analysis insights cache breakdown analiza zużycia' },
   { id: 'usage-billing', labelKey: 'settings.category.usage-billing', icon: 'mdi-currency-usd', scopes: ['global'], group: 'usage', advanced: false, keywords: 'usage billing wallet pricing invoice rozliczenia portfel ceny' },
   { id: 'usage-limits', labelKey: 'settings.category.usage-limits', icon: 'mdi-speedometer', scopes: ['global'], group: 'usage', advanced: false, keywords: 'usage plan limits quota lockout auto resume limity planów' },
@@ -64,12 +65,12 @@ export const SETTINGS_CATEGORIES = [
 /** Subpanels in the Settings tree; aliases use the same route remapping as the SPA router. */
 export const SETTINGS_SUBCATEGORIES = [
   // Development
-  { id: 'connection-devices', tab: 'connection-devices', parent: 'android', labelKey: 'settings.connectionTabDevices', scopes: ['workspace'], keywords: 'android adb usb otg pairing registration parowanie rejestracja' },
-  { id: 'android-play', tab: 'android-play', parent: 'android', labelKey: 'devices.play.title', icon: 'mdi-key-outline', scopes: ['global', 'folder'], keywords: 'android google play oauth signing keystore podpis publikacja' },
+  { id: 'connection-devices', tab: 'connection-devices', parent: 'devices', labelKey: 'settings.category.android', icon: 'mdi-cellphone-link', scopes: ['workspace'], keywords: 'android adb usb otg pairing registration keep screen on awake parowanie rejestracja ekran wygaszanie' },
+  { id: 'android-play', tab: 'android-play', parent: 'devices', labelKey: 'devices.play.title', icon: 'mdi-key-outline', scopes: ['global', 'folder'], keywords: 'android google play oauth signing keystore podpis publikacja statystyki installs statistics auto-akceptacja' },
   { id: 'workspace-browser', tab: 'workspace-browser', parent: 'web', labelKey: 'settings.category.workspace-browser', scopes: ['workspace', 'global'], keywords: 'web browser chrome extension grants consents policy przeglądarka zgody polityka' },
   { id: 'widgets', tab: 'widgets', parent: 'web', labelKey: 'settings.category.widgets', icon: 'mdi-widgets-outline', scopes: ['per-item'], keywords: 'web embed widgets widżety' },
-  { id: 'integrations-devices', tab: 'integrations-devices', parent: 'testing', labelKey: 'settings.integrationsDevices', icon: 'mdi-devices' },
-  { id: 'device-registry', tab: 'device-registry', parent: 'testing', labelKey: 'devices.settings.title', icon: 'mdi-monitor', keywords: 'devices android chrome cdp adb rejestr urządzenia' },
+  { id: 'esp32', tab: 'esp32', parent: 'devices', labelKey: 'settings.category.esp32', icon: 'mdi-chip', scopes: ['folder'], keywords: 'esp32 ota usb firmware board devices płytki urządzenia' },
+  { id: 'device-registry', tab: 'device-registry', parent: 'devices', labelKey: 'devices.settings.title', icon: 'mdi-monitor', scopes: ['folder'], keywords: 'devices android chrome cdp adb rejestr urządzenia' },
 
   // Notifications
   { id: 'interface-notifications-channels', tab: 'interface-notifications', parent: 'interface-notifications', labelKey: 'settings.notificationsTabChannels' },
@@ -96,7 +97,7 @@ export const SETTINGS_SUBCATEGORIES = [
   { id: 'harness-antigravity', tab: 'harness-antigravity', parent: 'harness', labelKey: 'settings.harnessAntigravity' },
   { id: 'harness-overview-general', tab: 'harness', parent: 'harness-overview', labelKey: 'harnessOverviewTabs.general' },
   { id: 'harness-overview-plugins', tab: 'harness-overview-plugins', parent: 'harness-overview', labelKey: 'harnessOverviewTabs.plugins' },
-  { id: 'harness-overview-roles', tab: 'harness-overview-roles', parent: 'harness-overview', labelKey: 'harnessOverviewTabs.roles', keywords: 'wyjątek doboru model override' },
+  { id: 'harness-overview-roles', scopes: ['global', 'per-item'], tab: 'harness-overview-roles', parent: 'harness-overview', labelKey: 'harnessOverviewTabs.roles', keywords: 'wyjątek doboru model override' },
   { id: 'harness-overview-statistics', tab: 'harness-overview-statistics', parent: 'harness-overview', labelKey: 'harnessOverviewTabs.statistics', keywords: 'statystyki zbiorcze aggregate statistics' },
   { id: 'harness-overview-sources', tab: 'harness-overview-sources', parent: 'harness-overview', labelKey: 'harnessOverviewTabs.sources' },
   { id: 'harness-sdk-keys', tab: 'harness-sdk-keys', parent: 'harness-sdk', labelKey: 'settings.harnessSubtabKeys' },
@@ -151,13 +152,12 @@ export const SETTINGS_SUBCATEGORIES = [
   // Chat
   { id: 'chat-general', tab: 'chat', parent: 'chat', labelKey: 'settings.tabsChatGeneral' },
   { id: 'chat-quick-commands', tab: 'chat-quick-commands', parent: 'chat', labelKey: 'settings.tabsChatQuickCommands' },
-  { id: 'chat-quick-replies', tab: 'chat-quick-replies', parent: 'chat', labelKey: 'quickReplies.title' },
+  { id: 'chat-quick-replies', scopes: ['global', 'workspace'], tab: 'chat-quick-replies', parent: 'chat', labelKey: 'quickReplies.title' },
   { id: 'chat-widgets', tab: 'chat-widgets', parent: 'chat', labelKey: 'settings.tabsChatWidgets' },
-  { id: 'chat-aux-ai', tab: 'chat-aux-ai', parent: 'chat', labelKey: 'settings.tabsChatAuxAi' },
   { id: 'chat-titles', tab: 'chat-titles', parent: 'chat', labelKey: 'settings.tabsChatTitles', keywords: 'model tytułów title model' },
   { id: 'chat-archive', tab: 'chat-archive', parent: 'chat', labelKey: 'settings.tabsChatArchive' },
   { id: 'chat-attachments', tab: 'chat-attachments', parent: 'chat', labelKey: 'settings.tabsChatAttachments' },
-  { id: 'chat-recovery', tab: 'chat-recovery', parent: 'chat', labelKey: 'settings.tabsChatRecovery' },
+  { id: 'chat-recovery', scopes: ['global', 'folder'], tab: 'chat-recovery', parent: 'chat', labelKey: 'settings.tabsChatRecovery' },
 
   // Delegations
   { id: 'delegations-general', tab: 'delegations', parent: 'delegations', labelKey: 'settings.delegationSubtab_center' },
@@ -166,7 +166,7 @@ export const SETTINGS_SUBCATEGORIES = [
   { id: 'delegations-sessions', tab: 'delegations-sessions', parent: 'delegations', labelKey: 'settings.delegationSubtab_sessions' },
   { id: 'delegations-models', tab: 'delegations-models', parent: 'delegations', labelKey: 'settings.delegationSubtab_models' },
   { id: 'delegations-lessons', tab: 'delegations-lessons', parent: 'delegations', labelKey: 'settings.delegationSubtab_lessons' },
-  { id: 'delegations-prompts', tab: 'delegations-prompts', parent: 'delegations', labelKey: 'settings.delegationSubtab_prompts' },
+  { id: 'delegations-prompts', scopes: ['global'], tab: 'delegations-prompts', parent: 'delegations', labelKey: 'settings.delegationSubtab_prompts' },
 
   // Workspace Watcher
   { id: 'watcher-general', tab: 'watcher', parent: 'watcher', labelKey: 'settings.watcherTab_status' },
@@ -176,7 +176,7 @@ export const SETTINGS_SUBCATEGORIES = [
   { id: 'watcher-actions', tab: 'watcher-actions', parent: 'watcher', labelKey: 'settings.watcherTab_actions' },
 
   // Network & server
-  { id: 'connection-general', tab: 'connection', parent: 'connection', labelKey: 'settings.connectionTabLan' },
+  { id: 'connection-general', tab: 'connection', parent: 'connection', labelKey: 'settings.connectionTabLan', keywords: 'Cretli Admin passkey WebAuthn cadmin sudo administracja systemem parowanie klucz dostępu' },
   { id: 'connection-certificates', tab: 'connection-certificates', parent: 'connection', labelKey: 'settings.connectionTabCertificates' },
   { id: 'connection-network', tab: 'connection-network', parent: 'connection', labelKey: 'settings.connectionTabNetwork' },
   { id: 'connection-autostart', tab: 'connection-autostart', parent: 'connection', labelKey: 'settings.connectionTabAutostart' },
@@ -184,10 +184,10 @@ export const SETTINGS_SUBCATEGORIES = [
 
   // Integrations (MCP stays <= 2 tree levels; Operator tabs stay inside the Operator page)
   { id: 'mcp', tab: 'mcp', parent: 'integrations', labelKey: 'settings.category.mcp', icon: 'mdi-puzzle-outline', advanced: true },
-  { id: 'mcp-general', tab: 'mcp', parent: 'mcp', labelKey: 'settings.mcpTabServers' },
-  { id: 'mcp-clients', tab: 'mcp-clients', parent: 'mcp', labelKey: 'settings.mcpTabClients' },
+  { id: 'mcp-general', scopes: ['workspace'], tab: 'mcp', parent: 'mcp', labelKey: 'settings.mcpTabServers' },
+  { id: 'mcp-clients', scopes: ['per-item'], tab: 'mcp-clients', parent: 'mcp', labelKey: 'settings.mcpTabClients' },
   {
-    id: 'mcp-operator',
+    id: 'mcp-operator', scopes: ['folder'],
     tab: 'mcp-operator',
     parent: 'mcp',
     labelKey: 'settings.mcpTabOperator',

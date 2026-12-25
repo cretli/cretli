@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -150,4 +150,54 @@ for (const name of ['sidebar-chat-row.test.js', 'sidebar-transient-patch.test.js
   const ports = [...res.stdout.matchAll(/^PORT=(\d+)$/gm)].map((m) => m[1]);
   assert.equal(ports.length, 2, 'both fixtures report a port');
   assert.equal(new Set(ports).size, 2, 'parallel files get distinct ports');
+}
+
+// Temp files: each test file gets a private TMPDIR, and nothing is left after a normal, failed or interrupted run.
+{
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cretli-runner-tmp-'));
+  const fixtures = path.join(tmpRoot, 'fixtures');
+  const runnerTmp = path.join(tmpRoot, 'tmp');
+  fs.mkdirSync(fixtures);
+  fs.mkdirSync(runnerTmp);
+  const leak = "import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';\nconst dir = fs.mkdtempSync(path.join(os.tmpdir(), 'leak-')); console.log('LEAK=' + dir);\n";
+  fs.writeFileSync(path.join(fixtures, 'leak.test.js'), leak);
+  fs.writeFileSync(path.join(fixtures, 'leakfail.test.js'), `${leak}process.exit(2);\n`);
+  fs.writeFileSync(path.join(fixtures, 'leakhang.test.js'), `${leak}setInterval(() => {}, 1000);\n`);
+  const env = { CRETLI_TEST_DIR: fixtures, TMPDIR: runnerTmp };
+  // A grandchild that keeps writing into the temp directory after its test file has ended or timed out.
+  const writer = "const fs = require('node:fs'); setInterval(() => { try { fs.mkdirSync(process.argv[1], { recursive: true }); fs.writeFileSync(process.argv[1] + '/x', 'x'); } catch {} }, 5);";
+  const spawnWriter = `${leak}import { spawn } from 'node:child_process';\nconst w = spawn(process.execPath, ['-e', ${JSON.stringify(writer)}, dir + '/w'], { stdio: 'ignore' }); console.log('WRITER=' + w.pid); w.unref();\nwhile (!fs.existsSync(dir + '/w/x')) await new Promise((r) => setTimeout(r, 5));\n`;
+  fs.writeFileSync(path.join(fixtures, 'orphan.test.js'), `${spawnWriter}process.exit(0);\n`);
+  fs.writeFileSync(path.join(fixtures, 'orphanhang.test.js'), `${spawnWriter}setInterval(() => {}, 1000);\n`);
+  const isRunning = (pid) => { try { return !/^State:\\s+Z/m.test(fs.readFileSync(`/proc/${pid}/status`, 'utf8')); } catch { return false; } };
+  try {
+    for (const jobs of ['1', '2']) {
+      const res = run(['--jobs', jobs, 'leak.test.js', 'leakfail.test.js'], env);
+      assert.equal(res.status, 1);
+      const leaks = [...res.stdout.matchAll(/^LEAK=(.+)$/gm)].map((m) => m[1]);
+      assert.equal(new Set(leaks.map((dir) => path.dirname(dir))).size, 2, 'each file has its own TMPDIR');
+      assert.deepEqual(fs.readdirSync(runnerTmp), [], `--jobs ${jobs} leaves nothing behind`);
+    }
+    if (process.platform === 'linux') {
+      for (const jobs of ['1', '2']) {
+        const res = run(['--jobs', jobs, 'orphan.test.js', 'orphanhang.test.js'], { ...env, CRETLI_TEST_FILE_TIMEOUT_MS: '1500' });
+        assert.match(res.stderr, /FAILED orphanhang\.test\.js \(timeout/);
+        const writers = [...res.stdout.matchAll(/^WRITER=(\d+)$/gm)].map((m) => Number(m[1]));
+        assert.equal(writers.length, 2, res.stdout);
+        assert.deepEqual(writers.filter(isRunning), [], 'processes started by a test are stopped with it');
+        assert.deepEqual(fs.readdirSync(runnerTmp), []);
+      }
+    }
+    const child = spawn(process.execPath, [runner, '--jobs', '1', 'leakhang.test.js'], {
+      cwd: projectRoot, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, CRETLI_TEST_JOBS: '', ...env },
+    });
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    let output = '';
+    await new Promise((resolve) => child.stdout.on('data', (chunk) => { output += chunk; if (output.includes('LEAK=')) resolve(undefined); }));
+    child.kill('SIGTERM');
+    assert.equal(await exited, 143);
+    assert.deepEqual(fs.readdirSync(runnerTmp), [], 'an interrupted run leaves nothing behind');
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
 }

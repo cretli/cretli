@@ -20,6 +20,7 @@ export default [
       '.vendor/**',
       'playwright-report/**',
       'test-results/**',
+      'extensions/cretli-chrome/jsQR.min.js',
     ],
   },
   js.configs.recommended,

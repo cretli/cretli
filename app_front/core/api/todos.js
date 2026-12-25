@@ -29,12 +29,20 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
  * callers such as a tab switch and a review refresh.
  *
  * @param {string} [workspaceFolder]
- * @param {{ slim?: boolean, scope?: 'all' | 'workspace' }} [options]
+ * @param {{ slim?: boolean, scope?: 'all' | 'workspace', page?: Record<string, any> | null }} [options]
  */
 export async function getTodos(workspaceFolder, options = {}) {
   if (options.scope === 'all') {
-    const path = options.slim ? '/api/todos?scope=all&slim=1' : '/api/todos?scope=all';
-    const load = () => dedupeGetJson(path, `getTodos:${path.slice(path.indexOf('?') + 1)}`, { conditional: true });
+    const params = new URLSearchParams({ scope: 'all' });
+    if (options.slim) params.set('slim', '1');
+    if (options.page && typeof options.page === 'object') {
+      for (const [key, value] of Object.entries(options.page)) {
+        if (value === undefined || value === null || value === '') continue;
+        params.set(key, String(value));
+      }
+    }
+    const path = `/api/todos?${params.toString()}`;
+    const load = () => dedupeGetJson(path, `getTodos:${params.toString()}`, { conditional: true });
     return options.slim ? sharedStartupGet(path, load, TODO_LIST_TTL_MS) : load();
   }
   const base = `/api/todos${todoWorkspaceQuery(workspaceFolder)}`;

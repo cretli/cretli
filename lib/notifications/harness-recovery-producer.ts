@@ -8,6 +8,7 @@ import { broadcastPush } from '../push.js';
 interface HarnessRecoveryRow {
   harness: string;
   model?: string;
+  quotaPool?: string;
   resetAt: unknown;
   resetSource?: string;
 }
@@ -21,7 +22,7 @@ type PushFn = (payload: Record<string, unknown>) => Promise<unknown>;
  */
 function fingerprintRecovery(row: HarnessRecoveryRow): string {
   const hash = createHash('sha256').update(JSON.stringify([
-    row.harness, row.model || '', row.resetAt,
+    row.harness, row.model || '', row.resetAt, ...(row.quotaPool ? [row.quotaPool] : []),
   ])).digest('hex');
   return `harness:recovery:${hash}`;
 }
@@ -43,7 +44,8 @@ export async function publishHarnessRecoveryNotices(
       continue;
     }
     const providerReset = ['provider', 'provider-message'].includes(row.resetSource as string);
-    const label = row.model ? `${row.harness} (${row.model})` : row.harness;
+    const scope = row.model || (row.quotaPool ? `${row.quotaPool} quota` : '');
+    const label = scope ? `${row.harness} (${scope})` : row.harness;
     const title = providerReset ? 'Harness usage limit reset' : 'Harness retry available';
     const body = providerReset
       ? `${label}: the provider's stated reset time has passed. You can try again.`

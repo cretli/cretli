@@ -69,6 +69,8 @@ function flatten(value) {
     }).join('');
   }
   if (typeof value === 'object' && value._$litDirective$ && Array.isArray(value.values)) return value.values.map(flatten).join('');
+  // Rows of the "More" menu are data of the shared cr-dropdown-menu, not markup.
+  if (typeof value === 'object' && value.action && value.label) return `<row data-action="${value.value}" ?disabled="${value.disabled}">${value.label}</row>`;
   if (typeof value === 'object') return '';
   return String(value);
 }
@@ -302,7 +304,16 @@ describe('track switch', () => {
       ['standard', false, ''],
       ['sensitive', false, ''],
     ]);
-    assert.ok(flatten(renderTodoCard(own)).includes(en.chatWidgets.todo.trackLocked.parent));
+    // The labels are data of the shared select, not markup.
+    /** @type {string[]} */
+    const labels = [];
+    const collect = (/** @type {any} */ value) => {
+      if (Array.isArray(value)) value.forEach(collect);
+      else if (Array.isArray(value?.values)) value.values.forEach(collect);
+      else if (typeof value?.label === 'string') labels.push(value.label);
+    };
+    collect(renderTodoCard(own));
+    assert.ok(labels.some((label) => label.includes(en.chatWidgets.todo.trackLocked.parent)));
   });
 
   it('a track change refreshes the primary action', () => {

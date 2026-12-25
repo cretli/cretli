@@ -2,6 +2,8 @@
  * Chat action drawer, opened with the composer status button, a mobile pull-up gesture or,
  * on desktop, by scrolling further down past the bottom of the chat.
  */
+import { localNextSteps } from '../quickReplySteps.js';
+import { trustedSteps, pairPreferences, rateReply, showReplies, countReplyClick, chooseReply, sendReplyBatch, forgetReplies } from '../quickReplyFeedback.js';
 import { isChatArchived, isForkSubtreeBusy } from '../../../../lib/chat-tree.js';
 import { arrow, autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom';
 import { t } from '../../../i18n/index.js';
@@ -13,7 +15,7 @@ import {
   requestRestoreChat,
 } from '../services/chatDeleteArchive.js';
 import { chats } from '../state/chatRuntimeState.js';
-import { getChatQuickReplySuggestions, refreshChatQuickReplySuggestions } from '../../../core/api/index.js';
+import { apiFetchJson, getChatQuickReplySuggestions, refreshChatQuickReplySuggestions } from '../../../core/api/index.js';
 import { registerPickedSkill } from '../../sendBar/sendBarContextPicker.js';
 import { navigateSpa } from '../../../app/appShell/spaNavigationBridge.js';
 import {
@@ -23,8 +25,12 @@ import {
   describeAiQuickReply,
   getAiQuickReplyItems,
   getAiQuickReplyLayout,
+  getCachedAiQuickReplies,
+  getChatQuickRepliesConfig,
   getStaticQuickReplyItems,
   insertChatQuickReply,
+  learnsQuickReplies,
+  loadQuickRepliesWithRetry,
   isChatQuickRepliesAiEnabled,
   resolveAiQuickReplyRowState,
   sendChatQuickReplies,
@@ -139,6 +145,7 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
   const toggleMultiSelect = (chip) => {
     const text = chip.dataset.quickReply || '';
     if (!text || aiChipItems.has(chip)) return;
+    if (!multiSelected.includes(text) && learnsQuickReplies()) countReplyClick(chat, chipSources.get(chip));
     multiSelected = multiSelected.includes(text) ? multiSelected.filter((item) => item !== text) : [...multiSelected, text];
     syncMultiSelect();
   };
@@ -149,6 +156,7 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
   };
   /** AI chip → its suggestion, so a click on an action chip knows the action to carry out. */
   const aiChipItems = new WeakMap();
+  const chipSources = new WeakMap();
   const createReplyButton = (item) => {
     const button = document.createElement('cr-bar-button');
     button.dataset.quickReply = item.text;
@@ -164,13 +172,32 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
         aiChipItems.set(button, item);
       }
       button.title = describeAiQuickReply(item);
+      chipSources.set(button, item.sources);
       const iconEl = document.createElement('span');
       const icon = actionType ? AI_QUICK_REPLY_ACTION_ICONS[actionType] : AI_QUICK_REPLY_MODE_ICONS[mode];
       iconEl.className = `mdi ${icon} chat-mobile-quick-reply-ai-icon${actionType ? ' is-action' : ''}`;
       iconEl.setAttribute('aria-hidden', 'true');
       const labelEl = document.createElement('span');
       labelEl.textContent = item.label || item.text;
-      button.append(iconEl, labelEl);
+      button.append(iconEl);
+      for (const source of item.sources || []) {
+        const { provider, model, usd } = source;
+        const logo = { 'claude-api': 'claude', claude: 'claude', openai: 'codex', codex: 'codex',
+          deepseek: 'deepseek', ollama: 'ollama', openrouter: 'openrouter', qwen: 'qwen' }[provider];
+        const badge = document.createElement(logo ? 'img' : 'span');
+        if (badge instanceof HTMLImageElement) {
+          badge.src = '/harness-icons/' + logo + '.svg';
+          badge.width = badge.height = 15;
+          badge.alt = provider === 'ollama' ? 'Ollama' : provider;
+        } else {
+          badge.textContent = provider;
+        }
+        badge.title = provider + ' · ' + model + ' · ' + t('quickReplies.generationCost', {
+          cost: Number.isFinite(usd) ? usd.toFixed(6) + ' USD' : '—',
+        });
+        button.append(badge);
+      }
+      button.append(labelEl);
     } else {
       button.textContent = item.text;
     }
@@ -182,16 +209,56 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
   // AI fetch lifecycle of the current drawer opening; reset when the drawer has closed.
   let aiLoading = false;
   let aiFailed = false;
+  let failedProviders = [];
+  /** @type {{ label: string, kind: string, tab: string, status: number } | null} */
+  let aiIssue = null;
+  let aiErrorKey = 'quickReplies.aiError';
   let aiSettled = false;
+  let localOnly = false;
+  function readyLocalStep() {
+    const ai = getChatQuickRepliesConfig().aiSuggestions;
+    if (!learnsQuickReplies() || !ai.smartPair || ai.provider !== 'compare'
+      || hasLiveHarnessWork(chat) || isChatArchived(chat)) return '';
+    const trusted = trustedSteps(chat);
+    if (!trusted.length) return '';
+    let prediction;
+    const steps = localNextSteps(container, chat, ai, [], getStaticQuickReplyItems(chat).map(item => item.text), true, value => { prediction = value; });
+    return steps.length && trusted.includes(prediction.id) ? prediction.id : '';
+  }
+  let lastPreferences = '';
+  let publishQueue = Promise.resolve();
+  function publishPreferences() {
+    const ai = getChatQuickRepliesConfig().aiSuggestions;
+    if (!chat.id || !ai.smartPair || ai.provider !== 'compare' || !Array.isArray(ai.comparison)) return;
+    try {
+      const url = '/api/chats/' + encodeURIComponent(chat.id) + '/quick-replies/preferences';
+      const trusted = trustedSteps(chat);
+      const body = JSON.stringify({ models: pairPreferences(chat, ai.comparison), ...(trusted.length ? { trusted } : {}) });
+      if (lastPreferences === url + body) return;
+      lastPreferences = url + body;
+      publishQueue = publishQueue.then(async () => {
+        await apiFetchJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }, 'quickReplyPreferences');
+      }).catch(() => { lastPreferences = ''; });
+    } catch { /* Local storage can be disabled. */ }
+  }
   const renderAiReplies = () => {
-    const row = resolveAiQuickReplyRowState({
-      enabled: isChatQuickRepliesAiEnabled() && !!chat?.id,
-      loading: aiLoading,
-      failed: aiFailed,
-      settled: aiSettled,
-      items: getAiQuickReplyItems(chat),
-    });
-    const key = JSON.stringify(row);
+    const enabled = isChatQuickRepliesAiEnabled() && !!chat?.id;
+    const items = getAiQuickReplyItems(chat, null, Array.from(aiReplies.querySelectorAll('[data-quick-reply]'),
+      button => button.getAttribute('data-quick-reply')));
+    let prediction = null;
+    if (enabled && aiSettled && !aiLoading && !hasLiveHarnessWork(chat) && !isChatArchived(chat)
+      && !getCachedAiQuickReplies(chat.id).some(item => item.mode === 'answer' || item.action)) {
+      items.push(...localNextSteps(container, chat, getChatQuickRepliesConfig().aiSuggestions, items,
+        getStaticQuickReplyItems(chat).map(item => item.text), learnsQuickReplies(),
+        aiFailed || (!items.length && !localOnly) ? null : value => { prediction = value; }));
+    }
+    const row = resolveAiQuickReplyRowState({ enabled, loading: aiLoading, failed: aiFailed, settled: aiSettled, items });
+    if (!learnsQuickReplies()) forgetReplies(chat);
+    else if (!mobileActions.inert && (!aiLoading || row.items.length)) {
+      showReplies(chat, row.items, publishPreferences, prediction);
+      publishPreferences();
+    }
+    const key = JSON.stringify([row, localOnly, failedProviders, aiIssue, aiFailed, aiErrorKey]);
     if (key === renderedAiReplies) return false;
     renderedAiReplies = key;
     aiReplies.hidden = row.state === 'hidden';
@@ -199,15 +266,45 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
     syncStaticRowHidden();
     aiReplies.setAttribute('aria-label', t('quickReplies.aiRowLabel'));
     aiReplies.setAttribute('aria-busy', row.busy ? 'true' : 'false');
-    const refreshLabel = t('quickReplies.aiRefresh');
+    const refreshLabel = t(aiFailed ? 'quickReplies.aiRetry' : 'quickReplies.aiRefresh');
     aiRefreshButton.title = refreshLabel;
     aiRefreshButton.setAttribute('aria-label', refreshLabel);
     aiRefreshButton.toggleAttribute('disabled', row.busy);
     aiRefreshButton.classList.toggle('is-loading', row.busy);
     hideAiWhy();
     aiList.replaceChildren();
+    if (aiFailed && row.state !== 'hidden') {
+      const warning = document.createElement('span');
+      warning.className = 'chat-mobile-ai-replies-placeholder';
+      warning.setAttribute('role', 'status');
+      const message = aiIssue?.kind === 'forbidden' || aiIssue?.status === 403 ? 'quickReplies.aiForbidden'
+        : aiIssue?.kind === 'auth' ? 'quickReplies.aiAuthError'
+        : aiIssue?.kind === 'missingKey' ? 'quickReplies.aiMissingKey'
+        : aiIssue?.kind === 'subscription' ? 'quickReplies.aiSubscription'
+        : aiIssue?.kind === 'limit' ? 'quickReplies.aiLimitError' : 'quickReplies.aiProviderError';
+      warning.textContent = aiIssue ? t(message, {
+        provider: aiIssue.status ? `${aiIssue.label} (${aiIssue.status})` : aiIssue.label,
+      }) : t(aiErrorKey);
+      aiList.appendChild(warning);
+      const retry = document.createElement('cr-bar-button');
+      retry.dataset.aiQuickReplyRefresh = '';
+      retry.textContent = refreshLabel;
+      aiList.appendChild(retry);
+      const settings = document.createElement('cr-bar-button');
+      settings.textContent = t('quickReplies.aiSettings');
+      settings.addEventListener('click', () => {
+        void navigateSpa({ panel: 'settings', settingsTab: aiIssue?.tab || 'chat-quick-replies' }, { explicit: true });
+      });
+      aiList.appendChild(settings);
+    }
     if (row.state === 'ready') {
       for (const item of row.items) aiList.appendChild(createReplyButton(item));
+      if (localOnly) {
+        const more = document.createElement('cr-bar-button');
+        more.dataset.aiQuickReplyRefresh = '';
+        more.textContent = t('quickReplies.showMoreAi');
+        aiList.appendChild(more);
+      }
     } else if (row.state === 'loading') {
       // Skeletons are decorative and not clickable; screen readers get one status text instead.
       for (let i = 0; i < 3; i++) {
@@ -221,11 +318,17 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
       status.setAttribute('role', 'status');
       status.textContent = t('quickReplies.aiLoading');
       aiList.appendChild(status);
-    } else if (row.state === 'empty' || row.state === 'error') {
+    } else if (row.state === 'empty') {
       const placeholder = document.createElement('span');
       placeholder.className = 'chat-mobile-ai-replies-placeholder';
-      placeholder.textContent = t(row.state === 'error' ? 'quickReplies.aiError' : 'quickReplies.aiEmpty');
+      placeholder.textContent = t('quickReplies.aiEmpty');
       aiList.appendChild(placeholder);
+    }
+    if (failedProviders.length && !aiLoading && !aiFailed) {
+      const warning = document.createElement('span');
+      warning.className = 'chat-mobile-ai-replies-placeholder';
+      warning.textContent = t('quickReplies.partialFailure', { providers: failedProviders.join(', ') });
+      aiList.appendChild(warning);
     }
     syncMultiSelect();
     return true;
@@ -272,9 +375,14 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
   /** @param {(chatId: string) => Promise<any>} request */
   const fetchAiQuickReplies = (request = getChatQuickReplySuggestions) => {
     if (!isChatQuickRepliesAiEnabled() || !chat?.id) return;
+    const localStep = request === getChatQuickReplySuggestions ? readyLocalStep() : '';
+    localOnly = false;
     const token = ++aiFetchToken;
+    const id = chat.id;
+    aiErrorKey = 'quickReplies.aiError';
     aiLoading = true;
     aiFailed = false;
+    aiIssue = null;
     // The caller (drawer open or the refresh button) re-anchors the slide after this render.
     renderAiReplies();
     const finish = (failed) => {
@@ -285,20 +393,52 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
       if (renderAiReplies()) syncOpenSlide();
     };
     void Promise.resolve()
-      .then(() => request(chat.id))
-      .then((json) => {
-        if (token !== aiFetchToken) return;
+      .then(() => request === getChatQuickReplySuggestions
+        ? loadQuickRepliesWithRetry(() => getChatQuickReplySuggestions(id, { localStep }), () =>
+          token === aiFetchToken && actionsOpen && pane.isConnected && chat.id === id && isChatQuickRepliesAiEnabled())
+        : request(id))
+      .then(async (json) => {
+        if (token !== aiFetchToken || chat.id !== id) return;
+        if (json?.source === 'local_step' && (!localStep || readyLocalStep() !== localStep)) {
+          json = await getChatQuickReplySuggestions(id);
+        }
+        while (json?.ok && json.source === 'partial' && json.progress > 0) {
+          if (token !== aiFetchToken || chat.id !== id || !isChatQuickRepliesAiEnabled()) return;
+          failedProviders = [];
+          setCachedAiQuickReplies(id, json.suggestions, json);
+          if (renderAiReplies()) syncOpenSlide();
+          json = await getChatQuickReplySuggestions(id, { after: json.progress });
+        }
+        if (token !== aiFetchToken || chat.id !== id) return;
         if (!json?.ok || !Array.isArray(json.suggestions)) { finish(true); return; }
+        localOnly = json.source === 'local_step';
+        failedProviders = json.meta?.failed || [];
+        if (json.source === 'error' || json.source === 'unavailable') {
+          aiIssue = json.issue || null;
+          if (json.source === 'unavailable') {
+            aiErrorKey = json.reason === 'http_only' ? 'quickReplies.aiSubscription' : 'quickReplies.aiUnavailable';
+          }
+          if (json.suggestions.length) setCachedAiQuickReplies(chat.id, json.suggestions, json);
+          finish(true);
+          return;
+        }
         setCachedAiQuickReplies(chat.id, json.suggestions, json);
         finish(false);
-      }, () => finish(true));
+      }).catch(error => {
+        if (token !== aiFetchToken) return;
+        if (error instanceof TypeError) aiErrorKey = 'quickReplies.aiConnection';
+        if (error?.name === 'AbortError') aiErrorKey = 'quickReplies.aiTimeout';
+        finish(true);
+      });
   };
   // The reserved AI row collapses only once the drawer is closed, so nothing jumps while it is open.
   const resetAiRowAfterClose = () => {
     aiFetchToken++;
     aiLoading = false;
     aiFailed = false;
+    aiIssue = null;
     aiSettled = false;
+    localOnly = false;
     renderAiReplies();
     clearMultiSelect();
     hideAiWhy();
@@ -338,6 +478,36 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
       lineEl.className = 'chat-ai-reply-why-line';
       lineEl.textContent = line;
       el.appendChild(lineEl);
+    }
+    const mode = chip.dataset.quickReplyMode;
+    if (learnsQuickReplies() && mode !== 'action' && (mode !== 'answer' || chipSources.get(chip)?.length)) {
+      el.setAttribute('role', 'group');
+      el.setAttribute('aria-label', title);
+      const controls = document.createElement('div');
+      controls.className = 'cr-row';
+      el.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+          hideAiWhy();
+          chip.focus();
+        }
+      });
+      const done = () => controls.replaceChildren(t('quickReplies.rated'));
+      if (chip.dataset.rated) done();
+      else for (const [label, delta] of [['rateUp', 1], ['rateDown', -1]]) {
+        const button = document.createElement('cr-bar-button');
+        button.textContent = t('quickReplies.' + label);
+        button.addEventListener('click', () => {
+          if (!rateReply(chat, mode, delta, chipSources.get(chip))) {
+            controls.replaceChildren(t('quickReplies.qualityUnavailable'));
+            return;
+          }
+          publishPreferences();
+          chip.dataset.rated = 'true';
+          done();
+        });
+        controls.append(button);
+      }
+      el.append(controls);
     }
     const arrowEl = document.createElement('div');
     arrowEl.className = 'chat-ai-reply-why-arrow';
@@ -401,7 +571,13 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
   aiList.addEventListener('touchcancel', cancelAiLongPress, { passive: true });
   // The browser's own long-press menu would cover the explanation.
   mobileActions.addEventListener('contextmenu', (event) => {
-    if (event.target instanceof Element && event.target.closest('[data-quick-reply]')) event.preventDefault();
+    const chip = event.target instanceof Element && event.target.closest('[data-quick-reply]');
+    if (!chip) return;
+    event.preventDefault();
+    if (chip instanceof HTMLElement && chip.dataset.quickReplySource === 'ai' && !aiLongPress) {
+      showAiWhy(chip);
+      if (!event.button) aiWhyPopover?.el.querySelector('cr-bar-button')?.focus();
+    }
   });
   // Long press on any plain reply chip (touch or mouse) starts multi-select; the click that ends
   // the hold is swallowed so it does not also insert the reply.
@@ -547,7 +723,7 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
   viewportWrap.addEventListener('touchstart', (event) => {
     refreshQuickReplies();
     const touch = event.changedTouches[0];
-    if (!touch || mobileActions.contains(event.target)) { gesture = null; return; }
+    if (!touch || mobileActions.contains(/** @type {Node} */ (event.target))) { gesture = null; return; }
     // A drag inside a nested scroller (e.g. a plan inside a chat widget) scrolls that element;
     // the pull-up would otherwise preventDefault it once the chat itself sits at the bottom.
     if (startsInNestedScroller(event, container)) { gesture = null; return; }
@@ -677,7 +853,9 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
     if (multiButton) {
       const mode = multiButton.dataset.quickMulti;
       if (mode === 'cancel') { clearMultiSelect(); return; }
-      const sent = sendChatQuickReplies(pane._sendBar, multiSelected, { mode: mode === 'joined' ? 'joined' : 'series' });
+      if (!learnsQuickReplies()) forgetReplies(chat);
+      const sent = sendReplyBatch(chat, multiSelected, mode === 'joined', () =>
+        sendChatQuickReplies(pane._sendBar, multiSelected, { mode: mode === 'joined' ? 'joined' : 'series' }));
       if (sent > 0) {
         clearMultiSelect();
         setActionsOpen(false);
@@ -701,7 +879,7 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
       }
       const actionItem = aiChipItems.get(replyButton);
       if (actionItem) {
-        // Action chips never send a message: they archive the chat (after confirmation), insert a request, register a skill, open a file or open completion check.
+        // Action chips never send a message: they archive the chat (after a cancellable countdown), insert a request, register a skill, open a file or open completion check.
         if (applyAiQuickReplyAction(pane._sendBar, actionItem, {
           registerSkill: registerPickedSkill,
           navigate: navigateSpa,
@@ -726,9 +904,9 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
             void import('../../../app/serverRestartCoordinator.js').then(({ restartServer }) => restartServer({ source: 'chat-action' }));
           },
           archiveChat: () => {
-            // Same guard and forced confirmation as the drawer's own archive button.
+            // Same guard and cancellable countdown as the drawer's own archive button.
             if (!chat?.id || isChatArchived(chat) || isForkSubtreeBusy(chats, chat.id, hasLiveHarnessWork)) return;
-            void requestArchiveChatConfirmed(chat.id, { forceConfirm: true });
+            void requestArchiveChatConfirmed(chat.id, { countdownPane: pane });
           },
           checkCompletion: () => {
             if (!chat?.id || isChatArchived(chat) || !operatorChatActions(chat).archive) return;
@@ -743,6 +921,11 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
           setActionsOpen(false);
         }
         return;
+      }
+      const input = pane._sendBar?.input;
+      if (replyButton.dataset.quickReplySource === 'ai' && input && !input.disabled && !input.readOnly) {
+        if (learnsQuickReplies()) countReplyClick(chat, chipSources.get(replyButton));
+        chooseReply(chat, replyButton.dataset.quickReply);
       }
       if (insertChatQuickReply(pane._sendBar, replyButton.dataset.quickReply)) setActionsOpen(false);
       return;
@@ -771,13 +954,13 @@ export function mountChatMobileOverscrollActions({ chat, pane, container, viewpo
       return;
     }
     const id = chat.id;
-    // Always ask first here: a stray swipe-and-tap must not archive or delete a chat silently.
+    // A stray swipe-and-tap must not act silently: delete asks first, archive can be cancelled while it counts down.
     if (action === 'delete') {
       requestDeleteChat(id, { forceConfirm: true });
     } else if (isChatArchived(chat)) {
       void requestRestoreChat(id);
     } else if (!isForkSubtreeBusy(chats, id, hasLiveHarnessWork)) {
-      void requestArchiveChatConfirmed(id, { forceConfirm: true });
+      void requestArchiveChatConfirmed(id, { countdownPane: pane });
     }
     setActionsOpen(false);
   });

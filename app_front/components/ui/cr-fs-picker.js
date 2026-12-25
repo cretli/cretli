@@ -39,6 +39,7 @@ function matchesAccept(name, accept) {
 export class CrFsPicker extends LitElement {
   static properties = {
     mode: { type: String },
+    previewFiles: { attribute: false },
     heading: { type: String },
     accept: { type: String },
     startPath: { type: String },
@@ -60,6 +61,8 @@ export class CrFsPicker extends LitElement {
   constructor() {
     super();
     this.mode = 'folder';
+    /** @type {string[] | undefined} */
+    this.previewFiles = undefined;
     this.heading = '';
     this.accept = '';
     this.startPath = '~';
@@ -116,6 +119,11 @@ export class CrFsPicker extends LitElement {
   /** Opens the picker; resolves with the chosen path or null when cancelled. */
   openPicker() {
     this.open = true;
+    if (this.previewFiles) {
+      this._path = this.startPath;
+      this._entries = this.previewFiles.map(name => ({ name, path: name, isDir: false }));
+      return;
+    }
     if (!this._booted) {
       this._booted = true;
       void this._load(normalizeStartPath(this.startPath));
@@ -129,6 +137,7 @@ export class CrFsPicker extends LitElement {
   }
 
   async _load(pathValue) {
+    if (this.previewFiles) return;
     const gen = ++this._loadGen;
     this._resetCreateFolder();
     this._loading = true;
@@ -179,6 +188,7 @@ export class CrFsPicker extends LitElement {
   }
 
   _startCreateFolder() {
+    if (this.previewFiles) return;
     if (this._loading || this._creatingBusy) return;
     if (this._creating) {
       this._resetCreateFolder();
@@ -257,6 +267,7 @@ export class CrFsPicker extends LitElement {
   }
 
   _renderPathRow() {
+    if (this.previewFiles) return html`<div class="cr-fs-location"><span class="cr-fs-path">${this._path}</span></div>`;
     return html`
       <div class="cr-fs-location">
         <button
@@ -368,7 +379,7 @@ export class CrFsPicker extends LitElement {
   render() {
     if (!this.open) return html``;
     const message = this._error
-      ? html`<div class="cr-fs-error">${this._error}</div>`
+      ? html`<div class="cr-fs-error" role="alert">${this._error}</div>`
       : null;
     const list = html`
       ${this._loading ? html`<div class="cr-fs-hint">${t('fsPicker.loading')}</div>` : ''}

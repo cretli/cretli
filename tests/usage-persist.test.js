@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import test from 'node:test';
@@ -104,4 +104,30 @@ test('mutating returned events does not corrupt the cache', () => {
   const second = readUsageEvents(query);
   assert.equal(second.length, 1);
   assert.equal(second[0].model, 'a');
+});
+
+test('a grown day file is read as if it was parsed from scratch', () => {
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'cretli-usage-persist-'));
+  const day = '2026-08-28';
+  const read = () => readUsageEvents({ from: day, to: day, dataDir }).map((event) => event.model);
+  const fresh = () => { resetUsageLedgerCache(dataDir); return read(); };
+  const file = usageDayPath(dataDir, day);
+  const line = (model) => `${JSON.stringify({ at: `${day}T12:00:00.000Z`, model })}\n`;
+  appendUsageEvent({ at: `${day}T10:00:00.000Z`, model: 'zażółć' }, { dataDir });
+  read();
+  appendUsageEvent({ at: `${day}T11:00:00.000Z`, model: 'b' }, { dataDir });
+  assert.deepEqual(read(), ['zażółć', 'b']);
+
+  // A torn last line becomes a complete one: the whole file is parsed again.
+  const whole = readFileSync(file, 'utf8');
+  writeFileSync(file, whole + line('c').slice(0, -5), 'utf8');
+  assert.deepEqual(read(), ['zażółć', 'b']);
+  writeFileSync(file, whole + line('c'), 'utf8');
+  assert.deepEqual(read(), ['zażółć', 'b', 'c']);
+
+  // A longer file with another start is not an append.
+  writeFileSync(file, line('x') + line('y') + line('z') + whole, 'utf8');
+  const rewritten = read();
+  assert.deepEqual(rewritten.slice(0, 3), ['x', 'y', 'z']);
+  assert.deepEqual(rewritten, fresh());
 });

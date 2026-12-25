@@ -17,8 +17,8 @@ export function mobileNotificationChat(item, origin) {
  * read/dismiss updates advance the revision without creating a new notification ID.
  * Keep ID tombstones across those revisions and server revision resets.
  */
-export function createMobileNotificationRecovery({ origin, bridge, persistence, preferences, endpoint, fetchList, now = () => new Date() }) {
-  const key = `mobile-notifications-v1:${origin}`;
+export function createMobileNotificationRecovery({ origin, bridge, persistence, preferences, endpoint, fetchList, adminAlerts = false, now = () => new Date() }) {
+  const key = `mobile-${adminAlerts ? 'admin-' : ''}notifications-v1:${origin}`;
   let inFlight = null;
   let again = false;
   let stopped = false;
@@ -38,9 +38,10 @@ export function createMobileNotificationRecovery({ origin, bridge, persistence, 
       const event = /^chat:(finished|question|permission|newChat):/.exec(item.fingerprint || '')?.[1];
       const allowed = prefs.enabled && (!event || prefs.events[event] !== false)
         && !item.readAt && !item.dismissedAt && !isChatMuted(muted, chatId);
-      if (allowed) {
+      if (allowed && (!adminAlerts || item.expiresAt > now().getTime())) {
         const profile = resolveNotificationProfile(prefs, item);
         await bridge.showNotification({
+          ...(adminAlerts ? { expiresAt: item.expiresAt } : {}),
           notificationId: item.id, revision: snapshot.revision, origin, chatId,
           title: String(item.title || '').slice(0, 160), body: String(item.body || '').slice(0, 700),
           silent: isQuietHoursActive(now(), quiet), vibratePreset: profile.pushVibrate,
@@ -71,6 +72,7 @@ export function createMobileNotificationRecovery({ origin, bridge, persistence, 
 
 /** Native replies are still checked against the current document's origin. */
 export function mobileNotificationTarget(target, origin) {
+  const suffix = /^[a-f0-9-]{36}$/.test(target?.adminConsent || '') ? '&adminConsent=' + target.adminConsent : '';
   return target?.origin === origin && /^[a-zA-Z0-9_-]{1,128}$/.test(target.chatId || '')
-    ? `/?panel=chat&chat=${encodeURIComponent(target.chatId)}` : '';
+    ? `/?panel=chat&chat=${encodeURIComponent(target.chatId)}${suffix}` : '';
 }

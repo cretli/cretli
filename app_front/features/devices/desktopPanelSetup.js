@@ -1,6 +1,7 @@
 /** Desktop panel: display resolution and secure-desktop setup actions. */
 
 import { t } from '../../i18n/index.js';
+import { MONITOR_STORAGE_KEY } from './desktopPanelConstants.js';
 import { nearestDisplayMode } from './desktopDisplayModes.js';
 
 /** @typedef {import("./desktopPanel.js").CrDesktopPanel} Panel */
@@ -12,6 +13,8 @@ import { nearestDisplayMode } from './desktopDisplayModes.js';
 export function acceptDisplays(p, catalog) {
   p.displays = Array.isArray(catalog?.displays) ? catalog.displays : [];
   p.restoreFailed = catalog?.restoreFailed === true;
+  p.monitors = Array.isArray(catalog?.monitors) ? catalog.monitors : [];
+  p.monitor = catalog?.monitor || '';
   if (!p.selectedDisplay()) p.displayDevice = p.displayOptions()[0]?.id || '';
   const display = p.selectedDisplay();
   p.displayMode = display ? `${display.width}x${display.height}` : '';
@@ -23,7 +26,45 @@ export function acceptDisplays(p, catalog) {
  */
 export async function loadDisplays(p, epoch = this.epoch) {
   const catalog = await p.enqueue('displays', { id: p.session });
-  if (epoch === p.epoch) acceptDisplays(p, catalog);
+  if (epoch !== p.epoch) return;
+  acceptDisplays(p, catalog);
+  // A reconnect starts a fresh helper that shows everything again.
+  if (p.wantedMonitor && p.wantedMonitor !== p.monitor && p.monitors.some((m) => m.id === p.wantedMonitor)) await setMonitor(p, p.wantedMonitor, false);
+}
+
+/**
+ * Show one monitor of the computer, or all of them for an empty id.
+ *
+ * @param {Panel} p
+ * @param {string} monitor
+ * @param {boolean} [reopen] False while connecting: the caller opens the stream itself.
+ */
+export async function setMonitor(p, monitor, reopen = true) {
+  if (p.displayBusy) return;
+  p.displayBusy = true;
+  p.error = '';
+  p.onBlur();
+  if (reopen) {
+    // A new epoch drops late pictures of the old monitor; pointer input waits for the new one.
+    ++p.epoch;
+    clearTimeout(p.timer);
+    p.timer = null;
+    p.closeStream();
+  }
+  const epoch = p.epoch;
+  try {
+    const catalog = await p.enqueue('monitor', { id: p.session, monitor });
+    if (epoch !== p.epoch) return;
+    p.wantedMonitor = monitor;
+    try { localStorage.setItem(MONITOR_STORAGE_KEY, monitor); } catch { /* Ignore storage errors. */ }
+    acceptDisplays(p, catalog);
+    p.gestures.fit();
+  } catch (err) {
+    if (epoch === p.epoch) p.error = err.message;
+  } finally {
+    p.displayBusy = false;
+    if (reopen && epoch === p.epoch && p.session && !p.paused) p.openStream(epoch);
+  }
 }
 
 /**

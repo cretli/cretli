@@ -91,7 +91,8 @@ test('another phone answering on a stored address is rejected', async () => {
 
 test('a USB phone can be registered with one click', async () => {
   const { fleet, devices } = setup({ listing: [SERIALNO], reachable: ['192.168.1.20:5555'] });
-  const result = await fleet.adopt(SERIALNO, {});
+  await assert.rejects(fleet.adopt(SERIALNO, {}), { code: 'workspace-required' });
+  const result = await fleet.adopt(SERIALNO, { workspace: '/work/a' });
   assert.equal(result.device.host, '192.168.1.20');
   assert.equal(devices.store.get(result.device.id).adbEndpoints.length, 2);
 });
@@ -171,4 +172,10 @@ test('registering a known phone at a new address reuses its entry', async () => 
   const result = await fleet.adopt('100.101.102.103:5555', {});
   assert.equal(result.device.id, id);
   assert.equal(devices.store.list().length, 1);
+});
+
+test('"every project" also applies to a known phone at a new address', async () => {
+  const { fleet, devices, id } = setup({ listing: ['100.101.102.103:5555'], reachable: ['100.101.102.103:5555'], tcpPort: '5555', entry: { host: '192.168.1.20', workspace: '/work/a' } });
+  const result = await fleet.adopt('100.101.102.103:5555', { workspace: '/work/a', all: true });
+  assert.deepEqual([result.device.id, result.adopted, devices.store.get(id).workspace], [id, 'shared', '']);
 });

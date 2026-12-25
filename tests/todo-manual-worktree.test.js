@@ -999,3 +999,32 @@ test('the start dialog default follows the settings, and a persisted choice over
   const after = await readTarget();
   assert.deepEqual(after.body, { ok: true, mode: 'worktree', frozen: true, available: true });
 });
+
+test('manual start returns a sanitized build diagnosis and retries the failed worktree', async t => {
+  const suite = makeSuite('retry-build');
+  t.after(suite.cleanup);
+  clearManualStartJobs();
+  clearWorktreePrepareLocks();
+  setWorktreePolicy(suite.dataDir, suite.repo, suite.baseDir, {
+    worktree: { ...worktreeConfig(suite.baseDir), prepareCommand: [process.execPath, '-v'] },
+  });
+  let attempts = 0;
+  const worktreeDeps = {
+    runPrepareCommand: async () => {
+      if (++attempts === 1) throw new WorktreeError(WORKTREE_ERROR_CODES.PREPARE_FAILED, 'build failed', {
+        details: { diagnosis: 'missing_build_tools', stderr: 'token=example' },
+      });
+    },
+  };
+  const app = makeApp(folder => getWorkspaceWatcher(folder, { dataDir: suite.dataDir }),
+    { dataDir: suite.dataDir, repo: suite.repo, worktreeDeps });
+  const root = addTodo(suite.dataDir, suite.repo, { title: 'build', status: 'ready', executionMode: 'worktree' }).item;
+  const first = await startAndSettle(app, root.id, suite.repo);
+  assert.equal(first.status, 422, JSON.stringify(first.body));
+  assert.equal(first.body.details.diagnosis, 'missing_build_tools');
+  assert.equal(first.body.details.stderr, 'token=[redacted]');
+  assert.equal(getTodoById(suite.dataDir, suite.repo, root.id).status, 'ready');
+  const retry = await startAndSettle(app, root.id, suite.repo);
+  assert.equal(retry.status, 200, JSON.stringify(retry.body));
+  assert.equal(attempts, 2);
+});

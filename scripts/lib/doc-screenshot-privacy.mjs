@@ -19,6 +19,7 @@ export function findPrivateMatches(text, ctx = {}) {
   const found = new Set();
   /** @type {[string, RegExp][]} */
   const patterns = [
+    ['commercial context', /\b(?:shop|sklep|storefront)\b/i],
     ['home path', /\/home\//i], ['user path', /\/Users\//i], ['Windows user path', /C:\\Users\\/i],
     ['private IPv4', /\b(?:10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2})\b/],
   ];

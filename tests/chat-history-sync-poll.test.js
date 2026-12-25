@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   MAX_POLL_REVISIONS_BATCH,
+  needsBackgroundPage,
   applyAgentStatesToChats,
   fetchPollRevisions,
   canClearPendingRemoteHistoryAfterStoreAck,
@@ -95,3 +96,11 @@ console.log('chat-history-sync-poll.test.js OK');
   assert.equal(flaky.ok, false);
   assert.equal(Object.keys(flaky.revisions).length, MAX_POLL_REVISIONS_BATCH);
 }
+
+const queued = { id: 'queued' };
+const head = { headSeq: 20 };
+assert.equal(needsBackgroundPage(queued, head, 'other', 19), true);
+assert.equal(needsBackgroundPage(queued, head, 'queued', 19), false);
+assert.equal(needsBackgroundPage(queued, head, 'other', 20), false);
+assert.equal(needsBackgroundPage(queued, head, 'other', 21), false);
+assert.equal(needsBackgroundPage({ ...queued, _sdkHistoryHydrating: true }, head, 'other', 19), false);

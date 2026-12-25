@@ -98,21 +98,23 @@ import { mutateWorktreeRegistry, readWorktreeRegistry } from '../lib/persist/wor
 import { worktreeResultPatchPath } from '../lib/worktree/worktree-result.ts';
 import { createDelegationRecord, updateDelegationRecord } from '../lib/persist/delegations-persist.js';
 
-async function fixture(t, review, { baseline = false, dataDir: requestedDataDir = '' } = {}) {
-  const { dir: repo, baseCommit } = createTempRepo({ file: 'leaf.txt', content: 'base\n' });
+async function fixture(t, review, { baseline = false, dataDir: requestedDataDir = '', content = 'base\n', leafContent = 'leaf\n', makePatch = null, lfOnly = false } = {}) {
+  const { dir: repo, baseCommit } = createTempRepo({ file: 'leaf.txt', content });
   const dataDir = requestedDataDir || tempDir('cretli-auto-data-');
   t.after(() => { fs.rmSync(repo, { recursive: true, force: true }); if (!requestedDataDir) fs.rmSync(dataDir, { recursive: true, force: true }); });
   git(repo, ['config', 'user.name', 'Cretli Test']);
   git(repo, ['config', 'user.email', 'test@example.com']);
+  // A global core.autocrlf turns LF fixtures into CRLF checkouts, so a multi-hunk merge would collide.
+  if (lfOnly) git(repo, ['config', 'core.autocrlf', 'false']);
   if (baseline) {
     fs.mkdirSync(path.join(repo, 'docs'), { recursive: true });
     fs.writeFileSync(path.join(repo, 'docs/typecheck-baseline.json'), '{"baseline":true}\n');
     git(repo, ['add', 'docs/typecheck-baseline.json']); git(repo, ['commit', '-qm', 'add unchanged baseline']);
   }
   const currentBaseCommit = git(repo, ['rev-parse', 'HEAD']).trim();
-  fs.writeFileSync(path.join(repo, 'leaf.txt'), 'leaf\n');
-  const patch = git(repo, ['diff', '--binary']);
-  fs.writeFileSync(path.join(repo, 'leaf.txt'), 'base\n');
+  fs.writeFileSync(path.join(repo, 'leaf.txt'), leafContent);
+  const patch = makePatch ? makePatch(repo) : git(repo, ['diff', '--binary']);
+  fs.writeFileSync(path.join(repo, 'leaf.txt'), content);
   const todo = addTodo(dataDir, repo, { title: 'Integrate leaf', status: 'doing' }).items.at(-1);
   const patchPath = worktreeResultPatchPath(dataDir, todo.id, 'cycle-1');
   fs.mkdirSync(path.dirname(patchPath), { recursive: true });
@@ -1211,4 +1213,75 @@ test('materialization mismatch wakes the operator once per real stop, never on a
   const stuck = await attempt();
   assert.match(String(stuck.reason), /^materialization_mismatch/);
   assert.equal(stops().length, 2);
+});
+
+// The skill `cretli-integrate` (references/limits.md) states what the automatic integrator covers:
+// the cases below pin each sentence to the real worker on a temporary repository.
+
+const SEVEN = ['l1', 'l2', 'l3', 'l4', 'l5', 'l6', 'l7'].map((line) => `${line}\n`).join('');
+
+test('a mixed scoped file: only the task hunk is committed, a foreign unstaged hunk stays unstaged and uncommitted', async (t) => {
+  const f = await fixture(t, undefined, { content: SEVEN, leafContent: SEVEN.replace('l1\n', 'TASK1\n'), lfOnly: true });
+  fs.writeFileSync(path.join(f.repo, 'other.txt'), 'staged elsewhere\n');
+  git(f.repo, ['add', 'other.txt']);
+  fs.writeFileSync(path.join(f.repo, 'leaf.txt'), SEVEN.replace('l7\n', 'FOREIGN7\n'));
+  const outcome = await call(f);
+  assert.equal(outcome.ok, true, JSON.stringify(outcome));
+  assert.equal(git(f.repo, ['show', 'HEAD:leaf.txt']), SEVEN.replace('l1\n', 'TASK1\n'));
+  assert.equal(git(f.repo, ['diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD']), 'leaf.txt\n');
+  assert.equal(fs.readFileSync(path.join(f.repo, 'leaf.txt'), 'utf8'), SEVEN.replace('l1\n', 'TASK1\n').replace('l7\n', 'FOREIGN7\n'));
+  assert.equal(git(f.repo, ['diff', '--cached', '--name-only']), 'other.txt\n');
+  assert.deepEqual(git(f.repo, ['diff', '-U0', '--', 'leaf.txt']).split('\n').filter((line) => /^[+-]/.test(line) && !/^(\+\+\+|---)/.test(line)), ['-l7', '+FOREIGN7']);
+  assert.equal(getTodoById(f.dataDir, f.repo, f.todo.id).integration.state, 'integrated');
+});
+
+test('a staged edit of a scoped path is refused untouched: the automatic integrator does not isolate staged hunks', async (t) => {
+  const f = await fixture(t, undefined, { content: SEVEN, leafContent: SEVEN.replace('l1\n', 'TASK1\n') });
+  fs.writeFileSync(path.join(f.repo, 'leaf.txt'), SEVEN.replace('l7\n', 'STAGED7\n'));
+  git(f.repo, ['add', 'leaf.txt']);
+  const head = git(f.repo, ['rev-parse', 'HEAD']);
+  const index = fs.readFileSync(path.join(f.repo, '.git/index'));
+  const outcome = await call(f);
+  assert.match(outcome.reason, /^protected_workspace_change/);
+  assert.equal(git(f.repo, ['rev-parse', 'HEAD']), head);
+  assert.deepEqual(fs.readFileSync(path.join(f.repo, '.git/index')), index);
+  assert.equal(fs.readFileSync(path.join(f.repo, 'leaf.txt'), 'utf8'), SEVEN.replace('l7\n', 'STAGED7\n'));
+});
+
+test('a patch changed after it was prepared is refused with patch_invalid before any Git change', async (t) => {
+  const f = await fixture(t);
+  const head = git(f.repo, ['rev-parse', 'HEAD']);
+  fs.appendFileSync(f.prepared.patchPath, '\n');
+  const outcome = await call(f);
+  assert.equal(outcome.reason, 'patch_invalid');
+  assert.equal(git(f.repo, ['rev-parse', 'HEAD']), head);
+  assert.equal(git(f.repo, ['status', '--porcelain']), '');
+});
+
+test('a renamed scoped file is not integrated automatically: it is rejected to ready with the repository untouched', async (t) => {
+  // Pins references/limits.md of the cretli-integrate skill. If the worker learns to integrate renames and
+  // deletions, update that sentence together with this test.
+  const f = await fixture(t, undefined, {
+    content: SEVEN,
+    makePatch: (repo) => {
+      git(repo, ['mv', 'leaf.txt', 'renamed.txt']);
+      fs.writeFileSync(path.join(repo, 'renamed.txt'), SEVEN.replace('l1\n', 'TASK1\n'));
+      git(repo, ['add', '-A']);
+      const patch = git(repo, ['diff', '--cached', '-M', '--binary']);
+      git(repo, ['reset', '-q']);
+      fs.rmSync(path.join(repo, 'renamed.txt'));
+      return patch;
+    },
+  });
+  fs.writeFileSync(path.join(f.repo, 'foreign.txt'), 'foreign untracked\n');
+  const head = git(f.repo, ['rev-parse', 'HEAD']);
+  const outcome = await call(f);
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.reason, 'WORKTREE_GIT_FAILED');
+  assert.equal(git(f.repo, ['rev-parse', 'HEAD']), head);
+  assert.equal(git(f.repo, ['status', '--porcelain']), '?? foreign.txt\n');
+  assert.equal(fs.readFileSync(path.join(f.repo, 'leaf.txt'), 'utf8'), SEVEN);
+  const todo = getTodoById(f.dataDir, f.repo, f.todo.id);
+  assert.equal(todo.status, 'ready');
+  assert.equal(todo.integration.state, 'rejected');
 });

@@ -8,6 +8,7 @@ import {
   isClaudeSessionModelCatalogFresh,
   listClaudeModels,
   listFallbackClaudeModels,
+  canonicalizeClaudeModelId,
   resolveClaudeApiBaseUrl,
   resolveClaudeRunModel,
   resolveDefaultClaudeModel,
@@ -21,9 +22,12 @@ assert.equal(resolveDefaultClaudeModel(), 'sonnet');
 // window is unknown, not 200k.
 const fallback = listFallbackClaudeModels();
 assert.deepEqual(fallback.map((row) => row.value), [
-  'default', 'opus', 'sonnet', 'haiku', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5',
+  'default', 'opus', 'sonnet', 'haiku', 'claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-sonnet-5-5', 'claude-opus-5-5',
 ]);
 assert.ok(fallback.every((row) => row.contextWindowTokens === null));
+// Moving aliases follow the newest numbered id of their family.
+assert.equal(canonicalizeClaudeModelId('sonnet'), 'claude-sonnet-5-6');
+assert.equal(canonicalizeClaudeModelId('opus'), 'claude-opus-5-6');
 assert.ok(fallback.every((row) => typeof row.label === 'string' && row.label.length > 0));
 
 const mapped = catalogFromClaudeModelsPayload({
@@ -79,7 +83,7 @@ try {
   const sessionListed = await listClaudeModels();
   assert.equal(sessionListed.modelsSource, 'session');
   assert.deepEqual(sessionListed.models.map((row) => row.id), [
-    'opus', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5',
+    'opus', 'claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-sonnet-5-5', 'claude-opus-5-5',
   ]);
   assert.ok(sessionListed.catalog.some((row) => row.value === 'claude-haiku-5-5::effort=high'));
   for (const key of ['claude-sonnet-5-5::effort=low', 'claude-opus-5-5::effort=medium']) {

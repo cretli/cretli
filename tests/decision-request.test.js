@@ -60,3 +60,26 @@ test('Watcher and Scout prompts require options, recommendation and a one-senten
     assert.match(prompt, /one sentence/);
   }
 });
+
+test('reading a decided card via requestDecision consumes a queued decision mailbox wake-up', async () => {
+  const { createMailboxMessage, findMailboxByIdempotencyKey } = await import('../lib/persist/delegation-mailbox-persist.js');
+  const chatId = randomUUID();
+  const { decision } = await requestDecision(dataDir, { ...input, chatId, idempotencyKey: 'in-turn-consume' });
+  createMailboxMessage({
+    fromChatId: `decision:${decision.id}`,
+    toChatId: chatId,
+    kind: 'decision',
+    body: '[DECISION ANSWER]\nResolved while busy',
+    displayText: 'Retry',
+    subtype: 'decision',
+    idempotencyKey: `decision:${decision.id}`,
+    status: 'queued',
+  });
+  await changeDecision(dataDir, decision.id, decision.revision, 'decided', { optionId: 'option_1' });
+  const reread = await requestDecision(dataDir, { ...input, chatId, decisionId: decision.id });
+  assert.equal(reread.pending, false);
+  assert.equal(reread.decision.status, 'decided');
+  const row = findMailboxByIdempotencyKey(`decision:${decision.id}`);
+  assert.equal(row?.status, 'delivered');
+  assert.equal(row?.delivery, 'skipped_already_delivered');
+});

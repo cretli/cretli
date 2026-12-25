@@ -1,6 +1,8 @@
 // @ts-nocheck
 // This module preserves the existing API implementation during the structural split.
 import { crHeaders, isApiDebugEnabled, getDebugSinceAppStartMs, formatDebugOffset, debugApiLog, rememberRestoreGeneration, isRestoreGenerationRejection, retryAfterRestoreGenerationRefresh, dedupeGetJson, withResolvedViewContextRuntimeQuery, cloneCached, json, redirectLogin, apiFetchJson, API_DEBUG_FLAG_LS_KEY, STARTUP_GET_TTL_MS, GIT_INFO_TTL_MS, startupGetCache, startupGetInFlight, startupGetEpoch, inFlightGetRequests, restoreGeneration, appLogger, getCurrentLang, readStorageValueWithAlias, applyChatAuthSessionBoundary, clearPushInboxCache, scopeTodoPayload, todoWorkspaceQuery, VIEW_CONTEXT_STATUS, hasExplicitWorkspace, viewContextRuntimeParams, getViewContextState, isViewContextScopedAccessAllowed, withViewContextQuery, sharedState, isWorkspaceWatcherRetryableBlockedTodo, applyCsrfFromAuthPayload, buildCretliApiHeaders, cretliApiFetch, getCsrfToken, getWidgetAccessToken, onCretliApiWrite, setCsrfToken, setWidgetAccessToken, buildChatIdsQuery, chunkExplicitChatIds, fitsChatIdsQuery, MAX_CHAT_REVISIONS_FETCH_PARTS, normalizeExplicitChatIds } from './runtime.js';
+import { clearStoredDictationMark } from '../../features/sendBar/sendBarDictationMark.js';
+import { clearSendBarMessageRefs } from '../../features/sendBar/sendBarMessageRefs.js';
 import { invalidateStartupGetCache, sharedStartupGet, getWorkspace, getWorkspaceContext, getSettings, getApprovalAuditSummary, getSidebarLayout, patchSidebarLayout, patchSettings, patchSettingsLanHost, getBrowserPolicy, patchBrowserPolicy, buildApprovalSettingsPatch, patchApprovalBrokerSettings, getLanUrl, logout, getAuthStatus, getTerminalSession, getTaskRuns, getTasks, deleteTaskRun, getWorkspaces, getFsEntries, createFsFolder, getStatusFlowScenariosFixture, getFilesEntries, getFileContent, invalidateTodoListCache, getTodos, getTodo, getTodoHistory, postTodo, patchTodo, deferTodo, restoreDeferredTodo, restoreTodoToTree, recoverWorkspaceWatcherTodo, releaseDoingWorkspaceWatcherTodo, retryWorkspaceWatcherTodo, integrateTodo, smartMergeTodo, verifyIntegrationTodo, integrateTodosBatch, getIntegrateBatch, cancelIntegrateBatch, resumeIntegrateBatch, abandonIntegrateBatch, clearIntegrationLock, listWorktrees, getWorktreeDiff, getWorktreeMergePreview, startWorktreeMerge, rejectWorktree, cleanupWorktree, deleteTodo, postTodoStartAgent, getTodoStartAgentStatus, getCursorContext, getGitInfo, getGitBranches, getGitFileDiff, postGitAction, getGithubInfo, getGithubWorkflowRuns, getGithubWorkflowRunJobs, getGithubWorkflowJobLogs, getUpdateStatus, postUpdateApply, postDevAction, getServerHealth, getServerDiagnosticsSummary, listWidgetInstallations, createWidgetInstallation, updateWidgetInstallation, deleteWidgetInstallation, uploadScreenshot, requestSpeech, requestTranscription, postUsageEvent, getCreditLedger, getCreditLedgerForecast, getCreditLedgerHarnessLinks, mutateCreditLedger, getCreditSubscriptions, mutateCreditSubscriptions, getDeepSeekBalanceStatus, refreshDeepSeekBalanceReading, getUsagePlanLimits, getUsageSettings, saveUsageSettings, getUsageLimitResumeSettings, saveUsageLimitResumeSettings, getUsageLimitResumeItems, cancelUsageLimitResume, getUsageSummary, getUsageTimeseries, getUsageModels, getUsageInsights, getUsageCacheFreshness, getUsageResumeAdvice, getUsageKeepAlive, stopUsageKeepAlive, getUsageTop, getUsageLimitBurn, getUsageWorkflowBreakdown, getReviewFindings, postRejectReviewFinding, getDelegationStats, getHarnessHealth, getHarnessDiagnostics, getHarnessModelRoleConfig, previewHarnessModelRoleConfig, putHarnessModelRoleConfig, resetHarnessModelRoleConfig, getModelPickOverrides, putModelPickOverride, revokeModelPickOverride, resetModelPickOverrides, getHarnessBenchmarkSources, putHarnessBenchmarkImport, getWorkspaceModelPickOverrides, putWorkspaceModelPickOverride, revokeWorkspaceModelPickOverride, clearHarnessUsageLimit, ackUnclassifiedError, getHarnessVersions, updateHarnessPackages, installMistralSdk, installZaiSdk, refreshHarnessModelsCatalog, requestRealtimeToken, probeGeminiApiKey, requestGeminiLiveToken, appendVoiceSessionEvents, fetchVoiceSessionLog, listVoiceSessionLogs, updateHarnessBenchmarkSource, getPermissionGrants, revokePermissionGrants, getWakeups, getWakeupKinds, getWakeupStatus, saveWakeupKindSettings, cancelWakeup, runWakeupNow } from './index.js';
 export async function getChats(query = {}) {
   const params = new URLSearchParams();
@@ -68,6 +70,23 @@ export async function getChatListPage(query = {}) {
 }
 
 /**
+ * One page (full rows) of a sidebar group's archive.
+ *
+ * @param {{ file?: string, folder?: string, folderOnly?: boolean, cursor?: string, limit?: number }} query
+ * @returns {Promise<object>}
+ */
+export async function getChatArchivePage(query = {}) {
+  const params = new URLSearchParams({ archived: 'only' });
+  if (query.file) params.set('archiveWorkspace', query.file);
+  if (query.folder) params.set('archiveWorkspaceFolder', query.folder);
+  if (query.folderOnly === true) params.set('archiveFolderOnly', '1');
+  if (query.limit) params.set('limit', String(query.limit));
+  if (query.cursor) params.set('cursor', query.cursor);
+  const path = withResolvedViewContextRuntimeQuery(`/api/chats/page?${params.toString()}`);
+  return unwrapChatListSyncBody(await dedupeGetJson(path, `getChatArchivePage:${params.toString()}`));
+}
+
+/**
  * Ranked content search over the chat search index (`GET /api/chats/search`, docs/chat-search.md).
  * Error answers (400/403/503 with `code`) are returned as JSON, not thrown. Snippets are untrusted text.
  *
@@ -105,14 +124,23 @@ export async function getChatContentSearch(query) {
 }
 
 /**
+ * These requests wait for a model. The server allows a local Ollama model 45 s, so the default
+ * API timeout would drop an answer that is still being generated.
+ */
+const QUICK_REPLY_GENERATE_TIMEOUT_MS = 60_000;
+
+/**
  * Contextual AI quick-reply suggestions for one chat.
  *
  * @param {string} id
- * @param {{ generate?: boolean }} [options]
+ * @param {{ generate?: boolean, after?: number, localStep?: string }} [options]
  */
 export async function getChatQuickReplySuggestions(id, options = {}) {
-  const qs = options.generate === false ? '?generate=0' : '';
-  return apiFetchJson(`/api/chats/${encodeURIComponent(id)}/quick-replies${qs}`, undefined, 'getChatQuickReplySuggestions', { conditional: true });
+  const qs = options.generate === false ? '?generate=0' : options.localStep ? `?localStep=${encodeURIComponent(options.localStep)}` : options.after ? `?after=${options.after}` : '';
+  return dedupeGetJson(`/api/chats/${encodeURIComponent(id)}/quick-replies${qs}`, 'getChatQuickReplySuggestions', {
+    conditional: !options.after && !options.localStep,
+    timeoutMs: QUICK_REPLY_GENERATE_TIMEOUT_MS,
+  });
 }
 
 /**
@@ -125,7 +153,7 @@ export async function refreshChatQuickReplySuggestions(id) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: '{}',
-  }, 'refreshChatQuickReplySuggestions');
+  }, 'refreshChatQuickReplySuggestions', { timeoutMs: QUICK_REPLY_GENERATE_TIMEOUT_MS });
 }
 
 /**
@@ -172,7 +200,7 @@ export async function postChatHistoryRevisionsBatch(ids) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ids: normalized }),
-  }, 'postChatHistoryRevisionsBatch');
+  }, 'postChatHistoryRevisionsBatch', { skipWriteNotify: true });
 }
 
 /**
@@ -303,10 +331,11 @@ export async function postChatHistory(id, cursorSessionId, events, queue = {}) {
  */
 export async function postChatHistoryBatch(chats) {
   return apiFetchJson('/api/chats/history-batch', {
+    priority: 'low',
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ chats: Array.isArray(chats) ? chats : [] }),
-  }, 'postChatHistoryBatch');
+  }, 'postChatHistoryBatch', { skipWriteNotify: true });
 }
 
 /** SDK chat readiness; ready means the server has a CURSOR_API_KEY configured. */
@@ -819,9 +848,14 @@ export async function archiveChat(id, archived) {
 
 export async function deleteChat(id) {
   if (!id) return { ok: false, error: 'Missing chat id' };
-  return retryAfterRestoreGenerationRefresh(() => apiFetchJson(`/api/chats/${encodeURIComponent(id)}${restoreGeneration ? `?restoreGeneration=${encodeURIComponent(restoreGeneration)}` : ''}`, {
+  const result = await retryAfterRestoreGenerationRefresh(() => apiFetchJson(`/api/chats/${encodeURIComponent(id)}${restoreGeneration ? `?restoreGeneration=${encodeURIComponent(restoreGeneration)}` : ''}`, {
     method: 'DELETE',
   }, `deleteChat:${id}`));
+  if (result?.ok !== false) {
+    clearSendBarMessageRefs(id);
+    clearStoredDictationMark(id);
+  }
+  return result;
 }
 
 /** Delete only the persisted history for a chat. */

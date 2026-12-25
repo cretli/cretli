@@ -996,7 +996,7 @@ const fixedPairReview = (id, transport, model, membership, startedAt, extra = {}
 });
 
 const COLLAPSED_POLICY = { selection: 'fixed_pair', known: [
-  { harness: 'claude', model: 'claude-opus-5-5::effort=low' },
+  { harness: 'claude', model: 'claude-opus-5-6::effort=low' },
   { harness: 'claude', model: 'opus::effort=high' },
 ] };
 const COLLAPSED_POLICY_LUNA = { selection: 'fixed_pair', known: [
@@ -1006,7 +1006,7 @@ const COLLAPSED_POLICY_LUNA = { selection: 'fixed_pair', known: [
 
 test('fixed pair: one member PASS stays pending and is not auto-close eligible (F16)', () => {
   const impl = materialRow({ queuedAt: t(1) });
-  const review = fixedPairReview('pair-one', 'claude', 'claude-opus-5-5::effort=medium', 'member', t(3));
+  const review = fixedPairReview('pair-one', 'claude', 'claude-opus-5-6::effort=medium', 'member', t(3));
   const rows = [impl, review];
   const code = subjectSnapshot(rows);
   assert.equal(code.state, 'pending');
@@ -1024,7 +1024,7 @@ test('fixed pair: one member PASS stays pending and is not auto-close eligible (
 
 test('fixed pair: two distinct member PASSes resolve as passed', () => {
   const impl = materialRow({ queuedAt: t(1) });
-  const a = fixedPairReview('pair-a', 'claude', 'claude-opus-5-5', 'member', t(3));
+  const a = fixedPairReview('pair-a', 'claude', 'claude-opus-5-6', 'member', t(3));
   const b = fixedPairReview('pair-b', 'codex', 'rev-b', 'member', t(4));
   const code = subjectSnapshot([impl, a, b]);
   assert.equal(code.state, 'passed');
@@ -1033,7 +1033,7 @@ test('fixed pair: two distinct member PASSes resolve as passed', () => {
 
 test('fixed pair: two PASSes from one reviewer identity (DEGRADED) stay pending', () => {
   const impl = materialRow({ queuedAt: t(1) });
-  const a = fixedPairReview('deg-a', 'claude', 'claude-opus-5-5::effort=low', 'member', t(3));
+  const a = fixedPairReview('deg-a', 'claude', 'claude-opus-5-6::effort=low', 'member', t(3));
   const b = fixedPairReview('deg-b', 'claude', 'opus::effort=high', 'member', t(4));
   // Without a collapsed configured pair the generic reason holds (F1).
   assert.equal(subjectSnapshot([impl, a, b]).stateReason, 'pair_reviewer_pending');
@@ -1041,7 +1041,7 @@ test('fixed pair: two PASSes from one reviewer identity (DEGRADED) stay pending'
   assert.equal(code.state, 'pending');
   assert.equal(code.stateReason, 'pair_unsatisfiable_same_base_model');
   assert.equal(code.pairGap.code, 'pair_unsatisfiable_same_base_model');
-  assert.equal(code.pairGap.executor, 'claude/claude-opus-5-5');
+  assert.equal(code.pairGap.executor, 'claude/claude-opus-5-6');
   assert.deepEqual(code.pairGap.resolutions, ['different_pair', 'manual_accept', 'narrow_todo_reviewer_pair']);
 });
 
@@ -1057,7 +1057,7 @@ test('fixed pair: two efforts of one base model (gpt-6-luna low+medium) name the
   const distinct = subjectSnapshot([impl, low, med], 'code', {
     codeReviewerPolicy: { selection: 'fixed_pair', known: [
       { harness: 'codex', model: 'gpt-6-luna::effort=low' },
-      { harness: 'claude', model: 'claude-opus-5-5' },
+      { harness: 'claude', model: 'claude-opus-5-6' },
     ] },
   });
   assert.equal(distinct.stateReason, 'pair_reviewer_pending');
@@ -1066,7 +1066,7 @@ test('fixed pair: two efforts of one base model (gpt-6-luna low+medium) name the
   const med2 = fixedPairReview('luna-med2', 'codex', 'gpt-6-luna::effort=medium', 'member', t(4));
   assert.equal(subjectSnapshot([impl, outside, med2], 'code', { codeReviewerPolicy: COLLAPSED_POLICY_LUNA }).stateReason, 'pair_reviewer_pending');
   // A distinct second base model still completes the round.
-  const other = fixedPairReview('luna-other', 'claude', 'claude-opus-5-5', 'member', t(5));
+  const other = fixedPairReview('luna-other', 'claude', 'claude-opus-5-6', 'member', t(5));
   assert.equal(subjectSnapshot([impl, low, med, other]).state, 'passed');
 });
 
@@ -1157,7 +1157,7 @@ test('fixed pair: a pickOrigin=unknown member never counts toward the pair (FU-1
 
 test('fixed pair: known pickOrigin members still count toward the pair', () => {
   const impl = materialRow({ queuedAt: t(1) });
-  const a = fixedPairReview('known-a', 'claude', 'claude-opus-5-5', 'member', t(3), { pickOrigin: 'auto' });
+  const a = fixedPairReview('known-a', 'claude', 'claude-opus-5-6', 'member', t(3), { pickOrigin: 'auto' });
   const b = fixedPairReview('known-b', 'codex', 'rev-b', 'member', t(4), { pickOrigin: 'manual' });
   const code = subjectSnapshot([impl, a, b]);
   assert.equal(code.state, 'passed');
@@ -1431,7 +1431,7 @@ test('fallback proof F2: two failed delegations of the same slot with two outsid
 
 test('pairPolicy explains whether the round snapshot or the live policy imposes the pair', () => {
   const impl = materialRow({ queuedAt: t(1) });
-  const pair = fixedPairReview('pp-one', 'claude', 'claude-opus-5-5', 'member', t(3));
+  const pair = fixedPairReview('pp-one', 'claude', 'claude-opus-5-6', 'member', t(3));
   // Round attempts carry fixed_pair, but the live policy has since moved to auto.
   const dropped = subjectSnapshot([impl, pair], 'code', { codeReviewerPolicy: { selection: 'auto' } });
   assert.equal(dropped.stateReason, 'pair_reviewer_pending');

@@ -7,6 +7,7 @@
  */
 
 import './helpers/isolated-data-dir.js';
+import { describeManualWorktreeError } from '../lib/todo-worktree-manual.js';
 import { getExecutionSettings, saveExecutionSettings } from '../lib/persist/execution-settings-persist.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -20,6 +21,8 @@ import { pickNextWorkspaceReadyTodo, tickWorkspaceWatcher } from '../lib/workspa
 import { resolveWorktreeMode } from '../lib/worktree/worktree-mode.ts';
 import { WORKTREE_ERROR_CODES, WorktreeError } from '../lib/worktree/worktree-errors.ts';
 import {
+  checkNativeBuildTools,
+  runWorktreePrepareCommand,
   prepareWorkspaceWatcherExecution,
   resolveWorkspaceWatcherExecutionMode,
 } from '../lib/workspace-watcher-worktree.js';
@@ -614,4 +617,57 @@ test('two watcher ticks do not retry or notify a failed worktree while unrelated
   assert.equal(getWorkspaceWatcher(suite.repo, { dataDir: suite.dataDir }).blockedBackoff[todo.id]?.count, 1);
   assert.equal(resolutions, 1);
   assert.equal(notifications, 1);
+});
+
+test('prepare preserves missing build tool diagnosis across log truncation and the manual API', async () => {
+  for (const [line, diagnosis] of [
+    ['npm error gyp ERR! stack Error: not found: make', 'missing_build_tools'],
+    ['npm error make: g++: No such file or directory', 'missing_build_tools'],
+    ['npm error gyp ERR! stack Error: make failed with exit code 2', undefined],
+  ]) {
+    await assert.rejects(runWorktreePrepareCommand({
+      command: ['npm', 'ci', '--no-audit'],
+      cwd: process.cwd(),
+      execFileFn: (_cmd, _args, _options, callback) => {
+        callback({ code: 1 }, '', `${line}\n${'x'.repeat(5000)}\ntoken=example`);
+      },
+    }), error => {
+      const result = describeManualWorktreeError(error);
+      assert.equal(result.code, WORKTREE_ERROR_CODES.PREPARE_FAILED);
+      assert.equal(result.details.diagnosis, diagnosis);
+      assert.ok(result.details.stderr.length <= 4000);
+      assert.ok(!result.details.stderr.includes(line));
+      assert.ok(!result.details.stderr.includes('example'));
+      return true;
+    });
+  }
+});
+
+test('Linux native preflight only blocks required source builds with scripts enabled', { skip: process.platform !== 'linux' }, async t => {
+  const cwd = tempDir('worktree-tools-');
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const pty = { version: '1.1.0', hasInstallScript: true, optional: false };
+  const writeLock = () => fs.writeFileSync(path.join(cwd, 'package-lock.json'), JSON.stringify({
+    packages: { '': { dependencies: { 'node-pty': '^1' } }, 'node_modules/node-pty': pty },
+  }));
+  writeLock();
+  const input = {
+    cwd, command: ['npm', 'ci'], env: { PATH: cwd },
+    run: (_cmd, _args, _options, callback) => callback(null, 'false\n'),
+  };
+  await assert.rejects(checkNativeBuildTools(input), error => {
+    assert.equal(error.code, WORKTREE_ERROR_CODES.PREPARE_FAILED);
+    assert.equal(error.details.diagnosis, 'missing_build_tools');
+    assert.equal(error.details.stage, 'build_tools');
+    assert.match(error.details.stderr, /make, g\+\+/);
+    return true;
+  });
+  await checkNativeBuildTools({ ...input, run: (_cmd, _args, _options, callback) => callback(null, 'true') });
+  pty.optional = true;
+  writeLock();
+  await checkNativeBuildTools(input);
+  pty.optional = false;
+  writeLock();
+  for (const name of ['make', 'g++']) fs.writeFileSync(path.join(cwd, name), '', { mode: 0o755 });
+  await checkNativeBuildTools(input);
 });

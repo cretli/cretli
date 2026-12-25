@@ -37,12 +37,14 @@ class CrFilesSidebar extends LitElement {
     document.addEventListener('cr-files-state-changed', this.onState);
     window.addEventListener('cretli-view-context-changed', this.onContext);
     window.addEventListener('cr-lang-changed', this.onState);
+    window.addEventListener('cretli-workspace-updated', this.onState);
   }
   disconnectedCallback() {
     this.epoch += 1;
     document.removeEventListener('cr-files-state-changed', this.onState);
     window.removeEventListener('cretli-view-context-changed', this.onContext);
     window.removeEventListener('cr-lang-changed', this.onState);
+    window.removeEventListener('cretli-workspace-updated', this.onState);
     super.disconnectedCallback();
   }
   updated(changed) {

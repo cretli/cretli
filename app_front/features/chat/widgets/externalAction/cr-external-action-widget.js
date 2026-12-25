@@ -1,3 +1,5 @@
+import '../../../../components/ui/cr-alert.js';
+import { actionHeaderStyles } from '../actionHeaderStyles.js';
 import { LitElement, css, html, nothing } from 'lit';
 import '../../../../components/ui/cr-bar-button.js';
 import { apiFetchJson } from '../../../../core/api/runtime.js';
@@ -22,17 +24,15 @@ export class CrExternalActionWidget extends LitElement {
     _error: { state: true },
   };
 
-  static styles = css`
+  static styles = [actionHeaderStyles, css`
     :host { display: block; min-width: 0; color: var(--cr-text); font-size: var(--cr-font-size-sm); }
-    .head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cr-space-2); margin: 0 0 var(--cr-space-2); }
-    .title { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
-    .origin { display: inline-flex; align-items: center; gap: var(--cr-space-1); padding: 0 var(--cr-space-2); border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-sm); font-family: var(--cr-font-mono); font-size: var(--cr-font-size-xs); color: var(--cr-text-muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .origin { box-sizing: border-box; display: inline-flex; align-items: center; gap: var(--cr-space-1); padding: 0 var(--cr-space-2); border: 1px solid var(--cr-border-strong); border-radius: var(--cr-radius-sm); font-family: var(--cr-font-mono); font-size: var(--cr-font-size-xs); color: var(--cr-text-muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .summary { margin: 0 0 var(--cr-space-2); overflow-wrap: anywhere; }
     .hint { margin: 0 0 var(--cr-space-3); color: var(--cr-text-muted); font-size: var(--cr-font-size-xs); overflow-wrap: anywhere; }
     .actions { display: flex; flex-wrap: wrap; gap: var(--cr-space-2); align-items: center; }
     .status { margin: var(--cr-space-2) 0 0; color: var(--cr-text-muted); overflow-wrap: anywhere; }
-    .error { margin: var(--cr-space-2) 0 0; color: var(--cr-error); overflow-wrap: anywhere; }
-  `;
+    cr-alert { margin-top: var(--cr-space-2); }
+  `];
 
   constructor() {
     super();
@@ -109,7 +109,7 @@ export class CrExternalActionWidget extends LitElement {
     const item = this.item || {};
     const view = externalActionWidgetView(item);
     if (!view.valid) {
-      return html`<div data-external-action-widget data-invalid="true"><p class="error">${t('chatWidgets.externalAction.invalid')}</p></div>`;
+      return html`<div data-external-action-widget data-invalid="true"><cr-alert tone="error">${t('chatWidgets.externalAction.invalid')}</cr-alert></div>`;
     }
     const header = html`<div class="head">
       <p class="title">${view.title}</p>
@@ -132,7 +132,7 @@ export class CrExternalActionWidget extends LitElement {
         <cr-bar-button ?disabled=${this._busy} @click=${this._dismiss}>${t('chatWidgets.externalAction.dismiss')}</cr-bar-button>
       </div>
       ${this._pendingMessage ? html`<p class="status" role="status">${this._pendingMessage}</p>` : nothing}
-      ${this._error ? html`<p class="error" role="alert">${this._error}</p>` : nothing}
+      ${this._error ? html`<cr-alert tone="error" role="alert">${this._error}</cr-alert>` : nothing}
     </div>`;
   }
 }

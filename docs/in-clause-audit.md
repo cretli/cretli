@@ -13,6 +13,8 @@ appears in `lib/` that is not listed here.
 | `lib/persist/delegation-sqlite.js` `queryChatDelegationsSqlite` | all chat ids | One JSON parameter per chat column. Covered by the 50k-chat scale test. |
 | `lib/recovery/recovery-store.ts` `listRuns({ chatIds })` | caller-supplied chat ids | **Fixed here**: was one `?` per id; now `json_each(?)`. |
 | `lib/persist/delegation-sqlite.js` `resolveCachedRows` | cache-miss delegation ids | Bounded: sliced into `PARSE_CHUNK` (500) per statement. |
+| `lib/persist/delegation-sqlite.js` `cacheDelegationRowsById` | warm-up delegation ids | One JSON parameter; the warm-up passes small batches. |
+| `lib/persist/delegation-sqlite.js` `queryWorkspaceDelegationsSqlite` | stored folder spellings of one workspace | One JSON parameter; the match set is reused until the store changes. |
 | `lib/storage/chat-history-store.js` `readSeqs` | requested seqs | Bounded: rejected above `HISTORY_READ_SEQS_MAX` (256). |
 | `lib/persist/delegation-mailbox-persist.js` `listMailboxByStatus` | mailbox statuses | Bounded: de-duplicated status enum (a handful of values). |
 | `lib/recovery/recovery-store.ts` `listOpenRuns` | `RUN_ACTIVE_STATES` (+1) | Bounded: constant state list. |

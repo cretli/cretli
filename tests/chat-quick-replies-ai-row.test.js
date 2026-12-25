@@ -11,6 +11,7 @@ import {
   getStaticQuickReplyItems,
   isChatQuickRepliesAiEnabled,
   resolveAiQuickReplyRowState,
+  loadQuickRepliesWithRetry,
   setCachedAiQuickReplies,
   setChatQuickRepliesSettings,
 } from '../app_front/features/chat/chatQuickReplies.js';
@@ -135,7 +136,9 @@ test('drawer renders an AI row above static replies; loading, ready, refresh and
     wrap.append(container);
     pane._sendBar = { input, focusInput: () => input.focus(), submit: () => {} };
     setChatQuickRepliesSettings({ enabled: true, replies: ['Yes', 'No', 'Continue'], aiSuggestions: { enabled: true } });
-    const controller = mountChatMobileOverscrollActions({ chat: { id: 'ai-row-chat' }, pane, container, viewportWrap: wrap });
+    const { acceptReply } = await import(new URL('../features/chat/quickReplyFeedback.js', viewUrl));
+    const chat = { id: 'ai-row-chat', workspaceId: 'test-feedback' };
+    const controller = mountChatMobileOverscrollActions({ chat, pane, container, viewportWrap: wrap });
     const drawer = wrap.querySelector('.chat-mobile-overscroll-actions');
     const aiRow = wrap.querySelector('.chat-mobile-ai-replies');
     const staticRow = wrap.querySelector('.chat-mobile-quick-replies');
@@ -189,6 +192,10 @@ test('drawer renders an AI row above static replies; loading, ready, refresh and
     // A second click while busy does not start another request.
     refreshButton.click();
     const requestsWhileBusy = requests.length;
+    const answer = document.createElement('div');
+    answer.className = 'sdk-rich-assistant-md';
+    answer.dataset.rawMd = 'I updated the parser.';
+    container.append(answer);
     respond(1, 200, {
       ok: true,
       suggestions: ['Open a PR'],
@@ -216,6 +223,10 @@ test('drawer renders an AI row above static replies; loading, ready, refresh and
     chip.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, composed: true, pointerType: 'touch' }));
     chip.click();
     await flush();
+    const votes = why.querySelectorAll('cr-bar-button');
+    longPress.buttons = votes.length;
+    votes[1].click();
+    longPress.remaining = why.querySelectorAll('cr-bar-button').length;
     const draftAfterLongPress = input.value;
     // The long press selected the chip: cancel the selection so the next tap inserts again.
     document.querySelector('[data-quick-multi="cancel"]').click();
@@ -226,16 +237,21 @@ test('drawer renders an AI row above static replies; loading, ready, refresh and
     aiRow.querySelector('[data-quick-reply]').click();
     await flush();
     const insertedDraft = input.value;
+    answer.remove();
+    acceptReply(chat, insertedDraft + ' with notes');
+    const feedback = JSON.parse(localStorage.getItem('cretli-quick-reply-v1:test-feedback'));
+    if (feedback?.next.edited !== 1) throw new Error('Expected the edited AI reply to be attributed once');
     // Reopen with the refresh endpoint answering an error: the cache is kept (ready), then a
     // failed refresh without cache shows the error placeholder.
     controller.toggle();
     await settle();
     const reopen = snapshot();
-    respond(2, 500, { ok: false, error: 'boom' });
+    respond(2, 200, { ok: true, source: 'error', suggestions: [],
+      issue: { label: 'Gemini', status: 429, kind: 'limit', tab: 'chat-quick-replies' } });
     await flush();
     const afterErrorWithCache = snapshot();
-    // Drop the cache through an empty refresh, then fail the next one.
-    refreshButton.click();
+    // Retry from the warning, then fail the next refresh without cached items.
+    aiRow.querySelector('cr-bar-button[data-ai-quick-reply-refresh]').click();
     await settle();
     respond(3, 200, { ok: true, suggestions: [] });
     await flush();
@@ -245,12 +261,42 @@ test('drawer renders an AI row above static replies; loading, ready, refresh and
     respond(4, 500, { ok: false, error: 'boom' });
     await flush();
     const error = snapshot();
+    refreshButton.click();
+    await settle();
+    respond(5, 200, { ok: true, source: 'unavailable', reason: 'http_only', suggestions: [] });
+    await flush();
+    const subscription = snapshot();
+    refreshButton.click();
+    await settle();
+    respond(6, 200, { ok: true, source: 'error', suggestions: [],
+      issue: { label: 'Claude API', status: 401, kind: 'auth', tab: 'harness-claude-keys' } });
+    await flush();
+    const auth = snapshot();
     // Closing collapses the reserved row only once the drawer has slid away.
     controller.toggle();
     await settle();
     await new Promise((r) => setTimeout(r, 300));
     const closed = snapshot();
-    return { order, closedInitially, loading, skeletonsClickable, ready, refreshing, requestsWhileBusy, refreshed, longPress, draftAfterLongPress, insertedDraft, reopen, afterErrorWithCache, empty, error, closed, requestCount: requests.length };
+    const requestCount = requests.length;
+    localStorage.setItem('cretli-local-reply-saving', 'on');
+    feedback.confidence = { test: { active: true, hits: Array(30).fill(1) } };
+    localStorage.setItem('cretli-quick-reply-v1:test-feedback', JSON.stringify(feedback));
+    setChatQuickRepliesSettings({ enabled: true, replies: ['Yes'], aiSuggestions: {
+      enabled: true, provider: 'compare', smartPair: true, comparison: [{ provider: 'openai', model: 'demo' }],
+    } });
+    container.append(answer);
+    controller.toggle();
+    await settle();
+    const localIndex = requests.findIndex(req => req.url.includes('localStep=test'));
+    if (localIndex < 0) throw new Error('Missing local prediction request');
+    respond(localIndex, 200, { ok: true, source: 'local_step', step: 'test', suggestions: [], items: [] });
+    await flush();
+    const more = aiRow.querySelector('cr-bar-button[data-ai-quick-reply-refresh]');
+    if (!more || !snapshot().aiTexts.includes('Run the tests')) throw new Error('Missing local suggestions');
+    more.click();
+    await settle();
+    if (!requests.some(req => req.url.endsWith('/refresh') && requests.indexOf(req) >= requestCount)) throw new Error('No manual AI call');
+    return { order, closedInitially, loading, skeletonsClickable, ready, refreshing, requestsWhileBusy, refreshed, longPress, draftAfterLongPress, insertedDraft, reopen, afterErrorWithCache, empty, error, subscription, auth, closed, requestCount };
   }, {
     viewport: { width: 390, height: 844 }, hasTouch: true,
     beforeScenario: async (page) => {
@@ -294,18 +340,22 @@ test('drawer renders an AI row above static replies; loading, ready, refresh and
   assert.deepEqual(result.refreshing.aiTexts, ['Run the tests'], 'the cache stays visible while refreshing');
   assert.equal(result.requestsWhileBusy, 2, 'a disabled refresh button starts no request');
 
-  assert.deepEqual(result.refreshed.aiTexts, ['Open a PR']);
-  assert.deepEqual(result.refreshed.aiLabels, ['PR']);
-  assert.deepEqual(result.refreshed.aiIcons, ['mdi mdi-arrow-right-circle-outline chat-mobile-quick-reply-ai-icon']);
+  assert.deepEqual(result.refreshed.aiTexts, ['Open a PR', 'Run the tests', 'Check for regressions']);
+  assert.deepEqual(result.refreshed.aiLabels, ['PR', 'Run the tests', 'Check for regressions']);
+  assert.deepEqual(result.refreshed.aiIcons.slice(0, 1), ['mdi mdi-arrow-right-circle-outline chat-mobile-quick-reply-ai-icon']);
   // Holding past the multi-select hold shows the reason and leaves the chip unselected.
   assert.equal(result.longPress.hidden, false, 'a very long press shows the explanation');
   assert.match(result.longPress.text, /tests passed/);
+  assert.equal(result.longPress.buttons, 2);
+  assert.equal(result.longPress.remaining, 0);
   assert.equal(result.draftAfterLongPress, '', 'a long press does not insert the reply');
   assert.equal(result.refreshed.refreshDisabled, false);
   assert.equal(result.insertedDraft, 'Open a PR');
 
   assert.equal(result.reopen.state, 'ready', 'cache is shown immediately on reopen');
   assert.equal(result.afterErrorWithCache.state, 'ready');
+  assert.match(result.afterErrorWithCache.placeholder, /Gemini.*429/);
+  assert.deepEqual(result.afterErrorWithCache.aiTexts, ['Open a PR']);
   assert.equal(result.empty.state, 'empty');
   assert.ok(['No suggestions', 'Brak propozycji'].includes(result.empty.placeholder), result.empty.placeholder);
   assert.equal(result.empty.refreshDisabled, false);
@@ -313,7 +363,9 @@ test('drawer renders an AI row above static replies; loading, ready, refresh and
   assert.ok(result.error.placeholder.length > 0);
   assert.equal(result.error.refreshDisabled, false);
   assert.equal(result.closed.hidden, true, 'reserved row collapses after the drawer closed');
-  assert.equal(result.requestCount, 5);
+  assert.match(result.subscription.placeholder, /Ollam.*API/);
+  assert.match(result.auth.placeholder, /Claude API.*401.*API/);
+  assert.equal(result.requestCount, 7);
 
   // Static chips keep their exact coordinates through loading, ready, refresh, empty and error.
   for (const name of ['ready', 'refreshing', 'refreshed', 'reopen', 'afterErrorWithCache', 'empty', 'error']) {
@@ -617,4 +669,25 @@ test('applyAiQuickReplyAction: integrate_todo hands its mode to the dep and leav
   assert.deepEqual(modes, ['verify', 'smart_merge']);
   assert.equal(sendBar.input.value, 'draft');
   assert.equal(applyAiQuickReplyAction(sendBar, make('smart_merge'), {}), false);
+});
+
+test('quick replies recover once from a dropped GET while the drawer stays open', async () => {
+  let calls = 0;
+  const fail = async () => { calls++; throw new TypeError('fetch failed'); };
+  const recovered = await loadQuickRepliesWithRetry(() => calls ? Promise.resolve('ok') : fail(), () => true, 0);
+  assert.equal(recovered, 'ok');
+  await assert.rejects(loadQuickRepliesWithRetry(fail, () => true, 0), TypeError);
+  assert.equal(calls, 3);
+  let open = true;
+  await assert.rejects(loadQuickRepliesWithRetry(fail, () => {
+    const current = open;
+    open = false;
+    return current;
+  }, 0), TypeError);
+  assert.equal(calls, 4);
+  await assert.rejects(loadQuickRepliesWithRetry(async () => {
+    calls++;
+    throw new DOMException('timeout', 'AbortError');
+  }, () => true, 0), { name: 'AbortError' });
+  assert.equal(calls, 5);
 });

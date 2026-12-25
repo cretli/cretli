@@ -8,6 +8,7 @@ import {
 import {
   buildSettingsTree,
   filterSettingsTree,
+  filterSettingsScope,
   findSettingsTreeNode,
   foldHarnessProviders,
   groupSettingsTree,
@@ -46,6 +47,7 @@ test('groupSettingsTree renders exactly 8 logical groups and never redirects adv
   assert.ok(byGroup.automation.includes('jobs'));
   assert.deepEqual(byGroup.usage, [
     'usage',
+    'usage-api-keys',
     'usage-analytics',
     'usage-billing',
     'usage-limits',
@@ -76,8 +78,7 @@ test('ops and diagnostic panels are wired into the tree with dev-only gating for
   const diagnostics = findSettingsTreeNode(tree, 'diagnostics');
   assert.ok(integrations.children.some((n) => n.id === 'integrations-ssh'));
   assert.ok(integrations.children.some((n) => n.id === 'integrations-fleet'));
-  assert.deepEqual(findSettingsTreeNode(tree, 'testing').children.map(n => n.id), ['integrations-devices', 'device-registry']);
-  assert.deepEqual(findSettingsTreeNode(tree, 'android').children.map(n => n.id), ['connection-devices', 'android-play']);
+  assert.deepEqual(findSettingsTreeNode(tree, 'devices').children.map(n => n.id), ['connection-devices', 'android-play', 'esp32', 'device-registry']);
   assert.deepEqual(findSettingsTreeNode(tree, 'web').children.map(n => n.id), ['workspace-browser', 'widgets']);
   assert.ok(diagnostics.children.some((n) => n.id === 'diagnostics-logs'));
   assert.ok(diagnostics.children.some((n) => n.id === 'diagnostics-instances'));
@@ -148,7 +149,7 @@ test('shared AI pages stay separate from the selected provider and chat', () => 
   assert.deepEqual(ids('agents'), ['chat', 'delegations']);
   assert.deepEqual(ids('ai'), [
     'harness-overview-general', 'accounts', 'harness', 'harness-overview-roles',
-    'harness-overview-plugins', 'harness-overview-statistics', 'harness-overview-sources',
+    'harness-overview-plugins', 'harness-overview-statistics', 'harness-overview-sources', 'chat-aux-ai',
   ]);
   assert.deepEqual(arranged.find(node => node.id === 'harness').children.map(node => node.id), [
     'harness-provider-keys', 'harness-provider-models', 'harness-provider-approvals', 'harness-provider-stats',
@@ -158,6 +159,17 @@ test('shared AI pages stay separate from the selected provider and chat', () => 
   assert.deepEqual(resolveSettingsTreeActive(arranged, 'ai-stats'), { id: 'harness-overview-statistics', ancestors: [] });
   assert.deepEqual(resolveSettingsTreeActive(arranged, 'harness-codex-stats'), { id: 'harness-provider-stats', ancestors: ['harness'] });
   assert.deepEqual(resolveSettingsTreeActive(arranged, 'accounts'), { id: 'accounts', ancestors: [] });
-  assert.deepEqual(resolveSettingsTreeActive(arranged, 'connection-devices'), { id: 'connection-devices', ancestors: ['android'] });
+  assert.deepEqual(resolveSettingsTreeActive(arranged, 'connection-devices'), { id: 'connection-devices', ancestors: ['devices'] });
   assert.equal(harnessIdForSettingsTab(tree, 'ai-models'), '');
+});
+
+test('scope filter preserves mixed pages and prunes empty branches without changing the full tree', () => {
+  const global = filterSettingsScope(tree, 'global');
+  const project = filterSettingsScope(tree, 'project');
+  for (const nodes of [global, project]) assert.ok(findSettingsTreeNode(nodes, 'android-play'));
+  assert.ok(findSettingsTreeNode(project, 'connection-devices'));
+  assert.ok(!findSettingsTreeNode(global, 'connection-devices'));
+  assert.ok(!findSettingsTreeNode(project, 'interface'));
+  assert.ok(!findSettingsTreeNode(global, 'watcher'));
+  assert.equal(filterSettingsScope(tree, 'all'), tree);
 });

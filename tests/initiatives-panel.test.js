@@ -102,7 +102,8 @@ test('the plans panel is a registered SPA route and is wired into the shell', ()
   assert.match(indexHtml, /<div id="plans-panel" class="panel"><cr-initiatives-panel>/);
   assert.match(read('app_front/app/appShell/panelRegistry.js'), /'plans'/);
   assert.match(read('app_front/app/appShell/panelRouter.js'), /initiativesPanel\.js/);
-  assert.match(read('app_front/features/chat/transport/socketMessages.js'), /initiativeChanged[\s\S]*cr-initiatives-changed/);
+  assert.match(read('app_front/features/chat/transport/socketMessages.js'), /dispatchInitiativeChangedEvent\(msg\)/);
+  assert.match(read('app_front/features/chat/transport/events.js'), /initiativeChanged[\s\S]*cr-initiatives-changed/);
 });
 
 test('the panel never starts work: Todo creation goes through the idea-only endpoint with an operation id', () => {
