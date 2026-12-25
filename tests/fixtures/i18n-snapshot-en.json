@@ -386,6 +386,12 @@
     "agentBarView": "Agent watching",
     "agentBarPaused": "Agent paused",
     "agentLockShort": "To approve or change something in Cretli, pause the agent first.",
+    "lockByAgent": "Approvals are paused because an agent is controlling the computer. This request is still waiting. Pause the agent or wait until it finishes.",
+    "lockByChat": "Approvals are paused because the agent of the chat “{chat}” is controlling the computer. This request is still waiting. Pause the agent or wait until it finishes.",
+    "lockReleasing": "The agent is handing back the computer. You can answer again in a moment.",
+    "lockPause": "Pause agent",
+    "lockPauseFailed": "Could not pause the agent. Try again.",
+    "lockOpenChat": "Open the agent's chat",
     "agentSuspended": "Working in another tool",
     "agentReleasing": "Releasing input…",
     "agentTime": "{time} left",
@@ -10455,6 +10461,12 @@
       "foreign": "This request belongs to another chat.",
       "unsupported": "Request type \"{kind}\" cannot be answered here yet.",
       "answerError": "Could not send your answer. Try again.",
+      "desktopLocked": "Your answer was not saved because an agent is controlling the computer. Pause it or wait until it finishes, then answer again.",
+      "answerGone": "This request is no longer waiting: it was answered elsewhere or it expired.",
+      "answerSession": "Your answer was refused because the session ended. Reload the page, sign in and answer again.",
+      "answerUnknown": "No reply from Cretli. If the card is still waiting, check the connection and answer again.",
+      "openDialog": "Open",
+      "openDialogHint": "Open in a window with the buttons always in view",
       "play": {
         "approve": "Approve",
         "deny": "Reject",
@@ -10614,6 +10626,7 @@
     },
     "pending": {
       "count": "Pending actions: {count}",
+      "answer": "Answer",
       "go": "Go to card",
       "skip": "Skip"
     },

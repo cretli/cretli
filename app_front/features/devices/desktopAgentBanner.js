@@ -7,48 +7,7 @@ import { t } from '../../i18n/index.js';
 import { navigateSpa } from '../../app/appShell/spaNavigationBridge.js';
 import { desktopAgentBannerView, formatRemaining } from './desktopAgentBannerModel.js';
 import { announceDesktopTakeover } from './desktopTakeover.js';
-
-const STATE_URL = '/api/desktop/agent/state';
-const IDLE_POLL_MS = 5000;
-const ACTIVE_POLL_MS = 1000;
-
-/**
- * One poller for every banner on the page: a single request per tick, faster while an agent controls the computer.
- * @type {{ listeners: Set<(state: any) => void>, timer: any, last: any, busy: boolean }}
- */
-const poller = { listeners: new Set(), timer: null, last: null, busy: false };
-
-async function tick() {
-  if (poller.busy || !poller.listeners.size) return;
-  poller.busy = true;
-  try {
-    if (!document.hidden) {
-      // The state of the agent is host-wide; each banner filters it by its own chat id.
-      const body = await apiFetchJson(STATE_URL, undefined, 'getDesktopAgentState');
-      poller.last = body;
-      for (const listener of poller.listeners) listener(body);
-    }
-  } catch {
-    // Keep the last state; the next tick retries.
-  }
-  poller.busy = false;
-  schedule();
-}
-
-function schedule() {
-  clearTimeout(poller.timer);
-  poller.timer = null;
-  if (!poller.listeners.size) return;
-  poller.timer = setTimeout(() => { void tick(); }, poller.last?.active ? ACTIVE_POLL_MS : IDLE_POLL_MS);
-}
-
-/** @param {(state: any) => void} listener */
-function subscribe(listener) {
-  poller.listeners.add(listener);
-  if (poller.last) listener(poller.last);
-  void tick();
-  return () => { poller.listeners.delete(listener); if (!poller.listeners.size) { clearTimeout(poller.timer); poller.timer = null; } };
-}
+import { publishDesktopAgentState, subscribeDesktopAgentState } from './desktopAgentState.js';
 
 /**
  * Minimal banner shown while an agent holds desktop consent: level, time and actions left, Stop,
@@ -95,7 +54,7 @@ export class CrDesktopAgentBanner extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     this.hidden = true;
-    this._unsubscribe = subscribe(this._onState);
+    this._unsubscribe = subscribeDesktopAgentState(this._onState);
     // Local countdown between polls.
     this._clock = setInterval(() => { this._tick++; }, 1000);
   }
@@ -181,7 +140,7 @@ export class CrDesktopAgentBanner extends LitElement {
     try {
       const body = await apiFetchJson('/api/desktop/agent/takeover', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }, 'postDesktopAgenttakeover');
       this._stopWatching();
-      this._onState(body);
+      publishDesktopAgentState(body);
       announceDesktopTakeover();
       // From a chat the owner's session lives in Remote desktop.
       if (this.chatId) navigateSpa({ panel: 'desktop' }, { explicit: true });
@@ -198,7 +157,7 @@ export class CrDesktopAgentBanner extends LitElement {
     this._error = '';
     try {
       const body = await apiFetchJson(`/api/desktop/agent/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }, `postDesktopAgent${action}`);
-      this._onState(body);
+      publishDesktopAgentState(body);
       if (action === 'stop') this._stopWatching();
     } catch (err) {
       this._error = String(/** @type {any} */ (err)?.code || /** @type {any} */ (err)?.message || 'failed');
@@ -253,7 +212,7 @@ export class CrDesktopAgentIndicator extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
-    this._unsubscribe = subscribe((state) => { this._state = state; });
+    this._unsubscribe = subscribeDesktopAgentState((state) => { this._state = state; });
   }
 
   disconnectedCallback() {

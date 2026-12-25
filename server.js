@@ -134,6 +134,7 @@ import {
   startChildProcessDiscovery,
 } from './lib/child-process-registry.js';
 import { enableSpawnHelper } from './lib/spawn-helper.js';
+import { enableSyncSpawnHelper } from './lib/spawn-helper-sync.js';
 import { setupChildCgroups } from './lib/child-cgroup.js';
 import { setDelegationLifecycleState } from './lib/delegation-lifecycle.js';
 import { logServerReady, bootPhase, bootListenTotal } from './lib/boot-log.js';
@@ -926,7 +927,7 @@ async function runDeferredBoot() {
   // Best effort: a slow disk must not hold the delegation runtime back for long.
   await withTimeout(delegationStoreWarmup, 30_000, 'delegation_store_warmup_timeout').catch(() => {});
   if (delegationShutdownStarted) return;
-  await withPerformanceContext('Watcher tick', () => bootDelegationRuntime({
+  await withPerformanceContext('delegation boot', () => bootDelegationRuntime({
     shouldSkipAutomaticWork: /** @type {any} */ (restoreGate).shouldSkipAutomaticWork,
     bootDeferMs: resolveBootDeferMs(),
   }));
@@ -1266,6 +1267,7 @@ bootPhase('external-build-sweep');
 if (setupChildCgroups()) console.log('[cretli] agents run in their own memory groups');
 installChildProcessSpawnTracking();
 enableSpawnHelper();
+void enableSyncSpawnHelper();
 startChildProcessDiscovery();
 // A post-integrate restart leaves the start gate blocked (owned); release it
 // once the new process is up. An operator-set block is never touched.

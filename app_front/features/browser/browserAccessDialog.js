@@ -1,6 +1,9 @@
 import { LitElement, css, html, nothing } from 'lit';
 import '../../components/ui/index.js';
 import { apiFetchJson } from '../../core/api/runtime.js';
+import { DESKTOP_LOCKED_KEY, answerErrorKey, answerFailureKey } from '../../core/api/answerError.js';
+import { DesktopLockController, refreshDesktopAgentState } from '../devices/desktopAgentState.js';
+import '../devices/desktopLockNotice.js';
 import { t } from '../../i18n/index.js';
 import { choiceListStyles } from '../../lib/choiceList.styles.js';
 import './chromeAccessManager.js';
@@ -30,8 +33,11 @@ export class CrBrowserAccessDialog extends LitElement {
   constructor() {
     super();
     this._prompts = [];
+    this._lock = new DesktopLockController(this, () => this._prompts.length > 0, () => {
+      if (this._error === DESKTOP_LOCKED_KEY) this._error = '';
+    });
     this._busy = false;
-    this._error = false;
+    this._error = '';
     this._scope = 'run';
     this._duration = 'login';
     this._reading = false;
@@ -62,7 +68,7 @@ export class CrBrowserAccessDialog extends LitElement {
     try {
       const result = await apiFetchJson('/api/browser/requests', undefined, 'getBrowserRequests');
       const prompts = Array.isArray(result?.prompts) ? result.prompts : [];
-      if (prompts[0]?.id !== this._prompts[0]?.id) { this._error = false; this._scope = 'run'; this._duration = 'login'; }
+      if (prompts[0]?.id !== this._prompts[0]?.id) { this._error = ''; this._scope = 'run'; this._duration = 'login'; }
       this._prompts = prompts;
     } catch {
       // Reconnect/visibility and the next poll retry without granting anything.
@@ -72,9 +78,9 @@ export class CrBrowserAccessDialog extends LitElement {
   }
 
   async answer(prompt, decision, extra = {}) {
-    if (this._busy) return;
+    if (this._busy || this._lock.locked) return;
     this._busy = true;
-    this._error = false;
+    this._error = '';
     const kind = prompt.kind === 'chrome' ? 'access' : 'consent';
     try {
       const result = await apiFetchJson(`/api/browser/${kind}/${encodeURIComponent(prompt.id)}`, {
@@ -82,13 +88,14 @@ export class CrBrowserAccessDialog extends LitElement {
         body: JSON.stringify({ chatId: prompt.chatId, decision, ...extra }),
       }, 'postBrowserAccess');
       if (result?.ok !== true && result?.code !== 'not-found') {
-        this._error = true;
+        this._error = answerErrorKey(result, 'chat.browserConsentError');
         return;
       }
       window.dispatchEvent(new CustomEvent('cretli:browser-consent', { detail: { chatId: prompt.chatId } }));
-    } catch {
-      this._error = true;
+    } catch (error) {
+      this._error = answerFailureKey(error, 'chat.browserConsentError');
     } finally {
+      if (this._error === DESKTOP_LOCKED_KEY) void refreshDesktopAgentState();
       this._busy = false;
       await this.refresh();
     }
@@ -117,7 +124,7 @@ export class CrBrowserAccessDialog extends LitElement {
 
   _siteChoice(prompt, decision, label, hint) {
     return html`<button type="button" class="cr-choice-item" data-variant=${decision === 'once' ? 'primary' : 'secondary'}
-      ?disabled=${this._busy} @click=${() => this.answer(prompt, decision)}>
+      ?disabled=${this._busy || this._lock.locked} @click=${() => this.answer(prompt, decision)}>
       <span class="cr-choice-item-label">${t(label)}</span>
       <span class="cr-choice-item-hint">${t(hint)}</span>
     </button>`;
@@ -153,7 +160,8 @@ export class CrBrowserAccessDialog extends LitElement {
           : html`<p class="detail">${t('chat.browserAccessPersistentUnavailable')}</p>`}
       </div>` : nothing}
       ${this._prompts.length > 1 ? html`<p class="detail">${t('chat.browserAccessQueue', { count: this._prompts.length })}</p>` : nothing}
-      ${this._error ? html`<p class="error" role="alert">${t('chat.browserConsentError')}</p>` : nothing}
+      ${this._lock.locked ? html`<cr-desktop-lock-notice no-open .lock=${this._lock.lock}></cr-desktop-lock-notice>` : nothing}
+      ${this._error && !this._lock.locked ? html`<p class="error" role="alert">${t(this._error)}</p>` : nothing}
       ${!chrome ? html`<div class="cr-choice-list">
         ${self ? html`
           ${this._siteChoice(prompt, 'once', 'chat.browserConsentSelfOnce', 'chat.browserConsentSelfOnceHint')}
@@ -165,15 +173,15 @@ export class CrBrowserAccessDialog extends LitElement {
         `}
       </div>` : nothing}
       <div slot="actions" class="actions">
-        <cr-bar-button ?disabled=${this._busy} @click=${() => this.answer(prompt, 'deny')}>${t('chat.browserConsentDeny')}</cr-bar-button>
+        <cr-bar-button ?disabled=${this._busy || this._lock.locked} @click=${() => this.answer(prompt, 'deny')}>${t('chat.browserConsentDeny')}</cr-bar-button>
         ${scopes.length ? html`
-          ${canAllowAlwaysGlobal ? html`<cr-bar-button ?disabled=${this._busy}
+          ${canAllowAlwaysGlobal ? html`<cr-bar-button ?disabled=${this._busy || this._lock.locked}
             @click=${() => this.answer(prompt, 'grant', { scope: 'global', duration: 'until-revoked' })}>${t('chat.browserAccessAllowAlwaysGlobal')}</cr-bar-button>` : nothing}
-          <cr-bar-button variant="primary" ?disabled=${this._busy}
+          <cr-bar-button variant="primary" ?disabled=${this._busy || this._lock.locked}
             @click=${() => this.answer(prompt, 'grant', { scope: this._scope, duration: this._duration })}>${t('chat.browserAccessAllowSelected')}</cr-bar-button>
         ` : chrome ? html`
-          ${prompt.actor !== 'operator' ? html`<cr-bar-button ?disabled=${this._busy} @click=${() => this.answer(prompt, 'session')}>${t('chat.browserAccessSession')}</cr-bar-button>` : nothing}
-          <cr-bar-button variant="primary" ?disabled=${this._busy || prompt.actor === 'operator'} @click=${() => this.answer(prompt, 'allow')}>
+          ${prompt.actor !== 'operator' ? html`<cr-bar-button ?disabled=${this._busy || this._lock.locked} @click=${() => this.answer(prompt, 'session')}>${t('chat.browserAccessSession')}</cr-bar-button>` : nothing}
+          <cr-bar-button variant="primary" ?disabled=${this._busy || this._lock.locked || prompt.actor === 'operator'} @click=${() => this.answer(prompt, 'allow')}>
             ${t('chat.browserAccessAllow')}
           </cr-bar-button>
         ` : nothing}

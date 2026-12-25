@@ -1,6 +1,9 @@
 import { LitElement, css, html } from 'lit';
 import '../../components/ui/index.js';
 import { apiFetchJson } from '../../core/api/runtime.js';
+import { DESKTOP_LOCKED_KEY, answerErrorKey, answerFailureKey } from '../../core/api/answerError.js';
+import { DesktopLockController, refreshDesktopAgentState } from '../devices/desktopAgentState.js';
+import '../devices/desktopLockNotice.js';
 import { t } from '../../i18n/index.js';
 
 /** Window event the chat socket dispatches when a chat's port exposure prompts changed. */
@@ -50,6 +53,7 @@ class CrExposeConsent extends LitElement {
       color: var(--cr-text-muted);
       overflow-wrap: anywhere;
     }
+    cr-desktop-lock-notice { margin-bottom: var(--cr-space-2); }
     .actions { display: flex; flex-wrap: wrap; gap: var(--cr-space-2); }
     .error { margin: var(--cr-space-2) 0 0; color: var(--cr-error); }
   `;
@@ -60,7 +64,10 @@ class CrExposeConsent extends LitElement {
     this.operator = false;
     this._prompts = [];
     this._busyId = '';
-    this._error = false;
+    this._error = '';
+    this._lock = new DesktopLockController(this, () => this._prompts.length > 0, () => {
+      if (this._error === DESKTOP_LOCKED_KEY) this._error = '';
+    });
     this._onEvent = (event) => {
       const target = String(event?.detail?.chatId || '');
       if (!target) return;
@@ -95,17 +102,18 @@ class CrExposeConsent extends LitElement {
 
   async _answer(prompt, decision) {
     this._busyId = prompt.id;
-    this._error = false;
+    this._error = '';
     try {
       const payload = await apiFetchJson(`/api/port-exposures/consent/${encodeURIComponent(prompt.id)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chatId: this.operator ? prompt.chatId : this.chatId, decision }),
       }, 'postPortExposeConsent');
-      if (payload?.ok === false) this._error = true;
-    } catch {
-      this._error = true;
+      if (payload?.ok === false) this._error = answerErrorKey(payload, 'chat.portExposeConsentError');
+    } catch (error) {
+      this._error = answerFailureKey(error, 'chat.portExposeConsentError');
     }
+    if (this._error === DESKTOP_LOCKED_KEY) void refreshDesktopAgentState();
     this._busyId = '';
     await this.refresh();
   }
@@ -122,17 +130,18 @@ class CrExposeConsent extends LitElement {
           ${prompt.ttlMs ? html`<cr-badge outlined>${t('chat.portExposeConsentTtl', { minutes: Math.max(1, Math.round(prompt.ttlMs / 60000)) })}</cr-badge>` : ''}
         </div>
         ${prompt.reason ? html`<p class="reason-box">${t('chat.portExposeConsentReason', { reason: prompt.reason })}</p>` : ''}
+        ${this._lock.locked ? html`<cr-desktop-lock-notice .lock=${this._lock.lock} chat-id=${this.chatId}></cr-desktop-lock-notice>` : ''}
         <div class="actions">
-          <cr-bar-button ?disabled=${this._busyId === prompt.id}
+          <cr-bar-button ?disabled=${this._busyId === prompt.id || this._lock.locked}
             @click=${() => this._answer(prompt, 'once')}>${t('chat.portExposeConsentOnce')}</cr-bar-button>
-          <cr-bar-button ?disabled=${this._busyId === prompt.id}
+          <cr-bar-button ?disabled=${this._busyId === prompt.id || this._lock.locked}
             @click=${() => this._answer(prompt, 'session')}>${t('chat.portExposeConsentSession')}</cr-bar-button>
-          <cr-bar-button ?disabled=${this._busyId === prompt.id}
+          <cr-bar-button ?disabled=${this._busyId === prompt.id || this._lock.locked}
             @click=${() => this._answer(prompt, 'allow')}>${t('chat.portExposeConsentAlways')}</cr-bar-button>
-          <cr-bar-button ?disabled=${this._busyId === prompt.id}
+          <cr-bar-button ?disabled=${this._busyId === prompt.id || this._lock.locked}
             @click=${() => this._answer(prompt, 'deny')}>${t('chat.portExposeConsentDeny')}</cr-bar-button>
         </div>
-        ${this._error ? html`<p class="error" data-tone="error">${t('chat.portExposeConsentError')}</p>` : ''}
+        ${this._error && !this._lock.locked ? html`<p class="error" data-tone="error">${t(this._error)}</p>` : ''}
       </div>`)}`;
   }
 }

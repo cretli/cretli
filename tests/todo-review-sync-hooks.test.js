@@ -564,6 +564,29 @@ test('boot repair repairs several todos of a workspace in one write and is a no-
   assert.equal(loadTodosData(ISOLATED_DATA_DIR, project).updatedAt, docRevision, 'no write when nothing changed');
 });
 
+test('boot repair matches an id prefix and gives each todo only its own reviews', async () => {
+  const project = makeProject('repair-match');
+  const passed = makeTodo(project, 'Passed');
+  const failed = makeTodo(project, 'Failed');
+  const untouched = makeTodo(project, 'Untouched');
+  for (const [todo, verdict] of [[passed, 'PASS'], [failed, 'FAIL']]) {
+    const review = makeDelegation(project, todo, { queuedAt: '2026-01-01T00:02:00.000Z' });
+    patchRecord(review, {
+      status: 'completed', startedAt: '2026-01-01T00:02:00.000Z', finishedAt: '2026-01-01T00:03:00.000Z',
+      report: `VERDICT: ${verdict}`, reportVerdict: verdict,
+    });
+  }
+  // A legacy row that names its leaf by prefix still marks the todo as referenced.
+  const prefixed = makeTodo(project, 'Prefixed');
+  makeDelegation(project, { ...prefixed, id: prefixed.id.slice(0, 8) }, { queuedAt: '2026-01-01T00:02:00.000Z' });
+  const repair = await repairTodoReviewSnapshotsOnBoot({ dataDir: ISOLATED_DATA_DIR, log: null });
+  assert.equal(repair.failed, 0);
+  assert.equal(readTodo(project, passed.id).review.code.state, 'passed');
+  assert.equal(readTodo(project, failed.id).review.code.state, 'failed');
+  assert.ok(readTodo(project, prefixed.id).review, 'the prefix resolved to the todo');
+  assert.equal(readTodo(project, untouched.id).review, undefined);
+});
+
 test('boot repair re-invalidates a stored PASS when an older implement was retried', async () => {
   const project = makeProject('repair-stale');
   const todo = makeTodo(project);

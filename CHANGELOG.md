@@ -87,6 +87,10 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Consent cards (Google Play, ports, browser, devices and others) say when approvals are paused because an agent controls the computer: which chat it is, with **Pause agent** and a link to that chat. The card becomes usable again by itself when the control ends. An expired session, a request that is already settled and a lost connection have their own messages too.
+- Long consent cards can be answered in a window: **Open** on the card, or **Answer** in the bar above the chat, shows the full request with the buttons always in view.
+- Starting a task from a decision card and preparing a Google Play release no longer freeze the server for up to two seconds; Git checks now run from a small helper process, and the worktree history is no longer copied on every start.
+- The server no longer freezes for up to 1.5 s shortly after a start: checking the review badges of todos looks each todo up directly and no longer loads every todo's saved material into memory, and tidying up the Watchers gives way to other chats between projects. Diagnostics name the job behind a freeze instead of calling all of them a Watcher tick.
 - Browser takeover card: a page wider than the phone view is shown whole instead of being cut off on the right, the login and password fields appear only when the page has a password field, and a page that asks for a security key or passkey says what to do.
 - Remote desktop on Android no longer uses the low-latency canvas mode, which could leave the picture black in the phone app while the status said Live.
 - Opening the usage and delegation statistics no longer freezes the server for up to several seconds: the reports keep a whole month of usage ready instead of reading it again for every panel, load it one day at a time, and give way to other chats between steps.

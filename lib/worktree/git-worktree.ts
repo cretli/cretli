@@ -6,12 +6,12 @@
  * force branch deletion lives in this module (S15).
  */
 
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { runCommand } from '../spawn-helper.js';
+import { runCommandSync } from '../spawn-helper-sync.js';
 import { WORKTREE_ERROR_CODES, WorktreeError } from './worktree-errors.ts';
 
 export const GIT_TIMEOUT_MS = 30_000;
@@ -244,10 +244,7 @@ export function runGit(args: string[], cwd: string, options: RunGitOptions = {})
   const startedAt = Date.now();
   try {
     const { argv, execOptions } = buildGitInvocation(args, cwd, options);
-    const stdout = execFileSync('git', argv, {
-      ...execOptions, // argv carries `-c safe.directory=<checkout>` (buildGitInvocation)
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const stdout = runCommandSync('git', argv, execOptions); // argv carries `-c safe.directory=<checkout>`
     return { status: 0, stdout: String(stdout ?? ''), stderr: '' };
   } catch (error) {
     return failGit(error, args, cwd, allowFailure);

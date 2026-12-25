@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createBootTaskQueue, resolveBootDeferMs, BOOT_DEFER_DEFAULT_MS } from '../lib/boot-deferred-tasks.js';
 import { createPeriodicJobRunner } from '../lib/periodic-job-runner.js';
+import { loopBlocks, startLoopBlockAttribution, withPerformanceContext } from '../lib/server-health/loop-blocks.js';
 
 function fakeTimers() {
   const pending = [];
@@ -60,4 +61,21 @@ test('periodic boot runs are delayed and spaced, also after re-registration', ()
   assert.deepEqual(timers.pending.map((t) => t.ms), [60_000, 65_000]);
   runner.register(job('b'));
   assert.deepEqual(timers.pending.map((t) => t.ms), [60_000, 65_000]);
+});
+
+test('a deferred task and a periodic job name the event-loop blocks they cause', async () => {
+  startLoopBlockAttribution();
+  const spin = () => { const end = performance.now() + 260; while (performance.now() < end) { /* synthetic load */ } };
+  const later = () => new Promise((resolve) => { setImmediate(() => { spin(); resolve(undefined); }); });
+  const timers = fakeTimers();
+  const queue = createBootTaskQueue({ delayMs: 10, ...timers, onPhase: () => {} });
+  queue.add('repair', later);
+  queue.start();
+  await withPerformanceContext('delegation boot', () => timers.fire());
+  const runner = createPeriodicJobRunner(timers);
+  runner.register({ id: 'cleanup', intervalMs: 1000, isEnabled: () => true, run: later });
+  await withPerformanceContext('delegation boot', () => runner.runNow('cleanup'));
+  const names = loopBlocks.snapshot().recent.map((row) => row.attribution);
+  assert.ok(names.includes('boot: repair'), names.join());
+  assert.ok(names.includes('job: cleanup'), names.join());
 });

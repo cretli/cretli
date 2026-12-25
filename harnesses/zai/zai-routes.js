@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { msg } from '../../lib/messages.js';
 import { resolveProjectPath } from '../../lib/runtime-paths.js';
 import { getZaiSdkApiKeyMetaForClient } from './zai-api-key.js';
-import { invalidateZaiSdkAvailability, isZaiSdkAvailable } from './zai-sdk-runtime.js';
+import { invalidateZaiSdkAvailability, isZaiSdkAvailableAsync } from './zai-sdk-runtime.js';
 import { listZaiModels, resolveDefaultZaiModel } from './zai-models.js';
 import { buildAgentChildEnv } from '../../lib/agent-env.js';
 
@@ -26,8 +26,8 @@ function pickDefinedEnv(names) {
  * @param {{ projectRoot?: string }} [options] Where `scripts/setup-zai-sdk.sh` lives (default: the project root).
  */
 export function registerZaiRoutes(app, options = {}) {
-  app.get('/api/zai/status', (_req, res) => {
-    const sdkAvailable = isZaiSdkAvailable();
+  app.get('/api/zai/status', async (_req, res) => {
+    const sdkAvailable = await isZaiSdkAvailableAsync();
     const keyMeta = getZaiSdkApiKeyMetaForClient();
     return res.json({
       ok: true,
@@ -78,7 +78,7 @@ export function registerZaiRoutes(app, options = {}) {
         });
       });
       invalidateZaiSdkAvailability();
-      return res.json({ ok: true, sdkAvailable: isZaiSdkAvailable() });
+      return res.json({ ok: true, sdkAvailable: await isZaiSdkAvailableAsync() });
     } catch (error) {
       return res.status(500).json({ ok: false, error: error?.message || String(error) });
     } finally {

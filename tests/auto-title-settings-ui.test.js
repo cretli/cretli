@@ -27,7 +27,12 @@ registerSettingsRoutes(app, {
   isSessionSyncEnabled: () => false,
 });
 const writes = [];
+let openRequests = 0;
 globalThis.fetch = async (url, init = {}) => {
+  openRequests += 1;
+  try { return await respond(url, init); } finally { openRequests -= 1; }
+};
+async function respond(url, init) {
   const parsed = new URL(String(url), 'http://localhost');
   const method = init.method || 'GET';
   const body = init.body ? JSON.parse(init.body) : {};
@@ -43,7 +48,7 @@ globalThis.fetch = async (url, init = {}) => {
     fn({ params: {}, query: Object.fromEntries(parsed.searchParams), body, headers: {} }, res);
   });
   return { ok: answer.status < 400, status: answer.status, json: async () => answer.payload };
-};
+}
 
 // --- minimal DOM ---
 const elements = new Map();
@@ -69,7 +74,10 @@ globalThis.document = {
 };
 globalThis.window = new EventTarget();
 const el = (id) => globalThis.document.getElementById(id);
-const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+/** Wait until every request is answered (the editor ignores changes while it saves) and its handlers ran. */
+const settle = async () => {
+  do { await new Promise((resolve) => setTimeout(resolve, 30)); } while (openRequests > 0);
+};
 
 try {
   saveSettings({ openrouterApiKey: 'sk-or-v1-' + 'a'.repeat(32), deepseekApiKey: 'ds-' + 'b'.repeat(32) }, { allowEmpty: true });

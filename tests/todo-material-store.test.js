@@ -12,6 +12,7 @@ import {
   createTodoMaterialStore, collectLiveHashes, getTodoMaterialStore, isTodoMaterialRef, refHash,
   registerTodoMaterialStore, resetTodoMaterialStores, sha256Hex, verifyReferenceClosure,
 } from '../lib/todo-material-store.js';
+import { writeTodoReviewBatch } from '../lib/persist/todos-persist.js';
 import { applyExternalization, main as cliMain, planExternalization } from '../scripts/externalize-todo-material.js';
 
 const MATERIAL = Object.freeze({
@@ -229,6 +230,12 @@ describe('todos persist with external material', () => {
       // The track guard of an agent edit compares rows without touching their material either.
       updateTodo(dataDir, cwd, other, { body: 'agent edit', preventTrackDowngrade: true });
       assert.equal(reads.includes(idHash), false, 'an agent edit reads no material of other leaves');
+      // Neither does a review snapshot of the leaf itself.
+      const review = { code: { state: 'pending' } };
+      const written = writeTodoReviewBatch(dataDir, cwd, [{ id, snapshot: review }]);
+      assert.equal(written[0].changed, true);
+      assert.equal(writeTodoReviewBatch(dataDir, cwd, [{ id, snapshot: review }])[0].changed, false);
+      assert.equal(reads.includes(idHash), false, 'a review write reads no material');
       const raw = JSON.parse(fs.readFileSync(docFile(), 'utf8'));
       assert.equal(refHash(raw.items.find((i) => i.id === id).leafMaterial), idHash);
       // First access reads once; the cached document and its copies share the result.

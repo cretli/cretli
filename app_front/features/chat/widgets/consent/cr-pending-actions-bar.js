@@ -5,7 +5,7 @@ import '../../../../components/ui/cr-bar-button.js';
 import { t } from '../../../../i18n/index.js';
 import { CHAT_WIDGET_PREFS_EVENT, getChatWidgetPendingBarEnabled } from '../../chatSettingsPrefs.js';
 import { onWidgetResync } from '../widgetResync.js';
-import { ACTION_WIDGET_TYPES, isPendingActionWidget, pendingActionsView } from './consentWidgetModel.js';
+import { ACTION_WIDGET_TYPES, canOpenConsentDialog, isPendingActionWidget, pendingActionsView } from './consentWidgetModel.js';
 
 /** Widget frames come in bursts (create, history append, settle); one list read per burst. */
 const REFRESH_DEBOUNCE_MS = 150;
@@ -44,7 +44,7 @@ export class CrPendingActionsBar extends LitElement {
     .title { justify-self: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .count { color: var(--cr-text-muted); font-variant-numeric: tabular-nums; }
     cr-bar-button { flex: none; }
-    [data-jump] { margin-inline-start: auto; }
+    [data-jump], [data-open] { margin-inline-start: auto; }
   `];
 
   constructor() {
@@ -196,6 +196,13 @@ export class CrPendingActionsBar extends LitElement {
     this.hidden = !this._view().visible;
   }
 
+  /** Answers the card in a dialog; a card that cannot open there is scrolled into view. */
+  async _open(id) {
+    const host = /** @type {any} */ (this._hosts().find((el) => el.getAttribute('data-widget-id') === id));
+    const { openConsentDialog } = await import('./consentDialog.js');
+    if (!await openConsentDialog({ chatId: this.chatId, widgetId: id, item: host?.item })) this._jump(id);
+  }
+
   /** @param {string} id */
   _jump(id) {
     const host = this._hosts().find((el) => el.getAttribute('data-widget-id') === id);
@@ -213,6 +220,8 @@ export class CrPendingActionsBar extends LitElement {
         const card = host?.shadowRoot?.querySelector('cr-consent-widget, cr-secret-request-widget, cr-external-action-widget');
         const title = card?.shadowRoot?.querySelector('.head .title')?.textContent || count;
         const item = /** @type {any} */ (host)?.item;
+        // A card not loaded yet is read when the button is used.
+        const inDialog = item ? canOpenConsentDialog(item) : this._items.some((row) => row.id === id && row.type === 'consent');
         const context = item?.props?.kind === 'play_release'
           ? [item.consent?.packageName, item.consent?.versionCode].filter(Boolean).join(' · ') : '';
         return html`<div class="bar" data-target-id=${id}
@@ -224,7 +233,8 @@ export class CrPendingActionsBar extends LitElement {
             ${context ? html`<span class="context" title=${context}>${context}</span>` : nothing}
           </div>
           ${view.count > 1 ? html`<span class="count">${index + 1}/${view.count}</span>` : nothing}
-          <cr-bar-button data-jump ?disabled=${!host} @click=${() => this._jump(id)}>${t('chatWidgets.pending.go')}</cr-bar-button>
+          ${inDialog ? html`<cr-bar-button data-open @click=${() => { void this._open(id); }}>${t('chatWidgets.pending.answer')}</cr-bar-button>`
+            : html`<cr-bar-button data-jump ?disabled=${!host} @click=${() => this._jump(id)}>${t('chatWidgets.pending.go')}</cr-bar-button>`}
           <cr-bar-button data-skip @click=${() => this._skip(id)}>${t('chatWidgets.pending.skip')}</cr-bar-button>
         </div>`;
       })}

@@ -1329,14 +1329,104 @@ test('mobile Play consent keeps its heading and a pinned shortcut after scrollin
     await mount.evaluate(el => { el.scrollTop = el.scrollHeight; });
     const shortcut = mount.locator('.chat-pinned-stack [data-pending-actions-bar]');
     await expect(shortcut).toContainText('Google Play');
-    await shortcut.locator('[data-jump]').click();
-    await expect(heading).toBeInViewport();
-    await expect(shortcut).toBeHidden();
+    // The shortcut answers in a dialog; the history stays where it was.
+    const position = () => mount.evaluate(el => [el.scrollTop, el.scrollHeight]);
+    const top = await position();
+    // A Playwright click first scrolls the sticky bar into view, which moves the history by itself.
+    await shortcut.locator('[data-open]').evaluate(el => el.click());
+    const dialog = page.locator('.consent-dialog');
+    await expect(dialog.locator('[data-option-id="approve"]')).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    expect(await position()).toEqual(top);
   } finally {
     await deleteChatViaApi(page.request, chat.id);
     await fs.rm(ctx.root, { recursive: true, force: true });
   }
 });
+
+for (const lang of ['pl', 'en']) {
+test(`long Play consent waits out the desktop lock and is approved in a dialog on a phone (${lang})`, async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript((value) => localStorage.setItem('cretli-lang', value), lang);
+  await ensureMockNewChatEnvironment(page);
+  const { en } = await import('../../app_front/i18n/en.js');
+  const { pl } = await import('../../app_front/i18n/pl.js');
+  const text = { en, pl }[lang];
+  const ctx = await privateWorkspaceChat(page, 'widget-play-lock-');
+  const { chat } = ctx;
+  const item = { id: 'play-lock-example', chatId: chat.id, type: 'consent', state: 'live',
+    props: { kind: 'play_release', consent_id: 'lock-request' },
+    consent: { action: 'prepare', packageName: 'com.example.app', versionName: '1.5.1', versionCode: 48, track: 'internal', folder: '/projects/my-app',
+      notes: ['pl-PL', 'en-US'].map((language) => ({ language, text: 'Release notes. '.repeat(60) })) } };
+  const free = { ok: true, active: false, lock: 'inactive', consent: null };
+  const held = { ok: true, active: true, lock: 'active', consent: { id: 'x', chatId: 'another-chat', level: 'control', paused: false, ending: false, remainingMs: 60000, actionsLeft: 5 } };
+  let desktop = free;
+  // The first click is refused before the page has noticed the lock.
+  let refuse = true;
+  const answers = [];
+  try {
+    await page.route('**/api/desktop/agent/state*', route => route.fulfill({ json: desktop }));
+    await page.route('**/api/desktop/agent/pause', route => { desktop = free; return route.fulfill({ json: free }); });
+    await page.route('**/api/devices/android/play/consents/*', route => {
+      if (refuse) {
+        desktop = held;
+        return route.fulfill({ status: 423, json: { ok: false, error: 'desktop-agent-active', code: 'desktop-agent-active', retryAfterMs: 1000 } });
+      }
+      answers.push(route.request().postDataJSON());
+      Object.assign(item, { state: 'done', resolution: { decision: 'approve' } });
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.route('**/api/chat-widgets/batch/read?*', route => route.fulfill({ json: { cards: [{ item }] } }));
+    await page.route('**/api/chat-widgets/play-lock-example*', route => route.fulfill({ json: { item } }));
+    await page.route('**/api/chat-widgets?*view=actions', route => route.fulfill({ json: { items: item.state === 'live' ? [{ id: item.id, type: item.type, state: item.state }] : [] } }));
+    const post = await page.request.post(`/api/chats/${chat.id}/history`, {
+      headers: ctx.headers, data: { cursorSessionId: chat.cursorSessionId || '', events: [{ rec: { kind: 'meta', variant: 'chatWidget', payload: JSON.stringify({ widgetId: item.id }) } }] },
+    });
+    expect(post.ok(), await post.text()).toBeTruthy();
+    await page.goto(buildScopedPanelPath(ctx.workspace.workspaceKey, ctx.folder.folderKey, 'chat'));
+    await openChat(page, chat.id);
+    await closeSidebarOverlay(page);
+    const inline = page.locator('.chat-tab-pane.active cr-consent-widget');
+    await inline.locator('[data-action="open-dialog"]').click();
+    const dialog = page.locator('.consent-dialog');
+    const approve = dialog.locator('[data-option-id="approve"]');
+    // The whole request is there and the buttons need no scrolling.
+    for (const value of ['com.example.app', '1.5.1 (48)', '/projects/my-app', 'pl-PL', 'en-US']) await expect(dialog).toContainText(value);
+    await expect(approve).toBeInViewport({ ratio: 1 });
+    await expect(dialog.locator('[data-option-id="deny"]')).toBeInViewport({ ratio: 1 });
+    const body = dialog.locator('.body');
+    expect(await body.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(50);
+    await page.screenshot({ path: testInfo.outputPath(`dialog-${lang}.png`) });
+
+    await approve.click();
+    const notice = dialog.locator('[data-desktop-lock-notice]');
+    await expect(notice).toContainText(text.desktop.lockByAgent, { timeout: 3000 });
+    await expect(inline.locator('[data-desktop-lock-notice]')).toHaveCount(1);
+    await expect(approve).toBeDisabled();
+    await expect(inline.locator('[data-option-id="approve"]')).toBeDisabled();
+    await expect(dialog).not.toContainText(text.chatWidgets.consent.answerError);
+    await expect(approve).toBeInViewport({ ratio: 1 });
+    await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await page.screenshot({ path: testInfo.outputPath(`locked-${lang}.png`) });
+
+    // The control ends (here: the owner pauses the agent) and the card works again by itself.
+    refuse = false;
+    await notice.locator('[data-action="lock-pause"]').click();
+    await expect(notice).toHaveCount(0);
+    await expect(dialog.locator('[role="alert"]')).toHaveCount(0);
+    await expect(approve).toBeEnabled();
+    await expect(inline.locator('[data-option-id="approve"]')).toBeEnabled();
+    await approve.click();
+    await expect(dialog).toHaveCount(0);
+    expect(answers).toEqual([{ chatId: chat.id, decision: 'approve' }]);
+    await expect(page.locator('.chat-tab-pane.active [data-widget-result][data-decision="approve"]')).toHaveCount(1);
+  } finally {
+    await deleteChatViaApi(page.request, chat.id);
+    await fs.rm(ctx.root, { recursive: true, force: true });
+  }
+});
+}
 
 for (const viewport of [{ width: 360, height: 740 }, { width: 390, height: 844 }, { width: 501, height: 1085 }]) {
 test(`multiple pinned consents keep separate targets below the task and clear on resolution at ${viewport.width}px`, async ({ page }) => {
@@ -1415,11 +1505,13 @@ test(`multiple pinned consents keep separate targets below the task and clear on
       await expect(mount.locator('[data-widget-result]')).toHaveCount(0);
       return;
     }
-    await rows.last().locator('[data-jump]').click();
-    await expect(cards.last()).toBeInViewport();
+    await rows.last().locator('[data-open]').click();
+    const dialog = page.locator('.consent-dialog');
+    await expect(dialog).toContainText('com.example.beta');
+    await dialog.locator('[data-option-id="deny"]').click();
+    await expect(dialog).toHaveCount(0);
     await expect(rows).toHaveCount(1);
     await expect(rows.first()).toContainText('com.example.alpha');
-    await cards.last().locator('[data-option-id="deny"]').click();
     await expect(mount.locator('[data-widget-result][data-decision="deny"]')).toHaveCount(1);
     // Another client answers the remaining offscreen request.
     Object.assign(items[0], { state: 'done', resolution: { decision: 'approve' } });

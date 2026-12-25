@@ -189,6 +189,25 @@ export function consentWidgetView(item) {
   return { kind, consentId, decisions, data, missing: !data };
 }
 
+/** Title of a consent card. @param {Parameters<typeof consentWidgetView>[0]} item */
+export function consentTitleKey(item) {
+  const { kind, data } = consentWidgetView(item);
+  return kind === 'chrome_ext_domain' && data?.selfUrl ? 'chat.chromeExtLocalTitle' : `chatWidgets.consent.title.${kind}`;
+}
+
+/**
+ * Cards that can be answered in a dialog. Signing in Cretli Admin, and the desktop consent that leads
+ * to such a signature, stay on the card in the chat: the signing step opens there.
+ *
+ * @param {({ type?: string, state?: string } & NonNullable<Parameters<typeof consentWidgetView>[0]>) | null | undefined} item
+ */
+export function canOpenConsentDialog(item) {
+  if (item?.type !== 'consent' || item.state !== 'live') return false;
+  const { kind, data, decisions } = consentWidgetView(item);
+  return Boolean(data) && decisions.length > 0 && kind !== 'admin_run'
+    && !(kind === 'desktop_agent' && (data?.locked || data?.stage));
+}
+
 /**
  * @param {{ type?: string, state?: string } | null | undefined} item
  */

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { streamZaiSdkCompletion } from '../zai-sdk-client.js';
-import { invalidateZaiSdkAvailability, isZaiSdkAvailable, resolveZaiPythonExecutable } from '../zai-sdk-runtime.js';
+import { invalidateZaiSdkAvailability, isZaiSdkAvailable, isZaiSdkAvailableAsync, resolveZaiPythonExecutable } from '../zai-sdk-runtime.js';
 
 const previousCwd = process.cwd();
 const previousPython = process.env.ZAI_PYTHON_BIN;
@@ -42,6 +42,8 @@ try {
     invalidateZaiSdkAvailability();
     assert.equal(resolveZaiPythonExecutable(), expectedPython);
     assert.equal(isZaiSdkAvailable(), true);
+    invalidateZaiSdkAvailability();
+    assert.equal(await isZaiSdkAvailableAsync(), true);
     const events = [];
     for await (const event of streamZaiSdkCompletion({
       model: 'test-model', messages: [{ role: 'user', content: 'Hello' }], timeoutMs: 5000,

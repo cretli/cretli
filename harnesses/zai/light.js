@@ -7,7 +7,7 @@
 
 import { catalogEntriesFromModelIds, mergeModelCatalogEntries } from '../../lib/model-catalog.js';
 import { getEffectiveZaiSdkApiKey } from './zai-api-key.js';
-import { isZaiSdkAvailable } from './zai-sdk-runtime.js';
+import { isZaiSdkAvailableAsync } from './zai-sdk-runtime.js';
 import { listZaiModels } from './zai-models.js';
 import * as zaiSettings from './zai-settings.js';
 import { zaiMcpAdapter } from './zai-adapter.js';
@@ -25,7 +25,7 @@ export default {
       source: enabled.length > 0 ? 'settings' : 'fallback',
     }),
     async status() {
-      const available = isZaiSdkAvailable();
+      const available = await isZaiSdkAvailableAsync();
       return { available, configured: available && !!getEffectiveZaiSdkApiKey() };
     },
     refreshModels: async () => ({ catalog: listZaiModels(), modelsSource: 'fallback' }),

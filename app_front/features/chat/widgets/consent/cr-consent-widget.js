@@ -10,9 +10,14 @@ import { LitElement, css, html, nothing } from 'lit';
 import { BodyDialogHost } from '../bodyDialogHost.js';
 import { getMobileBridge } from '../../../../core/mobileBridge.js';
 import { apiFetchJson } from '../../../../core/api/runtime.js';
+import { DESKTOP_LOCKED_KEY, answerErrorKey, answerFailureKey } from '../../../../core/api/answerError.js';
+import { DesktopLockController, refreshDesktopAgentState } from '../../../devices/desktopAgentState.js';
+import '../../../devices/desktopLockNotice.js';
+import { consentAnswer, forgetConsentAnswer, onConsentAnswer, setConsentAnswer } from './consentAnswerState.js';
+import { desktopDefaults, saveDesktopDefaults } from './desktopConsentDefaults.js';
 import { getSettings } from '../../../../core/api/index.js';
 import { getCurrentLang, t } from '../../../../i18n/index.js';
-import { adminFrameAllowed, consentAnswerRequest, consentWidgetView, expectUnlockCard, forgetUnlockCard, readAdminMethod, saveAdminMethod, takeUnlockCard } from './consentWidgetModel.js';
+import { adminFrameAllowed, canOpenConsentDialog, consentAnswerRequest, consentTitleKey, consentWidgetView, expectUnlockCard, forgetUnlockCard, readAdminMethod, saveAdminMethod, takeUnlockCard } from './consentWidgetModel.js';
 import { DECISION_HINT_KEYS, DECISION_LABEL_KEYS, TRUST_DOMAIN_LISTS } from './consentWidgetLabels.js';
 import { decisionOptionStyles, renderDecisionOptions } from '../../../decisions/decisionOptions.js';
 import { aiSummaryStyles } from '../../../decisions/aiSummary.js';
@@ -20,43 +25,6 @@ import { renderWidgetExplainPanel } from '../widgetExplainView.js';
 
 /** Badge tone per Play track, so internal, closed, open and production releases look different on a card. */
 const PLAY_TRACK_TONES = Object.freeze({ internal: 'info', alpha: 'plan', beta: 'status', production: 'warn' });
-
-const DESKTOP_DEFAULTS_KEY = 'cretli.desktopAgentDefaults';
-
-function readDesktopDefaults() {
-  try {
-    return JSON.parse(localStorage.getItem(DESKTOP_DEFAULTS_KEY) || '{}') || {};
-  } catch { return {}; }
-}
-
-function desktopDefaults(data) {
-  const saved = readDesktopDefaults();
-  return {
-    level: data.requestedLevel === 'control' && saved.controlLevel === 'view' ? 'view' : undefined,
-    minutes: (data.minutes || [5, 15, 30]).includes(saved.minutes) ? saved.minutes : undefined,
-    actions: (data.actions || [50, 200, 500]).includes(saved.actions) ? saved.actions : undefined,
-    keepAwake: saved.keepAwake !== false,
-    chooseSource: saved.chooseSource === true,
-    allMonitors: saved.allMonitors === true,
-    wireframe: saved.wireframe === true,
-  };
-}
-
-function saveDesktopDefaults(data, choice) {
-  try {
-    const saved = readDesktopDefaults();
-    // Keep unavailable fields unchanged. Project authorization is never a form default.
-    localStorage.setItem(DESKTOP_DEFAULTS_KEY, JSON.stringify({
-      controlLevel: data.requestedLevel === 'control' ? choice.level : saved?.controlLevel,
-      minutes: choice.minutes,
-      actions: choice.level === 'control' ? choice.actions : saved?.actions,
-      keepAwake: data.canChooseSource ? choice.keepAwake : saved?.keepAwake,
-      chooseSource: data.canChooseSource ? !!choice.chooseSource : saved?.chooseSource,
-      allMonitors: data.canChooseSource ? !!choice.allMonitors : saved?.allMonitors,
-      wireframe: data.canChooseSource ? !!choice.wireframe : saved?.wireframe,
-    }));
-  } catch { /* Storage is optional. */ }
-}
 
 const ADMIN_FRAME_BLOCKED_KEY = 'cretli.adminFrameBlocked';
 
@@ -84,15 +52,13 @@ function supportsAdminFrame(parentOrigin) {
 export class CrConsentWidget extends LitElement {
   static properties = {
     item: { attribute: false },
+    dialog: { type: Boolean, reflect: true },
     _permanentId: { state: true },
-    _busy: { state: true },
     _adminFrame: { state: true },
     _adminAnalysis: { state: true },
     _adminParentOrigin: { state: true },
-    _error: { state: true },
     _access: { state: true },
     _explain: { state: true },
-    _agent: { state: true },
     _unlock: { state: true },
   };
 
@@ -185,12 +151,30 @@ export class CrConsentWidget extends LitElement {
     .agent-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: var(--cr-space-2); margin: 0 0 var(--cr-space-2); }
     .agent-field { display: grid; gap: var(--cr-space-1); font-size: var(--cr-font-size-xs); color: var(--cr-text-muted); }
     .agent-field cr-bar-select { width: 100%; }
+    .head-actions { display: flex; flex-wrap: wrap; gap: var(--cr-space-2); margin-inline-start: auto; }
+    cr-desktop-lock-notice { margin-top: var(--cr-space-2); }
+    /* In the dialog only the content scrolls; the answers stay at its bottom edge. */
+    :host([dialog]) .answers {
+      position: sticky; bottom: 0; z-index: 1;
+      max-height: 60dvh; overflow-y: auto; overscroll-behavior: contain;
+      margin-top: var(--cr-space-3); padding-top: var(--cr-space-1);
+      border-top: 1px solid var(--cr-border-subtle);
+      background: var(--cr-overlay-panel-bg);
+    }
+    :host([dialog]) .answers .decision-options { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); }
   `];
 
   constructor() {
     super();
     /** @type {Record<string, any> | null} */
     this.item = null;
+    /** Shown in the answer dialog, with the answers fixed at the bottom. */
+    this.dialog = false;
+    this._lock = new DesktopLockController(this, () => this.item?.state === 'live', () => {
+      if (this._error === DESKTOP_LOCKED_KEY) this._error = '';
+    });
+    /** @type {(() => void) | null} */
+    this._stopAnswer = null;
     this._adminTheme = new MutationObserver(() => this._syncAdminTheme());
     this._resizeAdmin = (/** @type {MessageEvent} */ event) => {
       if (!this._adminFrame || event.origin !== 'https://cretli-admin.local:9443') return;
@@ -212,14 +196,33 @@ export class CrConsentWidget extends LitElement {
     this._adminParentRequested = false;
     this._permanentId = '';
     this._dialogHost = new BodyDialogHost();
-    this._busy = false;
     this._access = 'checking';
-    this._error = false;
     /** @type {{ forId: string, stage: string, unlock?: { id: string, ref: string, expiresAt: number } } | null} answer that is ahead of the next card read */
     this._unlock = null;
     this._unlockPoll = 0;
     /** @type {import('../widgetExplainView.js').WidgetExplainEntry | null} */
     this._explain = null;
+  }
+
+  /** The answer belongs to the consent, not to this copy of its card. */
+  get _answerId() { return String(this.item?.props?.consent_id || ''); }
+
+  get _busy() { return consentAnswer(this._answerId).busy; }
+
+  get _error() { return consentAnswer(this._answerId).error; }
+
+  set _error(error) { setConsentAnswer(this._answerId, { error }); }
+
+  /** Choices of the desktop agent card. */
+  get _agent() { return consentAnswer(this._answerId).agent; }
+
+  set _agent(agent) { setConsentAnswer(this._answerId, { agent }); }
+
+  _openDialog() {
+    const item = this.item;
+    void import('./consentDialog.js').then((mod) => mod.openConsentDialog({
+      chatId: String(item?.chatId || ''), widgetId: String(item?.id || ''), item,
+    }));
   }
 
   async _toggleExplain() {
@@ -262,6 +265,7 @@ export class CrConsentWidget extends LitElement {
 
   connectedCallback() {
     super.connectedCallback();
+    this._stopAnswer = onConsentAnswer((id) => { if (id === this._answerId) this.requestUpdate(); });
     this.requestUpdate();
   }
 
@@ -376,6 +380,8 @@ export class CrConsentWidget extends LitElement {
   }
 
   disconnectedCallback() {
+    this._stopAnswer?.();
+    this._stopAnswer = null;
     clearInterval(this._unlockPoll);
     this._unlockPoll = 0;
     this._accessKey = '';
@@ -433,11 +439,9 @@ export class CrConsentWidget extends LitElement {
     if (this.item?.state !== 'live' || this.item?.props?.consent_id !== this._permanentId) this._permanentId = '';
     void this._loadAdminParent();
     const view = consentWidgetView(this.item);
+    if (this.item && this.item.state !== 'live') forgetConsentAnswer(view.consentId);
     // Snapshot once so another card cannot change the values being approved.
-    if (view.kind === 'desktop_agent' && view.data && this._agentConsentId !== view.consentId) {
-      this._agentConsentId = view.consentId;
-      this._agent = desktopDefaults(view.data);
-    }
+    else if (view.kind === 'desktop_agent' && view.data && !this._agent) this._agent = desktopDefaults(view.data);
     clearTimeout(this._adminTick);
     const left = Number(view.data?.expiresAt) - Date.now();
     this._adminExpired = view.kind === 'admin_run' && view.data?.expiresAt > 0 && left <= 0;
@@ -479,14 +483,15 @@ export class CrConsentWidget extends LitElement {
     const connect = decision === 'connect' && view.kind === 'chrome_ext_domain' && view.data?.selfUrl;
     const extra = view.kind === 'desktop_agent' ? this._agentChoice(view) : {};
     const request = consentAnswerRequest(view.kind, view.consentId, String(item.chatId || ''), connect ? 'allow' : decision, extra);
-    if (!request || this._busy) return;
+    if (!request || this._busy || this._lock.locked) return;
+    const answerId = view.consentId;
     const openAdmin = view.kind === 'admin_run' && decision === 'once';
     const inline = openAdmin && !separate && supportsAdminFrame(this._adminParentOrigin);
     const mobile = openAdmin && !inline ? getMobileBridge() : null;
     const tab = openAdmin && !inline && !mobile ? window.open('about:blank', '_blank') : null;
     if (tab) tab.opener = null;
-    this._busy = true;
-    this._error = false;
+    let failure = '';
+    setConsentAnswer(answerId, { busy: true, error: '' });
     const unlockNext = view.kind === 'desktop_agent' && decision === 'grant' && view.data?.locked;
     // Before the request: the unlock card can arrive ahead of its response.
     if (unlockNext) expectUnlockCard(String(item.chatId || ''));
@@ -503,7 +508,7 @@ export class CrConsentWidget extends LitElement {
           this._unlock = { forId: view.consentId, stage: payload.unlock ? 'sign' : 'preparing', unlock: payload.unlock };
         }
       }
-      if (openAdmin) {
+      if (openAdmin && payload?.ok !== false) {
         if (!/^https:\/\/cretli-admin\.local:9443\/#([0-9a-f]{64})$/.test(payload?.url || '')) throw new Error();
         if (!this.isConnected || this.item?.props?.consent_id !== view.consentId ||
             this.item?.chatId !== item.chatId || this.item?.state !== 'live') throw new Error();
@@ -526,15 +531,21 @@ export class CrConsentWidget extends LitElement {
           this._adminFrame = null;
         }
       }
-      if (payload?.ok === false) this._error = true;
-    } catch {
+      if (payload?.ok === false) {
+        tab?.close();
+        failure = answerErrorKey(payload, 'chatWidgets.consent.answerError');
+      }
+    } catch (error) {
       tab?.close();
-      this._error = true;
+      failure = answerFailureKey(error, 'chatWidgets.consent.answerError');
     }
-    if (unlockNext && this._error) forgetUnlockCard(String(item.chatId || ''));
-    this._busy = false;
-    // The server settles the instance; re-read it now instead of waiting for the frame.
-    if (!this._error && !openAdmin && !connect) {
+    if (unlockNext && failure) forgetUnlockCard(String(item.chatId || ''));
+    setConsentAnswer(answerId, { busy: false, error: failure });
+    // Replaces the refusal with the live notice, which goes away with the lock.
+    if (failure === DESKTOP_LOCKED_KEY) void refreshDesktopAgentState();
+    // The server settles the instance; re-read it now instead of waiting for the frame. A refusal or a
+    // lost reply can also mean that the card is already settled.
+    if (failure !== DESKTOP_LOCKED_KEY && !openAdmin && !connect) {
       window.dispatchEvent(new CustomEvent('cr-chat-widget-changed', { detail: { widgetId: String(item.id || ''), chatId: String(item.chatId || '') } }));
     }
   }
@@ -882,8 +893,7 @@ export class CrConsentWidget extends LitElement {
   render() {
     const item = this.item || {};
     const view = consentWidgetView(item);
-    const title = html`<p class="title">${t(view.kind === 'chrome_ext_domain' && view.data?.selfUrl
-      ? 'chat.chromeExtLocalTitle' : `chatWidgets.consent.title.${view.kind}`)}</p>`;
+    const title = html`<p class="title">${t(consentTitleKey(item))}</p>`;
     if (item.state !== 'live') {
       // The outcome line (decision, summary, time) is drawn by cr-chat-widget from `resolution`.
       return html`<div data-consent-widget data-consent-kind=${view.kind} data-consent-state=${String(item.state || '')}>${title}</div>`;
@@ -907,15 +917,22 @@ export class CrConsentWidget extends LitElement {
     const seconds = Math.ceil(remaining / 1000);
     const countdown = seconds ? t('devices.play.autoPrepareCountdown', { seconds }) : '';
     const hintParams = { port: view.data?.port ?? '' };
+    const explain = view.kind === 'admin_run' ? nothing : html`<cr-bar-button size="small" data-action="explain" aria-expanded=${this._explain?.open ? 'true' : 'false'} @click=${() => { void this._toggleExplain(); }}>${t(this._explain?.open ? 'chatWidgets.explain.hide' : 'chatWidgets.explain.button')}</cr-bar-button>`;
     return html`<div role="group" data-consent-widget data-consent-kind=${view.kind} data-consent-state="live">
-      <div class="head">
+      ${this.dialog ? nothing : html`<div class="head">
         ${title}
-        ${view.kind === 'admin_run' ? nothing : html`<cr-bar-button size="small" data-action="explain" aria-expanded=${this._explain?.open ? 'true' : 'false'} @click=${() => { void this._toggleExplain(); }}>${t(this._explain?.open ? 'chatWidgets.explain.hide' : 'chatWidgets.explain.button')}</cr-bar-button>`}
-      </div>
+        <div class="head-actions">
+          ${explain}
+          ${canOpenConsentDialog(item) ? html`<cr-bar-button size="small" data-action="open-dialog" title=${t('chatWidgets.consent.openDialogHint')} @click=${() => this._openDialog()}>${t('chatWidgets.consent.openDialog')}</cr-bar-button>` : nothing}
+        </div>
+      </div>`}
       ${this._renderPrompt(view)}
       ${remaining ? html`<cr-meter data-play-countdown size="lg" tone="accent" .value=${remaining / 50} .label=${countdown}></cr-meter>` : nothing}
       ${view.kind === 'play_release' && view.data?.action === 'prepare' && view.data.track === 'internal' && !view.data.autoAt && !view.data.autoBlocked
         ? html`<p class="hint" data-play-manual>${t('devices.play.autoPrepareManual')}</p>` : nothing}
+      ${this.dialog ? html`${explain}${renderWidgetExplainPanel(this._explain, () => { void this._toggleExplain(); })}` : nothing}
+      <div class="answers">
+      ${this._lock.locked ? html`<cr-desktop-lock-notice .lock=${this._lock.lock} chat-id=${String(item.chatId || '')}></cr-desktop-lock-notice>` : nothing}
       ${renderDecisionOptions({
     // The same option buttons as decision cards. A consent prompt carries no server recommendation,
     // and the card must not nudge the human towards granting access, so every answer is secondary.
@@ -931,7 +948,7 @@ export class CrConsentWidget extends LitElement {
       ...(!(view.kind === 'chrome_ext_domain' && view.data?.selfUrl) && hints[decision] ? { effect: t(hints[decision], hintParams) } : {}),
     })),
     recommended: '',
-    disabled: this._busy || this._adminExpired,
+    disabled: this._busy || this._adminExpired || this._lock.locked,
     onSelect: (decision) => {
       if (view.kind === 'admin_run' && (decision === 'phone' || decision === 'once') && getMobileBridge()?.supportsAdminPhone) {
         saveAdminMethod(decision === 'phone' ? 'phone' : 'browser');
@@ -941,8 +958,9 @@ export class CrConsentWidget extends LitElement {
     },
   })}
       ${view.kind === 'desktop_agent' && this._busy ? html`<p class="progress" role="status">${t(view.data?.locked ? 'desktop.ownerUnlockBusy' : 'desktop.agentConnecting')}</p>` : nothing}
-      ${this._error ? html`<cr-alert tone="error" role="alert">${t('chatWidgets.consent.answerError')}</cr-alert>` : nothing}
-      ${renderWidgetExplainPanel(this._explain, () => { void this._toggleExplain(); })}
+      ${this._error && !this._lock.locked ? html`<cr-alert tone="error" role="alert">${t(this._error)}</cr-alert>` : nothing}
+      </div>
+      ${this.dialog ? nothing : renderWidgetExplainPanel(this._explain, () => { void this._toggleExplain(); })}
     </div>`;
   }
 }
