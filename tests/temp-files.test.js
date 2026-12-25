@@ -238,13 +238,19 @@ test('finds paths used by a live process', { skip: process.platform !== 'linux' 
   const child = spawn(process.execPath, ['-e', 'require("fs").openSync(process.argv[1],"r");console.log("ready");setInterval(()=>{},1e3)', path.join(opened, 'data'), `--config=${argument}`], { cwd, stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => child.kill('SIGKILL'));
   await new Promise((resolve) => child.stdout.once('data', resolve));
-  const used = readUsedTempPaths(dir);
-  for (const item of [cwd, path.join(opened, 'data'), argument]) assert.ok(used.has(item), item);
-  assert.equal(scanTempFiles({ dir, now: LATER(), remove: true }).removed, 0);
+  // Only the child is listed: a hardened process of the same user elsewhere on the host makes the usage unknown.
+  const proc = fixture(t).dir;
+  fs.symlinkSync(`/proc/${child.pid}`, path.join(proc, String(child.pid)));
+  const readUsed = () => readUsedTempPaths(dir, proc);
+  const items = [cwd, path.join(opened, 'data'), argument];
+  for (const item of items) assert.ok(readUsed()?.has(item), item);
+  const wholeHost = readUsedTempPaths(dir);
+  if (wholeHost) for (const item of items) assert.ok(wholeHost.has(item), item);
+  assert.equal(scanTempFiles({ dir, now: LATER(), remove: true, readUsed }).removed, 0);
   const closed = new Promise((resolve) => child.once('close', resolve));
   child.kill('SIGKILL');
   await closed;
-  assert.equal(scanTempFiles({ dir, now: LATER(), remove: true }).removed, 3);
+  assert.equal(scanTempFiles({ dir, now: LATER(), remove: true, readUsed }).removed, 3);
 });
 
 test('the worker runs a dry scan', async (t) => {

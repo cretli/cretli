@@ -44,7 +44,9 @@ function fixture(t, { commitError = false } = {}) {
     return ok({});
   };
   fs.mkdirSync(path.join(root, 'secrets'), { mode: 0o700 });
-  const vault = new PlayVault({ directory: path.join(root, 'secrets'), masterKey: randomBytes(32) });
+  const keyFile = path.join(root, 'master.key');
+  fs.writeFileSync(keyFile, randomBytes(32), { mode: 0o600 });
+  const vault = new PlayVault({ directory: path.join(root, 'secrets'), keyFile });
   vault.write('owner\n' + folder, {});
   const service = new PlayService({ vault, fetcher, oauth: { token: async () => 'token' } });
   service.status = () => ({ configured: true, connected: true, release: null });

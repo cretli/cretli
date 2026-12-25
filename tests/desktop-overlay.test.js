@@ -60,7 +60,9 @@ async function session(t, { area = [0, 0, 1920, 1080], lead = 40, start } = {}) 
   const service = createDesktopService({ enabled: true, supported: true, platform: 'linux', launch: () => helper, linux: { overlay }, helperPingMs: 1e9, log: quiet });
   const agent = createDesktopAgent({ service, policy: () => true, isOwnerActive: () => true, lockGraceMs: 1,
     shots: { put: () => ({ id: 's1', path: '/x' }), get: () => ({}), purgeConsent() {}, purgeAll() {} } });
-  t.after(() => { agent.dispose(); service.dispose(); });
+  // The session only uses unref'd timers; without this the process may end while a test still waits for one.
+  const keepAlive = setInterval(() => {}, 1000);
+  t.after(() => { agent.dispose(); service.dispose(); clearInterval(keepAlive); });
   const card = agent.request({ chatId: 'chat-1', workspaceKey: '/w', origin: 'interactive-chat' });
   const answered = await agent.resolve(card.id, { decision: 'grant', level: 'control', minutes: 5, actions: 50 }, { chatId: 'chat-1', ownerSessionId: 'o' });
   assert.equal(answered.ok, true);

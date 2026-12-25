@@ -15,51 +15,59 @@ test('Android connect card scopes to its chat, reads only on mount and adds a de
       return Response.json({ ok: true, workspace: '/path/to/project', devices: rows });
     };
     const { mountAndroidDevicesEmbed } = await import('/app_front/features/devices/androidDevicesEmbed.js');
-    const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
+    // Waits for the state each step needs: a fixed pause is too short on a slow machine.
+    const until = async (ready) => {
+      for (const end = Date.now() + 15000; !ready();) {
+        if (Date.now() > end) throw new Error(`Timed out waiting for ${ready}`);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    };
+    const patches = () => calls.filter(([method]) => method === 'PATCH');
     const root = document.body.appendChild(document.createElement('div'));
     const dispose = mountAndroidDevicesEmbed(root, { chatId: 'chat 1' });
-    await tick();
+    await until(() => root.querySelector('[data-android-embed-retry]'));
     const failed = Boolean(root.querySelector('cr-alert')) && !root.querySelector('cr-android-pairing-wizard');
     fail = false;
     root.querySelector('[data-android-embed-retry]').click();
-    await tick();
+    await until(() => root.querySelector('cr-android-pairing-wizard'));
     const wizard = root.querySelector('cr-android-pairing-wizard');
     const mounted = { workspace: wizard.workspace, noUsb: Boolean(root.querySelector('[data-android-embed-no-usb]')), methods: calls.map(([method]) => method), url: calls[0][1] };
     wizard.dispatchEvent(new CustomEvent('cr-android-paired', { detail: { device: { id: 'dev-1', name: 'Tablet' } } }));
-    await tick();
+    await until(() => root.querySelector('[data-android-embed-pool]'));
     root.querySelector('[data-android-embed-pool]').click();
-    await tick();
+    await until(() => !root.querySelector('[data-android-embed-pool]') && root.querySelector('cr-android-device-projects details'));
     const pooled = !root.querySelector('[data-android-embed-pool]') && Boolean(root.querySelector('[data-android-embed-device="dev-1"]'));
     const patch = calls.at(-1);
     const picker = root.querySelector('cr-android-device-projects');
     picker.querySelector('details').open = true;
-    await tick();
+    await until(() => picker.querySelector('[data-android-project="/path/to/second"]'));
     const boxes = [...picker.querySelectorAll('[data-android-project]')].map((box) => [box.dataset.androidProject, box.checked, box.disabled]);
     picker.querySelector('[data-android-project="/path/to/second"]').click();
-    await tick();
+    await until(() => patches().length === 2);
     const added = calls.at(-1)[2];
     // Changed elsewhere: the card shows the current list and says why nothing was saved.
     stale = true; rows = [{ device: { id: 'dev-1', name: 'Tablet', testPool: true, projects: ['/path/to/project', '/path/to/third'] } }];
     const box = () => picker.querySelector('[data-android-project="/path/to/second"]');
     box().click();
-    await tick();
+    await until(() => root.querySelector('cr-alert')?.textContent.includes('projects-changed') && !box().checked);
     const refreshed = { sent: calls.filter(([method]) => method === 'PATCH').at(-1)[2].projects, ticked: box().checked, projects: root.querySelector('cr-android-device-projects').projects, error: root.querySelector('cr-alert')?.textContent || '' };
     stale = false;
     picker.querySelector('[data-android-projects-all]').click();
-    await tick();
+    await until(() => patches().length === 4 && !picker.querySelector('[data-android-project]'));
     const toAll = calls.at(-1)[2], left = picker.querySelectorAll('[data-android-project]').length;
     // Leaving this project ends the actions of the card.
     picker.dispatchEvent(new CustomEvent('cr-android-projects-change', { detail: { projects: ['/path/to/second'] } }));
-    await tick();
+    await until(() => root.querySelector('[data-android-embed-left]'));
     const leftHere = Boolean(root.querySelector('[data-android-embed-left]')) && !root.querySelector('cr-android-device-projects');
     dispose();
     // A device registered earlier is listed right away.
     rows = [{ serial: 'usb-1' }, { device: { id: 'dev-2', name: 'Phone', testPool: true, projects: ['/path/to/project'] } }, { device: { id: 'dev-3', name: 'Pad', testPool: true, projects: [] } }];
     const disposeAgain = mountAndroidDevicesEmbed(root, { chatId: 'chat 1' });
-    await tick();
+    await until(() => root.querySelector('[data-android-embed-device="dev-2"] [data-android-projects-all]'));
     const listed = [...root.querySelectorAll('[data-android-embed-device]')].map((el) => el.dataset.androidEmbedDevice);
     root.querySelector('[data-android-embed-device="dev-2"] [data-android-projects-all]').click();
-    await tick();
+    await until(() => patches().at(-1)[1].includes('/fleet/dev-2?'));
     const listedPatch = calls.filter(([method]) => method === 'PATCH').at(-1)[1];
     const stillListed = root.querySelectorAll('[data-android-embed-device]').length;
     disposeAgain();
