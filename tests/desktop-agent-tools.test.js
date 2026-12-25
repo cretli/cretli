@@ -32,6 +32,7 @@ import { lookupMcpExecutionContext, rememberMcpExecutionContext } from '../lib/m
 import { noteChatRowsForOperatorIndex } from '../lib/operator/operator-run-chat-registry.js';
 import { normalizeDesktopApps, normalizePolicy } from '../lib/browser/url-policy.js';
 import { fakeClock, mockHelper, tick } from './helpers/desktop-agent-fixture.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 void ISOLATED_DATA_DIR;
 after(() => { setDesktopLockProvider(null); setDesktopToolDeps(null); });
@@ -837,7 +838,7 @@ test('B9 (real bridge): with a paused agent the client gets desktop-paused at th
     const result = await b.call(b.token(), 'desktop_screenshot');
     const elapsed = Date.now() - started;
     assert.equal(code(result), 'desktop-paused');
-    assert.ok(elapsed >= 250 && elapsed < 650, `elapsed ${elapsed}`);
+    assert.ok(elapsed >= 250 && elapsed < budgetMs(650), `elapsed ${elapsed}`);
     assert.equal(fx.shots.count(), 0);
   } finally { await b.close(); fx.cleanup(); }
 });
@@ -852,7 +853,7 @@ test('B9 (real bridge): a slow helper makes the call answer desktop-timeout at t
     const started = Date.now();
     const result = await b.call(b.token(), 'desktop_screenshot');
     assert.equal(code(result), 'desktop-timeout');
-    assert.ok(Date.now() - started < 900);
+    assert.ok(Date.now() - started < budgetMs(900));
     hold.resolve({ ok: true, jpeg: jpeg(960, 540).toString('base64') }); await sleep(60);
     assert.deepEqual(fx.files(), []);
   } finally { await b.close(); fx.cleanup(); }

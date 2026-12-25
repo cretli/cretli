@@ -22,6 +22,7 @@ import {
   __resetAgentPresenceBusForTest,
 } from '../lib/agent-presence-bus.js';
 import { __resetAgentPresenceHooksForTest, setChatPresenceActivity } from '../lib/agent-presence-hooks.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 function socket() {
   const messages = [];
@@ -148,9 +149,9 @@ function resetBus() {
   assert.equal(errors.filter((line) => /too many SQL variables/i.test(line)).length, 0);
   durations.sort((a, b) => a - b);
   const p95 = durations[Math.min(durations.length - 1, Math.ceil(durations.length * 0.95) - 1)];
-  assert.ok(p95 <= 500, `attach p95 ${p95.toFixed(1)}ms > 500ms`);
+  assert.ok(p95 <= budgetMs(500), `attach p95 ${p95.toFixed(1)}ms > 500ms`);
   const loopP99 = histogram.percentile(99) / 1e6 - 5; // subtract the sampling resolution
-  assert.ok(loopP99 <= 25, `event loop p99 ${loopP99.toFixed(1)}ms > 25ms`);
+  assert.ok(loopP99 <= budgetMs(25), `event loop p99 ${loopP99.toFixed(1)}ms > 25ms`);
 }
 
 // --- 3. Guard: no `IN (?, ?, ...)` list built from an unbounded array in lib/. ---

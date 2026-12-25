@@ -12,8 +12,9 @@ import { closeRecoveryStore, getRun, openRecoveryStore, transitionRun, writeRunI
 import { createRecoveryIds } from '../lib/recovery/recovery-ids.ts';
 import { createRuntimeRecoveryResumeService } from '../lib/routes/recovery-resume-routes.js';
 import { makeTempDir } from './helpers/temp-dir.js';
+import { budgetMs } from './helpers/time-budget.js';
 
-const BUDGET_MS = 500;
+const BUDGET_MS = budgetMs(500);
 
 function seed() {
   return seedInto(openRecoveryStore({ dataDir: makeTempDir('recovery-resume-stall-') }));

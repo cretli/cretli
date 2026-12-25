@@ -7,6 +7,7 @@ import path from 'node:path';
 import { createJsonTodoRepository, INDEX_CACHE_WORKSPACES, MAX_PAGE_LIMIT, PREVIEW_CHARS } from '../lib/persist/todo-repository.js';
 import { listTodos } from '../lib/persist/todos-store.js';
 import { buildItems, fixtureId, writeFixtureDocument } from './helpers/todo-repository-fixture.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const HEAVY = ['body', 'plan', 'changelog', 'review', 'integration', 'activity', 'leafMaterial', 'linkedChatIds'];
 
@@ -215,9 +216,9 @@ describe('todo repository (JSON backend)', () => {
     await repo.getDetail(cwd, fixtureId(4321), { enrich: (rows) => rows });
     const detailMs = performance.now() - t;
     assert.ok(page.rows.length > 0);
-    assert.ok(pageMs < 50, `page ${pageMs}ms`);
-    assert.ok(rowMs < 50, `row ${rowMs}ms`);
-    assert.ok(detailMs < 50, `detail ${detailMs}ms`);
+    assert.ok(pageMs < budgetMs(50), `page ${pageMs}ms`);
+    assert.ok(rowMs < budgetMs(50), `row ${rowMs}ms`);
+    assert.ok(detailMs < budgetMs(50), `detail ${detailMs}ms`);
   });
 
   it('getDetail loads only the item, its ancestors and subtree', async () => {

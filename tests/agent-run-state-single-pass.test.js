@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { summarizeChatRunStates } from '../lib/agent-run-state.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const at = (s) => `2026-11-04T18:00:${String(s).padStart(2, '0')}.000Z`;
 
@@ -56,5 +57,5 @@ test('scales linearly over many chats and delegations', () => {
   assert.equal(out['p-0'].waitingAgentCount, N / 500);
   assert.equal(out['c-10'].state, 'busy');
   assert.equal(out['c-11'], undefined);
-  assert.ok(ms < 1500, `summarize took ${ms.toFixed(0)} ms`);
+  assert.ok(ms < budgetMs(1500), `summarize took ${ms.toFixed(0)} ms`);
 });

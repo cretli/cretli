@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { containsPrivateData, redactPrivatePaths, scrubFindingFile } from '../lib/review-lessons-privacy.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const MUST_REJECT = [
   'see /home/jan for details',
@@ -290,7 +291,7 @@ assert.equal(redactPrivatePaths('host 100.127.255.254 is CGNAT'), 'host <lan-ip>
 // synchronously. The alternatives are disjoint (lower-case particle whole words,
 // the lowercase `o'` prefix, and `\p{Lu}`-started words) and the repetition is
 // bounded to `{0,20}`, so a failed separator costs O(words) backtracks.
-const TIMING_CEILING_MS = 50;
+const TIMING_CEILING_MS = budgetMs(50);
 const TIMING_VECTORS = [
   // `De`/`Le` were the double-matching words: a case-insensitive particle branch
   // and the capitalised branch both accepted them.

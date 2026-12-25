@@ -14,6 +14,7 @@ import { readRunLessonLeafDiff, resolveRunReviewLessons } from '../lib/delegatio
 import { createDelegationRecord } from '../lib/persist/delegations-persist.js';
 import { LESSON_MCP_TOOLS } from '../lib/mcp/builtin/lesson-tools.js';
 import { commitFile, createTempRepo, git } from './helpers/temp-git-repo.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const folder = path.join(ISOLATED_DATA_DIR, 'diffpat-ws');
 fs.mkdirSync(folder, { recursive: true });
@@ -135,7 +136,7 @@ test('F1: a stored catastrophic pattern is cut off by the time budget', () => {
   assert.equal(lessonMatchesAddedLines(evil, [' '.repeat(40)]), false);
   const picked = select([{ ...evil, pathGlobs: ['src/**'] }], { candidatePaths: ['docs/x.md'], addedLines: [' '.repeat(40)] });
   assert.deepEqual(picked, []);
-  assert.ok(Date.now() - started < 1000, `took ${Date.now() - started} ms`);
+  assert.ok(Date.now() - started < budgetMs(1000), `took ${Date.now() - started} ms`);
 });
 
 test('F3/F4: added lines starting with ++, CRLF and non-ASCII paths', async () => {
@@ -186,6 +187,6 @@ test('F1: a validation-passing quadratic pattern hits the vm timeout branch', ()
   const hit = lessonMatchesAddedLines({ diffPatterns: ['\\w+\\s*='] }, lines, budget);
   const took = Date.now() - started;
   assert.equal(hit, false);
-  assert.ok(took < 200, `took ${took} ms`);
+  assert.ok(took < budgetMs(200), `took ${took} ms`);
   assert.ok(budget.skip.has('\\w+\\s*='), 'timeout branch marks the pattern as skipped');
 });

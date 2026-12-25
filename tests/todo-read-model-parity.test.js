@@ -33,6 +33,7 @@ import { WRITE_GATE_TEST_EXEMPTION } from '../lib/storage/maintenance-coordinato
 import { fileURLToPath } from 'node:url';
 import { buildItems, writeFixtureDocument } from './helpers/todo-repository-fixture.js';
 import { workspaceKeyFromCwd } from '../lib/persist/todos-persist.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 /**
  * Contract parity of the bounded MCP todo reads (todo_list, todo_show,
@@ -327,8 +328,8 @@ describe('MCP todo reads: perf on 5,000 items', () => {
     const show = await run(tool('todo_show'), client, ws, { todo_id: id });
     const showMs = performance.now() - t1;
     assert.ok(!list.startsWith('ERROR') && !show.startsWith('ERROR'));
-    assert.ok(listMs < 100, `todo_list took ${listMs.toFixed(1)} ms`);
-    assert.ok(showMs < 100, `todo_show took ${showMs.toFixed(1)} ms`);
+    assert.ok(listMs < budgetMs(100), `todo_list took ${listMs.toFixed(1)} ms`);
+    assert.ok(showMs < budgetMs(100), `todo_show took ${showMs.toFixed(1)} ms`);
   });
 
   it('listWindow does not rebuild the index per call', async () => {

@@ -53,6 +53,7 @@ import {
 } from '../lib/providers/openrouter/openrouter-pricing-cache.ts';
 import { selectModelPick } from '../lib/model-role-profiles.js';
 import { createCretliMcpToolHandlers } from '../lib/mcp/mcp-builtin-tools.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const NOW = Date.parse('2026-10-08T12:00:00.000Z');
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -599,7 +600,7 @@ for (let i = 0; i < 300; i += 1) {
 }
 samples.sort((left, right) => left - right);
 const p99 = samples[Math.min(samples.length - 1, Math.ceil(0.99 * samples.length) - 1)];
-assert.ok(p99 <= MODEL_PICK_SHADOW_CONFIG_DEFAULTS.maxOverheadMs, `shadow p99 ${p99.toFixed(3)}ms must be <= 20ms`);
+assert.ok(p99 <= budgetMs(MODEL_PICK_SHADOW_CONFIG_DEFAULTS.maxOverheadMs), `shadow p99 ${p99.toFixed(3)}ms must be <= 20ms`);
 
 // ---------------------------------------------------------------------------
 // MCP tool: additive shadow fields, line rendering untouched

@@ -15,6 +15,7 @@ import { normalizeTriageScoutProposal } from '../lib/workspace-scout-triage.js';
 import {
   composeDecisionContext, parseDecisionContext, detectHarnessLimit, DECISION_CONTEXT_SECTIONS,
 } from '../lib/decisions/decision-context.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 after(closeDecisionStores);
 
@@ -249,7 +250,7 @@ test('legacy file scanning handles a long single token and caps the scanned plan
   const { planApprovalContext } = await import('../lib/decisions/decision-context.js');
   const start = performance.now();
   const card = planApprovalContext({ id: 'a', title: 'Legacy', plan: { markdown: 'x'.repeat(200000) + ' lib/outside.js' } }, '', 'en');
-  assert.ok(performance.now() - start < 1000);
+  assert.ok(performance.now() - start < budgetMs(1000));
   assert.ok(!parseDecisionContext(card.summary).what.includes('outside.js'));
 });
 

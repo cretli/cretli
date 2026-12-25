@@ -18,6 +18,7 @@ import { addTodo, updateTodo } from '../lib/persist/todos-legacy-adapter.js';
 import { registerTodosRoutes } from '../lib/routes/todos-routes.js';
 import { afterTodoPlanWrite } from '../lib/decisions/todo-plan-approval.js';
 import { removeIsolatedDataDir } from './helpers/isolated-data-dir.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const cwd = mkdtempSync(path.join(os.tmpdir(), 'cr-todo-approve-perf-'));
 const dataDir = path.join(cwd, 'data');
@@ -127,7 +128,7 @@ try {
   // `afterTodoPlanWrite` with `markdownChanged: false` returns immediately without touching storage.
   const noopStart = performance.now();
   await afterTodoPlanWrite({ dataDir: '/nonexistent-dir', workspaceFolder: cwd, todoId: targetItem.id, markdownChanged: false });
-  assert.ok(performance.now() - noopStart < 50, 'approval-only afterTodoPlanWrite is an instant no-op');
+  assert.ok(performance.now() - noopStart < budgetMs(50), 'approval-only afterTodoPlanWrite is an instant no-op');
 
   console.log(`todo-plan-approve-performance: ok (${elapsedMs.toFixed(1)}ms, itemOnly=${itemOnlyBytes}B vs full=${fullListBytes}B)`);
 } finally {

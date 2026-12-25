@@ -18,6 +18,7 @@ import { createTodosStore } from '../lib/storage/todos-store.js';
 import { importRows, SIBLING_RANK_MAX } from '../lib/storage/todos-rows.js';
 import { WRITE_GATE_TEST_EXEMPTION } from '../lib/storage/maintenance-coordinator.js';
 import { createSqliteTodoRepository } from '../lib/persist/todo-repository-sqlite.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const HANDLERS_PATH = fileURLToPath(new URL('./fixtures/storage-todos-handlers.js', import.meta.url));
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -191,8 +192,8 @@ describe('order_key at 100 000 siblings', () => {
     console.log(`order_key ACK at 100k siblings (ms): ${JSON.stringify(report)}`);
     // Gate (section 5): patch/create ACK p99 50 ms. Median against the gate, max with headroom for CI jitter.
     for (const [k, v] of Object.entries(report)) {
-      assert.ok(v.median <= 50, `${k} median ${v.median} ms`);
-      assert.ok(v.max <= 250, `${k} max ${v.max} ms`);
+      assert.ok(v.median <= budgetMs(50), `${k} median ${v.median} ms`);
+      assert.ok(v.max <= budgetMs(250), `${k} max ${v.max} ms`);
     }
     const first = (await repo.listChildren(WS, 'wide', { limit: 3 })).items.map((r) => r.id);
     assert.deepEqual(first, ['front-6', 'front-5', 'front-4'], 'front inserts sort first');
@@ -208,7 +209,7 @@ describe('order_key at 100 000 siblings', () => {
     // Status flip under the wide sequential parent: O(depth), parent roll-up follows.
     const flip = await timed(() => repo.patch(WS, 'c000000', { status: 'doing' }));
     assert.deepEqual(flip.out.changeSet.parentChanges.map((c) => c.statusAfter), ['doing']);
-    assert.ok(flip.ms <= 250, `status flip ${flip.ms} ms`);
+    assert.ok(flip.ms <= budgetMs(250), `status flip ${flip.ms} ms`);
     const ready = await repo.readyLeaves(WS, { limit: 5 });
     assert.deepEqual(ready.items, [], 'later siblings of a sequential parent wait for the open first child');
   });

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
+import { budgetMs } from './helpers/time-budget.js';
 
 const { normalizeTriggers, urlMatchesPattern, screenMatchesPattern, canonicalUrlPattern } = await import('../lib/projects/triggers.js');
 const { normalizeProjectInput } = await import('../lib/projects/validate.js');
@@ -215,7 +216,7 @@ test('F2: wildcard matching stays fast on hostile patterns', async () => {
   assert.equal(wildcardMatch(pattern, text), false);
   assert.equal(urlMatchesPattern(`example.com${pattern}`, `https://example.com${text}`), false);
   const ms = Number(process.hrtime.bigint() - started) / 1e6;
-  assert.ok(ms < 500, `matching took ${ms} ms`);
+  assert.ok(ms < budgetMs(500), `matching took ${ms} ms`);
   assert.equal(wildcardMatch('/a*b*c', '/axxbyyc'), true);
   assert.equal(wildcardMatch('*', ''), true);
   assert.equal(wildcardMatch('/a*', '/b'), false);

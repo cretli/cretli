@@ -21,6 +21,7 @@ import {
 import { pickAndPersistModelForPurpose } from '../lib/model-pick-service.js';
 import { getModelPickRecord, normalizeModelPickRecord } from '../lib/persist/model-pick-decisions-persist.js';
 import { buildEvaluationReport, labelLeaf } from '../scripts/eval-complexity-classifier.mjs';
+import { budgetMs } from './helpers/time-budget.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const fixturesDir = path.join(projectRoot, 'tests', 'fixtures', 'complexity-classifier');
@@ -207,7 +208,7 @@ test('a slow backend never delays the pick; timeout caches null for 10 minutes',
   const file = path.join(tempDir(), 'picks.json');
   const started = Date.now();
   const picked = pickAndPersistModelForPurpose({ ...pickInput(file), complexityClassifier: classifier });
-  assert.ok(Date.now() - started < 500, 'pick returned without waiting');
+  assert.ok(Date.now() - started < budgetMs(500), 'pick returned without waiting');
   assert.equal(picked.ok, true);
   const key = classifier.keyFor({ workspaceFolder: '/tmp/ws', role: 'implement', leafBody: SECRET_BODY });
   const value = await classifier.scheduleShadow(key, { leafBody: SECRET_BODY });

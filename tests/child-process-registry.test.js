@@ -335,10 +335,15 @@ try {
   const claudeChild = spawn(fakeClaude, [], { detached: true, stdio: 'ignore' });
   trackPid(claudeChild.pid);
   const plainSleeper = spawnSleeper({ ignoreSigterm: true });
-  // The shebang interpreter can still be replacing its command line after spawn.
+  // `env` from the shebang replaces itself with node: during that exec the command line reads empty and one
+  // discovery pass skips the child. The server repeats discovery, and so does the test.
   const cliProbes = createChildProcessProbes();
   assert.ok(await waitFor(() => classifyHeavyChildCmdline(cliProbes.readProcessCmdline(claudeChild.pid)) === 'harness-cli', 3000));
-  const discovered = registerServerDescendants({ rootPid: process.pid });
+  const discovered = [];
+  await waitFor(() => {
+    discovered.push(...registerServerDescendants({ rootPid: process.pid }));
+    return discovered.some((entry) => entry.pid === claudeChild.pid);
+  }, 3000);
   const discoveredPids = discovered.map((entry) => entry.pid);
   assert.ok(discoveredPids.includes(claudeChild.pid), `expected ${claudeChild.pid} in ${JSON.stringify(discoveredPids)}`);
   assert.equal(discoveredPids.includes(plainSleeper.pid), false, 'an unrelated node child must not be adopted');

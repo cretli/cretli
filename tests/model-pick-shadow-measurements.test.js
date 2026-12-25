@@ -52,6 +52,7 @@ import {
   persistModelPickShadowComparison,
   resetModelPickShadowComparisons,
 } from '../lib/model-pick-decisions.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const NOW = Date.parse('2026-10-08T12:00:00.000Z');
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -644,7 +645,7 @@ check('the measurement path stays within the p99 overhead budget', () => {
   }
   samples.sort((left, right) => left - right);
   const p99 = samples[Math.min(samples.length - 1, Math.ceil(0.99 * samples.length) - 1)];
-  assert.ok(p99 <= 20, `measurement shadow p99 ${p99.toFixed(3)}ms must be <= 20ms`);
+  assert.ok(p99 <= budgetMs(20), `measurement shadow p99 ${p99.toFixed(3)}ms must be <= 20ms`);
 });
 
 // ---------------------------------------------------------------------------

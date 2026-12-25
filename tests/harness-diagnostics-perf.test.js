@@ -43,7 +43,7 @@ test('large history is computed off-thread, shared, cached and invalidated', asy
   const bootStart = performance.now();
   const bootPingStart = performance.now();
   assert.deepEqual(await read('/ping'), { ok: true });
-  assert.ok(performance.now() - bootPingStart < 75, 'worker startup does not block HTTP');
+  assert.ok(performance.now() - bootPingStart < budgetMs(75), 'worker startup does not block HTTP');
   await prepareHarnessDiagnosticsWorker();
   const readyAt = Date.now();
   t.diagnostic(`worker startup=${(performance.now() - bootStart).toFixed(1)}ms`);
@@ -76,7 +76,7 @@ test('large history is computed off-thread, shared, cached and invalidated', asy
   const coldMs = performance.now() - started;
   t.diagnostic(`cold HTTP=${coldMs.toFixed(1)}ms max timer gap=${maxGap.toFixed(1)}ms concurrent HTTP=${pingMs.toFixed(1)}ms`);
   assert.ok(coldMs < budgetMs(300), `cold report took ${coldMs}ms`);
-  assert.ok(pingMs < 75, `concurrent request took ${pingMs}ms`);
+  assert.ok(pingMs < budgetMs(75), `concurrent request took ${pingMs}ms`);
   assert.equal(report.ok, true);
   assert.ok(Date.parse(report.generated_at) >= readyAt, 'startup does not precompute a report');
   assert.ok(ticks > 0, 'HTTP event loop continues during cold aggregation');
@@ -86,7 +86,7 @@ test('large history is computed off-thread, shared, cached and invalidated', asy
   assert.deepEqual(cached, report);
   const warmMs = performance.now() - warmStart;
   t.diagnostic(`warm=${warmMs.toFixed(1)}ms`);
-  assert.ok(warmMs < 300, 'cached response stays under 300ms');
+  assert.ok(warmMs < budgetMs(300), 'cached response stays under 300ms');
   cached.ok = false;
   assert.equal((await read('/api/harness-diagnostics?role=implement')).ok, true);
 

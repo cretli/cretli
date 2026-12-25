@@ -8,6 +8,7 @@ import { changeDecision, closeDecisionStores } from '../lib/decisions/decision-s
 import { createCretliMcpToolHandlers } from '../lib/mcp/mcp-builtin-tools.js';
 import { buildWorkspaceWatcherCyclePrompt } from '../lib/workspace-watcher-cycle.js';
 import { buildScoutPrompt, buildScoutPromptForProfile } from '../lib/workspace-watcher-scout.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 after(closeDecisionStores);
 const input = { workspaceFolder: '/tmp/my-app', chatId: randomUUID(), title: 'Choose next step', idempotencyKey: 'question',
@@ -40,7 +41,7 @@ test('long-poll returns a decision, timeout and cancellation; MCP clamps wait un
   const controller = new AbortController(); controller.abort();
   const start = Date.now();
   await requestDecision(dataDir, { ...input, decisionId: pending.decision.id, waitMs: 1e9 }, { signal: controller.signal });
-  assert.ok(Date.now() - start < 1000);
+  assert.ok(Date.now() - start < budgetMs(1000));
   assert.ok(DECISION_WAIT_MAX_MS < 25_000);
   let captured;
   const handlers = createCretliMcpToolHandlers({ decisionRequest: async (args) => { captured = args; return pending; } },

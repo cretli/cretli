@@ -57,8 +57,8 @@ test('100 synchronous writes stay well inside the blocking budget', () => withDi
   };
   // Reported so a real slowdown is visible in CI logs, not only in the bound.
   console.log('[plan-window-reservations io]', JSON.stringify(stats));
-  assert.ok(stats.max < 100, `slowest synchronous write ${stats.max.toFixed(2)}ms`);
-  assert.ok(stats.p95 < 50, `p95 synchronous write ${stats.p95.toFixed(2)}ms`);
+  assert.ok(stats.max < budgetMs(100), `slowest synchronous write ${stats.max.toFixed(2)}ms`);
+  assert.ok(stats.p95 < budgetMs(50), `p95 synchronous write ${stats.p95.toFixed(2)}ms`);
 }));
 
 test('a held lock returns lock-timeout without blocking the event loop', () => withDir((dir) => {

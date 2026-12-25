@@ -12,6 +12,7 @@ import {
   acquireDelegationOwnerLock, releaseDelegationOwnerLock, getDelegationOwnerLockPaths,
   getProcessStartTime, isLockSocketLive, isStoredOwnerLive,
 } from '../lib/delegation-owner-lock.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 test.after(removeIsolatedDataDir);
 
@@ -103,7 +104,7 @@ test('live owner refusal leaves timer gaps below 20 ms (median of five); stale s
       gaps.push(largest);
     }
     const median = gaps.sort((a, b) => a - b)[2];
-    assert.ok(median < 20, `median timer gap ${median} ms; samples ${gaps}`);
+    assert.ok(median < budgetMs(20), `median timer gap ${median} ms; samples ${gaps}`);
     await stopOwner(child);
     child = null;
     assert.equal(fs.statSync(sock).isSocket(), true, 'killed owner leaves its socket file');

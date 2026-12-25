@@ -52,7 +52,7 @@ test('delegation loop aggregation stays linear and below the cold-route budget',
   const leaves = buildDelegationLoopReportByCohort(rows, cycles, [], shared);
   const elapsedMs = performance.now() - started;
   assert.equal(leaves.length, 2500);
-  assert.ok(elapsedMs < 300, `10k-row cold loop report took ${elapsedMs.toFixed(1)} ms`);
+  assert.ok(elapsedMs < budgetMs(300), `10k-row cold loop report took ${elapsedMs.toFixed(1)} ms`);
 });
 
 test('cohort partitioning preserves the loop report and leaf filter contract', () => {

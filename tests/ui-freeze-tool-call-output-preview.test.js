@@ -31,6 +31,7 @@ import {
   measureUtf8ByteLength,
   resetHistoryCardReportRuntimeForTests,
 } from '../app_front/lib/delegationHistoryCardReport.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const richViewSource = readRichViewSource();
@@ -80,7 +81,7 @@ test('buildBoundedToolJsonPreview avoids full stringify on ~1 MiB stdout', () =>
   const elapsedMs = performance.now() - started;
   assert.ok(preview.truncated);
   assert.ok(preview.utf8Bytes <= UI_FREEZE_TOOL_CALL_JSON_PREVIEW_UTF8_BYTES);
-  assert.ok(elapsedMs <= 500, `preview build took ${elapsedMs} ms`);
+  assert.ok(elapsedMs <= budgetMs(500), `preview build took ${elapsedMs} ms`);
 });
 
 test('resolveToolOutputPreviewModel keeps full text in store on demand', () => {
@@ -111,7 +112,7 @@ test('tool result section HTML stays bounded for ~1 MiB stdout', () => {
   const elapsedMs = performance.now() - started;
   assert.ok(html.length < 64_000, `html length ${html.length}`);
   assert.match(html, /data-report-content-key="/);
-  assert.ok(elapsedMs <= 500, `html build took ${elapsedMs} ms`);
+  assert.ok(elapsedMs <= budgetMs(500), `html build took ${elapsedMs} ms`);
 });
 
 test('sdk-rich-view createToolBody uses bounded tool output helpers', () => {
@@ -247,7 +248,7 @@ test('Chromium apply for ~1 MiB tool stdout stays ≤500 ms with bounded DOM', {
         hasExpand: !!host.querySelector('[data-report-action="expand"]'),
       };
     }, { previewModuleUrl, reportModuleUrl, minUtf8Bytes: 1024 * 1024 });
-    assert.ok(result.elapsedMs <= 500, `apply took ${result.elapsedMs} ms`);
+    assert.ok(result.elapsedMs <= budgetMs(500), `apply took ${result.elapsedMs} ms`);
     assert.ok(result.domNodes < 80, `dom nodes ${result.domNodes}`);
     assert.ok(result.fullUtf8Bytes >= 1024 * 1024);
     assert.equal(result.storedLength, result.stdoutLength);

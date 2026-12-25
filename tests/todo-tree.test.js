@@ -19,6 +19,7 @@ import {
 } from '../lib/todo-tree.js';
 import { isTodoBlockedByParallelSiblingScope } from '../lib/todo-parallel-scope.js';
 import { isFeedbackDerivedTodo, isFeedbackRoot } from '../lib/feedback-marker.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 let failed = 0;
 
@@ -155,7 +156,7 @@ runCase('filterBlockedTodoBranches builds one child index for many sequential si
   filterBlockedTodoBranches(items);
   const elapsed = Date.now() - started;
   assert.equal(todoChildrenIndexStats.builds - buildsBefore, 1);
-  assert.ok(elapsed < 500, `batch took ${elapsed}ms`);
+  assert.ok(elapsed < budgetMs(500), `batch took ${elapsed}ms`);
   assert.deepEqual(filterBlockedTodoBranches(items), items.filter((row) => isTodoBranchBlocked(items, row)));
 });
 

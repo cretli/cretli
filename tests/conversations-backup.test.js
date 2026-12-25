@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import express from 'express';
 import { ISOLATED_DATA_DIR } from './helpers/isolated-data-dir.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const { saveChats, loadChats } = await import('../lib/persist/chats-legacy-store.js');
 const { appendChatHistoryEvents, loadChatHistory, deleteChatHistory } = await import('../lib/persist/chat-history-service.js');
@@ -646,7 +647,7 @@ test('attachment reference scan stays linear on long unbroken strings', () => {
   const started = Date.now();
   const rewritten = archiveLib.rewriteAttachmentRefs({ kind: 'localUser', text: blob }, new Map(), '/dest/uploads');
   assert.equal(rewritten.text.length, blob.length);
-  assert.ok(Date.now() - started < 2000, 'regex scan must not be quadratic');
+  assert.ok(Date.now() - started < budgetMs(2000), 'regex scan must not be quadratic');
 });
 
 test('a chat at the retention limit imports with all source events and a matching digest', async () => {

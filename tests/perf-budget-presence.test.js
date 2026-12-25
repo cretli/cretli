@@ -27,14 +27,15 @@ import { __resetAgentPresenceHooksForTest } from '../lib/agent-presence-hooks.js
 import {
   PERF_SEED, RUNS, mulberry32, medianOfRuns, startEventLoopMonitor,
 } from './helpers/perf-budget.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 /** Forces a full GC so RSS growth measures retained memory, not garbage awaiting collection. */
 v8.setFlagsFromString('--expose-gc');
 const collect = vm.runInNewContext('gc');
 
 const SIZES = [5_000, 20_000, 50_000];
-const ATTACH_P95_MS = 500;
-const ELD_P99_MS = 25;
+const ATTACH_P95_MS = budgetMs(500);
+const ELD_P99_MS = budgetMs(25);
 const RSS_GROWTH_MB = 256;
 const RATIO_MAX = 2;
 const WARM_SAMPLES = 50;

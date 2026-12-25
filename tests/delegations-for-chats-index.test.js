@@ -12,6 +12,7 @@ import {
 } from '../lib/persist/delegations-persist.js';
 import { closeDelegationSqlite } from '../lib/persist/delegation-sqlite.js';
 import { setDelegationStoreBackend } from '../lib/persist/delegation-store-backend.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 test.after(() => {
   setDelegationStoreBackend('json');
@@ -39,7 +40,7 @@ test('sqlite chat index: shared rows, rebuild on write, bounded cost', () => {
   const warmMs = performance.now() - started;
   // Read-only snapshot: no per-call defaulting or copy, the same row objects come back.
   assert.equal(second[0], first[0]);
-  assert.ok(warmMs < 50, `warm lookup took ${warmMs.toFixed(1)} ms`);
+  assert.ok(warmMs < budgetMs(50), `warm lookup took ${warmMs.toFixed(1)} ms`);
   console.log(`[delegations-for-chats] ${N} rows, warm lookup ${warmMs.toFixed(2)} ms`);
 
   const target = first.find((r) => r.childChatId === 'c-2');

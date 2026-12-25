@@ -12,6 +12,7 @@ import { DEFAULT_STORAGE_DB_FILENAME } from '../lib/storage/db-lifecycle.js';
 import { executeCommand } from '../lib/storage/command-receipts.js';
 import { WRITE_GATE_TEST_EXEMPTION } from '../lib/storage/maintenance-coordinator.js';
 import { createReceiptsRetention, findPruneBackups, RECEIPT_RETENTION_MS } from '../lib/storage/receipts-retention.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const HANDLERS_PATH = fileURLToPath(new URL('./fixtures/storage-receipt-handlers.js', import.meta.url));
 const GEN = 'gen-1';
@@ -116,7 +117,7 @@ describe('command_receipts retention', () => {
     const batch = await host.control('receipts.prune', {}, { cutoff: Date.now() - RECEIPT_RETENTION_MS, batchRows: 5000 });
     const ms = performance.now() - started;
     assert.equal(batch.deleted, 5000);
-    assert.ok(ms < 1000, `batch took ${ms}ms`);
+    assert.ok(ms < budgetMs(1000), `batch took ${ms}ms`);
   });
 });
 

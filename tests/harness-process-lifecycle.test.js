@@ -23,6 +23,7 @@ import {
   parsePsOutput,
   resolveMemoryMonitorConfig,
 } from '../lib/memory-monitor.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 // OpenCode is a repo plugin (harnesses/opencode), loaded by the helper above.
 const OPENCODE_HARNESS_PROVIDER = /** @type {any} */ (getBuiltinHarnessProvider('opencode'));
@@ -101,7 +102,7 @@ test('one hung provider cannot extend an external stop beyond its deadline', asy
     signal: 'SIGTERM', deadlineAt: startedAt + 30,
     record: () => {}, error: (line) => errors.push(line),
   });
-  assert.ok(Date.now() - startedAt < 200);
+  assert.ok(Date.now() - startedAt < budgetMs(200));
   assert.ok(calls.includes('next:finish'));
   assert.ok(errors.some((line) => line.includes('shutdown_deadline')));
 });

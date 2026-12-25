@@ -12,6 +12,7 @@ import { buildDocsAgentContext, formatDocsAgentContext, DOCS_CONTEXT_MAX_CHARS, 
 import { buildTodoWarmContinuationPrompt } from '../lib/todo-execution-prompt.js';
 import { buildTodoAgentInitialPrompt, buildTodoFullOrchestratorPrompt, buildTodoRefineInitialPrompt } from '../lib/todo-agent.js';
 import { buildWorkspaceWatcherCyclePromptPlan } from '../lib/workspace-watcher-prompt.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const id = '12345678-abcd-4000-8000-123456789abc';
 test('linked vs unlinked, consent, workspace binding, dangling and real prompt builders', async (t) => {
@@ -109,12 +110,12 @@ test('R1A1-F1: one todo caps inspected links at 50 and never queries unrelated t
   assert.equal(calls, 1); assert.equal(direct.items.length, 50); assert.equal(direct.truncated, true);
   const result = await buildDocsAgentContext({ dataDir: dir, workspaceFolder: home, todoId: id, service: svc, budgetMs: 250 });
   assert.equal(result.status, 'ok'); assert.match(result.text, /Docs list truncated/);
-  assert.equal(calls, 2); assert.ok(performance.now() - start < 1000);
+  assert.equal(calls, 2); assert.ok(performance.now() - start < budgetMs(1000));
   mode = 'hang';
   const pendingStart = performance.now();
   const timedOut = await buildDocsAgentContext({ dataDir: dir, workspaceFolder: home, todoId: id, service: svc, budgetMs: 30 });
   assert.deepEqual(timedOut, { text: '', status: 'timeout' });
-  assert.ok(performance.now() - pendingStart < 500);
+  assert.ok(performance.now() - pendingStart < budgetMs(500));
   // Late target completion must not resume file reads after the helper has returned.
   fs.rmSync(root, { recursive: true, force: true }); release();
   await new Promise((resolve) => setImmediate(resolve));
@@ -127,7 +128,7 @@ test('R1A1-F1: default whole-helper deadline survives a target reader that never
   } });
   assert.deepEqual(result, { text: '', status: 'timeout' });
   assert.ok(performance.now() - start >= DOCS_CONTEXT_BUDGET_MS - 20);
-  assert.ok(performance.now() - start < DOCS_CONTEXT_BUDGET_MS + 1000);
+  assert.ok(performance.now() - start < DOCS_CONTEXT_BUDGET_MS + budgetMs(1000));
   assert.equal(signal.aborted, true);
 });
 

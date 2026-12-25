@@ -343,6 +343,7 @@ test('affected test failing on HEAD is baseline; a new failure blocks', async (t
 });
 
 import { runWorkspaceWatcherAutopilot } from '../lib/workspace-watcher-cycle.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 test('real autopilot drains persisted ready result, records audit and does not need a closing cycle', async (t) => {
   const f = await fixture(t);
@@ -955,7 +956,7 @@ test('stale-file scan over 100 commits keeps the event loop responsive', async (
   assert.deepEqual(report.files.map((entry) => entry.path), ['a.txt']);
   assert.equal(report.truncated, false);
   assert.ok(samples > 0, 'the sampler never ran during the scan');
-  assert.ok(maxGap < 100, `event loop delayed ${maxGap}ms`);
+  assert.ok(maxGap < budgetMs(100), `event loop delayed ${maxGap}ms`);
 });
 
 test('stale-file scan is truncated by an abort during in-flight work and by an exhausted budget', async (t) => {

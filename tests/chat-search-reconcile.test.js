@@ -24,6 +24,7 @@ import { applyLegacyImport, planLegacyImport } from '../lib/storage/history-impo
 import { readLegacyHistoryFile } from '../lib/storage/history-legacy-format.js';
 import { registerChatSearchIndexRoutes } from '../lib/routes/chat-search-index-routes.js';
 import { closeChatHistoryService, openChatHistoryService } from '../lib/persist/chat-history-service.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const GEN = 'gen-1';
 const user = (text) => ({ kind: 'localUser', text });
@@ -349,8 +350,8 @@ describe('chat search sweep, restore detection and hook', () => {
     // "no block above 50 ms" figure is measured on live data (docs/chat-search.md); here p99 carries the 50 ms bound
     // and the max gets headroom for a GC pause or a loaded CI host, so the test does not flake while still catching
     // a long synchronous stall on the main thread.
-    assert.ok(p99Ms < 50, `event loop p99 ${p99Ms.toFixed(1)} ms during a ${Date.now() - started} ms backfill`);
-    assert.ok(maxMs < 250, `event loop blocked for ${maxMs.toFixed(1)} ms during a ${Date.now() - started} ms backfill`);
+    assert.ok(p99Ms < budgetMs(50), `event loop p99 ${p99Ms.toFixed(1)} ms during a ${Date.now() - started} ms backfill`);
+    assert.ok(maxMs < budgetMs(250), `event loop blocked for ${maxMs.toFixed(1)} ms during a ${Date.now() - started} ms backfill`);
     await indexer.close();
   });
 });

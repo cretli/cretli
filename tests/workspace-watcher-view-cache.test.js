@@ -8,6 +8,7 @@ import {
   getWorkspaceWatcherView,
   invalidateWorkspaceWatcherViewCache,
 } from '../lib/workspace-watcher-control.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ww-view-cache-'));
 const workspaceFolder = fs.mkdtempSync(path.join(os.tmpdir(), 'ww-view-ws-'));
@@ -40,7 +41,7 @@ try {
   await getWorkspaceWatcherView({ dataDir, workspaceFolder });
   const t0 = process.hrtime.bigint();
   for (let i = 0; i < 20; i += 1) await getWorkspaceWatcherView({ dataDir, workspaceFolder });
-  assert.ok(Number(process.hrtime.bigint() - t0) / 1e6 / 20 < 100);
+  assert.ok(Number(process.hrtime.bigint() - t0) / 1e6 / 20 < budgetMs(100));
   console.log('workspace-watcher-view-cache ok');
 } finally {
   fs.rmSync(dataDir, { recursive: true, force: true });

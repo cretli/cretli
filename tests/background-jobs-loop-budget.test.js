@@ -21,11 +21,12 @@ import { buildWorktreeReport, cleanupWorktrees, removeIgnoredNodeModules } from 
 import { sweepUploads, sweepUploadsInSlices } from '../lib/uploads-retention.js';
 import { createAutoBackup } from '../lib/backup/auto-backup.js';
 import { createTempRepo, git, tempDir, worktreeConfig } from './helpers/temp-git-repo.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 test.after(() => removeIsolatedDataDir());
 
-/** Acceptance bound for one uninterrupted piece of background work. */
-const LOOP_BLOCK_LIMIT_MS = 50;
+/** Acceptance bound for one uninterrupted piece of background work: 50 ms on a developer machine. */
+const LOOP_BLOCK_LIMIT_MS = budgetMs(50);
 
 /**
  * Run `fn` while recording the longest event-loop block: the larger of the

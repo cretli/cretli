@@ -32,6 +32,7 @@ import {
   quickReplySettingsCacheKey,
   resolveAutoQuickReplyModes,
 } from '../lib/chat-quick-reply-suggestions.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 test.after(removeIsolatedDataDir);
 
@@ -549,7 +550,7 @@ test('assistantTextAsksUser: trailing question mark (markdown allowed) or two op
   // Long runs of trailing-decoration characters stay linear.
   const started = Date.now();
   assert.equal(assistantTextAsksUser(`a${' '.repeat(200_000)}b.`), false);
-  assert.ok(Date.now() - started < 500);
+  assert.ok(Date.now() - started < budgetMs(500));
 });
 
 test('computeQuickReplySignals: pinned sdk event types for file edits, scoped to the last run', () => {

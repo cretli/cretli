@@ -4,6 +4,7 @@ import { spawn } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import { ISOLATED_DATA_DIR } from './helpers/isolated-data-dir.js';
 import { createDelegationRecord, loadDelegations } from '../lib/persist/delegations-persist.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const inputCount = 200;
 const started = performance.now();
@@ -21,8 +22,8 @@ const afterRead = performance.now();
 assert.equal(actualRows.length >= inputCount, true);
 const writeMs = afterWrites - started;
 const readMs = afterRead - afterWrites;
-assert.equal(writeMs < 20000, true);
-assert.equal(readMs < 2000, true);
+assert.equal(writeMs < budgetMs(20000), true);
+assert.equal(readMs < budgetMs(2000), true);
 
 const persistUrl = new URL('../lib/persist/delegations-persist.js', import.meta.url).href;
 const childScript = `

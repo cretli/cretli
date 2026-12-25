@@ -24,6 +24,7 @@ import { addTodo, forgetTodosDocumentCache, todosDocumentPath } from '../lib/per
 import { getRevision as getTodosRevision, listTodos } from '../lib/persist/todos-store.js';
 import { getWorkspaceWatcher, upsertWorkspaceWatcher } from '../lib/persist/workspace-watchers-persist.js';
 import { getExecutionSettings } from '../lib/persist/execution-settings-persist.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 /**
  * Benchmark of the two hot Watcher GET handlers on ~2000 synthetic todos.
@@ -195,10 +196,10 @@ test('watcher GET handlers stay under 100 ms warm / 400 ms cold on ~2000 todos',
     const hitRate = 1 - computes / requests;
     console.log(`\nConcurrent clients: ${clients} x ${rounds} rounds, ${requests} requests, ${computes} view recompute(s), hit rate ${(hitRate * 100).toFixed(1)}%, wall p95 ${quantile(waits, 0.95).toFixed(2)} ms (incl. waiting on the shared recompute)`);
 
-    assert.ok(warmView.p95 < 100, `warm /api/workspace-watcher p95 ${warmView.p95.toFixed(1)} ms`);
-    assert.ok(warmBlocked.p95 < 100, `warm /blocked p95 ${warmBlocked.p95.toFixed(1)} ms`);
-    assert.ok(coldView.p95 < 400, `cold /api/workspace-watcher p95 ${coldView.p95.toFixed(1)} ms`);
-    assert.ok(coldBlocked.p95 < 400, `cold /blocked p95 ${coldBlocked.p95.toFixed(1)} ms`);
+    assert.ok(warmView.p95 < budgetMs(100), `warm /api/workspace-watcher p95 ${warmView.p95.toFixed(1)} ms`);
+    assert.ok(warmBlocked.p95 < budgetMs(100), `warm /blocked p95 ${warmBlocked.p95.toFixed(1)} ms`);
+    assert.ok(coldView.p95 < budgetMs(400), `cold /api/workspace-watcher p95 ${coldView.p95.toFixed(1)} ms`);
+    assert.ok(coldBlocked.p95 < budgetMs(400), `cold /blocked p95 ${coldBlocked.p95.toFixed(1)} ms`);
     // The decision shares one tree index across its ready leaves; overridable for a loaded host.
     const decisionBudget = Number(process.env.CRETLI_DECISION_PERF_P95_MS) || 15;
     assert.ok(decisionRow.p95 < decisionBudget, `cold decision p95 ${decisionRow.p95.toFixed(1)} ms`);

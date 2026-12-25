@@ -16,6 +16,7 @@ import { applyNativeEvent, emptyNativeDocument, readNativeDocument } from '../li
 import { registerNativeSubagentsRoutes } from '../lib/routes/native-subagents-routes.js';
 import { bumpChatHistoryRevision, clearChatHistoryRevision } from '../lib/persist/chat-history-revisions.js';
 import { isTransientNativeImportError, resetNativeImportLogForTests, runNativeHistoryImport } from '../lib/native-subagents/import-retry.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const WS = 'ws-perf';
 const STAMP = '2026-12-01T00:00:00.000Z';
@@ -95,8 +96,8 @@ test('5k subagents: warm discovery < 100 ms and warm per-chat list < 50 ms, with
   const discovery = await median(() => call(DISCOVERY, { query: { parents: batch() } }));
   const perChat = await median(() => call(LIST, { params: { parentId: parentId(0) } }));
   assert.equal(persistence.stats.reads, readsWarm, 'a warm cache does not touch storage');
-  assert.ok(discovery < 100, `discovery took ${discovery.toFixed(1)} ms`);
-  assert.ok(perChat < 50, `per-chat list took ${perChat.toFixed(1)} ms`);
+  assert.ok(discovery < budgetMs(100), `discovery took ${discovery.toFixed(1)} ms`);
+  assert.ok(perChat < budgetMs(50), `per-chat list took ${perChat.toFixed(1)} ms`);
   const listed = await call(LIST, { params: { parentId: parentId(0) } });
   assert.equal(listed.body.subagents.length, AGENTS_PER_PARENT);
 });
@@ -263,7 +264,7 @@ test('per-chat list of a Claude parent: freshness check runs without sync fs and
   assert.deepEqual(syncCalls, [], 'no synchronous fs call while serving the Claude parent');
   assert.equal(builds, 1, 'the environment is not rebuilt per request');
   assert.equal(historyReads, 1, 'unchanged transcripts are not re-imported');
-  assert.ok(perChat < 50, `per-chat list took ${perChat.toFixed(1)} ms`);
+  assert.ok(perChat < budgetMs(50), `per-chat list took ${perChat.toFixed(1)} ms`);
 });
 
 test('Claude env memo: cold resolve is deferred and shared, an expired value refreshes in the background', async () => {

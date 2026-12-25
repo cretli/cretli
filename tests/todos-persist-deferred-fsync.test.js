@@ -15,6 +15,7 @@ import {
   hasPendingDeferredFsync,
   scheduleDeferredFsync,
 } from '../lib/persist/atomic-write.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const tmpRoot = mkdtempSync(path.join(os.tmpdir(), 'cr-todos-dfs-'));
 function workspace(name) {
@@ -220,7 +221,7 @@ for (const mode of ['mid-write', 'after-commit', 'after-flush']) {
     max = Math.max(max, Number(process.hrtime.bigint() - start) / 1e6);
   }
   console.log(`bench: max block ${max.toFixed(1)} ms over 200 updates (${(size / 1e6).toFixed(2)} MB)`);
-  assert.ok(max < 500, `max block ${max} ms`);
+  assert.ok(max < budgetMs(500), `max block ${max} ms`);
   flushDeferredFsyncs();
   console.log('OK: 200-update benchmark under 500 ms');
 }

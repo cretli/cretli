@@ -33,6 +33,7 @@ import { setBuiltinMcpRuntimeDeps } from '../lib/mcp/builtin/runtime-deps.js';
 import { requireAuth, setPassword } from '../lib/auth.js';
 import { BRIDGE_LABEL_EXTERNAL_OVERFLOW, BRIDGE_LABEL_UNKNOWN, DEFAULT_EXTERNAL_LABEL_CAP, createBridgeToolLabeler } from '../lib/mcp/bridge-perf-label.js';
 import { PERF_DETAIL_CAP, PERF_DETAIL_OVERFLOW, createDetailAdmission } from '../lib/server-health/loop-blocks.js';
+import { budgetMs } from './helpers/time-budget.js';
 
 const spin = (ms) => { const end = performance.now() + ms; while (performance.now() < end) { /* synthetic load */ } };
 const pct = (values, p) => [...values].sort((a, b) => a - b)[Math.max(0, Math.ceil(values.length * p) - 1)];
@@ -263,6 +264,6 @@ test('heavy read tools stay under the latency budget on 20k chats / 2k todos', a
   // Read tools use the shared rows: no per-call copy of the whole chat store.
   assert.equal(getChatsReadStats().listCopies, copiesBefore);
   for (const [tool, args, p95] of report) {
-    assert.ok(p95 < 200, `${tool} ${args}: p95 ${p95} ms >= 200 ms`);
+    assert.ok(p95 < budgetMs(200), `${tool} ${args}: p95 ${p95} ms >= 200 ms`);
   }
 });
