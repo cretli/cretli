@@ -7,7 +7,6 @@ import { sharedState } from '../../../state/index.js';
 import { initPushInboxResumeConsumer } from '../../pwa/pushInbox.js';
 import { readSidebarSortMode } from '../../sidebar/sidebarListSort.js';
 import { getUiFreezeMetrics } from '../../sidebar/sidebarRenderMetrics.js';
-import { isSidebarArchiveSectionOpen } from '../../sidebar/sidebarVisibleChats.js';
 import { initChatHistorySyncPoll } from '../chatHistorySyncPoll.js';
 import { createChatListLiveSync } from '../chatListLiveSync.js';
 import { initChatListResumeSync } from '../chatListResumeSync.js';
@@ -53,20 +52,16 @@ export function initChatSyncServices({ chatView, getChatController }) {
   });
 
   initChatListResumeSync({
-    refresh: (query) => loadChatsFromServer(query),
+    refresh: (query) => Promise.resolve(loadChatsFromServer(query)).then(() => chatArchivePaging.catchUp()),
   });
 
   initPushInboxResumeConsumer({ consume: consumePushInboxFromStore });
 
   chatShell.chatListLiveSyncApi = createChatListLiveSync({
     // Never re-download an archive: loaded archived rows survive a live load, and
-    // each open section re-reads only its first page.
-    refresh: (query) => {
-      const loaded = loadChatsFromServer({ ...query, includeArchived: false });
-      if (!query.includeArchived) return loaded;
-      return Promise.resolve(loaded).then(() => chatArchivePaging.refreshOpen());
-    },
-    shouldIncludeArchived: () => isSidebarArchiveSectionOpen(),
+    // each open section re-reads only its newest rows. Closed sections only note the change.
+    refresh: (query) => Promise.resolve(loadChatsFromServer({ ...query, includeArchived: false }))
+      .then(() => chatArchivePaging.refreshOpen()),
     onTitleChanged: (chatId) => handleServerTitleChanged(chatId),
     // The title frame carries the new row content, so one chat is patched in place and the
     // list keeps its `GET /api/chats` for structural changes only.

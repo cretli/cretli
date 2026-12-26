@@ -43,6 +43,28 @@ function createHarness() {
   sync.cancel();
 }
 
+// A socket that reconnects on a visible page missed frames: one refresh for all sockets,
+// and a recently loaded list does not count as fresh. A hidden page waits until it is shown.
+{
+  const { sync, timers, refreshCalls } = createHarness();
+  sync.onReconnect(true);
+  sync.onReconnect(true);
+  assert.equal(timers.length, 1);
+  timers[0].fn();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(refreshCalls, [{ skipAutoSelect: true, forceRefresh: true }]);
+  sync.onHidden();
+  sync.onReconnect(false);
+  assert.equal(timers.length, 0);
+  sync.onVisible();
+  timers[0].fn();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(refreshCalls[1], { skipAutoSelect: true, forceRefresh: true });
+  sync.cancel();
+}
+
 // hidden -> visible schedules exactly one deferred refresh with skipAutoSelect.
 {
   const { sync, timers, refreshCalls } = createHarness();

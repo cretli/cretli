@@ -57,7 +57,6 @@ export function shouldSerializeWorkspaceChatList(isCollapsed, searching = false)
 
 /** @type {Set<string>} */
 let renderedSidebarChatIds = new Set();
-let sidebarArchiveSectionOpen = false;
 
 /**
  * @param {Iterable<string> | null | undefined} ids
@@ -71,18 +70,4 @@ export function setRenderedSidebarChatIds(ids) {
  */
 export function getRenderedSidebarChatIds() {
   return renderedSidebarChatIds;
-}
-
-/**
- * @param {boolean} isOpen
- */
-export function setSidebarArchiveSectionOpen(isOpen) {
-  sidebarArchiveSectionOpen = isOpen === true;
-}
-
-/**
- * @returns {boolean}
- */
-export function isSidebarArchiveSectionOpen() {
-  return sidebarArchiveSectionOpen;
 }

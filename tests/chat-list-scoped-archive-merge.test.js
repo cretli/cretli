@@ -30,7 +30,12 @@ const WS_B = '/proj/ws-b';
 __resetChatBootListHydrationControllerForTest();
 
 {
+  const vanished = [];
   const chats = [
+    { id: 'live-gone', title: 'Gone', workspaceFile: WS_A },
+    { id: 'live-pane', title: 'Pane', workspaceFile: WS_A, pane: {} },
+    { id: 'live-boot', title: 'Boot', workspaceFile: WS_A, _fromBootCache: true },
+    { id: 'live-local', title: 'Local', workspaceFile: WS_A, _localCreate: true },
     { id: 'live-1', title: 'Live', workspaceFile: WS_A },
     { id: 'arch-a1', title: 'A1', archivedAt: '2026-01-01', workspaceFile: WS_A },
     { id: 'arch-b1', title: 'B1', archivedAt: '2026-01-02', workspaceFile: WS_B },
@@ -79,6 +84,7 @@ __resetChatBootListHydrationControllerForTest();
         getBootActivitySession: () => ({ sessionId: 's1', generation: 1 }),
         onArchiveCatalogHydrate: async () => {},
         invalidateArchiveCatalog: () => {},
+        onLiveListApplied: (ids) => vanished.push(...ids),
       }),
     };
   })();
@@ -91,6 +97,7 @@ __resetChatBootListHydrationControllerForTest();
   assert.ok(ids.includes('arch-a1'), 'workspace A archived rows stay after scoped B load');
   assert.ok(ids.includes('arch-b2'));
   assert.ok(!ids.includes('arch-b1'), 'B rows replaced by server window');
+  assert.deepEqual(vanished, ['live-gone', 'live-pane'], 'live rows the server dropped are reported once');
 }
 
 

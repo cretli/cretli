@@ -766,7 +766,10 @@ test('F2-SYNC-SUMMARY: DECISION_SYNC_SUMMARY avoids repeat reads when unchanged 
     registerDecisionsRoutes(resetApp, {
       dataDir,
       getCurrentCwd: () => ws,
-      effectsReplayDelayMs: 60_000,
+      // A new server replays unsettled effects on its first request. Earlier tests closed the stores, which stops
+      // the main server's runner, so their answers are still unsettled here and a replay would bump the shared
+      // store revision between the response and the read below.
+      decisionEffects: { replayPending: async () => 0, stop() {}, idle: async () => {}, isRunning: () => false },
       syncDecisionCards: async (dir, folder) => {
         const res = await syncDecisionCards(dir, folder);
         writeAutonomyState(dir, {

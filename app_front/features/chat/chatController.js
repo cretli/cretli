@@ -164,6 +164,7 @@ export function createChatController(deps) {
     getBootIdbEpoch,
     getBootActivitySession,
     onArchiveCatalogHydrate,
+    onLiveListApplied,
     invalidateArchiveCatalog,
   } = deps;
   let chatsLoadPromise = null;
@@ -746,8 +747,13 @@ export function createChatController(deps) {
       } else if (!includeArchived && !normalized.pinnedTo) {
         mergedRows = retainArchivedRowsAfterLiveLoad(chats, nextChats);
       }
+      // Live rows the server no longer lists: archived or deleted on another device.
+      const vanishedIds = normalized.pinnedTo ? [] : chats
+        .filter((chat) => chat?.id && !chat.archivedAt && !chat._fromBootCache && !chat._localCreate && !serverChatIds.has(chat.id))
+        .map((chat) => chat.id);
       chats.length = 0;
       mergedRows.forEach((chat) => chats.push(chat));
+      if (!normalized.pinnedTo) onLiveListApplied?.(vanishedIds, serverChatIds);
       // The runtime list is now server-reconciled: from here on a persist may honestly
       // shrink IDB (real deletions), so the subset-shrink guard must no longer apply (F1).
       chatBootCacheUnconfirmed = false;

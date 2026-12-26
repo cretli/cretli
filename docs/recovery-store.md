@@ -154,7 +154,10 @@ bezpieczny.)
 
 Indeksy wymagane przez kontrakt: `idx_recovery_runs_family_state`
 (`family, state`), `idx_recovery_runs_workspace` (`workspace_folder`),
-`idx_recovery_attempts_run` (`logical_run_id`). Dodatkowo unikalne indeksy
+`idx_recovery_attempts_run` (`logical_run_id`). Dodatkowo indeks
+`idx_recovery_runs_family_chat` (`family, chat_id, created_at`) obsługuje
+wyszukiwanie najnowszego runu jednego chatu (bez niego SQLite przechodzi i
+sortuje całą rodzinę przy każdym liściu `doing`), a także unikalne indeksy
 cząstkowe po `request_id` w `recovery_runs`, `recovery_attempts` i
 `recovery_queue` oraz indeksy `idx_recovery_queue_state_family`,
 `idx_recovery_queue_state_workspace`, `idx_recovery_queue_run`,

@@ -503,6 +503,7 @@ const chatController = createChatController({
   getBootActivitySession: () => getChatActivityStore().getSession(),
   onArchiveCatalogHydrate: () => chatArchiveCatalog.hydrateMissingArchiveIntoRuntime(),
   invalidateArchiveCatalog: () => chatArchiveCatalog.invalidateIdbCache(),
+  onLiveListApplied: (vanishedIds, listedIds) => void chatArchivePaging.noteLiveList(vanishedIds, listedIds),
 });
 
 registerChatSessionBoundaryListFreshnessHook(() => {

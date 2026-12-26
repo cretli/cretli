@@ -87,6 +87,18 @@ export async function getChatArchivePage(query = {}) {
 }
 
 /**
+ * Full rows of at most 100 listed chats, live or archived. `missing` lists the ids the server
+ * does not have (or may not show); an id in neither list has to be asked for again.
+ *
+ * @param {string[]} ids
+ * @returns {Promise<{ ok: boolean, chats: any[], missing: string[] }>}
+ */
+export async function getChatsByIds(ids) {
+  const params = new URLSearchParams({ ids: normalizeExplicitChatIds(ids).join(',') });
+  return unwrapChatListSyncBody(await apiFetchJson(`/api/chats/by-ids?${params}`, undefined, 'getChatsByIds'));
+}
+
+/**
  * Ranked content search over the chat search index (`GET /api/chats/search`, docs/chat-search.md).
  * Error answers (400/403/503 with `code`) are returned as JSON, not thrown. Snippets are untrusted text.
  *

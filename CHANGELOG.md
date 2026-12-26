@@ -87,6 +87,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Sidebar archive: an old chat archived on another device appears in an open archive section, a chat deleted while the window was disconnected disappears after reconnecting, a failed refresh repeats itself a few times, and scrolling during a refresh or past more than 1000 new chats skips nothing.
 - Consent cards (Google Play, ports, browser, devices and others) say when approvals are paused because an agent controls the computer: which chat it is, with **Pause agent** and a link to that chat. The card becomes usable again by itself when the control ends. An expired session, a request that is already settled and a lost connection have their own messages too.
 - Long consent cards can be answered in a window: **Open** on the card, or **Answer** in the bar above the chat, shows the full request with the buttons always in view.
 - Starting a task from a decision card and preparing a Google Play release no longer freeze the server for up to two seconds; Git checks now run from a small helper process, and the worktree history is no longer copied on every start.
@@ -134,6 +135,7 @@ All notable changes to this project are documented here. The format is based on
 - Chat widgets now appear directly in the conversation even if the agent omits the marker. Older decision and todo cards can recover a single missing sequence of up to four characters when exactly one widget matches in the same chat.
 
 - Closing a Codex turn ends standard input and waits up to 5 seconds after `SIGTERM` before sending `SIGKILL`, giving `codex app-server` time to exit cleanly instead of force-killing it after 1 second. The MCP process-growth self-check no longer raises false alarms when `codex` or `claude` CLI process trees start while the live owner count is unchanged.
+- The chat list response cache now works on the SQLite chat store, so an unchanged sidebar list is no longer rebuilt for every request without `If-None-Match`.
 - Chat settings show the **Saved** and **Decisions** tabs again, with the star on messages and saved messages attached to the draft.
 - The **Listening** bar no longer covers the sidebar footer, so car mode and the other footer buttons stay reachable while you dictate.
 - **Full screen** of an app widget in chat covers the whole page instead of only the chat area, and its questions open above it.

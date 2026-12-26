@@ -3,7 +3,8 @@
  * resume). The resume path in chatTransport only reconnects the active chat,
  * so chats created elsewhere while the page was hidden (another device,
  * widget, agent run) stayed invisible until the next explicit action that
- * reloads the list.
+ * reloads the list. A socket that reconnects while the page is visible missed
+ * list frames the same way.
  */
 
 const RESUME_SYNC_DEFER_MS = 1200;
@@ -12,7 +13,7 @@ const RESUME_SYNC_DEFER_MS = 1200;
  * State machine for the resume refresh. Tests can inject timer fakes.
  *
  * @param {{
- *   refresh: (query: { skipAutoSelect: boolean }) => unknown,
+ *   refresh: (query: { skipAutoSelect: boolean, forceRefresh?: boolean }) => unknown,
  *   setTimeoutFn?: typeof setTimeout,
  *   clearTimeoutFn?: typeof clearTimeout,
  *   deferMs?: number,
@@ -26,6 +27,8 @@ export function createChatListResumeSync({
 }) {
   let armed = false;
   let timerId = null;
+  /** Frames were lost, so a recently loaded list must not count as fresh. */
+  let missedFrames = false;
 
   function trigger() {
     if (!armed) return;
@@ -33,8 +36,10 @@ export function createChatListResumeSync({
     if (timerId != null) clearTimeoutFn(timerId);
     timerId = setTimeoutFn(() => {
       timerId = null;
+      const query = missedFrames ? { skipAutoSelect: true, forceRefresh: true } : { skipAutoSelect: true };
+      missedFrames = false;
       Promise.resolve()
-        .then(() => refresh({ skipAutoSelect: true }))
+        .then(() => refresh(query))
         .catch(() => {});
     }, deferMs);
   }
@@ -51,7 +56,14 @@ export function createChatListResumeSync({
       armed = true;
       trigger();
     },
+    /** @param {boolean} visible a hidden page refreshes when it is shown */
+    onReconnect(visible) {
+      missedFrames = true;
+      armed = true;
+      if (visible) trigger();
+    },
     cancel() {
+      missedFrames = false;
       if (timerId != null) clearTimeoutFn(timerId);
       timerId = null;
       armed = false;
@@ -61,7 +73,7 @@ export function createChatListResumeSync({
 
 /**
  * @param {{
- *   refresh: (query: { skipAutoSelect: boolean }) => unknown,
+ *   refresh: (query: { skipAutoSelect: boolean, forceRefresh?: boolean }) => unknown,
  *   deferMs?: number,
  * }} dependencies
  */
@@ -75,6 +87,9 @@ export function initChatListResumeSync(dependencies) {
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('pageshow', (event) => sync.onPageshow(event?.persisted === true));
+    window.addEventListener('cretli-chat-socket-reconnected', () => {
+      sync.onReconnect(typeof document === 'undefined' || !document.hidden);
+    });
   }
   return sync;
 }

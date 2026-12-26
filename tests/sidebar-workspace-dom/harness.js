@@ -4,6 +4,7 @@
 import { createChatArchivePager } from '../../app_front/features/chat/chatArchivePager.js';
 import '../../app_front/features/sidebar/cr-sidebar-workspace.js';
 import { createSidebarView } from '../../app_front/features/sidebar/sidebarView.js';
+import { writeViewMode } from '../../app_front/features/sidebar/state/sidebarPersistence.js';
 import '../../app_front/features/sidebar/cr-sidebar-subchat-group.ts';
 import '../../app_front/features/sidebar/cr-sidebar-archive-group.js';
 import {
@@ -1257,5 +1258,16 @@ window.__runSidebarLazyArchiveHarness = async () => {
   for (let i = 0; i < 100 && countRows() < 8; i++) await waitForLitPaint();
   // Room for a runaway loop to show up as extra requests.
   for (let i = 0; i < 10; i++) await waitForLitPaint();
-  return { expanded, requestedScope, pageRequests, rows: countRows() };
+  const rows = countRows();
+  const pages = pageRequests;
+  // The flat view has no archive sections: a list change must not read the hidden one.
+  writeViewMode('all');
+  view.render();
+  await waitForLitPaint();
+  await archivePaging.refreshOpen();
+  const flatRequests = pageRequests - pages;
+  writeViewMode('workspaces');
+  view.render();
+  for (let i = 0; i < 20 && pageRequests === pages; i++) await waitForLitPaint();
+  return { expanded, requestedScope, pageRequests: pages, rows, flatRequests, returnRequests: pageRequests - pages };
 };

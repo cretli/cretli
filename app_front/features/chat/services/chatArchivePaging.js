@@ -8,6 +8,7 @@ import { chatRuntime, chats, removedChatIds } from '../state/chatRuntimeState.js
 
 export const chatArchivePaging = createChatArchivePager({
   fetchPage: (query) => api.getChatArchivePage(query),
+  fetchByIds: (ids) => api.getChatsByIds(ids),
   getChats: () => chats,
   getActiveChatId: () => chatRuntime.activeChatId,
   isRemoved: (chatId) => removedChatIds.has(chatId),

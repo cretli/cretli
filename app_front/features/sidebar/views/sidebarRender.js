@@ -155,6 +155,7 @@ export function createSidebarRender(ctx) {
     // Agents mode lists only the watcher section, so a search or filter that empties
     // the (hidden) workspace list must not turn it into a "no results" page.
     if (readViewMode() === 'agents') {
+      ctx.archivePaging?.keepShown(new Set());
       renderedWorkspaceNodes.clear();
       setRenderedSidebarChatIds(new Set());
       body.querySelector('.sidebar-workspaces')?.remove();
@@ -172,6 +173,7 @@ export function createSidebarRender(ctx) {
     }
 
     if (!wsList.length) {
+      ctx.archivePaging?.keepShown(new Set());
       renderedWorkspaceNodes.clear();
       state.lastPinnedSectionHtml = '';
       const innerStart = trace ? monoNow() : 0;
@@ -282,6 +284,7 @@ export function createSidebarRender(ctx) {
     rememberSidebarOrder(visibleWorkspaces.map((workspace) => workspaceModel(workspace).tree
       .map((item) => item.chat?.id).filter(Boolean)), activeChatId);
 
+    ctx.archivePaging?.keepShown(new Set(visibleWorkspaces.map((workspace) => workspace.sidebarKey || workspace.workspaceFile || '')));
     if (!visibleWorkspaces.length) {
       renderedWorkspaceNodes.clear();
       state.lastPinnedSectionHtml = '';

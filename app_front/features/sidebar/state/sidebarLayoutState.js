@@ -1,6 +1,5 @@
 /** Collapsed / archive-open / subchat-expanded sets and the synced layout snapshot. */
 
-import { setSidebarArchiveSectionOpen } from '../sidebarVisibleChats.js';
 import { readChatOrder, writeChatOrder } from '../sidebarChatOrder.js';
 import { publishSidebarLayout, sidebarLayoutListsEqual } from '../sidebarLayoutSync.js';
 import { readWorkspaceOrder, writeWorkspaceOrder } from '../sidebarWorkspaceOrder.js';
@@ -16,7 +15,6 @@ export function createSidebarLayoutState(ctx) {
   const subchatExpanded = readSubchatExpandedSet();
   /** Session-only: sidebar key → archived active chat the user collapsed the section over. */
   const archiveCollapsedForChat = new Map();
-  setSidebarArchiveSectionOpen(archiveOpen.size > 0);
 
   function isWorkspaceCollapsed(sidebarKey) {
     return collapsed.has(normalizePath(sidebarKey));
@@ -50,7 +48,6 @@ export function createSidebarLayoutState(ctx) {
     if (value) archiveOpen.add(key);
     else archiveOpen.delete(key);
     writeArchiveOpenSet(archiveOpen);
-    setSidebarArchiveSectionOpen(archiveOpen.size > 0);
     publishSidebarLayout({ archiveOpen: [...archiveOpen] });
   }
 
@@ -155,7 +152,6 @@ export function createSidebarLayoutState(ctx) {
         archiveOpen.clear();
         replaceSet(layout.archiveOpen, (value) => value.trim()).forEach((key) => archiveOpen.add(key));
         writeArchiveOpenSet(archiveOpen);
-        setSidebarArchiveSectionOpen(archiveOpen.size > 0);
         changed = true;
       }
     }

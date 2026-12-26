@@ -243,6 +243,8 @@ test('workspace DOM fills a hint-only archive after its asynchronous load', { ti
       assert.deepEqual(result.requestedScope, { file: '/acme', folder: '/acme' });
       assert.equal(result.rows, 8);
       assert.equal(result.pageRequests, 2);
+      assert.equal(result.flatRequests, 0, 'the flat view does not refresh a hidden section');
+      assert.ok(result.returnRequests >= 1, 'the section catches up when it is shown again');
     } finally {
       await browser.close();
     }
