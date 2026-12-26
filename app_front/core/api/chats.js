@@ -72,7 +72,9 @@ export async function getChatListPage(query = {}) {
 /**
  * One page (full rows) of a sidebar group's archive.
  *
- * @param {{ file?: string, folder?: string, folderOnly?: boolean, cursor?: string, limit?: number }} query
+ * @param {{ file?: string, folder?: string, folderOnly?: boolean, allWorkspaces?: boolean, share?: boolean, cursor?: string, limit?: number }} query
+ *   `allWorkspaces` reads every archive; without it the open workspace would narrow an unscoped page.
+ *   `share: false` never joins a request already on its way, which may belong to an earlier session.
  * @returns {Promise<object>}
  */
 export async function getChatArchivePage(query = {}) {
@@ -82,8 +84,10 @@ export async function getChatArchivePage(query = {}) {
   if (query.folderOnly === true) params.set('archiveFolderOnly', '1');
   if (query.limit) params.set('limit', String(query.limit));
   if (query.cursor) params.set('cursor', query.cursor);
-  const path = withResolvedViewContextRuntimeQuery(`/api/chats/page?${params.toString()}`);
-  return unwrapChatListSyncBody(await dedupeGetJson(path, `getChatArchivePage:${params.toString()}`));
+  const target = `/api/chats/page?${params.toString()}`;
+  const path = query.allWorkspaces === true ? target : withResolvedViewContextRuntimeQuery(target);
+  const label = `getChatArchivePage:${params.toString()}`;
+  return unwrapChatListSyncBody(await (query.share === false ? apiFetchJson(path, undefined, label) : dedupeGetJson(path, label)));
 }
 
 /**

@@ -160,7 +160,7 @@ export async function createVoiceChat(options = {}) {
   }
   chatHost.renderChatList();
   chatHost.openTerminal(chat);
-  chatHost.selectChat(chat.id);
+  chatHost.selectChat(chat.id, { byUser: true });
   chatRuntime.chatModelSelectApi?.setModelPickerHarness(harness);
   chatHost.notifySidebar();
   return {

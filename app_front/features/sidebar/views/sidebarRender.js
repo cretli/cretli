@@ -17,6 +17,7 @@ import { captureSidebarFlipSnapshot, playSidebarFlipAnimation } from '../sidebar
 import { ensureChatListRovingTabindex } from './sidebarBodyKeyboard.js';
 import { planWorkspaceRebuild } from './sidebarRebuildPlan.js';
 import { rememberSidebarOrder } from '../sidebarArchiveNeighbor.js';
+import { readSidebarScrollShift } from '../sidebarScrollShift.js';
 import { flattenChatsTree } from '../../../../lib/chat-tree.js';
 
 /**
@@ -465,6 +466,7 @@ export function createSidebarRender(ctx) {
    * @param {number} scrollTop
    */
   function scheduleSidebarFlipPlay(body, snapshot, scrollTop) {
+    const shift = readSidebarScrollShift(body);
     state.flipGeneration = (state.flipGeneration || 0) + 1;
     const gen = state.flipGeneration;
     void (async () => {
@@ -477,8 +479,9 @@ export function createSidebarRender(ctx) {
         .filter(Boolean);
       if (childWaits.length) await Promise.all(childWaits);
       if (gen !== state.flipGeneration || body.isConnected === false) return;
-      if (typeof body.scrollTop === 'number' && body.scrollTop !== scrollTop) {
-        body.scrollTop = scrollTop;
+      const target = scrollTop + readSidebarScrollShift(body) - shift;
+      if (typeof body.scrollTop === 'number' && body.scrollTop !== target) {
+        body.scrollTop = target;
       }
       playSidebarFlipAnimation(body, snapshot);
     })();
@@ -492,12 +495,14 @@ export function createSidebarRender(ctx) {
    * @param {number} scrollTop
    */
   function scheduleSidebarFocusAndScrollRestore(body, info, scrollTop) {
+    const shift = readSidebarScrollShift(body);
     // Zero is a viewport position too: the archive may auto-reveal the active
     // row while Lit moves it out of the live list.
     void (async () => {
       await waitForSidebarLitHostsCommit(body);
-      if (typeof body.scrollTop === 'number' && body.scrollTop !== scrollTop) {
-        body.scrollTop = scrollTop;
+      const target = scrollTop + readSidebarScrollShift(body) - shift;
+      if (typeof body.scrollTop === 'number' && body.scrollTop !== target) {
+        body.scrollTop = target;
       }
       restoreSidebarFocus(body, info);
     })();

@@ -24,7 +24,8 @@ const headers = (token) => ({ cookie: `cr_session=${encodeURIComponent(token)}`,
 const app = express();
 app.use(express.json());
 app.use(requireAuth);
-registerDecisionsRoutes(app, { dataDir, getCurrentCwd: () => cwd });
+// A slow machine may answer before the continuation is applied; these tests check its outcome, not that limit.
+registerDecisionsRoutes(app, { dataDir, getCurrentCwd: () => cwd, inlineEffectBudgetMs: 30_000 });
 const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
 after(async () => { await new Promise((resolve) => server.close(resolve)); await closeDecisionStores(); });
 const base = `http://127.0.0.1:${server.address().port}`;

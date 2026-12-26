@@ -406,7 +406,7 @@ function makeChatModule({ archivedLoaded = false, canSteer = true } = {}) {
     getActiveChatIdValue: () => 'a1',
     getActiveSendBar: () => sendBar,
     getChatListAgentStatePublic: () => 'active',
-    loadChatsFromServer: async (query) => { calls.loads.push(query); if (!list.includes(archived)) list.push(archived); },
+    loadArchivedChats: async (file) => { calls.loads.push(file); if (!list.includes(archived)) list.push(archived); },
     requestRestoreChat: async (id) => { calls.restored.push(id); return true; },
   };
   return { chatModule, calls, sendBar };
@@ -418,7 +418,7 @@ test('F3/F9: buildChatOpsDeps loads the archive once per call and maps rows', as
   const rows = await deps.listChats({});
   await deps.listChats({});
   assert.equal(calls.loads.length, 1, 'cached for the call');
-  assert.deepEqual(calls.loads[0], { includeArchived: true, archiveWorkspace: '/w/shop.code-workspace', skipAutoSelect: true });
+  assert.equal(calls.loads[0], '/w/shop.code-workspace');
   const archived = rows.find((row) => row.id === 'z1');
   assert.deepEqual(
     [archived.archived, archived.workspaceName, archived.harness, archived.title],
@@ -426,8 +426,17 @@ test('F3/F9: buildChatOpsDeps loads the archive once per call and maps rows', as
   );
   assert.equal(rows.find((row) => row.id === 'a1').archived, false);
   assert.deepEqual(deps.getActiveChat(), { id: 'a1', title: 'Active', workspaceFile: '/w/shop.code-workspace', running: true, canSteer: true });
-  const other = buildChatOpsDeps(makeChatModule().chatModule, { submit: async () => ({}) });
-  await other.listChats({ workspace: 'docs' });
+  const loadsFor = async (workspace) => {
+    const fake = makeChatModule();
+    fake.chatModule.getWorkspacesList = () => [
+      { workspaceFile: '/w/shop.code-workspace', name: 'shop' }, { workspaceFile: '/w/docs.code-workspace', name: 'Docs' },
+    ];
+    await buildChatOpsDeps(fake.chatModule, { submit: async () => ({}) }).listChats({ workspace });
+    return fake.calls.loads;
+  };
+  assert.deepEqual(await loadsFor('docs'), ['/w/docs.code-workspace'], 'only the named workspace');
+  assert.deepEqual(await loadsFor('all'), ['']);
+  assert.deepEqual(await loadsFor('unregistered'), [''], 'an unknown name still searches every archive');
 });
 
 test('F3: restore finds an archive that was not in memory yet', async () => {

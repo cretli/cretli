@@ -26,7 +26,8 @@ import { syncChatSdkModeUi } from './chatSdkMode.js';
 import { syncSdkHistoryOnResume } from './chatHistorySync.js';
 import { chatShell } from '../state/chatShellState.js';
 import { chatHost } from './chatHost.js';
-import { createChatByIdOpener } from '../openChatById.js';
+import { createChatByIdOpener, createRouteChatOpener, createWidgetHostChatOpener } from '../openChatById.js';
+import { loadArchivedChatById } from './chatArchiveRead.js';
 import { crAlert } from '../../../lib/crDialogs.js';
 import { t } from '../../../i18n/index.js';
 import { rememberSelectedLocalChat, startLocalChatSync } from './chatLocalCreate.js';
@@ -43,6 +44,7 @@ import { readEmbedChatMode, setEmbedNoChatState } from '../views/embedNoChatStat
 export function selectChat(id, options = {}) {
   if (options.byUser !== true && isNativePreviewChat({ id })) { void selectNativeSubagentParent(id); return; }
   if (options?.byUser === true) {
+    chatRuntime.userSelectionCount += 1;
     releaseViewContextRouteTarget();
     const url = new URL(window.location.href);
     if (url.searchParams.has('subagent')) { url.searchParams.delete('subagent'); window.history.replaceState(window.history.state, '', url); }
@@ -76,38 +78,42 @@ export async function selectChatFromWidgetHost(chatId) {
   const normalizedId = String(chatId || '').trim();
   if (!normalizedId) return;
   setForcedEmbedChatId(normalizedId);
-  await waitForEmbedBootReady();
-  let pinnedTo = '';
-  if (isWidgetHostNavigationAvailable()) {
-    try {
-      const current = await requestWidgetHostUrl();
-      pinnedTo = typeof current?.url === 'string' ? current.url.trim() : '';
-    } catch {
-      // Host URL unavailable — load the default chat list.
-    }
-  }
-  await loadChatsFromServer({
-    pinnedTo: pinnedTo || undefined,
-    skipAutoSelect: true,
-    preferChatId: normalizedId,
-  });
-  if (!getChatsList().some((chat) => chat.id === normalizedId)) {
-    await loadChatsFromServer({
-      skipAutoSelect: true,
-      preferChatId: normalizedId,
-      includeArchived: true,
-    });
-  }
-  performSelectChat(normalizedId);
-  chatShell.forcedEmbedChatId = null;
+  await widgetHostChatOpener.open(normalizedId);
 }
+
+/** An open link must not count a list loaded a moment ago as fresh: the chat may be newer. */
+const loadNewestLiveChats = () => loadChatsFromServer({ skipAutoSelect: true, forceRefresh: true });
+
+const widgetHostChatOpener = createWidgetHostChatOpener({
+  isListed: (chatId) => getChatsList().some((chat) => chat.id === chatId),
+  getActiveChatId: () => chatRuntime.activeChatId,
+  getSelectionCount: () => chatRuntime.selectionCount,
+  loadHostPageChats: async () => {
+    await waitForEmbedBootReady();
+    let pinnedTo = '';
+    if (isWidgetHostNavigationAvailable()) {
+      try {
+        const current = await requestWidgetHostUrl();
+        pinnedTo = typeof current?.url === 'string' ? current.url.trim() : '';
+      } catch {
+        // Host URL unavailable — load the default chat list.
+      }
+    }
+    await loadChatsFromServer({ pinnedTo: pinnedTo || undefined, skipAutoSelect: true });
+  },
+  loadById: loadArchivedChatById,
+  loadLiveChats: loadNewestLiveChats,
+  select: (chatId) => performSelectChat(chatId),
+  getRequested: () => chatShell.forcedEmbedChatId,
+  clearRequested: () => { chatShell.forcedEmbedChatId = null; },
+});
 
 const chatByIdOpener = createChatByIdOpener({
   getChats: () => chats,
   getActiveChatId: () => chatRuntime.activeChatId,
   adoptArchived: (chatId) => adoptArchiveCatalogChat(chatId),
-  refreshArchive: () => chatHost.chatArchiveCatalog.refreshSearchCatalog({ force: true }),
-  loadLiveChats: (chatId) => loadChatsFromServer({ preferChatId: chatId, skipAutoSelect: true }),
+  loadById: loadArchivedChatById,
+  loadLiveChats: loadNewestLiveChats,
   onMissing: () => { void crAlert(t('chat.openChatMissing')); },
 });
 
@@ -121,6 +127,18 @@ const chatByIdOpener = createChatByIdOpener({
 export function openChatById(chatId, select) {
   return chatByIdOpener(chatId, select || (() => selectChat(chatId, { byUser: true })));
 }
+
+/** Open the chat named in the page address, archived ones included. */
+export const openChatFromRoute = createRouteChatOpener({
+  isListed: (chatId) => chats.some((chat) => chat.id === chatId),
+  isUnconfirmed: (chatId) => chats.some((chat) => chat.id === chatId && chat._fromBootCache === true && !chat._localCreate),
+  getActiveChatId: () => chatRuntime.activeChatId,
+  getUserSelectionCount: () => chatRuntime.userSelectionCount,
+  loadList: () => loadChatsFromServer({ skipAutoSelect: true }),
+  loadById: loadArchivedChatById,
+  loadLiveChats: loadNewestLiveChats,
+  select: (chatId) => selectChat(chatId),
+});
 
 /**
  * Switch to the chat from a PWA notification click without reloading the SPA.
@@ -237,6 +255,7 @@ export function performSelectChatBody(id) {
     const ownership = reportViewContextResourceConflict('chat', chatOwnershipRow(chat));
     if (!ownership.ok) return;
   }
+  chatRuntime.selectionCount += 1;
   if (chat) setEmbedNoChatState(false);
   const reselectingActive = chatRuntime.activeChatId === id;
   const mountedStream = !reselectingActive && chat?.pane?.isConnected
@@ -414,27 +433,12 @@ export function findFirstUnpinnedChat(chatList) {
 
 /**
  * @param {Array<object>} existing
- * @returns {Promise<{ chatId: string|null, skipPinnedNavigation: boolean, shouldCreate: boolean, pinnedTo?: string }>}
+ * @returns {Promise<{ chatId: string|null, skipPinnedNavigation: boolean, shouldCreate: boolean, pinnedTo?: string, noPinnedForPage?: boolean }>}
  */
 export async function resolveEmbedChatSelectionId(existing) {
   const pendingChatId = consumePendingWidgetChatSelection();
   if (pendingChatId && existing.some((chat) => chat.id === pendingChatId)) {
-    chatShell.forcedEmbedChatId = null;
     return { chatId: pendingChatId, skipPinnedNavigation: true, shouldCreate: false };
-  }
-
-  if (chatShell.forcedEmbedChatId) {
-    const forcedId = chatShell.forcedEmbedChatId;
-    if (existing.some((chat) => chat.id === forcedId)) {
-      chatShell.forcedEmbedChatId = null;
-      return { chatId: forcedId, skipPinnedNavigation: true, shouldCreate: false };
-    }
-    return {
-      chatId: forcedId,
-      skipPinnedNavigation: true,
-      shouldCreate: false,
-      reloadPreferChatId: forcedId,
-    };
   }
 
   let currentUrl = '';
@@ -482,16 +486,6 @@ export async function resolveEmbedChatSelectionId(existing) {
     return { chatId: null, skipPinnedNavigation: true, shouldCreate: false };
   }
 
-  // Host is creating/selecting a chat — do not fall back to the first list item.
-  if (chatShell.forcedEmbedChatId) {
-    return {
-      chatId: chatShell.forcedEmbedChatId,
-      skipPinnedNavigation: true,
-      shouldCreate: false,
-      reloadPreferChatId: chatShell.forcedEmbedChatId,
-    };
-  }
-
   const unpinned = findFirstUnpinnedChat(existing);
   if (unpinned?.id) {
     return { chatId: unpinned.id, skipPinnedNavigation: true, shouldCreate: false };
@@ -504,91 +498,97 @@ export async function resolveEmbedChatSelectionId(existing) {
   return { chatId: null, skipPinnedNavigation: true, shouldCreate: true };
 }
 
-export async function applyEmbedChatSelection(existing) {
+const activeChat = () => getChatsList().find((chat) => chat.id === chatRuntime.activeChatId) || null;
+
+/**
+ * A chat picked before an await may be gone by now; selecting an unknown id would close the
+ * current panel and open nothing.
+ *
+ * @param {string} chatId
+ */
+function selectListedChat(chatId) {
+  const chat = getChatsList().find((entry) => entry.id === chatId) || null;
+  if (chat) performSelectChat(chatId);
+  return chat;
+}
+
+/**
+ * @param {Array<object>} existing
+ * @param {number} since host decisions known when the caller started; a later one wins
+ */
+export async function applyEmbedChatSelection(existing, since) {
+  if (await widgetHostChatOpener.settleRequested(since)) {
+    // The chat remembered for this page load is outdated now; the next sync must not open it.
+    consumePendingWidgetChatSelection();
+    return activeChat();
+  }
   const resolved = await resolveEmbedChatSelectionId(existing);
   // Host plus/select may win while this async resolution was in flight.
-  if (chatShell.forcedEmbedChatId) {
-    const forcedId = chatShell.forcedEmbedChatId;
-    await loadChatsFromServer({
-      skipAutoSelect: true,
-      preferChatId: forcedId,
-      pinnedTo: resolved?.pinnedTo || undefined,
-    });
-    performSelectChat(forcedId);
-    chatShell.forcedEmbedChatId = null;
-    return getChatsList().find((chat) => chat.id === forcedId) || null;
-  }
+  if (await widgetHostChatOpener.settleRequested(since)) return activeChat();
   if (resolved?.noPinnedForPage) {
     // The user chose the general workspace chat before: open it on every page
     // that has no chat of its own.
-    if (readEmbedChatMode() === 'general') return openEmbedGeneralChat();
+    if (readEmbedChatMode() === 'general') return openEmbedGeneralChat(since);
     // Otherwise there is nothing to connect to until the user picks a mode.
     setEmbedNoChatState(true);
     return null;
   }
-  if (resolved?.pinnedTo || resolved?.reloadPreferChatId) {
+  // These loads name no preferred chat: that would move the active id without opening the chat.
+  if (resolved?.pinnedTo) {
     await loadChatsFromServer({
-      pinnedTo: resolved.pinnedTo || undefined,
+      pinnedTo: resolved.pinnedTo,
       skipAutoSelect: true,
-      preferChatId: resolved.reloadPreferChatId || resolved.chatId || undefined,
     });
   }
-  if (chatShell.forcedEmbedChatId) {
-    const forcedId = chatShell.forcedEmbedChatId;
-    performSelectChat(forcedId);
-    chatShell.forcedEmbedChatId = null;
-    return getChatsList().find((chat) => chat.id === forcedId) || null;
-  }
+  if (await widgetHostChatOpener.settleRequested(since)) return activeChat();
   if (resolved?.shouldCreate) {
     const chat = await createEmbedChatRecordOnly();
-    if (chat) performSelectChat(chat.id);
-    return chat;
+    if (await widgetHostChatOpener.settleRequested(since)) return activeChat();
+    return chat ? selectListedChat(chat.id) : null;
   }
   const preferredId = resolved?.chatId || null;
   if (!preferredId) return null;
   if (!getChatsList().some((chat) => chat.id === preferredId)) {
     await loadChatsFromServer({
       skipAutoSelect: true,
-      preferChatId: preferredId,
       pinnedTo: resolved.pinnedTo || undefined,
     });
   }
-  if (chatShell.forcedEmbedChatId) {
-    const forcedId = chatShell.forcedEmbedChatId;
-    performSelectChat(forcedId);
-    chatShell.forcedEmbedChatId = null;
-    return getChatsList().find((chat) => chat.id === forcedId) || null;
-  }
-  performSelectChat(preferredId);
-  return getChatsList().find((chat) => chat.id === preferredId) || null;
+  if (await widgetHostChatOpener.settleRequested(since)) return activeChat();
+  return selectListedChat(preferredId);
 }
 
 /**
  * General widget chat: one unpinned chat shared by the whole workspace, used on
  * pages without a chat pinned to their URL. Reuses the first unpinned chat or
  * creates one.
+ *
+ * @param {number} [since] set when a page sync opens it: a host decision made after that wins.
+ *   Without it the user asked for this chat.
  */
-export async function openEmbedGeneralChat() {
+export async function openEmbedGeneralChat(since) {
   await loadChatsFromServer({ skipAutoSelect: true });
   let chat = findFirstUnpinnedChat(getChatsForCurrentWorkspace());
   if (!chat) chat = await createEmbedChatRecordOnly();
+  if (since !== undefined && await widgetHostChatOpener.settleRequested(since)) return activeChat();
   if (!chat?.id) {
     setEmbedNoChatState(true);
     return null;
   }
-  performSelectChat(chat.id);
-  return chat;
+  return selectListedChat(chat.id);
 }
 
 export function ensureEmbedChat() {
   const existing = getChatsForCurrentWorkspace();
-  return applyEmbedChatSelection(existing);
+  // Runs once at boot: a chat the host opened before this point stays.
+  return applyEmbedChatSelection(existing, 0);
 }
 
 /**
  * Re-selects embed chat for the current host page URL (after in-app navigation).
  */
 export function syncEmbedChatToHostPage() {
+  const since = widgetHostChatOpener.decisionCount();
   let pinnedTo = '';
   if (isWidgetHostNavigationAvailable()) {
     return requestWidgetHostUrl()
@@ -597,9 +597,9 @@ export function syncEmbedChatToHostPage() {
         return loadChatsFromServer(pinnedTo ? { pinnedTo } : {});
       })
       .catch(() => loadChatsFromServer())
-      .then(() => applyEmbedChatSelection(getChatsForCurrentWorkspace()));
+      .then(() => applyEmbedChatSelection(getChatsForCurrentWorkspace(), since));
   }
-  return loadChatsFromServer().then(() => applyEmbedChatSelection(getChatsForCurrentWorkspace()));
+  return loadChatsFromServer().then(() => applyEmbedChatSelection(getChatsForCurrentWorkspace(), since));
 }
 
 /** Select/load the real parent for a native preview without opening a harness connection. */

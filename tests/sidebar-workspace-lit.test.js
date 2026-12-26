@@ -250,3 +250,24 @@ test('workspace DOM fills a hint-only archive after its asynchronous load', { ti
     }
   });
 });
+
+test('a loaded archive page keeps the first visible row in place', { timeout: 180_000 }, async () => {
+  const executablePath = resolveChromiumExecutable();
+  await withSidebarWorkspaceDomServer(async (baseUrl) => {
+    const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+    try {
+      for (const options of [{ width: 320 }, { width: 900 }, { width: 320, nested: true }]) {
+        const page = await browser.newPage();
+        await page.goto(baseUrl, { waitUntil: 'load' });
+        const result = await page.evaluate((input) => window.__runSidebarArchiveAnchorHarness(input), options);
+        const detail = JSON.stringify({ options, result });
+        assert.equal(result.loaded, 121, detail);
+        assert.ok(result.scrolledBy > 300, `rows were added above: ${detail}`);
+        assert.ok(result.worst <= 1, `the row moved: ${detail}`);
+        await page.close();
+      }
+    } finally {
+      await browser.close();
+    }
+  });
+});

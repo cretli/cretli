@@ -356,7 +356,6 @@ export async function executeHarnessSwitch(chat, nextHarness, nextModel, choice)
   if (widgetMode && pageUrl) {
     await chatHost.loadChatsFromServer({
       pinnedTo: pageUrl,
-      includeArchived: true,
       preferChatId: result.chat.id,
       skipAutoSelect: true,
     });

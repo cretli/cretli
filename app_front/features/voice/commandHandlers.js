@@ -15,7 +15,8 @@
 
 import { t } from '../../i18n/index.js';
 import { matchChatBySpokenTitle } from './voiceChatMatch.js';
-import { createChatOpsToolHandlers } from './voiceChatOpsTools.js';
+import { foldSpoken } from './voiceAppMatch.js';
+import { ALL_WORKSPACES, createChatOpsToolHandlers } from './voiceChatOpsTools.js';
 import { createInboxToolHandlers } from './voiceInboxTools.js';
 import { createOpsToolHandlers } from './voiceOpsTools.js';
 import { canSteerSdkChat } from '../chat/services/sdkPendingSteer.js';
@@ -93,13 +94,22 @@ export function buildChatOpsDeps(chatModule, options) {
   };
   /** @type {Promise<void>|null} */
   let archiveLoad = null;
-  /** Archived rows are loaded lazily by the sidebar; pull them in once per call (the loader has its own freshness check). */
+  /** Archives to read: the active workspace, the named ones, or all (`['']`) when no known one fits. */
+  const archiveWorkspaces = (spokenWorkspace) => {
+    const spoken = foldSpoken(spokenWorkspace);
+    if (!spoken) return [String(findActiveChat(chatModule)?.workspaceFile || '')];
+    if (ALL_WORKSPACES.has(spoken)) return [''];
+    const registered = typeof chatModule.getWorkspacesList === 'function' ? chatModule.getWorkspacesList() : [];
+    const files = new Set([...(Array.isArray(registered) ? registered : []), ...chatModule.getChatsList()]
+      .map((entry) => String(entry?.workspaceFile || '')).filter(Boolean));
+    const named = [...files].filter((file) => foldSpoken(workspaceName(file)).includes(spoken));
+    return named.length > 0 ? named : [''];
+  };
+  /** Archived rows are loaded lazily by the sidebar; pull them in once per call. A failed read leaves the loaded ones. */
   const ensureArchive = (spokenWorkspace) => {
     if (archiveLoad) return archiveLoad;
-    const active = findActiveChat(chatModule);
-    const scoped = String(spokenWorkspace ?? '').trim() === '' ? String(active?.workspaceFile || '') : '';
-    archiveLoad = typeof chatModule.loadChatsFromServer === 'function'
-      ? Promise.resolve(chatModule.loadChatsFromServer({ includeArchived: true, archiveWorkspace: scoped, skipAutoSelect: true })).catch(() => {})
+    archiveLoad = typeof chatModule.loadArchivedChats === 'function'
+      ? Promise.all(archiveWorkspaces(spokenWorkspace).map((file) => chatModule.loadArchivedChats(file).catch(() => {}))).then(() => {})
       : Promise.resolve();
     return archiveLoad;
   };

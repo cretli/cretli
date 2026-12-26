@@ -748,3 +748,12 @@ test('direct routes for overflow and ops panels stay routable after slimming .ta
     assert.equal(route?.canonical, `/${panel}`);
   }
 });
+
+test('a root address with only a chat opens the chat panel', () => {
+  assert.equal(parseSpaRoute('/?chat=chat-1')?.canonical, '/chat?chat=chat-1');
+  assert.equal(parseSpaRoute('/?source=pwa&chat=chat-1')?.query.chat, 'chat-1');
+  for (const address of ['/?chat=', '/?chat=bad%0Aid', '/?panel=nope&chat=chat-1', '/?embed=1&chat=chat-1']) {
+    assert.equal(parseSpaRoute(address)?.panel, '', address);
+  }
+  assert.equal(parseSpaRoute('/?panel=todo&chat=chat-1')?.panel, 'todo');
+});

@@ -5,6 +5,7 @@ import { stashSidebarChatRowPayloadOnHost } from './sidebarChatRowMount.js';
 import {
   applyArchiveScrollAnchor,
   buildArchiveRowIndexById,
+  buildArchiveRowOffsetPrefix,
   computeArchiveListScrollTopForAnchor,
   computeSidebarArchiveMountedRowLimit,
   selectArchiveVisibleWindow,
@@ -24,6 +25,7 @@ import {
   setSidebarArchiveVirtualFocus,
   shouldRestoreArchiveFocusAfterGesture,
 } from './sidebarArchiveVirtualFocus.js';
+import { addSidebarScrollShift } from './sidebarScrollShift.js';
 import { resolveArchiveStoredLogicalIndex } from './sidebarArchiveVirtualNavigation.js';
 import { t } from '../../i18n/index.js';
 import './cr-sidebar-chat-row.js';
@@ -132,6 +134,19 @@ class CrSidebarArchiveGroup extends LitElement {
     this._resizeObserver = null;
     /** @type {number} */
     this._lastArchiveTreeLength = 0;
+    /** @type {any[]} Rows of the last render. */
+    this._rows = [];
+    /** @type {{ id: string, top: number } | null} */
+    this._anchor = null;
+    /** Settles once the visible row is back in place after a render. @type {Promise<unknown>} */
+    this._anchorPlaced = Promise.resolve();
+  }
+
+  /** The sidebar restores its scroll position and animates rows after this. */
+  async getUpdateComplete() {
+    const result = await super.getUpdateComplete();
+    await this._anchorPlaced;
+    return result;
   }
 
   createRenderRoot() {
@@ -442,6 +457,101 @@ class CrSidebarArchiveGroup extends LitElement {
     });
   }
 
+  /**
+   * A page is ordered by last activity and the list usually by creation date, so its rows
+   * can land above the visible ones. Heights and the mounted window follow the rows, and
+   * the first visible row is put back where it was after the render.
+   */
+  willUpdate() {
+    const reg = readPayload(this);
+    /** @type {any[]} */
+    const rows = reg?.openSection === true && Array.isArray(reg.archiveTree) ? reg.archiveTree : [];
+    const previous = this._rows;
+    if (rows === previous) return;
+    this._rows = rows;
+    if (!previous.length || !rows.length) return;
+    if (rows.length === previous.length && rows.every((row, index) => row?.chat?.id === previous[index]?.chat?.id)) return;
+    const oldIndex = buildArchiveRowIndexById(previous);
+    this._measureMountedRowHeights(previous, oldIndex);
+    const heights = this._rowHeightsPx;
+    this._rowHeightsPx = rows.map((row) => (
+      heights[oldIndex.get(row?.chat?.id) ?? -1] || SIDEBAR_ARCHIVE_DEFAULT_ROW_HEIGHT_PX
+    ));
+    if (!reg?.paging || isSidebarArchiveGestureActive()) return;
+    const newIndex = buildArchiveRowIndexById(rows);
+    this._anchor = this._readFirstVisibleRow(newIndex);
+    if (!this._anchor) return;
+    const { id } = this._anchor;
+    const size = this._windowEnd - this._windowStart;
+    const start = Math.max(0, newIndex.get(id) - (oldIndex.get(id) - this._windowStart));
+    const end = Math.min(rows.length, start + size);
+    const prefix = buildArchiveRowOffsetPrefix(this._rowHeightsPx);
+    this._windowStart = start;
+    this._windowEnd = end;
+    this._topSpacerPx = prefix[start];
+    this._bottomSpacerPx = prefix[rows.length] - prefix[end];
+    this._previousStartIndex = start;
+    this._previousTopSpacerPx = this._topSpacerPx;
+    registerArchiveChatRowSliceDirect(rows, start, end, String(reg.activeChatId || '').trim(), reg.deps || { t });
+  }
+
+  /**
+   * First row under the top edge that the new list still has. Null while the start of the
+   * list is on screen: what the user sees first is then above the list and does not move.
+   *
+   * @param {Map<string, number>} indexById
+   * @returns {{ id: string, top: number } | null}
+   */
+  _readFirstVisibleRow(indexById) {
+    const listEl = this.querySelector('.sidebar-archive-list');
+    const container = resolveArchiveScrollContainer(listEl);
+    if (!listEl || !container) return null;
+    const edge = container.getBoundingClientRect().top;
+    if (listEl.getBoundingClientRect().top >= edge) return null;
+    for (const host of this.querySelectorAll('cr-sidebar-chat-row')) {
+      const id = String(host.getAttribute('chat-id') || '').trim();
+      const rect = host.querySelector('.sidebar-chat-item')?.getBoundingClientRect();
+      if (rect && rect.bottom > edge && indexById.has(id)) return { id, top: rect.top - edge };
+    }
+    return null;
+  }
+
+  /** Row hosts paint after this element, so the correction waits for them. */
+  _rowsPainted() {
+    return Promise.all([...this.querySelectorAll('cr-sidebar-chat-row')].map((host) => /** @type {any} */ (host).updateComplete));
+  }
+
+  /** @param {{ id: string, top: number }} anchor @returns {number | null} the scroll position after it */
+  _putBack(anchor) {
+    const container = this._scrollContainer;
+    const row = this.querySelector(`cr-sidebar-chat-row[chat-id="${CSS.escape(anchor.id)}"] .sidebar-chat-item`);
+    if (!container || !row) return null;
+    const shift = row.getBoundingClientRect().top - container.getBoundingClientRect().top - anchor.top;
+    if (Math.abs(shift) >= 1) {
+      this._skipNextScrollSync = true;
+      const from = container.scrollTop;
+      container.scrollTop = from + shift;
+      addSidebarScrollShift(container, container.scrollTop - from);
+    }
+    return container.scrollTop;
+  }
+
+  /** @param {{ id: string, top: number }} anchor */
+  async _restoreAnchor(anchor) {
+    const placing = this._rowsPainted().then(() => this._putBack(anchor));
+    this._anchorPlaced = placing;
+    const placed = await placing;
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    if (!this.isConnected || isSidebarArchiveGestureActive()) return;
+    // The window around the new position may mount rows of another height above the anchor.
+    const scrolled = placed === null || this._scrollContainer?.scrollTop !== placed;
+    this._syncVirtualWindow(false);
+    if (scrolled) return;
+    await this.updateComplete;
+    await this._rowsPainted();
+    if (this._scrollContainer?.scrollTop === placed) this._putBack(anchor);
+  }
+
   updated(changed) {
     this.querySelectorAll('cr-sidebar-chat-row').forEach((rowHost) => {
       stashSidebarChatRowPayloadOnHost(rowHost);
@@ -452,7 +562,12 @@ class CrSidebarArchiveGroup extends LitElement {
     }
     const reg = readPayload(this);
     const rowCount = reg?.openSection === true && Array.isArray(reg.archiveTree) ? reg.archiveTree.length : 0;
-    if (rowCount !== this._lastArchiveTreeLength) {
+    const anchor = this._anchor;
+    this._anchor = null;
+    if (anchor) {
+      this._lastArchiveTreeLength = rowCount;
+      void this._restoreAnchor(anchor);
+    } else if (rowCount !== this._lastArchiveTreeLength) {
       // An appended page keeps the scroll position; anything else starts over.
       const keepScroll = Boolean(reg?.paging) && this._lastArchiveTreeLength > 0;
       this._lastArchiveTreeLength = rowCount;

@@ -21,6 +21,10 @@ export const chatRuntime = {
   /** @type {ReturnType<typeof import('../chatDiagnostics.js').createChatDiagnostics>|null} */
   chatDiagnosticsApi: null,
   activeChatId: null,
+  /** Chats opened on screen so far; a list load that restores the active id does not count. */
+  selectionCount: 0,
+  /** Chats the user picked by hand; route restores and list loads do not count. */
+  userSelectionCount: 0,
   workspaces: [],
   selectedWorkspaceFile: null,
   selectedWorkspaceFolder: null,

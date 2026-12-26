@@ -150,6 +150,8 @@ export function installWidgetApiGate(app: WidgetApp) {
     if (!access) return next();
     const reqPath = String(req.path || '');
     if (reqPath === '/api/chats' && ['GET', 'POST'].includes(req.method)) return next();
+    // The route answers only for the widget's own chats and reports every other id as missing.
+    if (reqPath === '/api/chats/by-ids' && req.method === 'GET') return next();
     if (reqPath === '/api/chats/history-revisions' && req.method === 'GET') return next();
     if (reqPath === '/api/chats/history-revisions-batch' && req.method === 'POST') return next();
     if (reqPath === '/api/chats/history-batch' && req.method === 'POST') return next();

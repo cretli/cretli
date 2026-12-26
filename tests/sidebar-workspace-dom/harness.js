@@ -1271,3 +1271,76 @@ window.__runSidebarLazyArchiveHarness = async () => {
   for (let i = 0; i < 20 && pageRequests === pages; i++) await waitForLitPaint();
   return { expanded, requestedScope, pageRequests: pages, rows, flatRequests, returnRequests: pageRequests - pages };
 };
+
+/** A loaded archive page adds rows above the visible one; the visible row must not move. */
+window.__runSidebarArchiveAnchorHarness = async ({ width = 320, nested = false } = {}) => {
+  localStorage.clear();
+  document.body.innerHTML = `<style>
+    .sidebar-body { height: 300px; width: ${width}px; overflow-y: auto; }
+    .sidebar-body ul { margin: 0; padding: 0; list-style: none; }
+    .sidebar-chat-item { height: 32px; box-sizing: border-box; overflow: hidden; }
+    .sidebar-chat-item[data-chat-id$="5"] { height: 50px; }
+  </style><aside id="app-sidebar"><div class="sidebar-body"></div></aside>`;
+  const day = (n) => new Date(Date.UTC(2026, 0, 1) + n * 86_400_000).toISOString();
+  const row = (i, created) => ({
+    id: `r-${i}`, title: `Archived ${i}`, workspaceFile: '/acme', archivedAt: day(500), createdAt: day(created), updatedAt: day(400 - i),
+    ...(nested && i % 4 === 3 ? { forkParentChatId: `r-${i - 1}` } : {}),
+  });
+  // The first page holds old chats; the second one mostly newer chats, sorted above them.
+  const first = Array.from({ length: 60 }, (_, i) => row(i, 100 - i));
+  const second = Array.from({ length: 60 }, (_, i) => row(60 + i, i % 2 ? 300 - i : 20 - i));
+  const chats = [{ id: 'live', title: 'Live', workspaceFile: '/acme', createdAt: day(600) }];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const archivePaging = createChatArchivePager({
+    getChats: () => chats,
+    fetchPage: async ({ cursor }) => {
+      if (!cursor) return { ok: true, nextCursor: 'next', chats: first };
+      await gate;
+      return { ok: true, nextCursor: null, chats: second };
+    },
+  });
+  const view = createSidebarView({
+    getWorkspaces: () => [{ name: 'Acme', workspaceFile: '/acme' }],
+    getChats: () => chats,
+    getArchivedCounts: () => ({ '\n/acme': 120 }),
+    getActiveWorkspaceFile: () => '/acme',
+    getActiveWorkspaceFolder: () => '/acme',
+    getPreferredWorkspaceFolder: () => '/acme',
+    getActiveChatId: () => 'live',
+    chatFavorites: { isFavorite: () => false },
+    resolveChatState: () => 'idle',
+    getTerminalStateMeta: () => ({ tone: 'idle', label: 'Idle' }),
+    escapeHtml: (value) => String(value ?? ''),
+    selectChat: () => {},
+    switchWorkspace: async () => true,
+    archivePaging,
+  });
+  writeViewMode('workspaces');
+  view.render();
+  await waitForLitPaint();
+  document.querySelector('.sidebar-archive-header').click();
+  for (let i = 0; i < 100 && !document.querySelector('.sidebar-archive-list .sidebar-chat-item'); i++) await waitForLitPaint();
+  const body = document.querySelector('.sidebar-body');
+  for (let i = 0; i < 40; i++) {
+    body.scrollTop = body.scrollHeight;
+    await waitForLitPaint();
+  }
+  const edge = body.getBoundingClientRect().top;
+  const top = (id) => {
+    const el = document.querySelector(`.sidebar-archive-list cr-sidebar-chat-row[chat-id="${id}"] .sidebar-chat-item`);
+    return el ? el.getBoundingClientRect().top - edge : null;
+  };
+  const firstVisible = [...document.querySelectorAll('.sidebar-archive-list cr-sidebar-chat-row')]
+    .find((host) => host.querySelector('.sidebar-chat-item')?.getBoundingClientRect().bottom > edge).getAttribute('chat-id');
+  const before = top(firstVisible);
+  const scrollBefore = body.scrollTop;
+  release();
+  let worst = 0;
+  for (let i = 0; i < 60; i++) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const now = top(firstVisible);
+    worst = Math.max(worst, now === null ? 9999 : Math.abs(now - before));
+  }
+  return { firstVisible, before, after: top(firstVisible), worst, scrolledBy: body.scrollTop - scrollBefore, loaded: chats.length };
+};

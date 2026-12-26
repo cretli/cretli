@@ -171,6 +171,7 @@ import {
   settleArchiveConfirm,
 } from '../services/chatDeleteArchive.js';
 export { adoptArchiveCatalogChat, adoptArchiveDayRows, openChatById, switchWorkspaceKeepingActiveChat, ensureEmbedChat, openEmbedGeneralChat, expandSidebarWorkspaceSearchPool, getArchivedCounts, loadChatsFromServer, loadWorkspaces, notifySidebarSearchHydration, openChatFromNotification, selectChat, selectChatFromWidgetHost, setForcedEmbedChatId, syncEmbedChatToHostPage } from '../services/chatSelection.js';
+export { loadArchivedChats } from '../services/chatArchiveRead.js';
 export { applyEnabledModelsForHarness, setWorkspaceCloneFolderLookup, setWorkspacePreferredFolderLookup } from '../services/chatWorkspaceContext.js';
 export { canPinChatToUrl, closeChatSidebar, getActiveChatIdValue, getChatFavoritesStore, getChatLastUsedAtPublic, getChatListAgentStatePublic, getChatsList, getTerminalStateMetaPublic, getWorkspacesList, openChatSidebar, setSidebarCloseHook, setSidebarOpenHook, setSidebarRenderHook, setSidebarTransientPatchHook, setWorkspaceSwitchHook, toggleChatUrlPinById } from '../services/chatSidebarHooks.js';
 export { refreshSidebarChatStates, scheduleChatListStateRefreshAll } from '../services/chatSidebarState.js';

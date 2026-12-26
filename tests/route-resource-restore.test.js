@@ -122,3 +122,21 @@ test('invalid files path replaces the URL without opening a file', async () => {
   assert.equal(opened, 0);
   assert.equal(replaced[0], '/files');
 });
+
+test('a chat the server does not know leaves the address with a notice; other outcomes keep it', async () => {
+  for (const [outcome, current, expected] of [['missing', true, 1], ['skipped', true, 0], ['opened', true, 0], [undefined, true, 0], ['missing', false, 0]]) {
+    const replaced = [];
+    const notices = [];
+    let generationIsCurrent = true;
+    const restore = createRouteResourceRestorer({
+      replaceCanonical: (url) => replaced.push(url),
+      showResourceNotice: (key) => notices.push(key),
+      restoreChat: async () => { generationIsCurrent = current; return outcome; },
+      isCurrentGeneration: () => generationIsCurrent,
+    });
+    await restore(parseSpaRoute('/chat?chat=chat-1'), 1);
+    assert.equal(replaced.length, expected, String(outcome));
+    assert.deepEqual(notices, expected ? ['chat.openChatMissing'] : []);
+    if (expected) assert.doesNotMatch(replaced[0], /chat-1/);
+  }
+});

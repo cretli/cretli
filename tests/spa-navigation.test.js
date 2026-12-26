@@ -296,3 +296,27 @@ test('opening the chat panel without a chat id does not restore the stale chat f
   const named = mergeRouteIntent(current, { panel: 'chat', resource: { type: 'chat', id: 'new-chat' } });
   assert.equal(named.query.chat, 'new-chat');
 });
+
+test('a dead resource removed from the address during the restore is not saved for the next start', async () => {
+  let location = { pathname: '/chat', search: '?chat=gone' };
+  const saved = [];
+  const nav = createSpaNavigation({
+    readLocation: () => location,
+    writeHistory: (url) => { location = { pathname: url.split('?')[0], search: url.includes('?') ? `?${url.split('?')[1]}` : '' }; },
+    applyRouteContext: async () => ({}),
+    ensurePanelReady: async () => {},
+    showPanel: () => {},
+    applySettingsTab: () => {},
+    applyGitSubview: () => {},
+    applyRouteGitScope: () => {},
+    restoreRouteResources: async () => nav.replaceCanonicalUrl('/chat'),
+    persistRoute: (route) => saved.push(route),
+    isPanelAllowed: () => true,
+    getModeConfig: () => ({ allowedPanels: ['chat'] }),
+    whenScopedAccessAllowed: async () => ({}),
+  });
+  await nav.applyFromLocation({ popstate: true, history: 'none' });
+  assert.equal(location.search, '');
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].query?.chat, undefined);
+});

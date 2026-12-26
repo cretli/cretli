@@ -347,7 +347,8 @@ export function createSpaNavigation(deps = {}) {
     if (token !== generation) return;
     if (restoreViewMemory) await restoreViewMemory(route, token);
     if (token !== generation) return;
-    if (persistRoute) persistRoute(route);
+    // The restore may have removed a dead resource from the address; the next start must not ask for it again.
+    if (persistRoute) persistRoute(appliedRoute || route);
   }
 
   /**

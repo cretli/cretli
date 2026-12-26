@@ -3,7 +3,7 @@ import { normalizeNewChatHarness, isEmbedWidgetMode } from './newChatHarnessStat
 import { normalizeSdkMode } from '../../../../lib/sdk/sdk-mode.ts';
 import { normalizeSdkUiMode } from '../../../../lib/sdk/sdk-ui-mode.ts';
 import { getChatWidgetPinnedUrl } from '../chatWidgetPin.js';
-import { chats } from '../state/chatRuntimeState.js';
+import { chatRuntime, chats } from '../state/chatRuntimeState.js';
 import { isSamePageUrl, isWidgetHostNavigationAvailable, requestWidgetHostUrl } from '../../../embed/widgetHostNavigation.js';
 import { sendPromptWhenChatReady } from './harnessSwitch.js';
 import * as api from '../../../core/api/index.js';
@@ -29,6 +29,7 @@ import { chatHost } from './chatHost.js';
 export function selectNewlyCreatedChat(chatId) {
   if (!chatId) return;
   chatShell.pinnedChatSelectionGuard = true;
+  chatRuntime.userSelectionCount += 1;
   releaseViewContextRouteTarget();
   try {
     performSelectChat(chatId);

@@ -101,6 +101,11 @@ const widgetHistoryBatch = await runGate({
 });
 assert.equal(widgetHistoryBatch.next, true);
 
+const widgetByIds = await runGate({ method: 'GET', path: '/api/chats/by-ids', widgetAccess: access });
+assert.equal(widgetByIds.next, true);
+const widgetByIdsWrite = await runGate({ method: 'POST', path: '/api/chats/by-ids', widgetAccess: access });
+assert.notEqual(widgetByIdsWrite.next, true);
+
 const widgetRevisionsBatch = await runGate({
   method: 'POST',
   path: '/api/chats/history-revisions-batch',

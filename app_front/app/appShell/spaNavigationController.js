@@ -1,9 +1,8 @@
 /** Builds the SPA navigation controller (history, route restore, panel apply) for the shell. */
 import { appLogger } from '../../core/logging/logger.js';
 import { t } from '../../i18n/index.js';
-import { selectNativeSubagentParent } from '../../features/chat/services/chatSelection.js';
+import { openChatFromRoute, selectNativeSubagentParent } from '../../features/chat/services/chatSelection.js';
 import { syncNativeSubagentPanels, syncNativeSubagentLocation } from '../../features/native-subagents/nativeSubagentNavigation.js';
-import { selectChat } from '../../features/chat/index.js';
 import { getTerminalSession } from '../../core/api/index.js';
 import { applyGitSubviewFromRoute } from '../../features/git/worktreeList.js';
 import { loadPanelModule } from './lazyPanelModules.js';
@@ -60,10 +59,12 @@ export function createSpaNavigationController({
         appLogger.log('route-restore', t(messageKey));
         showNavigationResourceNotice(messageKey, detail);
       },
-      restoreChat: async (chatId, subagentId) => {
+      restoreChat: async (chatId, subagentId, isCurrentRoute) => {
+        let outcome = 'opened';
         if (subagentId) await selectNativeSubagentParent(chatId);
-        else selectChat(chatId);
-        syncNativeSubagentLocation();
+        else outcome = await openChatFromRoute(chatId, isCurrentRoute);
+        if (outcome !== 'skipped') syncNativeSubagentLocation();
+        return outcome;
       },
       restoreTodo: (todoId) => import('../../features/todo/index.js').then((panel) => panel.openTodo(todoId)),
       restoreFilesPath: async (path) => (await loadAnyPanel('files')).openFilesRoutePath(path),

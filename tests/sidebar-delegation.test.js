@@ -113,7 +113,8 @@ test('partial rebuild preserves scroll position and keyboard focus', () => {
 
   const schedule = functionBody('scheduleSidebarFocusAndScrollRestore');
   assert.match(schedule, /waitForSidebarLitHostsCommit\(body\)/);
-  assert.match(schedule, /body\.scrollTop = scrollTop/);
+  assert.match(schedule, /const target = scrollTop \+ readSidebarScrollShift\(body\) - shift/);
+  assert.match(schedule, /body\.scrollTop = target/);
   assert.match(schedule, /restoreSidebarFocus\(body, info\)/);
 
   // restoreSidebarFocus now lives in the shared archive-focus module.

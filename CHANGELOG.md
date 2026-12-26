@@ -87,6 +87,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Starting Cretli from an address that names an archived chat opens that chat instead of the last used one. If the chat no longer exists, a notice says so.
+- Opening an archived chat from a link, a notification or the widget reads only that chat, not the whole archive, and a voice command reads only the archive of the workspace it names. Loading more of the archive no longer moves the rows you are looking at.
 - Sidebar archive: an old chat archived on another device appears in an open archive section, a chat deleted while the window was disconnected disappears after reconnecting, a failed refresh repeats itself a few times, and scrolling during a refresh or past more than 1000 new chats skips nothing.
 - Consent cards (Google Play, ports, browser, devices and others) say when approvals are paused because an agent controls the computer: which chat it is, with **Pause agent** and a link to that chat. The card becomes usable again by itself when the control ends. An expired session, a request that is already settled and a lost connection have their own messages too.
 - Long consent cards can be answered in a window: **Open** on the card, or **Answer** in the bar above the chat, shows the full request with the buttons always in view.
