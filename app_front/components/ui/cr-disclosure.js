@@ -31,7 +31,8 @@ export const disclosureStyles = css`
     transform: rotate(-45deg);
     transition: transform var(--cr-transition);
   }
-  details.cr-disclosure[open] > summary::before { transform: rotate(45deg); }
+  /* The rotated corner points down below its box centre; lift it back to the text line. */
+  details.cr-disclosure[open] > summary::before { transform: translateY(-0.125rem) rotate(45deg); }
   details.cr-disclosure[open] > summary:not([hidden]) {
     background-color: color-mix(in srgb, var(--cr-accent) 9%, transparent);
   }

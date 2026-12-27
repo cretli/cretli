@@ -57,6 +57,8 @@ class CrSdkBlock extends LitElement {
     ${disclosureStyles}
     :host {
       display: block;
+      /* Height of the first summary line, equal to the action buttons. */
+      --sdk-summary-line: 1.5rem;
     }
 
     details {
@@ -67,6 +69,13 @@ class CrSdkBlock extends LitElement {
     details.cr-disclosure > summary:not([hidden]) {
       flex-wrap: wrap;
       gap: var(--cr-space-1);
+      /* Chevron, time and actions stay on the first line when the text wraps. */
+      align-items: flex-start;
+      align-content: center;
+    }
+
+    details.cr-disclosure > summary::before {
+      margin-block: calc((var(--sdk-summary-line) - 0.5rem) / 2);
     }
 
     .summary-main {
@@ -74,8 +83,18 @@ class CrSdkBlock extends LitElement {
       flex-wrap: wrap;
       align-items: center;
       gap: var(--cr-space-1);
+      align-content: center;
       flex: 1 1 min-content;
       min-width: min(100%, 4rem);
+      min-height: var(--sdk-summary-line);
+    }
+
+    /* Zero-width strut: the badge line keeps the full first-line height. */
+    .summary-main.has-label::before {
+      content: '';
+      width: 0;
+      height: var(--sdk-summary-line);
+      margin-inline-end: calc(-1 * var(--cr-space-1));
     }
 
     .dictated {
@@ -103,6 +122,7 @@ class CrSdkBlock extends LitElement {
       color: var(--cr-text-muted);
       font-family: var(--terminal-font-family, var(--cr-font-mono, Consolas, Monaco, monospace));
       font-size: 0.68rem;
+      line-height: var(--sdk-summary-line);
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
@@ -169,8 +189,8 @@ class CrSdkBlock extends LitElement {
     }
 
     .summary-actions button {
-      width: 1.5rem;
-      height: 1.5rem;
+      width: var(--sdk-summary-line);
+      height: var(--sdk-summary-line);
     }
 
     .summary-actions button svg {
@@ -179,10 +199,10 @@ class CrSdkBlock extends LitElement {
     }
 
     @media (pointer: coarse) {
+      :host { --sdk-summary-line: 1.75rem; }
+
       .summary-actions button {
         position: relative;
-        width: 1.75rem;
-        height: 1.75rem;
       }
 
       /* Extend the touch target halfway into the gap between buttons. */
@@ -575,7 +595,7 @@ class CrSdkBlock extends LitElement {
       ${renderSourceBar(this)}
       <details class="cr-disclosure" ?open=${this.open} @toggle=${this.handleToggle}>
         <summary>
-          <span class="summary-main">
+          <span class="summary-main ${this.label ? 'has-label' : ''}">
             ${this.label ? html`<cr-badge class="badge ${badge}" tone=${this.badgeTone(badge)}>${this.labelHref ? html`<a href=${this.labelHref}>${this.label}</a>` : this.label}</cr-badge>` : null}
             ${this.dictated
               ? html`<span class="dictated" role="img" title=${t('voice.dictatedDraft')} aria-label=${t('voice.dictatedDraft')}

@@ -88,6 +88,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- Chat blocks (activity, tool calls, messages) keep the expand arrow, the time and the buttons on the first line when the header text wraps, instead of in the middle of its height.
 - Opening a long chat and scrolling up to older messages: no message is skipped any more, turns stay in order when this device had an old copy of the chat, the text you read stays in place while older messages load, and a very long run loads in small steps instead of freezing the panel.
 - Starting Cretli from an address that names an archived chat opens that chat instead of the last used one. If the chat no longer exists, a notice says so.
 - Opening an archived chat from a link, a notification or the widget reads only that chat, not the whole archive, and a voice command reads only the archive of the workspace it names. Loading more of the archive no longer moves the rows you are looking at.
