@@ -502,9 +502,21 @@
   font-size: var(--cr-font-size-sm);
 }
 
+/* A long history is being filled in: hidden but laid out, so it can be scrolled to its end. */
+.sdk-rich-chat-mount--filling > .sdk-rich-stream {
+  visibility: hidden;
+}
+
 .sdk-rich-history-loading[hidden],
 .sdk-rich-stream:not(:empty) + .sdk-rich-history-loading {
   display: none;
+}
+
+/* The note follows the stream; keep it at the top of the view, where it was before the fill. */
+.sdk-rich-chat-mount--filling > .sdk-rich-stream:not(:empty) + .sdk-rich-history-loading:not([hidden]) {
+  display: flex;
+  position: sticky;
+  bottom: calc(100% - 3rem);
 }
 
 /* display:flex above would otherwise beat the UA rule for [hidden]. */

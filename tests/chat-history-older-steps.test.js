@@ -158,3 +158,44 @@ test('content growing above during a flick does not move the text being read (Ch
   assert.deepEqual(pageErrors, []);
   assert.ok(Math.abs(result.moved - 40) <= 1, `only the finger moves the text: ${JSON.stringify(result)}`);
 });
+
+test('a chunked replay is shown only once complete and at its end; a reader is not blanked (Chromium)', { timeout: 180_000 }, async () => {
+  const { result, pageErrors } = await runRichViewScenario(async ({ viewUrl }) => {
+    const viewMod = await import(viewUrl);
+    const mount = document.getElementById('mount');
+    const style = document.createElement('style');
+    style.textContent = '.sdk-rich-chat-mount--filling > .sdk-rich-stream { visibility: hidden; }';
+    document.head.appendChild(style);
+    const rich = viewMod.createSdkRichView({ id: 'conceal' }, mount, { appendPlain() {} });
+    const stream = rich.mountedWindowHarness.getRealStream();
+    const records = Array.from({ length: 80 }, (_, i) => ({ kind: 'meta', variant: 'notice', historySeq: i + 1, payload: `notice ${i + 1}` }));
+    let hidden = 0;
+    const shown = [];
+    let running = true;
+    const sample = () => {
+      if (getComputedStyle(stream).visibility === 'hidden') hidden += 1;
+      else if (stream.childElementCount > 0) {
+        shown.push([Number(stream.lastElementChild.dataset.historySeq), Math.round(mount.scrollHeight - mount.clientHeight - mount.scrollTop)]);
+      }
+      if (running) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    await rich.replayHistoryRecords(records, { instant: true, source: 'test' });
+    await wait(200);
+    const open = { hidden, shown: shown.splice(0) };
+    mount.scrollTop = 300;
+    await wait(100);
+    hidden = 0;
+    await rich.replayHistoryRecords(records, { instant: true, source: 'test' });
+    await wait(200);
+    running = false;
+    rich.destroy();
+    return { open, hiddenWhileReading: hidden };
+  });
+  assert.deepEqual(pageErrors, []);
+  assert.ok(result.open.hidden > 0, 'slices are not shown');
+  assert.ok(result.open.shown.length > 0, 'the stream is revealed');
+  assert.ok(result.open.shown.every(([seq, distance]) => seq === 80 && distance <= 2), JSON.stringify(result.open.shown.slice(0, 5)));
+  assert.equal(result.hiddenWhileReading, 0);
+});

@@ -19,6 +19,10 @@ import { countMountedStreamCards, planMountedWindowEviction } from '../../../../
 import { UI_FREEZE_CHAT_MOUNTED_RECORD_CAP } from '../../../../lib/uiFreezeRenderBudgets.js';
 import { sdkEventsFromAgentRow, stripSdkTelemetryLines } from './sdkEventNormalize.js';
 
+const FILLING_CLASS = 'sdk-rich-chat-mount--filling';
+/** A very slow device sees the turns arrive rather than an empty panel. */
+const MAX_CONCEAL_MS = 3000;
+
 /**
  * Public view API (second half): progress, replay and applyEvent; returns the API.
  *
@@ -26,6 +30,30 @@ import { sdkEventsFromAgentRow, stripSdkTelemetryLines } from './sdkEventNormali
  */
 export function installViewApiTail(rv) {
   const { chat, mountEl, hooks } = rv;
+
+  let concealToken = 0;
+
+  /**
+   * A chunked replay fills the stream from its oldest record while the view follows the end, so
+   * every slice would flash other old turns. Show the stream once it is complete and scrolled.
+   *
+   * @param {Promise<unknown>} filled
+   */
+  function concealStreamUntilFilled(filled) {
+    concealToken += 1;
+    const token = concealToken;
+    const reveal = () => {
+      clearTimeout(timer);
+      if (token === concealToken) mountEl.classList.remove(FILLING_CLASS);
+    };
+    const timer = setTimeout(reveal, MAX_CONCEAL_MS);
+    mountEl.classList.add(FILLING_CLASS);
+    // One frame scrolls to the end, the next one has the cards laid out there.
+    void filled.finally(() => {
+      if (typeof requestAnimationFrame !== 'function') reveal();
+      else requestAnimationFrame(() => requestAnimationFrame(reveal));
+    });
+  }
 
   /**
    * Room events rendered live, newest last. The server persists them with a short
@@ -383,6 +411,7 @@ export function installViewApiTail(rv) {
       });
       rv.historyReplayGenerationGate.activate(replayGeneration);
       const replayPromise = rv.beginReplayOutcome(replayGeneration, records.length);
+      if (trackAsync && viewportBeforeReplay.following) concealStreamUntilFilled(replayPromise);
       const replayProbe = probeStart('chat.history.replay');
       void replayPromise.then(() => probeEnd(replayProbe), () => probeEnd(replayProbe));
       const syncCount = syncHead;
