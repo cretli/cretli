@@ -25,7 +25,7 @@ assert.equal(validateChatWidget('settings', {}).ok, false);
 assert.equal(validateChatWidget('settings', { section: 'connection-network', extra: 1 }).ok, false);
 assert.deepEqual(readSettingsWidgetProps({ section: ' connection-network ' }), { section: 'connection-network', tab: 'status', supported: true });
 assert.equal(readSettingsWidgetProps({ section: 'connection-network', tab: 'diagnostics' }).tab, 'diagnostics');
-assert.match(describeSettingsWidgetSections(), /^connection-network \(tab: status\|exposures\|diagnostics\|policy\); watcher \(tab: status\); android-play \(tab: import\|auto\); connection-devices \(tab: connect\); harness-claude-keys \(tab: anthropic\); interface-voice-engines \(tab: openai\)$/);
+assert.match(describeSettingsWidgetSections(), /^connection-network \(tab: status\|exposures\|diagnostics\|policy\); watcher \(tab: status\); android-play \(tab: import\|auto\); connection-devices \(tab: connect\); connection-companion \(tab: pair\); harness-claude-keys \(tab: anthropic\); interface-voice-engines \(tab: openai\)$/);
 for (const [section, tab] of [['harness-claude-keys', 'anthropic'], ['interface-voice-engines', 'openai']]) {
   assert.deepEqual(readSettingsWidgetProps({ section }), { section, tab, supported: true });
   assert.equal(validateChatWidget('settings', { section, tab: tab === 'openai' ? 'anthropic' : 'openai' }).ok, false);
@@ -33,6 +33,8 @@ for (const [section, tab] of [['harness-claude-keys', 'anthropic'], ['interface-
 }
 assert.deepEqual(readSettingsWidgetProps({ section: 'connection-devices' }), { section: 'connection-devices', tab: 'connect', supported: true });
 assert.equal(validateChatWidget('settings', { section: 'connection-devices', tab: 'usb' }).ok, false);
+assert.deepEqual(readSettingsWidgetProps({ section: 'connection-companion' }), { section: 'connection-companion', tab: 'pair', supported: true });
+assert.equal(validateChatWidget('settings', { section: 'connection-companion', code: 'forbidden' }).ok, false);
 assert.equal(validateChatWidget('settings', { section: 'android-play' }).ok, true);
 assert.equal(validateChatWidget('settings', { section: 'android-play', tab: 'status' }).ok, false);
 assert.deepEqual(readSettingsWidgetProps({ section: 'android-play' }), { section: 'android-play', tab: 'import', supported: true });
@@ -139,6 +141,9 @@ for (const dict of [en, pl]) {
   }
   const devices = await handler({ type: 'settings', props: { section: 'connection-devices' } }, { session });
   assert.match(devices.content[0].text, /Settings > Android: install the device helper over USB/);
+  const phone = await handler({ type: 'settings', props: { section: 'connection-companion' } }, { session });
+  assert.match(phone.content[0].text, /Settings > Companion: button that shows the one-time QR code/);
+  assert.doesNotMatch(phone.content[0].text, /CRETLI:PAIR/);
   assert.equal(reads.length, 2);
 
   // A failed read degrades the fallback, never the tool.

@@ -8,6 +8,7 @@ All notable changes to this project are documented here. The format is based on
 
 ### Added
 
+- Sign a new phone in to the Crejt Cretli app from the chat: ask an agent for the pairing code and it shows a card with **Pair new phone**. The QR code appears only after you click and is never sent to the agent.
 - An Android device can belong to several projects or to all of them, also ones added later. Choose under **Projects** on the device in Settings → Android or in the chat card. “Use in this project too” now adds only that project, and connecting the same device from a second project no longer creates a duplicate that blocked the device helper.
 - Connect an Android phone or tablet without leaving the chat: an agent can show a card that installs the device helper over USB (in the Crejt Cretli app) or pairs over Wi-Fi, then adds the device to the test pool.
 - The Cretli device helper keeps the screen of an unlocked Android device on, by default while it is charging. Choose off, while charging or always in the helper app. It works without a connection to the server.

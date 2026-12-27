@@ -16,6 +16,7 @@ const SECTION_MOUNTS = {
   'interface-voice-engines': () => import('../../../settings/apiAccessEmbed.js').then(mod => mod.mountApiAccess),
   'watcher': () => import('../../../watcher/watcherChatEmbed.js').then((mod) => mod.mountWatcherSettingsEmbed),
   'connection-devices': () => import('../../../devices/androidDevicesEmbed.js').then((mod) => mod.mountAndroidDevicesEmbed),
+  'connection-companion': () => import('../../../settings/devicePairEmbed.js').then((mod) => mod.mountDevicePairEmbed),
   'android-play': () => import('../../../devices/playImportEmbed.js').then((mod) => mod.mountPlayImportEmbed),
 };
 
