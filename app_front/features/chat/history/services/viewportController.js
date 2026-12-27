@@ -62,17 +62,37 @@ export function createViewportController(rv) {
     state.following = value === true;
     state.readingAnchor = state.following ? null : captureAnchor();
   }
+  /**
+   * The reader moved and content above them changed height in the same frame (an older page
+   * getting its layout mid-flick). Taking a new anchor right away would accept the shift as
+   * their own movement, so the part they did not scroll is undone first.
+   *
+   * @param {number} top scrollTop the reader arrived at
+   */
+  function compensateContentShift(top) {
+    const anchor = state.readingAnchor;
+    if (!anchor || rv.viewportReplaySnapshot) return;
+    // A clamp at either end is the browser's movement, not the reader's.
+    if (top <= 0 || top >= mount.scrollHeight - mount.clientHeight - GEOMETRY_EPSILON_PX) return;
+    const candidate = anchor.candidates.find(({ el }) => el?.isConnected && el.getClientRects().length > 0);
+    if (!candidate) return;
+    const shift = relativeTop(candidate.el) - candidate.top + (top - anchor.scrollTop);
+    if (Math.abs(shift) >= 1) write(top + shift);
+  }
   function observe(captureReading = true) {
     if (!visible() || rv.suppressScrollStickUpdate) return;
     scrollUnobserved = false;
     const top = mount.scrollTop;
     const moved = Math.abs(top - lastObservedTop) >= GEOMETRY_EPSILON_PX;
+    const anchorIsCurrent = !!state.readingAnchor
+      && Math.abs(state.readingAnchor.scrollTop - lastObservedTop) < GEOMETRY_EPSILON_PX;
     if (state.following || moved) state.following = nextStickToBottom({
       stick: state.following, lastScrollTop: lastObservedTop, scrollTop: top,
       maxScroll: mount.scrollHeight - mount.clientHeight, thresholdPx: SCROLL_STICK_THRESHOLD_PX,
     });
     lastObservedTop = top;
     rv.lastScrollTop = top;
+    if (moved && !state.following && anchorIsCurrent) compensateContentShift(top);
     if (state.following) state.readingAnchor = null;
     else if (captureReading && (moved || !state.readingAnchor)) {
       rv.viewportReplaySnapshot = null;

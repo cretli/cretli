@@ -162,6 +162,65 @@ export function splitHistoryPageAtUserTurn(
   return { buffered: list.slice(0, boundary), renderable: list.slice(boundary) };
 }
 
+function isAnswerStart(list: unknown[], index: number): boolean {
+  const typeAt = (at: number): string => {
+    const rec = list[at] as { kind?: unknown; event?: { type?: unknown } } | null | undefined;
+    return rec?.kind === 'sdk' ? String(rec.event?.type || '').toLowerCase() : '';
+  };
+  return typeAt(index) === 'assistant' && typeAt(index - 1) !== 'assistant';
+}
+
+/** Rows of one tool call (started, completed) sit close together; look this far for its pair. */
+const TOOL_PAIR_REACH = 12;
+
+function splitsToolCall(list: unknown[], cut: number): boolean {
+  const callIdAt = (at: number): string => {
+    const event = (list[at] as { event?: Record<string, unknown> } | null | undefined)?.event;
+    if (!event || event.type !== 'tool_call') return '';
+    return String(event.call_id || event.callId || event.id || '');
+  };
+  const before = new Set<string>();
+  for (let at = Math.max(0, cut - TOOL_PAIR_REACH); at < cut; at += 1) {
+    const id = callIdAt(at);
+    if (id) before.add(id);
+  }
+  for (let at = cut; at < Math.min(list.length, cut + TOOL_PAIR_REACH); at += 1) {
+    if (before.has(callIdAt(at))) return true;
+  }
+  return false;
+}
+
+/**
+ * Newest part of a page to render in one go. The server extends a page to the opening user
+ * turn, so one page can hold a whole run of up to 2000 records; mounting it at once freezes
+ * the panel. The cut prefers a user turn, then the start of an answer, so a group is only
+ * split when neither is near.
+ */
+export function takeNewestHistoryRenderStep(
+  records: unknown[],
+  step: number,
+): { rest: unknown[]; render: unknown[] } {
+  const list = Array.isArray(records) ? records : [];
+  const size = Math.max(1, Math.floor(Number(step) || 1));
+  if (list.length <= size * 1.5) return { rest: [], render: list.slice() };
+  const target = list.length - size;
+  const oldest = Math.max(1, list.length - size * 2);
+  let answerCut = 0;
+  let plainCut = 0;
+  for (let index = target; index >= oldest; index -= 1) {
+    if (isUserTurnBoundaryRecord(list[index])) {
+      // The run opens with a `localUser` row and its `user` event: keep the pair together.
+      const cut = index > 1 && isUserTurnBoundaryRecord(list[index - 1]) ? index - 1 : index;
+      return { rest: list.slice(0, cut), render: list.slice(cut) };
+    }
+    if (answerCut || splitsToolCall(list, index)) continue;
+    if (isAnswerStart(list, index)) answerCut = index;
+    else if (!plainCut) plainCut = index;
+  }
+  const cut = answerCut || plainCut || target;
+  return { rest: list.slice(0, cut), render: list.slice(cut) };
+}
+
 /**
  * Server-side page extension: walk a backwards-paginated slice back to the user
  * turn that opens the run containing its first event, bounded by `maxLen`.

@@ -28,6 +28,7 @@ import {
   captureHydrationHttpBoundary,
   isHydrationHttpBoundaryCurrent,
   mergeServerSdkHistoryIntoRichView,
+  newestHistorySeq,
 } from '../chatHistoryHttpMerge.js';
 import { waitForHistoryReplaySettled } from '../chatHistoryHydrationLive.js';
 import { replaySdkRichViewHistory } from '../chatHistoryViewApply.js';
@@ -149,6 +150,10 @@ export async function hydrateOpenedChat(chat) {
             structuredReplayDone,
             httpBoundary,
             syncRichViewPlainBuffer,
+            {
+              localNewestSeq: structuredReplayDone ? newestHistorySeq(hydratedRecords) : 0,
+              serverOldestSeq: serverState.oldestLoadedSeq,
+            },
           );
           if (!merged.staleHttp) {
             hydratedRecords = merged.hydratedRecords;

@@ -68,6 +68,18 @@ export function clearHistoryMountedParking(chat) {
 }
 
 /**
+ * Drops the newer tail parked by the previous view content. The older prefix stays: the caller
+ * of a replay has just parked there the records that did not fit the new window, and the
+ * paging cursor already points past them, so clearing it would leave a hole in the history.
+ *
+ * @param {any} chat
+ */
+export function clearHistoryParkedNewer(chat) {
+  if (!chat || typeof chat !== 'object') return;
+  chat._historyParkedNewerLocal = [];
+}
+
+/**
  * Drops parked clones for a view-order key when the live stream remounts that record.
  *
  * @param {object | null | undefined} chat

@@ -145,7 +145,9 @@ export function installMountedWindow(rv) {
       // A protected live remount keeps itself and everything older mounted.
       if (identity && skip.has(identity)) break;
       if (!isParkableCard(card)) break;
-      if (card.getBoundingClientRect().top < keepBelow) break;
+      // A card without a box (full tool blocks in compact mode) reports top 0; it is not in
+      // view, and stopping there would leave every card above it mounted.
+      if (card.getClientRects().length > 0 && card.getBoundingClientRect().top < keepBelow) break;
       picked.push(card);
     }
     picked.reverse();

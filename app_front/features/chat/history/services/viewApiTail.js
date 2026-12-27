@@ -13,7 +13,7 @@ import { resolveHarnessDisplayLabel } from '../../sdk-transport-labels.js';
 import { escapeHtml } from '../../chatHtmlUtils.js';
 import { registerRecoveryWidget } from '../../recoveryActions.js';
 import { resolveEventStreamId, resolveViewOrderKey } from '../../chatHistoryViewOrder.js';
-import { clearHistoryMountedParking, getHistoryParkedNewerLocal, prependHistoryOlderLocal, prependHistoryParkedNewerLocal } from '../../chatHistoryMountedParking.js';
+import { clearHistoryParkedNewer, getHistoryParkedNewerLocal, prependHistoryOlderLocal, prependHistoryParkedNewerLocal } from '../../chatHistoryMountedParking.js';
 import { noteSdkHistoryViewReplaced } from '../../sdkEventReplayGuard.js';
 import { countMountedStreamCards, planMountedWindowEviction } from '../../../../lib/sdkHistoryMountedWindow.js';
 import { UI_FREEZE_CHAT_MOUNTED_RECORD_CAP } from '../../../../lib/uiFreezeRenderBudgets.js';
@@ -362,7 +362,7 @@ export function installViewApiTail(rv) {
       rv.mountedHistoryRecordRegistry.clear();
       rv.mountedDomNodeRegistry.clear();
       rv.mountedViewResourceLedger.resetAll();
-      clearHistoryMountedParking(chat);
+      clearHistoryParkedNewer(chat);
       rv.queuedUserBlocks.length = 0;
       rv.lastHistoryErrorText = '';
       // A replay redefines the window, so any page fetched by scrolling up is gone with it.

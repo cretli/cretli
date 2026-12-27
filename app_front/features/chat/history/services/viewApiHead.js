@@ -225,6 +225,15 @@ export function installViewApiHead(rv) {
       return rv.stream.childElementCount > 0;
     },
 
+    /** Seq of the first mounted card that has one; 0 when none does. */
+    getOldestRenderedHistorySeq() {
+      for (const card of rv.realStream.children) {
+        const seq = Number(rv.readElementOrderKey(card).historySeq) || 0;
+        if (seq > 0) return seq;
+      }
+      return 0;
+    },
+
     getCopyText() {
       if (!rv.copyTextDirty) return rv.copyTextCache;
       rv.copyTextCache = (rv.realStream.textContent || '').trimEnd();

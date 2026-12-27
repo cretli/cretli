@@ -1,9 +1,17 @@
-import { isUserTurnBoundaryRecord, splitHistoryPageAtUserTurn } from '../../../../../lib/sdk/sdk-history-turn-window.ts';
+import { isUserTurnBoundaryRecord, splitHistoryPageAtUserTurn, takeNewestHistoryRenderStep } from '../../../../../lib/sdk/sdk-history-turn-window.ts';
 import { appLogger } from '../../../../core/logging/logger.js';
 import { runHistoryReplayAsyncTail } from '../../../../lib/chatHistoryReplayAsyncLoop.js';
 import { t } from '../../../../i18n/index.js';
-import { getHistoryParkedNewerLocal } from '../../chatHistoryMountedParking.js';
+import { getHistoryOlderLocal, prependHistoryOlderLocal, takeOlderHistoryPageFromLocalCache } from '../../chatHistoryMountedParking.js';
+import { rememberHistoryWindowStart } from '../../chatHistoryWindowOrder.js';
+import { mergeParkedHistoryRecords } from '../../../../lib/sdkHistoryMountedWindow.js';
 import { resetSdkStreamState, SDK_STREAM_STATE_KEYS } from '../../../../lib/sdk-chat-format.js';
+
+/** Older records mounted in one go; the rest of a longer page waits for the next step. */
+const OLDER_RENDER_STEP = 40;
+
+/** Older messages load this far above the visible part, so a flick rarely reaches the top. */
+const OLDER_PRELOAD_MARGIN = '150% 0px 0px 0px';
 
 /**
  * History window: isolated render, older-page prepend/load and the top sentinel.
@@ -158,12 +166,14 @@ export function installHistoryWindow(rv) {
     const anchor = rv.viewportController.captureAnchor();
     rv.suppressScrollStickUpdate = true;
     try {
+      const added = Array.from(offscreen.children);
       rv.realStream.prepend(...Array.from(offscreen.childNodes));
       rv.refreshDuplicateMailboxReports();
       rv.viewportController.restoreAnchor(anchor);
       rv.adoptTrailingTimeoutProgressSeries();
       rv.enforceMountedHistoryWindowBudget();
       rv.viewportController.restoreAnchor(anchor);
+      void holdAnchorUntilRendered(added, anchor);
     } finally {
       const scheduleFrame =
         typeof requestAnimationFrame === 'function' ? requestAnimationFrame : undefined;
@@ -176,6 +186,24 @@ export function installHistoryWindow(rv) {
       );
     }
     return records.length;
+  }
+
+  /**
+   * Lit fills the new cards in microtasks, so the restore above ran against empty ones. Restore
+   * again once they have content: still inside this task, before a frame can show the shift or
+   * bring a new touch position.
+   *
+   * @param {Element[]} added
+   * @param {any} anchor
+   */
+  async function holdAnchorUntilRendered(added, anchor) {
+    if (rv.stickToBottom) return;
+    try {
+      await Promise.all(added.map((card) => /** @type {any} */ (card).updateComplete));
+    } catch {
+      // A card that failed to render has no height to wait for.
+    }
+    if (!rv.viewDestroyed && !rv.stickToBottom) rv.viewportController.restoreAnchor(anchor);
   }
 
   async function replayHistoryRecordsChunkedImpl(records, startIndex, replayGeneration) {
@@ -303,7 +331,7 @@ export function installHistoryWindow(rv) {
         if (!entries.some((entry) => entry.isIntersecting)) return;
         void loadOlderHistoryPage();
       },
-      { root: mountEl, rootMargin: '200px 0px 0px 0px' },
+      { root: mountEl, rootMargin: OLDER_PRELOAD_MARGIN },
     );
     historyTopObserver.observe(rv.historyTopEl);
   }
@@ -323,7 +351,8 @@ export function installHistoryWindow(rv) {
    * Splits a page so the rendered part starts on a user turn; the older remainder waits
    * for the next page instead of showing a run without its opening prompt. A page with no
    * user turn is buffered whole — rendering it would split its Activity tray from the
-   * earlier page that holds the run opening.
+   * earlier page that holds the run opening. Only a short page waits: a long run is shown in
+   * steps, or the reader would watch the spinner until its opening is found.
    *
    * @param {unknown[]} records
    * @returns {{ buffered: unknown[], renderable: unknown[] }}
@@ -331,7 +360,7 @@ export function installHistoryWindow(rv) {
   function splitPageAtUserTurn(records) {
     const allowMidRunContinuation =
       (historyTurnSegment !== null && historyTurnSegment.includesTurnOpen !== true) ||
-      rv.bufferedOlderRecords.length > 0;
+      records.length >= OLDER_RENDER_STEP;
     return splitHistoryPageAtUserTurn(records, { allowMidRunContinuation });
   }
 
@@ -379,12 +408,39 @@ export function installHistoryWindow(rv) {
     return loadOlderHistoryPage();
   }
 
+  /**
+   * Mounts the newest step of `records`; the older rest goes back to the local cache, which is
+   * always used up before the next page is fetched.
+   *
+   * @param {unknown[]} records
+   * @returns {unknown[]} the records handed to the stream
+   */
+  function prependNewestStep(records) {
+    const { rest, render } = takeNewestHistoryRenderStep(records, OLDER_RENDER_STEP);
+    prependHistoryRecordsImpl(render);
+    if (rest.length > 0) {
+      // Rows buffered for the previous turn are older than the rest: one ordered cache.
+      prependHistoryOlderLocal(chat, mergeParkedHistoryRecords(rv.bufferedOlderRecords, rest));
+      rv.bufferedOlderRecords = [];
+      rv.hasOlderHistory = true;
+    }
+    return render;
+  }
+
+  /** Parked and evicted records: free to show. The server is asked once they are used up. */
+  function takeLocalOlderPage() {
+    const { records } = takeOlderHistoryPageFromLocalCache(chat, OLDER_RENDER_STEP * 2);
+    rememberHistoryWindowStart(chat, records);
+    return { records, hasOlder: true };
+  }
+
   async function loadOlderHistoryPage() {
     if (rv.isLoadingOlderHistory) return;
     if (!rv.hasOlderHistory && rv.bufferedOlderRecords.length === 0) return;
     const armToken = rv.historyArmToken;
     // Nothing can supply older pages — that is an exhausted history, not a failure.
-    if (rv.hasOlderHistory && typeof hooks.loadOlderHistory !== 'function') {
+    const hasLocal = getHistoryOlderLocal(chat).length > 0;
+    if (rv.hasOlderHistory && !hasLocal && typeof hooks.loadOlderHistory !== 'function') {
       rv.hasOlderHistory = false;
       if (rv.bufferedOlderRecords.length === 0) {
         finishOlderHistory();
@@ -399,7 +455,7 @@ export function installHistoryWindow(rv) {
     try {
       let fetched = [];
       if (rv.hasOlderHistory) {
-        const page = await hooks.loadOlderHistory();
+        const page = hasLocal ? takeLocalOlderPage() : await hooks.loadOlderHistory();
         if (armToken !== rv.historyArmToken) return;
         if (!page) {
           renderHistoryTopState('error');
@@ -409,23 +465,24 @@ export function installHistoryWindow(rv) {
         rv.hasOlderHistory = page.hasOlder === true;
       }
 
-      const batch = fetched.concat(rv.bufferedOlderRecords);
+      // Ordered merge: cards evicted while following can be newer than the buffered rows.
+      const batch = mergeParkedHistoryRecords(fetched, rv.bufferedOlderRecords);
       retryRecords = batch;
       rv.bufferedOlderRecords = [];
       if (rv.hasOlderHistory) {
         const split = splitPageAtUserTurn(batch);
         rv.bufferedOlderRecords = split.buffered;
-        prependHistoryRecordsImpl(split.renderable);
+        const rendered = prependNewestStep(split.renderable);
         if (
           historyTurnSegment &&
-          split.renderable.length > 0 &&
-          isUserTurnBoundaryRecord(split.renderable[0])
+          rendered.length > 0 &&
+          isUserTurnBoundaryRecord(rendered[0])
         ) {
           historyTurnSegment = { ...historyTurnSegment, includesTurnOpen: true };
           if (chat && typeof chat === 'object') chat._sdkHistoryTurnSegment = historyTurnSegment;
         }
       } else {
-        prependHistoryRecordsImpl(batch);
+        prependNewestStep(batch);
       }
 
       if (rv.hasOlderHistory || rv.bufferedOlderRecords.length > 0) {

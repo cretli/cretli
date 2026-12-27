@@ -11,9 +11,11 @@ import { applyCatchUpSdkHistoryRecords, replaySdkRichViewHistory } from './chatH
 import {
   resolveLocalToHttpMergeMode,
   LOCAL_HTTP_MERGE_CATCH_UP,
+  LOCAL_HTTP_MERGE_REPLACE,
   waitForHistoryReplaySettled,
 } from './chatHistoryHydrationLive.js';
-import { rememberHistoryWindowStart } from './chatHistoryWindowOrder.js';
+import { partitionRecordsByWindowStart, rememberHistoryWindowStart } from './chatHistoryWindowOrder.js';
+import { prependHistoryOlderLocal } from './chatHistoryMountedParking.js';
 import { replaceSdkChatHistoryRecords } from '../../lib/sdk-chat-history-store.js';
 
 /**
@@ -62,12 +64,56 @@ export function isHydrationHttpBoundaryCurrent(chat, boundary) {
 }
 
 /**
+ * @param {unknown[]} records
+ * @returns {number} the newest durable seq, 0 when the records carry none
+ */
+export function newestHistorySeq(records) {
+  let newest = 0;
+  for (const record of Array.isArray(records) ? records : []) {
+    const seq = Number(/** @type {{ historySeq?: unknown } | null} */ (record)?.historySeq) || 0;
+    if (seq > newest) newest = seq;
+  }
+  return newest;
+}
+
+/**
+ * The cached window ended before the server page begins: appending that page would put new
+ * turns right under old ones, and the turns between them could only be paged in above both.
+ *
+ * @param {{ localNewestSeq?: number, serverOldestSeq?: number }} range
+ * @returns {boolean}
+ */
+export function hasGapBeforeServerPage({ localNewestSeq = 0, serverOldestSeq = 0 } = {}) {
+  return localNewestSeq > 0 && serverOldestSeq > localNewestSeq + 1;
+}
+
+/**
+ * Catch-up treats rows below the live watermark as shown. The first cached paint holds only the
+ * last turns, so server rows between the parked prefix and that paint are on screen nowhere:
+ * park them too, or scrolling up skips them.
+ *
+ * @param {any} chat
+ * @param {unknown[]} serverEvents
+ */
+function parkServerRowsAboveView(chat, serverEvents) {
+  const firstShownSeq = Number(chat._sdkRichView?.getOldestRenderedHistorySeq?.()) || 0;
+  const above = firstShownSeq > 0
+    ? serverEvents.filter((record) => {
+      const seq = Number(/** @type {{ historySeq?: unknown } | null} */ (record)?.historySeq) || 0;
+      return seq > 0 && seq < firstShownSeq;
+    })
+    : partitionRecordsByWindowStart(serverEvents, chat._historyWindowOldestAt || '').older;
+  prependHistoryOlderLocal(chat, above);
+}
+
+/**
  * @param {object} chat
  * @param {unknown[]} serverEvents
  * @param {string} sessionKey
  * @param {boolean} structuredReplayDone
  * @param {HydrationHttpBoundary | null | undefined} httpBoundary
  * @param {(target: object) => void} [syncPlainBuffer]
+ * @param {{ localNewestSeq?: number, serverOldestSeq?: number }} [range] cached end and server page start
  * @returns {Promise<{ hydratedRecords: unknown[], structuredReplayDone: boolean, staleHttp?: boolean }>}
  */
 export async function mergeServerSdkHistoryIntoRichView(
@@ -77,6 +123,7 @@ export async function mergeServerSdkHistoryIntoRichView(
   structuredReplayDone,
   httpBoundary,
   syncPlainBuffer,
+  range = {},
 ) {
   if (!chat?._sdkRichView || !Array.isArray(serverEvents) || serverEvents.length === 0) {
     return { hydratedRecords: serverEvents || [], structuredReplayDone };
@@ -87,12 +134,15 @@ export async function mergeServerSdkHistoryIntoRichView(
     return { hydratedRecords: [], structuredReplayDone, staleHttp: true };
   }
   const resolvedSessionKey = sessionKey || '';
-  const mergeMode = resolveLocalToHttpMergeMode(chat, structuredReplayDone);
+  const mergeMode = hasGapBeforeServerPage(range)
+    ? LOCAL_HTTP_MERGE_REPLACE
+    : resolveLocalToHttpMergeMode(chat, structuredReplayDone);
   if (mergeMode === LOCAL_HTTP_MERGE_CATCH_UP) {
     const applied = await applyCatchUpSdkHistoryRecords(chat, serverEvents);
     if (!isHydrationHttpBoundaryCurrent(chat, boundary)) {
       return { hydratedRecords: [], structuredReplayDone, staleHttp: true };
     }
+    parkServerRowsAboveView(chat, serverEvents);
     if (applied > 0 && typeof syncPlainBuffer === 'function') syncPlainBuffer(chat);
     if (resolvedSessionKey) {
       await replaceSdkChatHistoryRecords(chat.id, resolvedSessionKey, serverEvents);
